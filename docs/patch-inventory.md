@@ -35,7 +35,7 @@ A conflicting file with no row here should have no fork edit: take upstream's ve
 | [`notifications.md`](patch-inventory/notifications.md) | Notifications, tray dots and auto-accept | 6 |
 | [`friends-and-users.md`](patch-inventory/friends-and-users.md) | Friends, friend log, sidebar and user/avatar lookups | 7 |
 | [`current-instance.md`](patch-inventory/current-instance.md) | Current Instance page and shared instance card | 4 |
-| [`other-features.md`](patch-inventory/other-features.md) | Other fork features and fixes | 5 |
+| [`other-features.md`](patch-inventory/other-features.md) | Other fork features and fixes | 6 |
 
 ## Path index
 
@@ -102,7 +102,7 @@ A conflicting file with no row here should have no fork edit: take upstream's ve
 | `server/test/lock.test.js` | [upstream-test-fixes](patch-inventory/upstream-test-fixes.md) |
 | `server/test/overlay-shm.test.js` | [windows-native-dotnet](patch-inventory/windows-native-dotnet.md) |
 | `server/test/windows-update-script.test.js` | [updater](patch-inventory/updater.md) |
-| `src-electron/main.js` | [split-seams](patch-inventory/split-seams.md), [updater](patch-inventory/updater.md), [windows-native-dotnet](patch-inventory/windows-native-dotnet.md), [notifications](patch-inventory/notifications.md) |
+| `src-electron/main.js` | [split-seams](patch-inventory/split-seams.md), [updater](patch-inventory/updater.md), [windows-native-dotnet](patch-inventory/windows-native-dotnet.md), [notifications](patch-inventory/notifications.md), [other-features](patch-inventory/other-features.md) |
 | `src-electron/overlayShm.js` | [windows-native-dotnet](patch-inventory/windows-native-dotnet.md) |
 | `src-electron/preload.js` | [build-packaging-ci](patch-inventory/build-packaging-ci.md), [split-seams](patch-inventory/split-seams.md), [updater](patch-inventory/updater.md), [notifications](patch-inventory/notifications.md) |
 | `src-electron/windowsUpdateScript.js` | [updater](patch-inventory/updater.md) |
@@ -174,7 +174,7 @@ A conflicting file with no row here should have no fork edit: take upstream's ve
 | `src/views/GameLog/components/GameLogSessionsSegment.vue` | [upstream-test-fixes](patch-inventory/upstream-test-fixes.md) |
 | `src/views/PlayerList/__tests__/columns.test.js` | [upstream-test-fixes](patch-inventory/upstream-test-fixes.md) |
 | `src/views/Settings/components/Tabs/AdvancedTab.vue` | [startup-and-host-os](patch-inventory/startup-and-host-os.md) |
-| `src/views/Settings/components/Tabs/InterfaceTab.vue` | [notifications](patch-inventory/notifications.md) |
+| `src/views/Settings/components/Tabs/InterfaceTab.vue` | [notifications](patch-inventory/notifications.md), [other-features](patch-inventory/other-features.md) |
 | `src/views/Settings/components/Tabs/NotificationsTab.vue` | [notifications](patch-inventory/notifications.md) |
 | `src/views/Settings/components/Tabs/SystemTab.vue` | [build-packaging-ci](patch-inventory/build-packaging-ci.md), [updater](patch-inventory/updater.md), [startup-and-host-os](patch-inventory/startup-and-host-os.md) |
 | `src/views/Settings/components/Tabs/VrTab.vue` | [startup-and-host-os](patch-inventory/startup-and-host-os.md) |

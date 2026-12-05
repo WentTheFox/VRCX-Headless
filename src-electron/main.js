@@ -21,6 +21,7 @@ const { createTempAutoAcceptStore } = require('./tempAutoAcceptStore');
 const { verifyWithCustomCa } = require('./customCaTrust');
 const { refreshWithRetry, isTransientStatus } = require('./sessionRetry');
 const { buildWindowsUpdateScript } = require('./windowsUpdateScript');
+const { applyZoomLevel, handleZoomCall } = require('./zoom');
 const {
     getOverlayFrameTransport,
     getOverlayShmPath,
@@ -243,7 +244,12 @@ interopApi.getDotNetObject('LogWatcher').Init();
 interopApi.getDotNetObject('SystemMonitorElectron').Init();
 interopApi.getDotNetObject('AppApiVrElectron').Init();
 
-ipcMain.handle('callDotNetMethod', (_event, className, methodName, args) => {
+ipcMain.handle('callDotNetMethod', (event, className, methodName, args) => {
+    // Fork: AppApiElectron's GetZoom/SetZoom are .NET stubs; zoom lives on the webContents.
+    const zoom = handleZoomCall(event.sender, VRCXStorage, className, methodName, args);
+    if (zoom.handled) {
+        return zoom.value;
+    }
     return interopApi.callMethod(className, methodName, args);
 });
 
@@ -2032,21 +2038,16 @@ function createWindow() {
 
     mainWindow.webContents.on('before-input-event', (_event, input) => {
         if (input.control && input.key === '=') {
-            mainWindow.webContents.setZoomLevel(mainWindow.webContents.getZoomLevel() + 1);
+            applyZoomLevel(mainWindow.webContents, VRCXStorage, mainWindow.webContents.getZoomLevel() + 1);
         }
         if (input.control && input.key === '-') {
-            mainWindow.webContents.setZoomLevel(mainWindow.webContents.getZoomLevel() - 1);
+            applyZoomLevel(mainWindow.webContents, VRCXStorage, mainWindow.webContents.getZoomLevel() - 1);
         }
     });
 
     mainWindow.webContents.on('zoom-changed', (_event, zoomDirection) => {
-        let currentZoom = mainWindow.webContents.getZoomLevel();
-        if (zoomDirection === 'in') {
-            mainWindow.webContents.setZoomLevel(++currentZoom);
-        } else {
-            mainWindow.webContents.setZoomLevel(--currentZoom);
-        }
-        VRCXStorage.Set('VRCX_ZoomLevel', currentZoom.toString());
+        const currentZoom = mainWindow.webContents.getZoomLevel();
+        applyZoomLevel(mainWindow.webContents, VRCXStorage, zoomDirection === 'in' ? currentZoom + 1 : currentZoom - 1);
     });
     mainWindow.webContents.setVisualZoomLevelLimits(1, 5);
 
