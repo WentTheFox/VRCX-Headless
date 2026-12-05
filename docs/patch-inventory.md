@@ -31,7 +31,7 @@ A conflicting file with no row here should have no fork edit: take upstream's ve
 | [`branding-and-versioning.md`](patch-inventory/branding-and-versioning.md) | Fork branding and version display | 4 |
 | [`updater.md`](patch-inventory/updater.md) | Fork updater and self-update | 7 |
 | [`windows-native-dotnet.md`](patch-inventory/windows-native-dotnet.md) | Windows native support in the Electron client (`Dotnet/**`) | 8 |
-| [`startup-and-host-os.md`](patch-inventory/startup-and-host-os.md) | Startup, SteamVR launch and host-OS gating | 11 |
+| [`startup-and-host-os.md`](patch-inventory/startup-and-host-os.md) | Startup, SteamVR launch and host-OS gating | 12 |
 | [`notifications.md`](patch-inventory/notifications.md) | Notifications, tray dots and auto-accept | 6 |
 | [`friends-and-users.md`](patch-inventory/friends-and-users.md) | Friends, friend log, sidebar and user/avatar lookups | 7 |
 | [`current-instance.md`](patch-inventory/current-instance.md) | Current Instance page and shared instance card | 4 |
@@ -159,6 +159,7 @@ A conflicting file with no row here should have no fork edit: take upstream's ve
 | `src/stores/notification/overlayDispatch.js` | [notifications](patch-inventory/notifications.md) |
 | `src/stores/settings/advanced.js` | [other-features](patch-inventory/other-features.md) |
 | `src/stores/settings/appearance.js` | [friends-and-users](patch-inventory/friends-and-users.md) |
+| `src/stores/settings/__tests__/notificationsTtsVoices.test.js` | [startup-and-host-os](patch-inventory/startup-and-host-os.md) |
 | `src/stores/settings/general.js` | [startup-and-host-os](patch-inventory/startup-and-host-os.md) |
 | `src/stores/settings/notifications.js` | [startup-and-host-os](patch-inventory/startup-and-host-os.md), [notifications](patch-inventory/notifications.md) |
 | `src/stores/ui.js` | [notifications](patch-inventory/notifications.md) |

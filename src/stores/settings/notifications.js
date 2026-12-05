@@ -8,6 +8,7 @@ import { useModalStore } from '../modal';
 import { useVrStore } from '../vr';
 
 import configRepository from '../../services/config';
+import { isHostLinux } from '../../shared/utils/hostOs.js';
 
 const audioMimeTypes = {
     '.mp3': 'audio/mpeg',
@@ -549,7 +550,9 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
 
     function updateTTSVoices() {
         TTSvoices.value = speechSynthesis.getVoices();
-        if (LINUX) {
+        // Fork: the dedupe/English-only filter is for Linux's speech-dispatcher
+        // voice list; LINUX is also true in the Windows Electron build.
+        if (LINUX && isHostLinux()) {
             const voices = speechSynthesis.getVoices();
             let uniqueVoices = [];
             voices.forEach((voice) => {
