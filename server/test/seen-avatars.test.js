@@ -7,10 +7,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { migrate, openDatabase } from '../src/db.js';
-import { backfill } from '../src/seen-avatars.js';
+import { BACKFILL_BATCH, backfill } from '../src/seen-avatars.js';
 
 const USER_ID = 'usr_12345678-1234-1234-1234-123456789abc';
 const AUTHOR = 'usr_aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
@@ -115,6 +115,60 @@ describe('seen_avatars', () => {
             name: 'New B',
             firstSeen: '2026-01-01T00:00:00.000Z',
             lastSeen: '2026-02-01T00:00:00.000Z'
+        });
+    });
+
+    // Every SQLite call is synchronous, so a batch that writes row by row
+    // freezes the whole server for as long as the batch takes (found live:
+    // ~14 s per batch, which broke outgoing requests). The write count must
+    // follow the number of batches, never the number of rows.
+    it('writes a batch in one statement and yields between batches', async () => {
+        const prefix = handle.dbVars.userPrefix;
+        const bulkAuthor = 'usr_bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+        const total = BACKFILL_BATCH * 2 + 500;
+        const files = 700;
+        const stamp = (i) => new Date(Date.UTC(2026, 2, 1, 0, 0, i)).toISOString();
+        // Row i wears file (i % files), so every file recurs across batches.
+        handle.sqlite.ExecuteNonQuery(
+            `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < @total)
+             INSERT INTO ${prefix}_feed_avatar (created_at, user_id, display_name, owner_id, avatar_name, current_avatar_image_url, current_avatar_thumbnail_image_url, previous_current_avatar_image_url, previous_current_avatar_thumbnail_image_url)
+             SELECT printf('2026-03-01T%02d:%02d:%02d.000Z', i / 3600, (i / 60) % 60, i % 60), 'usr_x', 'X', @owner, 'Bulk ' || i,
+                 'https://api.vrchat.cloud/api/1/file/file_' || printf('%08d', i % @files) || '/1/file', '', '', ''
+             FROM n`,
+            { '@total': total, '@owner': bulkAuthor, '@files': files }
+        );
+
+        const writes = vi.spyOn(handle.sqlite, 'ExecuteNonQuery');
+        let turns = 0;
+        let probing = true;
+        const probe = () => {
+            if (probing) {
+                turns += 1;
+                setImmediate(probe);
+            }
+        };
+        setImmediate(probe);
+
+        await backfill(prefix);
+
+        probing = false;
+        const writeCount = writes.mock.calls.length;
+        writes.mockRestore();
+        const batches = Math.ceil(total / BACKFILL_BATCH);
+        // One merge and one cursor update per batch.
+        expect(writeCount).toBeGreaterThan(0);
+        expect(writeCount).toBeLessThanOrEqual(batches * 2);
+        expect(turns).toBeGreaterThanOrEqual(batches - 1);
+
+        const rows = await handle.database.getSeenAvatarsByOwner(bulkAuthor);
+        expect(rows).toHaveLength(files);
+        // File 5 is seen in every batch: the merge has to keep the earliest
+        // first_seen and take the name from the latest sighting.
+        const lastSighting = 5 + files * Math.floor((total - 5) / files);
+        expect(rows.find((r) => r.fileId === 'file_00000005')).toMatchObject({
+            name: `Bulk ${lastSighting}`,
+            firstSeen: stamp(5),
+            lastSeen: stamp(lastSighting)
         });
     });
 });

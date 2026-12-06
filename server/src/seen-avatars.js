@@ -14,7 +14,8 @@
  *
  *  - `initUserTables` is wrapped: the user's feed table name is only known
  *    after login, so that is when the table is created and, once, backfilled
- *    from the feed in the background (resumable, batched).
+ *    from the feed in the background (resumable, batched, and never holding
+ *    the event loop for more than one small batch: see `backfill`).
  *  - `addAvatarToDatabase` is wrapped: every new feed event upserts its row.
  *  - `getSeenAvatarsByOwner(ownerId)` is the read the client calls over RPC.
  */
@@ -22,7 +23,8 @@ import sqliteService from '../../src/services/sqlite.js';
 import { extractFileId } from '../../src/shared/utils/fileUtils.js';
 import { log } from './log.js';
 
-const BACKFILL_BATCH = 5000;
+/** Feed rows read, merged and written per turn of the event loop. */
+export const BACKFILL_BATCH = 1000;
 const BACKFILL_KEY = 'seen_avatars_backfill_cursor';
 
 const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS seen_avatars (
@@ -41,14 +43,29 @@ const CREATE_META = `CREATE TABLE IF NOT EXISTS seen_avatars_meta (
 )`;
 
 // Newest event wins for the display fields; first_seen only ever moves back.
-const UPSERT = `INSERT INTO seen_avatars (owner_id, file_id, avatar_name, image_url, thumbnail_image_url, first_seen, last_seen)
-VALUES (@owner_id, @file_id, @avatar_name, @image_url, @thumbnail_image_url, @seen, @seen)
-ON CONFLICT (owner_id, file_id) DO UPDATE SET
+const MERGE = `ON CONFLICT (owner_id, file_id) DO UPDATE SET
     avatar_name = CASE WHEN excluded.last_seen >= last_seen THEN excluded.avatar_name ELSE avatar_name END,
     image_url = CASE WHEN excluded.last_seen >= last_seen THEN excluded.image_url ELSE image_url END,
     thumbnail_image_url = CASE WHEN excluded.last_seen >= last_seen THEN excluded.thumbnail_image_url ELSE thumbnail_image_url END,
     first_seen = MIN(first_seen, excluded.first_seen),
     last_seen = MAX(last_seen, excluded.last_seen)`;
+
+const COLUMNS = 'owner_id, file_id, avatar_name, image_url, thumbnail_image_url, first_seen, last_seen';
+
+const UPSERT = `INSERT INTO seen_avatars (${COLUMNS})
+VALUES (@owner_id, @file_id, @avatar_name, @image_url, @thumbnail_image_url, @seen, @seen)
+${MERGE}`;
+
+// The same merge for a whole backfill batch: `@rows` is a JSON array of
+// [owner_id, file_id, avatar_name, image_url, thumbnail_image_url, first_seen,
+// last_seen]. One statement is one transaction, so a batch costs one WAL sync
+// instead of one per row. `WHERE true` is what SQLite requires for an upsert
+// fed by a SELECT (without it `ON CONFLICT` parses as a join constraint).
+const UPSERT_BATCH = `INSERT INTO seen_avatars (${COLUMNS})
+SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'), json_extract(value, '$[3]'),
+    json_extract(value, '$[4]'), json_extract(value, '$[5]'), json_extract(value, '$[6]')
+FROM json_each(@rows) WHERE true
+${MERGE}`;
 
 /**
  * @param {{ ownerId?: string, avatarName?: string, imageUrl?: string, thumbnailImageUrl?: string, seen?: string }} row
@@ -86,6 +103,21 @@ async function readMeta(key) {
  * holds more than one batch in memory. Safe to run while new events arrive:
  * upserts are idempotent and order-independent.
  *
+ * Every SQLite call here is synchronous (`node:sqlite`), and `await`ing one
+ * only yields to other promises, not to timers or sockets. So one batch is one
+ * uninterrupted stretch of the event loop, and it has to stay short: each
+ * batch is a single read, a single write statement and the cursor update, then
+ * a real yield.
+ *
+ * Found live (2026-12-05): this used to write one row per statement, 5000 feed
+ * rows per batch. Each statement is its own commit and WAL sync, so on a
+ * 396,000-row feed every batch froze the server for about 14 s (61,000 rows
+ * took 170 s). During a freeze nothing else runs, and Node's own connection
+ * timer fires the moment it ends, so outgoing requests failed with
+ * `fetch failed (ETIMEDOUT ...)` on a healthy network (see
+ * `installConnectAttemptTimeout` in globals.js), the pipeline did not connect,
+ * and a failed friends refresh logged the account out.
+ *
  * @param {string} userPrefix
  */
 export async function backfill(userPrefix) {
@@ -109,7 +141,15 @@ export async function backfill(userPrefix) {
                 const key = `${ownerId}\u0000${fileId}`;
                 const existing = batch.get(key);
                 if (!existing) {
-                    batch.set(key, { ownerId, avatarName, imageUrl, thumbnailImageUrl, first: createdAt, last: createdAt });
+                    batch.set(key, {
+                        ownerId,
+                        fileId,
+                        avatarName,
+                        imageUrl,
+                        thumbnailImageUrl,
+                        first: createdAt,
+                        last: createdAt
+                    });
                     return;
                 }
                 if (createdAt >= existing.last) {
@@ -125,13 +165,18 @@ export async function backfill(userPrefix) {
         if (count === 0) {
             break;
         }
-        for (const entry of batch.values()) {
-            // The upsert keeps the earliest first_seen and latest last_seen, so
-            // feed the two ends of the batch's range as two events.
-            await upsert({ ...entry, seen: entry.first });
-            if (entry.last !== entry.first) {
-                await upsert({ ...entry, seen: entry.last });
-            }
+        if (batch.size > 0) {
+            const now = new Date().toISOString();
+            const rows = [...batch.values()].map((entry) => [
+                entry.ownerId,
+                entry.fileId,
+                entry.avatarName ?? '',
+                entry.imageUrl,
+                entry.thumbnailImageUrl ?? '',
+                entry.first ?? now,
+                entry.last ?? now
+            ]);
+            await sqliteService.executeNonQuery(UPSERT_BATCH, { '@rows': JSON.stringify(rows) });
         }
         cursor = lastId;
         scanned += count;
@@ -139,7 +184,7 @@ export async function backfill(userPrefix) {
             'INSERT INTO seen_avatars_meta (key, value) VALUES (@key, @value) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
             { '@key': BACKFILL_KEY, '@value': String(cursor) }
         );
-        // Yield so other queries on the shared connection interleave.
+        // A real yield: timers and sockets get a turn before the next batch.
         await new Promise((resolve) => setImmediate(resolve));
     }
     if (scanned > 0) {

@@ -7,6 +7,7 @@
  * change-detection checklist in CLAUDE.md.
  */
 import { readFileSync } from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -183,6 +184,60 @@ export function installWebSocketUserAgentPolyfill() {
     }
     UserAgentWebSocket.__vrcxUserAgentPatched = true;
     globalThis.WebSocket = UserAgentWebSocket;
+}
+
+/**
+ * How long one address of a host gets to finish its TCP handshake before Node
+ * abandons it and tries the host's next address. See
+ * `installConnectAttemptTimeout`.
+ */
+export const CONNECT_ATTEMPT_TIMEOUT_MS = 2500;
+
+/**
+ * When a host has several addresses (`api.vrchat.cloud` has two IPv4 and two
+ * IPv6), Node tries them one at a time and gives each only 250 ms to connect.
+ * An attempt that runs out of time is closed, not left racing. In a container
+ * with no IPv6 route the IPv6 addresses fail at once, which leaves the two
+ * IPv4 addresses 250 ms each, and the request fails with:
+ *
+ *     fetch failed (ETIMEDOUT connect ETIMEDOUT 104.18.26.36:443
+ *     ENETUNREACH connect ENETUNREACH 2606:4700::6812:1a24:443 ...)
+ *
+ * That `ETIMEDOUT` is Node's own 250 ms timer, not the kernel's connect
+ * timeout (minutes) or undici's (10 s, reported as `UND_ERR_CONNECT_TIMEOUT`),
+ * and the IPv6 lines are only the fallback after IPv4 was given up on. Two
+ * things set the timer off:
+ *
+ *  - a handshake that really takes longer than 250 ms (one dropped SYN: Linux
+ *    resends it after 1 s);
+ *  - this process being busy. The timer and the "connected" event are both
+ *    served by the event loop, timers first, so if synchronous work holds the
+ *    loop for 250 ms the attempt is closed even though the kernel finished
+ *    the handshake in 5 ms.
+ *
+ * Found live (2026-12-05) in the deployed container, and it was the second:
+ * handshakes measured from inside the container took 4-5 ms, while the
+ * `seen_avatars` backfill was holding the loop for ~14 s at a time (fixed in
+ * `seen-avatars.js`; this raise alone would not have been enough for that).
+ *
+ * The default is process-wide, so this covers `fetch` (the WebApi shim, the
+ * release lookups) and the pipeline `WebSocket` alike. It only ever raises the
+ * value: a higher `--network-family-autoselection-attempt-timeout` in
+ * `NODE_OPTIONS` is kept. 2.5 s covers one resent SYN or a stall of a couple
+ * of seconds, and two IPv4 attempts still fit inside undici's 10 s connect
+ * timeout. The cost is on a host whose IPv6 is configured but silently
+ * dropped: falling back to IPv4 takes 2.5 s per new connection there instead
+ * of 250 ms (`--dns-result-order=ipv4first` in `NODE_OPTIONS` avoids it).
+ */
+export function installConnectAttemptTimeout() {
+    if (
+        net.getDefaultAutoSelectFamilyAttemptTimeout() <
+        CONNECT_ATTEMPT_TIMEOUT_MS
+    ) {
+        net.setDefaultAutoSelectFamilyAttemptTimeout(
+            CONNECT_ATTEMPT_TIMEOUT_MS
+        );
+    }
 }
 
 /**
@@ -678,6 +733,7 @@ export function installUnhandledRejectionReporting() {
  */
 export function installGlobals() {
     installUnhandledRejectionReporting();
+    installConnectAttemptTimeout();
     installCloseEventPolyfill();
     installWebSocketUserAgentPolyfill();
     installPipelineRelayPolyfill();

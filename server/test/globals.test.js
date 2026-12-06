@@ -5,12 +5,16 @@
  * `AppApi` (a DB/API-only deployment shouldn't change at all), and with one
  * connected, calls must forward through `desktopAgent.call`.
  */
+import net from 'node:net';
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { desktopAgent } from '../src/agent.js';
 import {
+    CONNECT_ATTEMPT_TIMEOUT_MS,
     installAppApiPolyfill,
     installAssetBundleManagerPolyfill,
+    installConnectAttemptTimeout,
     installDiscordPolyfill,
     installHistoryPolyfill,
     installLogWatcherPolyfill,
@@ -134,6 +138,40 @@ describe('installHistoryPolyfill', () => {
         installHistoryPolyfill();
 
         expect(globalThis.history.state).toBe('real');
+    });
+});
+
+describe('installConnectAttemptTimeout', () => {
+    let original;
+
+    beforeEach(() => {
+        original = net.getDefaultAutoSelectFamilyAttemptTimeout();
+    });
+
+    afterEach(() => {
+        net.setDefaultAutoSelectFamilyAttemptTimeout(original);
+    });
+
+    it("raises Node's 250 ms per-address connection cap", () => {
+        net.setDefaultAutoSelectFamilyAttemptTimeout(250);
+
+        installConnectAttemptTimeout();
+
+        expect(net.getDefaultAutoSelectFamilyAttemptTimeout()).toBe(
+            CONNECT_ATTEMPT_TIMEOUT_MS
+        );
+    });
+
+    it('keeps a higher value the operator set', () => {
+        net.setDefaultAutoSelectFamilyAttemptTimeout(
+            CONNECT_ATTEMPT_TIMEOUT_MS * 2
+        );
+
+        installConnectAttemptTimeout();
+
+        expect(net.getDefaultAutoSelectFamilyAttemptTimeout()).toBe(
+            CONNECT_ATTEMPT_TIMEOUT_MS * 2
+        );
     });
 });
 
