@@ -25,6 +25,8 @@
  */
 import { DatabaseSync } from 'node:sqlite';
 
+import { PacedSQLite } from './sqlite-pacer.js';
+
 /**
  * Coerce a JS value into something node:sqlite can bind.
  *
@@ -129,6 +131,11 @@ export class SQLiteShim {
         return this.#location;
     }
 
+    /** Whether a transaction is open (false when closed). */
+    get inTransaction() {
+        return this.#db?.isTransaction ?? false;
+    }
+
     /**
      * @returns {DatabaseSync}
      */
@@ -202,9 +209,13 @@ export const sqliteShim = new SQLiteShim();
  * Publish the shim as `window.SQLite`, which is where `src/services/sqlite.js`
  * looks for it. Must be called before importing any module that touches the DB.
  *
+ * Published behind a {@link PacedSQLite}, so upstream loops of database calls
+ * are time-sliced instead of holding the event loop; see `sqlite-pacer.js`.
+ * The shim itself is returned for server code that needs synchronous calls.
+ *
  * @param {SQLiteShim} [instance]
  */
 export function installSQLiteGlobal(instance = sqliteShim) {
-    globalThis.SQLite = instance;
+    globalThis.SQLite = new PacedSQLite(instance);
     return instance;
 }
