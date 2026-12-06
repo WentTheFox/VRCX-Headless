@@ -53,9 +53,15 @@ const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS public_user_cache (
     data TEXT NOT NULL,
     fetched_at TEXT NOT NULL
 )`;
-const UPSERT = `INSERT INTO public_user_cache (user_id, data, fetched_at)
-VALUES (@user_id, @data, @now)
+// `@rows` is a JSON array of [user_id, data]. One statement is one commit.
+// `WHERE true` is what SQLite needs for an upsert fed by a SELECT (without it
+// `ON CONFLICT` parses as a join constraint).
+const UPSERT_BATCH = `INSERT INTO public_user_cache (user_id, data, fetched_at)
+SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), @now FROM json_each(@rows) WHERE true
 ON CONFLICT (user_id) DO UPDATE SET data = excluded.data, fetched_at = excluded.fetched_at`;
+
+/** Users read, merged and written per statement, with a yield before each. */
+export const WRITE_CHUNK = 100;
 
 /** @type {Promise<boolean> | null} */
 let ready = null;
@@ -106,28 +112,73 @@ async function readRow(userId) {
 }
 
 /**
+ * @param {string[]} userIds
+ * @returns {Promise<Map<string, any>>} the stored users among them; a row that no longer parses counts as absent
+ */
+async function readUsers(userIds) {
+    /** @type {Map<string, any>} */
+    const found = new Map();
+    await sqliteService.execute(
+        (row) => {
+            try {
+                found.set(row[0], JSON.parse(row[1]));
+            } catch {
+                // overwritten by this write
+            }
+        },
+        'SELECT user_id, data FROM public_user_cache WHERE user_id IN (SELECT value FROM json_each(@ids))',
+        { '@ids': JSON.stringify(userIds) }
+    );
+    return found;
+}
+
+/** @type {Promise<void>} */
+let writeQueue = Promise.resolve();
+
+/**
  * Persist users, merging over what is stored: a friends-list entry is a
  * subset of `users/{id}`, and must not erase fields only the full fetch has.
+ *
+ * Every SQLite call is synchronous, so this must not hold the event loop: each
+ * chunk of {@link WRITE_CHUNK} users is one read and one write statement (one
+ * commit), with a real yield before it. It used to be one read and one
+ * committed upsert per user with no yield, about a second per friends-list
+ * burst at boot. Calls are queued so two overlapping writes for one user
+ * cannot each merge over a stale copy.
  *
  * @param {any[]} users
  * @returns {Promise<void>}
  */
-export async function writeUsers(users) {
+export function writeUsers(users) {
+    const run = writeQueue.then(() => persistUsers(users));
+    writeQueue = run.catch(() => {});
+    return run;
+}
+
+/** @param {any[]} users */
+async function persistUsers(users) {
     const valid = users.filter((user) => user && typeof user.id === 'string' && USER_ID_RE.test(user.id));
     if (valid.length === 0 || !(await ensureTable())) {
         return;
     }
     const now = new Date().toISOString();
-    for (const user of valid) {
+    for (let start = 0; start < valid.length; start += WRITE_CHUNK) {
+        await new Promise((resolve) => setImmediate(resolve));
+        const chunk = valid.slice(start, start + WRITE_CHUNK);
         try {
-            const previous = await readRow(user.id);
-            await sqliteService.executeNonQuery(UPSERT, {
-                '@user_id': user.id,
-                '@data': JSON.stringify(previous ? { ...previous.user, ...user } : user),
+            const stored = await readUsers(chunk.map((user) => user.id));
+            /** @type {Map<string, any>} */
+            const merged = new Map();
+            for (const user of chunk) {
+                const previous = merged.get(user.id) ?? stored.get(user.id);
+                merged.set(user.id, previous ? { ...previous, ...user } : user);
+            }
+            await sqliteService.executeNonQuery(UPSERT_BATCH, {
+                '@rows': JSON.stringify([...merged].map(([id, user]) => [id, JSON.stringify(user)])),
                 '@now': now
             });
         } catch (err) {
-            log.warn(`public_user_cache: failed to persist ${user.id}: ${err.message}`);
+            log.warn(`public_user_cache: failed to persist ${chunk.length} users: ${err.message}`);
         }
     }
 }
@@ -244,6 +295,7 @@ export async function resolveUser(userId, { getCachedUser, fetchUser }) {
 /** Test hook. */
 export function resetUserCacheForTests() {
     ready = null;
+    writeQueue = Promise.resolve();
     inFlight.clear();
     failedAt.clear();
 }

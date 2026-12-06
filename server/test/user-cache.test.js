@@ -1,21 +1,31 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const rows = new Map();
-vi.mock('../../src/services/sqlite.js', () => ({
-    default: {
-        executeNonQuery: vi.fn(async (sql, params) => {
-            if (params?.['@user_id']) {
-                rows.set(params['@user_id'], [params['@data'], params['@now']]);
-            }
-        }),
-        execute: vi.fn(async (cb, sql, params) => {
-            const row = rows.get(params['@user_id']);
-            if (row) {
-                cb(row);
-            }
-        })
-    }
+import { memoryDb, memorySqliteService } from './helpers/memory-sqlite.js';
+
+vi.mock('../../src/services/sqlite.js', async () => ({
+    default: (await import('./helpers/memory-sqlite.js')).memorySqliteService
 }));
+
+memoryDb.exec(
+    'CREATE TABLE IF NOT EXISTS public_user_cache (user_id TEXT PRIMARY KEY, data TEXT NOT NULL, fetched_at TEXT NOT NULL)'
+);
+/** The table, seen as `user_id -> [data, fetched_at]`. */
+const rows = {
+    get(id) {
+        const statement = memoryDb.prepare('SELECT data, fetched_at FROM public_user_cache WHERE user_id = ?');
+        statement.setReturnArrays(true);
+        return statement.get(id);
+    },
+    set(id, [data, fetchedAt]) {
+        memoryDb.prepare('INSERT OR REPLACE INTO public_user_cache (user_id, data, fetched_at) VALUES (?, ?, ?)').run(id, data, fetchedAt);
+    },
+    clear() {
+        memoryDb.exec('DELETE FROM public_user_cache');
+    },
+    get size() {
+        return memoryDb.prepare('SELECT COUNT(*) AS n FROM public_user_cache').get().n;
+    }
+};
 
 const mod = await import('../src/user-cache.js');
 const ID = 'usr_00000000-0000-0000-0000-000000000001';
@@ -94,6 +104,43 @@ describe('user-cache write side', () => {
         await mod.writeUsers([{ id: ID, displayName: 'B' }, { id: OTHER, displayName: 'C' }]);
         expect(JSON.parse(rows.get(ID)[0])).toEqual({ id: ID, displayName: 'B', bio: 'hello' });
         expect(JSON.parse(rows.get(OTHER)[0]).displayName).toBe('C');
+    });
+
+    // Every SQLite call is synchronous: one committed upsert per user, with no
+    // yield, held the event loop for about a second per friends-list burst.
+    it('writes a large response in a few statements, yielding between chunks', async () => {
+        const users = Array.from({ length: mod.WRITE_CHUNK * 2 + 50 }, (_, i) => ({
+            id: `usr_00000000-0000-0000-0000-${String(i).padStart(12, '0')}`,
+            displayName: `U${i}`
+        }));
+        await mod.writeUser({ id: users[5].id, displayName: 'Old', bio: 'kept' });
+        memorySqliteService.executeNonQuery.mockClear();
+        let turns = 0;
+        let probing = true;
+        const probe = () => {
+            if (probing) {
+                turns += 1;
+                setImmediate(probe);
+            }
+        };
+        setImmediate(probe);
+
+        await mod.writeUsers(users);
+
+        probing = false;
+        const chunks = Math.ceil(users.length / mod.WRITE_CHUNK);
+        expect(memorySqliteService.executeNonQuery).toHaveBeenCalledTimes(chunks);
+        expect(turns).toBeGreaterThanOrEqual(chunks - 1);
+        expect(rows.size).toBe(users.length);
+        expect(JSON.parse(rows.get(users[5].id)[0])).toEqual({ id: users[5].id, displayName: 'U5', bio: 'kept' });
+    });
+
+    it('merges a user listed twice in one response in order', async () => {
+        await mod.writeUsers([
+            { id: ID, displayName: 'A', bio: 'first' },
+            { id: ID, displayName: 'B' }
+        ]);
+        expect(JSON.parse(rows.get(ID)[0])).toEqual({ id: ID, displayName: 'B', bio: 'first' });
     });
 
     it('ignores objects without a valid user id', async () => {

@@ -1,22 +1,44 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const rows = new Map();
-const key = (type, id) => `${type}:${id}`;
-vi.mock('../../src/services/sqlite.js', () => ({
-    default: {
-        executeNonQuery: vi.fn(async (sql, params) => {
-            if (params?.['@entity_id']) {
-                rows.set(key(params['@entity_type'], params['@entity_id']), [params['@data'], params['@now']]);
-            }
-        }),
-        execute: vi.fn(async (cb, sql, params) => {
-            const row = rows.get(key(params['@entity_type'], params['@entity_id']));
-            if (row) {
-                cb(row);
-            }
-        })
-    }
+import { memoryDb, memorySqliteService } from './helpers/memory-sqlite.js';
+
+vi.mock('../../src/services/sqlite.js', async () => ({
+    default: (await import('./helpers/memory-sqlite.js')).memorySqliteService
 }));
+
+memoryDb.exec(`CREATE TABLE IF NOT EXISTS entity_cache (
+    entity_type TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    data TEXT NOT NULL,
+    fetched_at TEXT NOT NULL,
+    PRIMARY KEY (entity_type, entity_id)
+)`);
+const key = (type, id) => `${type}:${id}`;
+const split = (k) => k.split(':');
+/** The table, seen as `"type:id" -> [data, fetched_at]`. */
+const rows = {
+    get(k) {
+        const statement = memoryDb.prepare(
+            'SELECT data, fetched_at FROM entity_cache WHERE entity_type = ? AND entity_id = ?'
+        );
+        statement.setReturnArrays(true);
+        return statement.get(...split(k));
+    },
+    has(k) {
+        return rows.get(k) !== undefined;
+    },
+    set(k, [data, fetchedAt]) {
+        memoryDb
+            .prepare('INSERT OR REPLACE INTO entity_cache (entity_type, entity_id, data, fetched_at) VALUES (?, ?, ?, ?)')
+            .run(...split(k), data, fetchedAt);
+    },
+    clear() {
+        memoryDb.exec('DELETE FROM entity_cache');
+    },
+    get size() {
+        return memoryDb.prepare('SELECT COUNT(*) AS n FROM entity_cache').get().n;
+    }
+};
 
 const mod = await import('../src/entity-cache.js');
 const WORLD = 'wrld_00000000-0000-0000-0000-000000000001';
@@ -105,6 +127,39 @@ describe('entity-cache write side', () => {
         expect(rows.size).toBe(2);
         expect(JSON.parse(rows.get(key('world', WORLD))[0]).name).toBe('W');
         expect(JSON.parse(rows.get(key('avatar', AVATAR))[0]).name).toBe('A');
+    });
+
+    // Every SQLite call is synchronous: one committed upsert per entity, with
+    // no yield, held the event loop for every world/avatar list response.
+    it('writes a large response in a few statements, yielding between chunks', async () => {
+        const worlds = Array.from({ length: mod.WRITE_CHUNK * 2 + 50 }, (_, i) => ({
+            id: `wrld_00000000-0000-0000-0000-${String(i).padStart(12, '0')}`,
+            name: `W${i}`
+        }));
+        await mod.writeEntities('world', [{ id: worlds[7].id, name: 'Old', description: 'kept' }]);
+        memorySqliteService.executeNonQuery.mockClear();
+        let turns = 0;
+        let probing = true;
+        const probe = () => {
+            if (probing) {
+                turns += 1;
+                setImmediate(probe);
+            }
+        };
+        setImmediate(probe);
+
+        await mod.writeEntities('world', worlds);
+
+        probing = false;
+        const chunks = Math.ceil(worlds.length / mod.WRITE_CHUNK);
+        expect(memorySqliteService.executeNonQuery).toHaveBeenCalledTimes(chunks);
+        expect(turns).toBeGreaterThanOrEqual(chunks - 1);
+        expect(rows.size).toBe(worlds.length);
+        expect(JSON.parse(rows.get(key('world', worlds[7].id))[0])).toEqual({
+            id: worlds[7].id,
+            name: 'W7',
+            description: 'kept'
+        });
     });
 
     it('ignores entities without a valid id for their type', async () => {
