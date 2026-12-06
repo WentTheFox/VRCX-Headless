@@ -35,13 +35,25 @@
  * compute their own `created_at` independently (found live, 2026-08-18:
  * real duplicate rows in `feed_gps`/`feed_avatar` a few hundred ms to ~1s
  * apart), so that never fires for this case.
+ *
+ * The check is answered from memory, not from the table. Every write to these
+ * tables goes through this wrapper, and the server is the only writer, so the
+ * recent writes kept here are exactly the rows a lookup could match. It used to
+ * be a `SELECT` that no index could serve (`ABS(strftime(...))` on
+ * `created_at`), so each friend location/avatar/status/bio event read its
+ * whole feed table on the event loop: 80-280 ms per event on a large database,
+ * and several seconds when a burst of events arrived together.
  */
-import sqliteService from '../../src/services/sqlite.js';
 
 // Comfortably covers the sub-second gap observed between the two redundant
 // writes for the same event, without being wide enough to ever merge two
 // genuinely different real-world events for the same user.
 const DEDUP_WINDOW_SECONDS = 10;
+
+// How long a write is remembered, by the server's clock. The redundant writes
+// for one event arrive within about a second of each other; this only needs to
+// outlast that with a wide margin.
+const RECENT_RETENTION_MS = 60 * 1000;
 
 /** @type {Record<string, { table: string, fields: (entry: object) => Record<string, unknown> }>} */
 const DEDUP_CONFIGS = {
@@ -106,34 +118,90 @@ const DEDUP_CONFIGS = {
     }
 };
 
-async function findRecentDuplicate(table, userPrefix, fields, entry, scope) {
-    const params = {
-        '@created_at': entry.created_at
-    };
-    const clauses = [];
-    for (const [column, value] of Object.entries(scope ?? { user_id: entry.userId })) {
-        clauses.push(`${column} = @${column}`);
-        params[`@${column}`] = value;
+/** The `created_at` second, as SQLite's `strftime('%s', ...)` gives it; NaN if unparseable. */
+function toSeconds(createdAt) {
+    return Math.floor(Date.parse(createdAt) / 1000);
+}
+
+/**
+ * The values are compared the way the old `column IS @param` did: `undefined`
+ * and `null` are the same NULL (a user's first GPS entry has no
+ * previous_location), booleans are SQLite's 0/1.
+ */
+function normalise(value) {
+    if (value === undefined || value === null) {
+        return null;
     }
-    // `column IS @param` (not `=`) so a NULL field value still matches a
-    // NULL column -- several of these fields (e.g. previous_location on a
-    // user's first-ever GPS entry) are legitimately NULL.
-    clauses.push("ABS(strftime('%s', @created_at) - strftime('%s', created_at)) <= " + DEDUP_WINDOW_SECONDS);
-    for (const [column, value] of Object.entries(fields)) {
-        const param = `@${column}`;
-        clauses.push(`${column} IS ${param}`);
-        params[param] = value;
+    if (typeof value === 'boolean') {
+        return value ? 1 : 0;
+    }
+    return value;
+}
+
+function dedupKey(table, scope, fields) {
+    return JSON.stringify([table, Object.values(scope).map(normalise), Object.values(fields).map(normalise)]);
+}
+
+/**
+ * Recent writes, keyed by table plus the scope and field values that must
+ * match. Each record holds the `created_at` second it was written with and the
+ * promise of the original write's result. One per installation: tests reopen
+ * databases, which wraps the module-cached facade again, and two layers
+ * sharing one memory would each wait on the other's write.
+ */
+class RecentWrites {
+    /** @type {Map<string, { seconds: number, writtenAt: number, result: Promise<any> }[]>} */
+    #byKey = new Map();
+    #lastSweep = 0;
+
+    find(key, seconds, now) {
+        this.#sweep(now);
+        if (!Number.isFinite(seconds)) {
+            // `strftime` gives NULL for an unparseable date, and NULL never matched.
+            return null;
+        }
+        return (
+            this.#byKey
+                .get(key)
+                ?.find(
+                    (record) =>
+                        now - record.writtenAt < RECENT_RETENTION_MS &&
+                        Math.abs(record.seconds - seconds) <= DEDUP_WINDOW_SECONDS
+                ) ?? null
+        );
     }
 
-    let existingId = null;
-    await sqliteService.execute(
-        (row) => {
-            existingId = row[0];
-        },
-        `SELECT id FROM ${userPrefix}_${table} WHERE ${clauses.join(' AND ')} ORDER BY id LIMIT 1`,
-        params
-    );
-    return existingId;
+    add(key, record) {
+        const records = this.#byKey.get(key);
+        if (records) {
+            records.push(record);
+        } else {
+            this.#byKey.set(key, [record]);
+        }
+    }
+
+    remove(key, record) {
+        const records = this.#byKey.get(key);
+        const index = records?.indexOf(record) ?? -1;
+        if (index !== -1) {
+            records.splice(index, 1);
+        }
+    }
+
+    #sweep(now) {
+        if (now - this.#lastSweep < DEDUP_WINDOW_SECONDS * 1000) {
+            return;
+        }
+        this.#lastSweep = now;
+        for (const [key, records] of this.#byKey) {
+            const kept = records.filter((record) => now - record.writtenAt < RECENT_RETENTION_MS);
+            if (kept.length === 0) {
+                this.#byKey.delete(key);
+            } else if (kept.length !== records.length) {
+                this.#byKey.set(key, kept);
+            }
+        }
+    }
 }
 
 /**
@@ -141,26 +209,48 @@ async function findRecentDuplicate(table, userPrefix, fields, entry, scope) {
  * @param {{ userPrefix: string }} dbVars
  */
 export function installFeedDedup(database, dbVars) {
+    const recentWrites = new RecentWrites();
     for (const [method, config] of Object.entries(DEDUP_CONFIGS)) {
         const original = database[method].bind(database);
         database[method] = async function feedDedupWrapper(entry) {
             if (config.only && !config.only(entry)) {
                 return original(entry);
             }
-            const existingId = await findRecentDuplicate(
-                config.table,
-                dbVars.userPrefix,
-                config.fields(entry),
-                entry,
-                config.scope?.(entry)
+            const now = Date.now();
+            const key = dedupKey(
+                `${dbVars.userPrefix}_${config.table}`,
+                config.scope?.(entry) ?? { user_id: entry.userId },
+                config.fields(entry)
             );
-            if (existingId !== null) {
+            const seconds = toSeconds(entry.created_at);
+            const existing = recentWrites.find(key, seconds, now);
+            if (existing) {
+                let written;
+                try {
+                    written = await existing.result;
+                } catch {
+                    // The earlier write failed, so there is no row to point at.
+                    return original(entry);
+                }
                 // Upstream's feed writes return the persisted row (with rowId) and
                 // callers push it into the live feed store, so hand back the row
                 // the other writer already inserted rather than undefined.
-                return config.table.startsWith('feed_') ? { ...entry, rowId: existingId } : undefined;
+                if (config.table.startsWith('feed_') && written?.rowId) {
+                    return { ...entry, rowId: written.rowId };
+                }
+                return undefined;
             }
-            return original(entry);
+            // Remembered before the write is awaited, so a duplicate that arrives
+            // while it is in flight waits for it instead of writing again.
+            const result = Promise.resolve().then(() => original(entry));
+            const record = { seconds, writtenAt: now, result };
+            recentWrites.add(key, record);
+            try {
+                return await result;
+            } catch (err) {
+                recentWrites.remove(key, record);
+                throw err;
+            }
         };
     }
 }

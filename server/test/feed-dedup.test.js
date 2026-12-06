@@ -11,7 +11,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { migrate, openDatabase } from '../src/db.js';
 
@@ -105,6 +105,73 @@ describe('feed write deduplication', () => {
         });
 
         expect(gpsRowCount('wrld_e:1~private(usr_test)')).toBe(2);
+    });
+
+    // The duplicate check used to be a SELECT that no index could serve, so it
+    // read the whole feed table before every write (seconds per burst on a
+    // large database). It is answered from memory now; no read may reach SQLite.
+    it('answers the duplicate check without reading the table', async () => {
+        const reads = vi.spyOn(handle.sqlite, 'Execute');
+        const readsJson = vi.spyOn(handle.sqlite, 'ExecuteJson');
+        const entry = {
+            created_at: '2026-08-18T07:00:00.000Z',
+            userId: TEST_USER_ID,
+            displayName: 'DupeTest',
+            location: 'wrld_g:1~private(usr_test)',
+            previousLocation: null,
+            worldName: 'World G',
+            groupName: '',
+            time: 0
+        };
+        try {
+            await handle.database.addGPSToDatabase(entry);
+            await handle.database.addGPSToDatabase({ ...entry, created_at: '2026-08-18T07:00:00.400Z' });
+            expect(reads).not.toHaveBeenCalled();
+            expect(readsJson).not.toHaveBeenCalled();
+        } finally {
+            reads.mockRestore();
+            readsJson.mockRestore();
+        }
+        expect(gpsRowCount('wrld_g:1~private(usr_test)')).toBe(1);
+    });
+
+    it('collapses a duplicate that arrives while the first write is in flight, and returns its row', async () => {
+        const entry = {
+            created_at: '2026-08-18T08:00:00.000Z',
+            userId: TEST_USER_ID,
+            displayName: 'DupeTest',
+            location: 'wrld_h:1~private(usr_test)',
+            previousLocation: undefined,
+            worldName: 'World H',
+            groupName: '',
+            time: 0
+        };
+        const [first, second] = await Promise.all([
+            handle.database.addGPSToDatabase(entry),
+            // From a client over RPC: `undefined` arrives as `null`.
+            handle.database.addGPSToDatabase({ ...entry, previousLocation: null, created_at: '2026-08-18T08:00:01.000Z' })
+        ]);
+
+        expect(gpsRowCount('wrld_h:1~private(usr_test)')).toBe(1);
+        expect(first.rowId).toBeGreaterThan(0);
+        expect(second.rowId).toBe(first.rowId);
+    });
+
+    it('treats a date it cannot parse as never matching, as the SQL did', async () => {
+        const entry = {
+            created_at: 'not a date',
+            userId: TEST_USER_ID,
+            displayName: 'DupeTest',
+            location: 'wrld_i:1~private(usr_test)',
+            previousLocation: 'wrld_j:1~private(usr_test)',
+            worldName: 'World I',
+            groupName: '',
+            time: 0
+        };
+        await handle.database.addGPSToDatabase(entry);
+        await handle.database.addGPSToDatabase({ ...entry, displayName: 'Other' });
+
+        expect(gpsRowCount('wrld_i:1~private(usr_test)')).toBe(2);
     });
 });
 
