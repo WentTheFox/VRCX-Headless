@@ -2,6 +2,17 @@
 
 Fork-only changes, newest first. Upstream VRCX changes are not listed here.
 
+## v20261114.14.0 (2026-12-07)
+
+The server container must be redeployed for this release.
+
+### Requires a server redeploy
+
+- Sync upstream master (21 upstream commits)
+- Replace the dead VRCX Updater section with the fork changelog (0f84512)
+- Copy CHANGELOG.md into the image's web build stage (708d346)
+- Declare @dnd-kit/dom, which upstream imports but does not list (a9a211e)
+
 ## v20261114.14.0 (2026-12-06)
 
 The server container must be redeployed for this release.
