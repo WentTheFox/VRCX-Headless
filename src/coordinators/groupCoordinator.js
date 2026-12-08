@@ -292,7 +292,10 @@ export function showGroupDialog(groupId, options = {}) {
     D.id = groupId;
     // Fork: clear the previous group, as showUserDialog does, so a group that
     // is still loading (or fails to load) never shows the last one's data.
-    D.ref = {};
+    // A refresh of the same group keeps it.
+    if (D.ref?.id !== groupId) {
+        D.ref = {};
+    }
     D.inGroup = false;
     D.ownerDisplayName = '';
     D.announcement = {};

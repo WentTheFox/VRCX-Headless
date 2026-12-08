@@ -158,6 +158,7 @@ A conflicting file with no row here should have no fork edit: take upstream's ve
 | `src/shared/utils/__tests__/unhandledRejection.test.js` | [split-seams](patch-inventory/split-seams.md) |
 | `src/shared/utils/activityEngine.js` | [activity](patch-inventory/activity.md) |
 | `src/shared/utils/avatarPerformance.js` | [other-features](patch-inventory/other-features.md) |
+| `src/shared/utils/base/devtool.js` | [friends-and-users](patch-inventory/friends-and-users.md) |
 | `src/shared/utils/hostOs.js` | [startup-and-host-os](patch-inventory/startup-and-host-os.md) |
 | `src/shared/utils/unhandledRejection.js` | [split-seams](patch-inventory/split-seams.md) |
 | `src/shared/utils/vrcBackup.js` | [other-features](patch-inventory/other-features.md) |

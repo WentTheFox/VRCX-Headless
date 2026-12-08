@@ -17,7 +17,7 @@ async function getBundleLocation(input) {
     let variant = '';
     if (assetUrl) {
         // continue
-    } else if (avatarStore.avatarDialog.visible && avatarStore.avatarDialog.ref.unityPackages.length > 0) {
+    } else if (avatarStore.avatarDialog.visible && avatarStore.avatarDialog.ref.unityPackages?.length > 0) {
         unityPackages = avatarStore.avatarDialog.ref.unityPackages;
         for (let i = unityPackages.length - 1; i > -1; i--) {
             unityPackage = unityPackages[i];
@@ -37,7 +37,7 @@ async function getBundleLocation(input) {
         }
     } else if (avatarStore.avatarDialog.visible && avatarStore.avatarDialog.ref.assetUrl) {
         assetUrl = avatarStore.avatarDialog.ref.assetUrl;
-    } else if (worldStore.worldDialog.visible && worldStore.worldDialog.ref.unityPackages.length > 0) {
+    } else if (worldStore.worldDialog.visible && worldStore.worldDialog.ref.unityPackages?.length > 0) {
         unityPackages = worldStore.worldDialog.ref.unityPackages;
         for (let i = unityPackages.length - 1; i > -1; i--) {
             unityPackage = unityPackages[i];

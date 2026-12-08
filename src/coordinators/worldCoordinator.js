@@ -66,7 +66,10 @@ export function showWorldDialog(tag, shortName = null, options = {}) {
     D.id = L.worldId;
     // Fork: clear the previous world, as showUserDialog does, so a world that
     // is still loading (or fails to load) never shows the last one's data.
-    D.ref = {};
+    // A refresh of the same world keeps it.
+    if (D.ref?.id !== L.worldId) {
+        D.ref = {};
+    }
     D.$location = L;
     D.loading = true;
     D.inCache = false;

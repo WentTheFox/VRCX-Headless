@@ -33,7 +33,7 @@ vi.mock('../../api', () => ({
     queryRequest: { fetch: (...args) => mocks.fetch(...args) },
     groupRequest: { getGroup: (...args) => mocks.getGroup(...args) },
     worldRequest: { getWorld: (...args) => mocks.getWorld(...args) },
-    avatarRequest: {},
+    avatarRequest: { getAvatar: (...args) => mocks.fetch(...args) },
     miscRequest: {}
 }));
 vi.mock('../../services/database', () => ({
@@ -81,6 +81,26 @@ describe('entity dialogs clear the previous entity on open', () => {
         showAvatarDialog('avtr_new');
         expect(mocks.avatarStore.avatarDialog).toMatchObject({ id: 'avtr_new', loading: true });
         expect(mocks.avatarStore.avatarDialog.ref).toEqual({});
+    });
+
+    test('a refresh keeps the entity already shown', () => {
+        const group = { id: 'grp_old', name: 'Shown' };
+        const world = { id: 'wrld_old', name: 'Shown' };
+        const avatar = { id: 'avtr_old', name: 'Shown' };
+        mocks.groupStore.groupDialog = { id: 'grp_old', ref: group };
+        mocks.worldStore.worldDialog = { id: 'wrld_old', ref: world };
+        mocks.avatarStore.avatarDialog = { id: 'avtr_old', ref: avatar };
+        mocks.getGroup.mockReturnValue(pending());
+        mocks.getWorld.mockReturnValue(pending());
+        mocks.fetch.mockReturnValue(pending());
+
+        showGroupDialog('grp_old', { forceRefresh: true });
+        showWorldDialog('wrld_old', null, { forceRefresh: true });
+        showAvatarDialog('avtr_old', { forceRefresh: true });
+
+        expect(mocks.groupStore.groupDialog.ref).toBe(group);
+        expect(mocks.worldStore.worldDialog.ref).toBe(world);
+        expect(mocks.avatarStore.avatarDialog.ref).toBe(avatar);
     });
 
     test('avatar dialog shows a cached avatar straight away', () => {
