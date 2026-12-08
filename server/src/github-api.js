@@ -13,6 +13,7 @@ const GITHUB_API = 'https://api.github.com';
  * whole run (found live 2026-12-04). The workflow now passes `github.token`;
  * `serve`/CLI users can set either variable if they want the 5000/hour limit.
  * Still optional — every caller keeps working unauthenticated.
+ *
  * @returns {Record<string, string>}
  */
 function authHeaders() {
@@ -30,6 +31,7 @@ function authHeaders() {
  * process would never hit it either way, since nothing forces an exit
  * there, but there's no reason to carry two different HTTP call styles for
  * one code path.
+ *
  * @param {string} path
  * @returns {Promise<any>}
  */
@@ -60,11 +62,7 @@ export function githubGet(path) {
                         } catch {
                             // Not JSON — keep the status line.
                         }
-                        reject(
-                            new Error(
-                                `GitHub API ${path} returned ${res.statusCode} ${reason}`
-                            )
-                        );
+                        reject(new Error(`GitHub API ${path} returned ${res.statusCode} ${reason}`));
                         return;
                     }
                     try {

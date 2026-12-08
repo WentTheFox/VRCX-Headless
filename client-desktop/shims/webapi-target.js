@@ -37,9 +37,7 @@ export const webApiTarget = {
      * @returns {Promise<string>}
      */
     async ExecuteJson(requestJson) {
-        const { Item1, Item2 } = await webApiTarget.Execute(
-            JSON.parse(requestJson)
-        );
+        const { Item1, Item2 } = await webApiTarget.Execute(JSON.parse(requestJson));
         return JSON.stringify({ status: Item1, message: Item2 });
     },
     async GetCookies() {

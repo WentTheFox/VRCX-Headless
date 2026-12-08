@@ -19,8 +19,7 @@ function emit(level, message, detail) {
         return;
     }
     const line = `${new Date().toISOString()} ${level.toUpperCase().padEnd(5)} ${message}`;
-    const stream =
-        level === 'error' || level === 'warn' ? console.error : console.log;
+    const stream = level === 'error' || level === 'warn' ? console.error : console.log;
     if (detail === undefined) {
         stream(line);
     } else {

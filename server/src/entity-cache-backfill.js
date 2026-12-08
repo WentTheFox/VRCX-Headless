@@ -5,32 +5,24 @@
  *
  * Sources, and what each can tell us:
  *
- *  - `cache_world`/`cache_avatar` (upstream's own global caches): most fields
- *    of a world/avatar, dated by `added_at`.
- *  - `gamelog_location` and `<user>_feed_gps`: the world id (from the
- *    location) and name, and the group id (`~group(grp_…)`) and name of group
- *    instances.
- *  - `<user>_notifications`: the world of an invite (its `world_id` is a full
- *    location; the stored row has no group name, only the id, so it adds
- *    nothing for groups), and `groupChange` rows (group id, name and icon).
- *  - `<user>_notifications_v2`: `group.*` notifications carry `groupId` and
- *    `groupName` in `data`, and `group.event.created` the owning group as
- *    `ownerId`/`ownerName`. Their `image_url` is not used: on announcements it
- *    is the post's image, not the group's icon.
+ * - `cache_world`/`cache_avatar` (upstream's own global caches): most fields of a world/avatar, dated by `added_at`.
+ * - `gamelog_location` and `<user>_feed_gps`: the world id (from the location) and name, and the group id
+ *   (`~group(grp_…)`) and name of group instances.
+ * - `<user>_notifications`: the world of an invite (its `world_id` is a full location; the stored row has no group name,
+ *   only the id, so it adds nothing for groups), and `groupChange` rows (group id, name and icon).
+ * - `<user>_notifications_v2`: `group.*` notifications carry `groupId` and `groupName` in `data`, and
+ *   `group.event.created` the owning group as `ownerId`/`ownerName`. Their `image_url` is not used: on announcements it
+ *   is the post's image, not the group's icon.
  *
  * Rules:
  *
- *  - The newest information wins. A candidate newer than the stored row is
- *    merged over it (fields it does not carry are kept) and the row takes the
- *    candidate's time. An older candidate only fills fields the row lacks.
- *  - Rows written or updated with newer data here are flagged `$backfilled`,
- *    so `getFreshEntity` never serves them in place of a live answer; a real
- *    VRChat response clears the flag.
- *  - Each source is walked by `rowid` with a cursor in `entity_cache_meta`,
- *    so the job is resumable, and a later start only reads rows added since.
- *    Same batching as `seen-avatars.js`: one read and one write statement per
- *    batch, then a real yield, so the event loop is never held for long (see
- *    that file's `backfill` for what a long hold breaks).
+ * - The newest information wins. A candidate newer than the stored row is merged over it (fields it does not carry are
+ *   kept) and the row takes the candidate's time. An older candidate only fills fields the row lacks.
+ * - Rows written or updated with newer data here are flagged `$backfilled`, so `getFreshEntity` never serves them in
+ *   place of a live answer; a real VRChat response clears the flag.
+ * - Each source is walked by `rowid` with a cursor in `entity_cache_meta`, so the job is resumable, and a later start
+ *   only reads rows added since. Same batching as `seen-avatars.js`: one read and one write statement per batch, then a
+ *   real yield, so the event loop is never held for long (see that file's `backfill` for what a long hold breaks).
  *
  * Server-owned and additive, like `seen_avatars`.
  */
@@ -57,7 +49,9 @@ WHERE entity_type = @type AND entity_id IN (SELECT value FROM json_each(@ids))`;
 
 /**
  * @typedef {'world' | 'avatar' | 'group'} EntityType
+ *
  * @typedef {{ type: EntityType; id: string; at: string; fields: Record<string, unknown> }} Candidate
+ *
  * @typedef {{ table: string; columns: string; map: (row: any[]) => (Candidate | null)[] }} Source
  */
 
@@ -105,7 +99,7 @@ function parseObject(text) {
  * @param {unknown} id
  * @param {unknown} at
  * @param {Record<string, unknown>} fields
- * @returns {Candidate | null} null when the id is not one of `type`, the time is unreadable, or no field has a value
+ * @returns {Candidate | null} Null when the id is not one of `type`, the time is unreadable, or no field has a value
  */
 export function candidate(type, id, at, fields) {
     if (!isValidId(type, id)) {
@@ -133,7 +127,20 @@ export function candidate(type, id, at, fields) {
  * @returns {Source['map']}
  */
 function cacheTableMap(type) {
-    return ([id, addedAt, authorId, authorName, createdAt, description, imageUrl, name, releaseStatus, thumbnailImageUrl, updatedAt, version]) => [
+    return ([
+        id,
+        addedAt,
+        authorId,
+        authorName,
+        createdAt,
+        description,
+        imageUrl,
+        name,
+        releaseStatus,
+        thumbnailImageUrl,
+        updatedAt,
+        version
+    ]) => [
         candidate(type, id, addedAt, {
             name,
             authorId,
@@ -154,7 +161,7 @@ const CACHE_TABLE_COLUMNS =
 
 /**
  * @param {string | undefined} userPrefix
- * @returns {Source[]} in order: richest first
+ * @returns {Source[]} In order: richest first
  */
 export function sources(userPrefix) {
     /** @type {Source[]} */
@@ -242,7 +249,7 @@ function isEmpty(value) {
  *
  * @param {Candidate} item
  * @param {{ data: Record<string, any>; fetchedAt: string } | undefined} stored
- * @returns {{ data: Record<string, any>; fetchedAt: string } | null} null when nothing would change
+ * @returns {{ data: Record<string, any>; fetchedAt: string } | null} Null when nothing would change
  */
 export function mergeCandidate(item, stored) {
     if (!stored) {
@@ -271,7 +278,7 @@ export function mergeCandidate(item, stored) {
 
 /**
  * @param {Map<string, Candidate>} batch
- * @returns {Promise<number>} rows written
+ * @returns {Promise<number>} Rows written
  */
 async function apply(batch) {
     /** @type {Map<EntityType, Candidate[]>} */
@@ -432,7 +439,7 @@ export function backfillEntityCache(userPrefix) {
  * Runs the backfill in the background after each login, when the user's
  * table prefix is known (same hook as `seen-avatars.js`).
  *
- * @param {Record<string, Function>} database the real `database` facade
+ * @param {Record<string, Function>} database The real `database` facade
  * @param {{ userPrefix: string }} dbVars
  */
 export function installEntityCacheBackfill(database, dbVars) {

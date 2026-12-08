@@ -10,11 +10,11 @@
  * Server-owned and additive, like `seen_avatars`: a global table created here
  * (not in upstream's `database/index.js`), ignored by the desktop app.
  *
- *  - {@link recordFromResponseBody} is called by the WebApi shim with every
- *    JSON response body; a cheap substring test keeps it off the hot path.
- *  - An in-memory map mirrors the table, so route handlers stay synchronous.
- *  - A user who unlinks Discord stops returning `discordId`; we keep the last
- *    known value rather than guess (`last_seen` says how fresh it is).
+ * - {@link recordFromResponseBody} is called by the WebApi shim with every JSON response body; a cheap substring test
+ *   keeps it off the hot path.
+ * - An in-memory map mirrors the table, so route handlers stay synchronous.
+ * - A user who unlinks Discord stops returning `discordId`; we keep the last known value rather than guess (`last_seen`
+ *   says how fresh it is).
  */
 import sqliteService from '../../src/services/sqlite.js';
 import { log } from './log.js';
@@ -50,12 +50,9 @@ export function loadDiscordIds() {
     ready ??= (async () => {
         try {
             await sqliteService.executeNonQuery(CREATE_TABLE);
-            await sqliteService.execute(
-                (row) => {
-                    known.set(row[0], row[1]);
-                },
-                'SELECT user_id, discord_id FROM discord_ids'
-            );
+            await sqliteService.execute((row) => {
+                known.set(row[0], row[1]);
+            }, 'SELECT user_id, discord_id FROM discord_ids');
             log.info(`discord_ids: loaded ${known.size} mappings`);
         } catch (err) {
             log.warn(`discord_ids: unavailable (${err.message})`);
@@ -103,7 +100,7 @@ export async function recordDiscordId(userId, discordId) {
 
 /**
  * @param {unknown} value
- * @param {Array<[string, string]>} out
+ * @param {[string, string][]} out
  */
 function collect(value, out) {
     if (Array.isArray(value)) {
@@ -136,7 +133,7 @@ export function recordFromResponseBody(body) {
         return;
     }
     try {
-        /** @type {Array<[string, string]>} */
+        /** @type {[string, string][]} */
         const found = [];
         collect(JSON.parse(body), found);
         for (const [userId, discordId] of found) {

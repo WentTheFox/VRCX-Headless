@@ -30,9 +30,7 @@ describe('session tokens', () => {
     let handle;
 
     beforeAll(async () => {
-        dir = mkdtempSync(
-            path.join(tmpdir(), 'vrcx-headless-http-auth-sessions-')
-        );
+        dir = mkdtempSync(path.join(tmpdir(), 'vrcx-headless-http-auth-sessions-'));
         handle = await openDatabase({
             databasePath: path.join(dir, 'VRCX.sqlite3'),
             create: true
@@ -59,9 +57,7 @@ describe('session tokens', () => {
     });
 
     it('rejects a token signed with a different secret', async () => {
-        const otherDir = mkdtempSync(
-            path.join(tmpdir(), 'vrcx-headless-http-auth-sessions-other-')
-        );
+        const otherDir = mkdtempSync(path.join(tmpdir(), 'vrcx-headless-http-auth-sessions-other-'));
         const otherHandle = await openDatabase({
             databasePath: path.join(otherDir, 'VRCX.sqlite3'),
             create: true
@@ -77,9 +73,7 @@ describe('session tokens', () => {
     });
 
     it('survives a fresh handle reopening the same database (restart)', async () => {
-        const restartDir = mkdtempSync(
-            path.join(tmpdir(), 'vrcx-headless-http-auth-sessions-restart-')
-        );
+        const restartDir = mkdtempSync(path.join(tmpdir(), 'vrcx-headless-http-auth-sessions-restart-'));
         const databasePath = path.join(restartDir, 'VRCX.sqlite3');
         try {
             const firstHandle = await openDatabase({
@@ -102,9 +96,7 @@ describe('session tokens', () => {
 
 describe('readSessionCookie', () => {
     it('finds the session cookie among others', () => {
-        expect(
-            readSessionCookie('other=1; vrcx_session=abc123; another=2')
-        ).toBe('abc123');
+        expect(readSessionCookie('other=1; vrcx_session=abc123; another=2')).toBe('abc123');
     });
 
     it('returns undefined when absent', () => {
@@ -134,11 +126,7 @@ describe('readSessionToken', () => {
     });
 
     it('falls back to the cookie when there is no Authorization header', () => {
-        expect(
-            readSessionToken(
-                fakeRequest({ cookie: 'vrcx_session=from-cookie' })
-            )
-        ).toBe('from-cookie');
+        expect(readSessionToken(fakeRequest({ cookie: 'vrcx_session=from-cookie' }))).toBe('from-cookie');
     });
 
     it('ignores a non-Bearer Authorization header', () => {
@@ -194,9 +182,7 @@ describe('TOTP secret source precedence', () => {
         const secret = generateTotpSecret();
         await setServerTotp(handle, secret);
         expect(await hasServerTotp(handle)).toBe(true);
-        expect(await checkTotpCode(handle, generateTotpCode(secret))).toBe(
-            true
-        );
+        expect(await checkTotpCode(handle, generateTotpCode(secret))).toBe(true);
         expect(await checkTotpCode(handle, '000000')).toBe(false);
     });
 
@@ -205,11 +191,7 @@ describe('TOTP secret source precedence', () => {
         const envSecret = generateTotpSecret();
         await setServerTotp(handle, storedSecret);
         process.env.VRCX_SERVER_TOTP_SECRET = envSecret;
-        expect(
-            await checkTotpCode(handle, generateTotpCode(storedSecret))
-        ).toBe(false);
-        expect(await checkTotpCode(handle, generateTotpCode(envSecret))).toBe(
-            true
-        );
+        expect(await checkTotpCode(handle, generateTotpCode(storedSecret))).toBe(false);
+        expect(await checkTotpCode(handle, generateTotpCode(envSecret))).toBe(true);
     });
 });

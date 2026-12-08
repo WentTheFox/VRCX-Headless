@@ -19,7 +19,7 @@ import { getStoredUser } from './user-cache.js';
 /**
  * @param {import('./db.js').DatabaseHandle} handle
  * @param {{ userAgent: string }} options
- * @returns {{ webApi: WebApiShim, cookies: CookieStore }}
+ * @returns {{ webApi: WebApiShim; cookies: CookieStore }}
  */
 export function installWebApi(handle, { userAgent }) {
     const cookies = new CookieStore().attach(handle.sqlite).load();

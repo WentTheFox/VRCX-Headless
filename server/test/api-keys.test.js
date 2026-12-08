@@ -213,7 +213,10 @@ describe('API keys', () => {
         expect((await post({})).status).toBe(400);
         expect((await post({ ids: [] })).status).toBe(400);
         expect((await post({ ids: [A, 'nope'] })).status).toBe(400);
-        const tooMany = Array.from({ length: 51 }, (_, i) => `usr_00000000-0000-0000-0000-${String(i).padStart(12, '0')}`);
+        const tooMany = Array.from(
+            { length: 51 },
+            (_, i) => `usr_00000000-0000-0000-0000-${String(i).padStart(12, '0')}`
+        );
         expect((await post({ ids: tooMany })).status).toBe(400);
         expect((await post({ ids: [A] }, (await mint(['users:read'])).body.key)).status).toBe(403);
         expect((await post({ ids: [A] }, null)).status).toBe(401);
@@ -273,7 +276,10 @@ describe('API keys', () => {
         expect((await post({ ids: A })).status).toBe(400);
         expect((await post({ ids: [A, 5] })).status).toBe(400);
         expect((await post({ ids: [A, 'not-a-user'] })).status).toBe(400);
-        const tooMany = Array.from({ length: 51 }, (_, i) => `usr_00000000-0000-0000-0000-${String(i).padStart(12, '0')}`);
+        const tooMany = Array.from(
+            { length: 51 },
+            (_, i) => `usr_00000000-0000-0000-0000-${String(i).padStart(12, '0')}`
+        );
         expect((await post({ ids: tooMany })).status).toBe(400);
 
         expect((await post({ ids: [A] }, (await mint(['playtime:read'])).body.key)).status).toBe(403);

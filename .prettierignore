@@ -1,0 +1,47 @@
+# Paths oxfmt must never touch (it reads this file by default, for
+# `pnpm run format`, `format:check` and editors that use the oxc extension).
+#
+# Everything upstream owns is here. Reformatting an upstream file turns every
+# later upstream edit to it into a merge conflict (AGENTS.md §2, invariant 7),
+# and upstream does not always ship its own code formatted. Fork edits inside
+# these paths stay in upstream's style by hand. Only fork-owned paths
+# (server/, client-web/, client-desktop/, docs/, the fork's workflows, ...) are
+# formatted and checked.
+#
+# This is a new, fork-only file on purpose: putting these into upstream's
+# oxfmt.config.mts would add merge surface of its own.
+
+# Upstream-owned folders, whole
+/src/
+/src-electron/
+/Dotnet/
+/Installer/
+/build-scripts/
+/images/
+/.vscode/
+
+# Upstream-owned files in .github (the rest of .github is the fork's)
+/.github/CONTRIBUTING.md
+/.github/ISSUE_TEMPLATE/
+/.github/actions/build-electron/
+/.github/workflows/ci.yaml
+/.github/workflows/github_actions.yml
+/.github/workflows/stale.yml
+
+# Upstream-owned files at the root
+/README.md
+/package.json
+/package-lock.json
+/components.json
+/electron-builder.config.js
+/oxfmt.config.mts
+/oxlint.config.mts
+/tsconfig*.json
+/vitest.config.js
+/vitest.setup.js
+
+# Generated: by server/scripts/release-plan.js, upstream-changelog.js, and
+# buildOpenApiSpec() (compared byte for byte by server/test/openapi.test.js)
+/CHANGELOG.md
+/UPSTREAM_CHANGELOG.md
+/docs/openapi.json

@@ -17,7 +17,9 @@ const rows = {
         return statement.get(id);
     },
     set(id, [data, fetchedAt]) {
-        memoryDb.prepare('INSERT OR REPLACE INTO public_user_cache (user_id, data, fetched_at) VALUES (?, ?, ?)').run(id, data, fetchedAt);
+        memoryDb
+            .prepare('INSERT OR REPLACE INTO public_user_cache (user_id, data, fetched_at) VALUES (?, ?, ?)')
+            .run(id, data, fetchedAt);
     },
     clear() {
         memoryDb.exec('DELETE FROM public_user_cache');
@@ -47,7 +49,12 @@ describe('user-cache resolveUser', () => {
     it('fetches from VRChat, persists the full object, then serves from the table', async () => {
         const fetchUser = vi.fn(async () => ({ id: ID, displayName: 'A', statusDescription: 'status', location: 'x' }));
         expect((await mod.resolveUser(ID, { getCachedUser: none, fetchUser })).displayName).toBe('A');
-        expect(JSON.parse(rows.get(ID)[0])).toEqual({ id: ID, displayName: 'A', statusDescription: 'status', location: 'x' });
+        expect(JSON.parse(rows.get(ID)[0])).toEqual({
+            id: ID,
+            displayName: 'A',
+            statusDescription: 'status',
+            location: 'x'
+        });
         const again = await mod.resolveUser(ID, { getCachedUser: none, fetchUser });
         expect(again.displayName).toBe('A');
         expect(fetchUser).toHaveBeenCalledTimes(1);
@@ -88,7 +95,9 @@ describe('user-cache write side', () => {
         const user = JSON.stringify({ id: ID, displayName: 'A' });
         expect(mod.extractUsers(get(`users/${ID}`), 200, user)).toHaveLength(1);
         expect(mod.extractUsers(get(`users/${ID}?x=1`), 200, user)).toHaveLength(1);
-        expect(mod.extractUsers(get('auth/user/friends?n=50'), 200, JSON.stringify([{ id: ID }, { id: OTHER }]))).toHaveLength(2);
+        expect(
+            mod.extractUsers(get('auth/user/friends?n=50'), 200, JSON.stringify([{ id: ID }, { id: OTHER }]))
+        ).toHaveLength(2);
         expect(mod.extractUsers(get('users?search=a'), 200, JSON.stringify([{ id: ID }]))).toHaveLength(1);
         // not users, wrong status/method, or an id that doesn't match the path
         expect(mod.extractUsers(get('auth/user'), 200, user)).toEqual([]);
@@ -101,7 +110,10 @@ describe('user-cache write side', () => {
 
     it('merges a partial friends-list entry over a stored full user', async () => {
         await mod.writeUser({ id: ID, displayName: 'A', bio: 'hello' });
-        await mod.writeUsers([{ id: ID, displayName: 'B' }, { id: OTHER, displayName: 'C' }]);
+        await mod.writeUsers([
+            { id: ID, displayName: 'B' },
+            { id: OTHER, displayName: 'C' }
+        ]);
         expect(JSON.parse(rows.get(ID)[0])).toEqual({ id: ID, displayName: 'B', bio: 'hello' });
         expect(JSON.parse(rows.get(OTHER)[0]).displayName).toBe('C');
     });

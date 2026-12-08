@@ -5,9 +5,7 @@ vi.mock('../../src/services/watchState.js', () => ({
     watchState: { isLoggedIn: true, isFriendsLoaded: true }
 }));
 
-const { createStreamReconnector } = await import(
-    '../../client-web/shims/stream-reconnect.js'
-);
+const { createStreamReconnector } = await import('../../client-web/shims/stream-reconnect.js');
 
 function harness(overrides = {}) {
     const scheduled = [];

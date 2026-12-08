@@ -399,7 +399,7 @@ async function main() {
                 "SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE '%\\_notifications' ESCAPE '\\'"
             )
             .map((row) => String(row[0]));
-        /** @type {Array<[string, string[]]>} */
+        /** @type {[string, string[]][]} */
         const plan = [];
         for (const name of tableNames) {
             const quoted = `"${name.replaceAll('"', '""')}"`;
@@ -779,7 +779,9 @@ async function main() {
                 getCurrentUser: () => stores.user.currentUser,
                 getCachedUser: (id) => stores.user.cachedUsers.get(id),
                 fetchUser: (id) =>
-                    stores.user.currentUser?.id ? userRequest.getUser({ userId: id }).then((args) => args.ref) : Promise.resolve(null),
+                    stores.user.currentUser?.id
+                        ? userRequest.getUser({ userId: id }).then((args) => args.ref)
+                        : Promise.resolve(null),
                 getFriends: () => [...stores.friend.friends.values()],
                 getNote: (id) => stores.user.state.notes.get(id)
             });
@@ -787,7 +789,9 @@ async function main() {
                 publicServer.once('error', reject);
                 publicServer.listen(publicPort, publicHost, resolve);
             });
-            console.log(`Public read-only API (/api/v1/* only) on ${tls ? 'https' : 'http'}://${publicHost}:${publicPort}.`);
+            console.log(
+                `Public read-only API (/api/v1/* only) on ${tls ? 'https' : 'http'}://${publicHost}:${publicPort}.`
+            );
         }
 
         const lostLock = await waitForShutdown(lockLoss.lost);
@@ -799,9 +803,7 @@ async function main() {
         // Stop accepting, say goodbye to the sockets, then force whatever is
         // still open after a short grace.
         const servers = [server, publicServer].filter(Boolean);
-        const closed = Promise.all(
-            servers.map((s) => new Promise((resolve) => s.close(resolve)))
-        );
+        const closed = Promise.all(servers.map((s) => new Promise((resolve) => s.close(resolve))));
         closeSockets();
         for (const s of servers) {
             s.closeIdleConnections();

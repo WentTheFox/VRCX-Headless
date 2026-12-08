@@ -26,14 +26,12 @@
  * ends when the call does and never marks the code that made the call). Every
  * `BEGIN` upstream lives inside one such method. While the transaction is open:
  *
- * - its owner's statements run at once, or first if they are queued, whatever
- *   the budget: a transaction is never cut in half by a yield;
- * - everyone else's statements wait in the queue until it closes. They used to
- *   run inside it: a queued `BEGIN` from a caller that awaits each statement
- *   (every upstream transaction does) kept the slice going through the whole
- *   backlog, since its `COMMIT` could not be issued before the slice ended. The
- *   backlog then ran as one hold of the event loop, inside the other caller's
- *   transaction, and a `ROLLBACK` discarded writes already reported as done.
+ * - Its owner's statements run at once, or first if they are queued, whatever the budget: a transaction is never cut in
+ *   half by a yield;
+ * - Everyone else's statements wait in the queue until it closes. They used to run inside it: a queued `BEGIN` from a
+ *   caller that awaits each statement (every upstream transaction does) kept the slice going through the whole backlog,
+ *   since its `COMMIT` could not be issued before the slice ended. The backlog then ran as one hold of the event loop,
+ *   inside the other caller's transaction, and a `ROLLBACK` discarded writes already reported as done.
  *
  * A second caller's `BEGIN` waits the same way, where it used to fail with
  * "cannot start a transaction within a transaction". The owner's own second
@@ -135,7 +133,16 @@ export class PacedSQLite {
     #now;
     /** @type {{ start: number } | null} the current turn's slice */
     #slice = null;
-    /** @type {{ method: string, sql: string, args: unknown, owner: object | undefined, resolve: (value: unknown) => void, reject: (err: unknown) => void }[]} */
+    /**
+     * @type {{
+     *     method: string;
+     *     sql: string;
+     *     args: unknown;
+     *     owner: object | undefined;
+     *     resolve: (value: unknown) => void;
+     *     reject: (err: unknown) => void;
+     * }[]}
+     */
     #queue = [];
     #drainScheduled = false;
     /** @type {ReturnType<typeof setTimeout> | null} fires when the open transaction's owner would count as stalled */
@@ -149,7 +156,7 @@ export class PacedSQLite {
 
     /**
      * @param {import('./sqlite.js').SQLiteShim} target
-     * @param {{ budgetMs?: number, stallMs?: number, now?: () => number }} [options]
+     * @param {{ budgetMs?: number; stallMs?: number; now?: () => number }} [options]
      */
     constructor(target, { budgetMs = SLICE_BUDGET_MS, stallMs = TRANSACTION_STALL_MS, now = realNow } = {}) {
         this.#target = target;
@@ -308,7 +315,7 @@ export class PacedSQLite {
      * transaction with a known owner is open, that owner's first. Rolls the
      * transaction back if its owner has stalled.
      *
-     * @returns {number} its index; -1 while the queue has to wait for the owner
+     * @returns {number} Its index; -1 while the queue has to wait for the owner
      */
     #nextIndex() {
         if (this.#txOwner === null || !this.#target.inTransaction) {

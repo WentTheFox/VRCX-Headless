@@ -10,11 +10,11 @@ adds no upstream-merge surface.
 
 ## Enabling
 
-| Variable | Effect |
-|---|---|
-| `VRCX_API_ENABLED=1` | Turns the feature on (`1`/`true`/`yes`/`on`). Without it, `/api/v1/*` and `/api/keys` return 404 like any unknown path, and the public listener never starts. |
-| `VRCX_PUBLIC_API_PORT` | Opens a second listener serving **only** `/api/v1/*` (needs `VRCX_API_ENABLED`; if set without it, a warning is logged and the API stays off). |
-| `VRCX_PUBLIC_API_HOST` | Bind address for that listener, default `0.0.0.0`. |
+| Variable               | Effect                                                                                                                                                        |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `VRCX_API_ENABLED=1`   | Turns the feature on (`1`/`true`/`yes`/`on`). Without it, `/api/v1/*` and `/api/keys` return 404 like any unknown path, and the public listener never starts. |
+| `VRCX_PUBLIC_API_PORT` | Opens a second listener serving **only** `/api/v1/*` (needs `VRCX_API_ENABLED`; if set without it, a warning is logged and the API stays off).                |
+| `VRCX_PUBLIC_API_HOST` | Bind address for that listener, default `0.0.0.0`.                                                                                                            |
 
 The public listener reuses the main listener's TLS cert/key when configured;
 otherwise terminate TLS in a reverse proxy.
@@ -62,13 +62,13 @@ the spec is generated from it, so they cannot describe different things.
 
 ## Scopes
 
-| Scope | Unlocks |
-|---|---|
-| `profile:read` | `GET /api/v1/me` |
+| Scope           | Unlocks                                                                                         |
+| --------------- | ----------------------------------------------------------------------------------------------- |
+| `profile:read`  | `GET /api/v1/me`                                                                                |
 | `playtime:read` | `GET /api/v1/time-together`, `POST /api/v1/time-together`, `GET /api/v1/time-together/{userId}` |
-| `users:read` | `GET /api/v1/users?ids=`, `POST /api/v1/users`, `GET /api/v1/users/{userId}` |
-| `friends:read` | `GET /api/v1/friends` |
-| `notes:read` | Adds `note` to user and friend entries; unlocks no route on its own |
+| `users:read`    | `GET /api/v1/users?ids=`, `POST /api/v1/users`, `GET /api/v1/users/{userId}`                    |
+| `friends:read`  | `GET /api/v1/friends`                                                                           |
+| `notes:read`    | Adds `note` to user and friend entries; unlocks no route on its own                             |
 
 New endpoint = add its scope to `SCOPES` in `server/src/api-keys.js` if it needs a new one, add a route entry in `public-api-routes.js`, then `pnpm run openapi`.
 
@@ -86,17 +86,28 @@ server isn't logged in to VRChat.
 
 ### `GET /api/v1/time-together` (`playtime:read`)
 
-*When* you were in the same instance as another player, for mapping onto a
+_When_ you were in the same instance as another player, for mapping onto a
 calendar. One entry per shared stay, newest first:
 
 ```json
-{ "ok": true, "since": "2026-08-07T11:41:25Z", "total": 3, "results": [
-    { "userId": "usr_…", "start": "2026-11-03T11:40:51Z", "end": "2026-11-03T12:30:51Z",
-      "durationMs": 3000000, "otherPlayerCount": 1 } ] }
+{
+  "ok": true,
+  "since": "2026-08-07T11:41:25Z",
+  "total": 3,
+  "results": [
+    {
+      "userId": "usr_…",
+      "start": "2026-11-03T11:40:51Z",
+      "end": "2026-11-03T12:30:51Z",
+      "durationMs": 3000000,
+      "otherPlayerCount": 1
+    }
+  ]
+}
 ```
 
 - **Keyed by user id only.** No names; resolve them with `/api/v1/users`.
-- `otherPlayerCount` is the number of *other* distinct players (not you, not
+- `otherPlayerCount` is the number of _other_ distinct players (not you, not
   `userId`) present at any point during the interval, so `0` is a 1-on-1 and
   larger values are group hangouts.
 - Query: `days` (default and **maximum 90**), `maxOthers` (e.g. `0` for 1-on-1
@@ -142,9 +153,20 @@ Your friend list from the server's in-memory friend store; VRChat is never queri
 (case-insensitive), paginated:
 
 ```json
-{ "ok": true, "total": 212, "results": [
-    { "id": "usr_…", "displayName": "Carol", "state": "online", "status": "join me",
-      "profilePictureUrl": "https://…", "avatarThumbnailUrl": "https://…" } ] }
+{
+  "ok": true,
+  "total": 212,
+  "results": [
+    {
+      "id": "usr_…",
+      "displayName": "Carol",
+      "state": "online",
+      "status": "join me",
+      "profilePictureUrl": "https://…",
+      "avatarThumbnailUrl": "https://…"
+    }
+  ]
+}
 ```
 
 - `state` is `online`, `active` or `offline`; filter with `?state=online,active` (anything else is a `400`).
@@ -215,7 +237,7 @@ web client needs. The desktop app's `file://` page is a different origin, so
 `src-electron/apiKeysFrame.js` (wired in `main.js`) strips those headers for
 exactly one request shape: that URL, as a sub-frame, on the server the app is
 connected to. The server never allows `file://` or carries an allowed-origins
-list. The directive is *removed*, not set to `*`, because CSP's `*` never
+list. The directive is _removed_, not set to `*`, because CSP's `*` never
 matches `file:` (found live in Electron). A hostile page framing it gets
 nothing: standalone auth is `SameSite=Strict`, so there is no cookie in that
 context, and the page only talks to its parent.
@@ -234,13 +256,13 @@ context, and the page only talks to its parent.
 status dot and the server's host in the status bar, and a popover with the
 server list and the API keys section. Only the backend differs:
 
-| | Desktop (Electron) | Web client |
-|---|---|---|
-| Active server | the paired server, via the main process | the page's own origin |
-| Other servers | paired and stored by the main process, with TOTP pairing, a default (★) and a custom CA cert | links remembered in this browser only (`localStorage` key `vrcx_headless_servers`), added by URL |
-| Choosing one | confirm, then the app restarts against it | confirm, then a **full-page navigation** to that server; its own web client does its own sign-in |
-| Reachability | pushed by the main process | a check on load and when the popover opens, plus the browser's `online`/`offline` events (no polling) |
-| API keys | **Manage API keys** (in-app dialog) and **Open in browser** | **Manage API keys** |
+|               | Desktop (Electron)                                                                           | Web client                                                                                            |
+| ------------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Active server | the paired server, via the main process                                                      | the page's own origin                                                                                 |
+| Other servers | paired and stored by the main process, with TOTP pairing, a default (★) and a custom CA cert | links remembered in this browser only (`localStorage` key `vrcx_headless_servers`), added by URL      |
+| Choosing one  | confirm, then the app restarts against it                                                    | confirm, then a **full-page navigation** to that server; its own web client does its own sign-in      |
+| Reachability  | pushed by the main process                                                                   | a check on load and when the popover opens, plus the browser's `online`/`offline` events (no polling) |
+| API keys      | **Manage API keys** (in-app dialog) and **Open in browser**                                  | **Manage API keys**                                                                                   |
 
 The status bar's right-click menu has the same "Headless" visibility toggle on
 both. The remembered links are per browser and never sent to any server.

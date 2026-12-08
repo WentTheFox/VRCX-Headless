@@ -1,11 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-    HEADER,
-    normalizeBody,
-    parseBaseVersion,
-    renderUpstreamChangelog
-} from '../scripts/upstream-changelog.js';
+import { HEADER, normalizeBody, parseBaseVersion, renderUpstreamChangelog } from '../scripts/upstream-changelog.js';
 
 const release = (tag, body, extra = {}) => ({
     tag_name: tag,

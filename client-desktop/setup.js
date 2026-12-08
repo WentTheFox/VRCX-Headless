@@ -25,10 +25,8 @@ const root = document.getElementById('root');
 const FORM_STYLE =
     'display:flex;flex-direction:column;gap:0.75rem;width:22rem;padding:2rem;border-radius:0.5rem;background:#25252b;';
 const TITLE_STYLE = 'margin:0 0 0.5rem;font-size:1.25rem;';
-const FIELD_STYLE =
-    'padding:0.5rem;border-radius:0.25rem;border:1px solid #444;background:#1a1a1e;color:#eee;';
-const BUTTON_STYLE =
-    'padding:0.5rem;border-radius:0.25rem;border:none;background:#4a4af0;color:#fff;cursor:pointer;';
+const FIELD_STYLE = 'padding:0.5rem;border-radius:0.25rem;border:1px solid #444;background:#1a1a1e;color:#eee;';
+const BUTTON_STYLE = 'padding:0.5rem;border-radius:0.25rem;border:none;background:#4a4af0;color:#fff;cursor:pointer;';
 const ERROR_STYLE = 'margin:0;color:#f87171;font-size:0.875rem;';
 const LINK_STYLE =
     'align-self:center;background:none;border:none;color:#8888ff;font-size:0.8125rem;cursor:pointer;padding:0;';
@@ -80,6 +78,7 @@ function createCodeInput() {
  * Importing here writes the cert to disk via `vrcx-import-ca-cert`
  * (`src-electron/main.js`) and requires a restart to take effect — Node
  * only reads `NODE_EXTRA_CA_CERTS` once, at process bootstrap.
+ *
  * @param {HTMLElement} container
  */
 function appendCaCertControl(container) {
@@ -108,9 +107,7 @@ function appendCaCertControl(container) {
             status.textContent = imported
                 ? 'Custom CA certificate trusted.'
                 : 'Connecting to a self-signed HTTPS server?';
-            actionLink.textContent = imported
-                ? 'Remove certificate'
-                : 'Import CA certificate…';
+            actionLink.textContent = imported ? 'Remove certificate' : 'Import CA certificate…';
             actionLink.onclick = imported ? removeCert : importCert;
         });
     }
@@ -124,8 +121,7 @@ function appendCaCertControl(container) {
                 }
                 return;
             }
-            status.textContent =
-                'Certificate imported — restart to apply.';
+            status.textContent = 'Certificate imported — restart to apply.';
             actionLink.textContent = 'Restart now';
             actionLink.onclick = () => window.electron.restartApp();
         });
@@ -153,8 +149,7 @@ function renderUrlForm(url, error) {
     root.innerHTML = '';
 
     const wrapper = document.createElement('div');
-    wrapper.style.cssText =
-        'display:flex;align-items:center;justify-content:center;height:100vh;';
+    wrapper.style.cssText = 'display:flex;align-items:center;justify-content:center;height:100vh;';
 
     const form = document.createElement('form');
     form.style.cssText = FORM_STYLE;
@@ -197,10 +192,7 @@ function renderUrlForm(url, error) {
             .checkTotpSetupNeeded(urlInput.value)
             .then((result) => {
                 if (!result.ok) {
-                    renderUrlForm(
-                        urlInput.value,
-                        result.error ?? 'Could not connect.'
-                    );
+                    renderUrlForm(urlInput.value, result.error ?? 'Could not connect.');
                     return;
                 }
                 if (result.needed) {
@@ -210,10 +202,7 @@ function renderUrlForm(url, error) {
                 }
             })
             .catch((err) => {
-                renderUrlForm(
-                    urlInput.value,
-                    err.message ?? 'Could not connect.'
-                );
+                renderUrlForm(urlInput.value, err.message ?? 'Could not connect.');
             });
     });
 
@@ -229,8 +218,7 @@ function renderLoginForm(url, error) {
     root.innerHTML = '';
 
     const wrapper = document.createElement('div');
-    wrapper.style.cssText =
-        'display:flex;align-items:center;justify-content:center;height:100vh;';
+    wrapper.style.cssText = 'display:flex;align-items:center;justify-content:center;height:100vh;';
 
     const form = document.createElement('form');
     form.style.cssText = FORM_STYLE;
@@ -284,6 +272,7 @@ function renderLoginForm(url, error) {
  * as `client-web/bootstrap.js`'s own setup form — once confirmed, the
  * server refuses both TOTP routes unconditionally, so this screen never
  * comes back after the first success.
+ *
  * @param {string} url
  * @param {string} secret
  * @param {string} uri
@@ -293,8 +282,7 @@ function renderSetupForm(url, secret, uri, error) {
     root.innerHTML = '';
 
     const wrapper = document.createElement('div');
-    wrapper.style.cssText =
-        'display:flex;align-items:center;justify-content:center;height:100vh;';
+    wrapper.style.cssText = 'display:flex;align-items:center;justify-content:center;height:100vh;';
 
     const form = document.createElement('form');
     form.style.cssText = FORM_STYLE;
@@ -304,8 +292,7 @@ function renderSetupForm(url, secret, uri, error) {
     title.style.cssText = TITLE_STYLE;
 
     const instructions = document.createElement('p');
-    instructions.textContent =
-        'Scan this with a 2FA app, then enter the current code to confirm.';
+    instructions.textContent = 'Scan this with a 2FA app, then enter the current code to confirm.';
     instructions.style.cssText = 'margin:0;font-size:0.875rem;color:#bbb;';
 
     const qr = qrcode(0, 'M');
@@ -314,8 +301,7 @@ function renderSetupForm(url, secret, uri, error) {
     const qrImage = document.createElement('img');
     qrImage.src = qr.createDataURL(6, 4);
     qrImage.alt = 'TOTP QR code';
-    qrImage.style.cssText =
-        'align-self:center;border-radius:0.25rem;background:#fff;padding:0.5rem;';
+    qrImage.style.cssText = 'align-self:center;border-radius:0.25rem;background:#fff;padding:0.5rem;';
 
     const secretText = document.createElement('p');
     secretText.textContent = secret;
@@ -346,23 +332,13 @@ function renderSetupForm(url, secret, uri, error) {
             .confirmTotpSetup(url, secret, input.value)
             .then((result) => {
                 if (!result.ok) {
-                    renderSetupForm(
-                        url,
-                        secret,
-                        uri,
-                        result.error ?? "That code didn't match."
-                    );
+                    renderSetupForm(url, secret, uri, result.error ?? "That code didn't match.");
                 }
                 // On success the main process itself loads the real app —
                 // nothing left to do here.
             })
             .catch((err) => {
-                renderSetupForm(
-                    url,
-                    secret,
-                    uri,
-                    err.message ?? 'Could not connect.'
-                );
+                renderSetupForm(url, secret, uri, err.message ?? 'Could not connect.');
             });
     });
 
@@ -374,6 +350,7 @@ function renderSetupForm(url, secret, uri, error) {
  * Attempts an already-known server the same way `renderUrlForm`'s submit
  * handler does — reused so picking a saved entry and typing a brand-new URL
  * both land on the same TOTP-setup-or-login branch.
+ *
  * @param {string} url
  * @param {(error: string) => void} onError
  */
@@ -409,9 +386,10 @@ function attemptServer(url, onError) {
  * whole app straight into it, no code entry needed at all. Tries that first;
  * only falls back to the full re-pairing flow (a stored token can genuinely
  * expire or be revoked server-side) if the refresh itself fails.
+ *
  * @param {string} url
- * @param {{url: string, label: string, isDefault: boolean}[]} servers full list, for the onError re-render
- * @param {HTMLElement} statusEl shown "Connecting…"/error text alongside this one entry
+ * @param {{ url: string; label: string; isDefault: boolean }[]} servers Full list, for the onError re-render
+ * @param {HTMLElement} statusEl Shown "Connecting…"/error text alongside this one entry
  */
 function connectToServer(url, servers, statusEl) {
     statusEl.textContent = 'Connecting…';
@@ -438,15 +416,15 @@ function connectToServer(url, servers, statusEl) {
  * post-boot-failure screen: if the default server couldn't be reached at
  * launch, this is what `client-desktop/setup.js`'s own load-time check
  * lands on instead of a bare, already-known-to-be-failing URL field.
- * @param {{url: string, label: string, isDefault: boolean}[]} servers
+ *
+ * @param {{ url: string; label: string; isDefault: boolean }[]} servers
  * @param {string} [error]
  */
 function renderPicker(servers, error) {
     root.innerHTML = '';
 
     const wrapper = document.createElement('div');
-    wrapper.style.cssText =
-        'display:flex;align-items:center;justify-content:center;height:100vh;';
+    wrapper.style.cssText = 'display:flex;align-items:center;justify-content:center;height:100vh;';
 
     const container = document.createElement('div');
     container.style.cssText = FORM_STYLE;
@@ -478,9 +456,7 @@ function renderPicker(servers, error) {
         info.style.cssText = 'display:flex;flex-direction:column;gap:0.125rem;flex:1;min-width:0;cursor:pointer;';
 
         const label = document.createElement('span');
-        label.textContent = server.isDefault
-            ? `${server.label} ★`
-            : server.label;
+        label.textContent = server.isDefault ? `${server.label} ★` : server.label;
         label.style.cssText = 'font-size:0.875rem;';
 
         const url = document.createElement('span');

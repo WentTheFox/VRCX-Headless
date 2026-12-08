@@ -9,30 +9,23 @@
  *
  * Companion to `user-cache.js`, and deliberately the same shape:
  *
- *  - **Writes** happen at the one choke point every VRChat response passes
- *    through, the WebApi shim ({@link recordFromResponse}): `GET worlds/{id}`,
- *    the `worlds`, `worlds/active`, `worlds/recent` and `worlds/favorites`
- *    lists, the matching `avatars/{id}`/`avatars`/`avatars/favorites`
- *    endpoints, and a single-entity `PUT` (so `saveWorld`/`saveAvatar` update
- *    the row the cache-first read would otherwise answer from). That covers
- *    fetches made by the server's own stores and by clients proxying through
- *    `/api/rpc`, without touching a single upstream call site.
- *  - **Reads** go through {@link getFreshEntity} (cache-first, very short
- *    window) and {@link getStoredEntity} (last-known fallback), both exposed to
- *    clients as the `entitycache` RPC target (`window.EntityCache`).
+ * - **Writes** happen at the one choke point every VRChat response passes through, the WebApi shim
+ *   ({@link recordFromResponse}): `GET worlds/{id}`, the `worlds`, `worlds/active`, `worlds/recent` and
+ *   `worlds/favorites` lists, the matching `avatars/{id}`/`avatars`/`avatars/favorites` endpoints, and a single-entity
+ *   `PUT` (so `saveWorld`/`saveAvatar` update the row the cache-first read would otherwise answer from). That covers
+ *   fetches made by the server's own stores and by clients proxying through `/api/rpc`, without touching a single
+ *   upstream call site.
+ * - **Reads** go through {@link getFreshEntity} (cache-first, very short window) and {@link getStoredEntity} (last-known
+ *   fallback), both exposed to clients as the `entitycache` RPC target (`window.EntityCache`).
  *
  * Two different reads, for two different jobs:
  *
- *  - **Fresh** (`VRCX_ENTITY_CACHE_FRESH_TTL`, default 60 s): the client may
- *    answer straight from this table instead of asking VRChat, so repeated
- *    lookups of the same world/avatar in a short span (dialog reopened, two
- *    clients, instance refreshes) cost nothing. Kept short so it cannot hide a
- *    real change for long.
- *  - **Stored** (no expiry): used only when VRChat says the entity is gone
- *    (`403`/`404`, or the `-1` its own recent-failure bail produces). A deleted
- *    entity will never produce a fresher answer, so the latest copy is kept
- *    and served for as long as the row exists. (It had a 30-day
- *    `VRCX_ENTITY_CACHE_TTL` until 2026-12-08.)
+ * - **Fresh** (`VRCX_ENTITY_CACHE_FRESH_TTL`, default 60 s): the client may answer straight from this table instead of
+ *   asking VRChat, so repeated lookups of the same world/avatar in a short span (dialog reopened, two clients, instance
+ *   refreshes) cost nothing. Kept short so it cannot hide a real change for long.
+ * - **Stored** (no expiry): used only when VRChat says the entity is gone (`403`/`404`, or the `-1` its own
+ *   recent-failure bail produces). A deleted entity will never produce a fresher answer, so the latest copy is kept and
+ *   served for as long as the row exists. (It had a 30-day `VRCX_ENTITY_CACHE_TTL` until 2026-12-08.)
  *
  * Rows written by `entity-cache-backfill.js` from past notifications and logs
  * carry `$backfilled: true`: they are partial (an id, a name, maybe an image)
@@ -69,7 +62,7 @@ const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS entity_cache (
 /** @type {Promise<boolean> | null} */
 let ready = null;
 
-/** @returns {number} milliseconds a stored world/avatar may be served instead of asking VRChat */
+/** @returns {number} Milliseconds a stored world/avatar may be served instead of asking VRChat */
 export function freshTtlMs() {
     const configured = Number(process.env.VRCX_ENTITY_CACHE_FRESH_TTL);
     return Number.isFinite(configured) && configured > 0 ? configured * 1000 : DEFAULT_FRESH_TTL_MS;
@@ -92,7 +85,7 @@ export function isValidId(type, id) {
     return typeof id === 'string' && ID_PATTERNS[type].test(id);
 }
 
-/** @returns {Promise<boolean>} whether the table is usable */
+/** @returns {Promise<boolean>} Whether the table is usable */
 export function ensureTable() {
     ready ??= sqliteService.executeNonQuery(CREATE_TABLE).then(
         () => true,
@@ -239,7 +232,7 @@ export function recordFromResponse(options, result) {
  *
  * @param {'world' | 'avatar' | 'group'} type
  * @param {string} id
- * @returns {Promise<{ entity: any; fetchedAt: number } | null>} null if unknown or older than {@link freshTtlMs}
+ * @returns {Promise<{ entity: any; fetchedAt: number } | null>} Null if unknown or older than {@link freshTtlMs}
  */
 export async function getFreshEntity(type, id) {
     if (!isType(type) || !isValidId(type, id)) {
@@ -255,7 +248,7 @@ export async function getFreshEntity(type, id) {
  *
  * @param {'world' | 'avatar' | 'group'} type
  * @param {string} id
- * @returns {Promise<{ entity: any; fetchedAt: number } | null>} null if unknown; never expires
+ * @returns {Promise<{ entity: any; fetchedAt: number } | null>} Null if unknown; never expires
  */
 export async function getStoredEntity(type, id) {
     if (!isType(type) || !isValidId(type, id)) {

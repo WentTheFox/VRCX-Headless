@@ -101,13 +101,13 @@ installGroupInstanceRelayTap();
 const FORM_STYLE =
     'display:flex;flex-direction:column;gap:0.75rem;width:22rem;padding:2rem;border-radius:0.5rem;background:#25252b;';
 const TITLE_STYLE = 'margin:0 0 0.5rem;font-size:1.25rem;';
-const BUTTON_STYLE =
-    'padding:0.5rem;border-radius:0.25rem;border:none;background:#4a4af0;color:#fff;cursor:pointer;';
+const BUTTON_STYLE = 'padding:0.5rem;border-radius:0.25rem;border:none;background:#4a4af0;color:#fff;cursor:pointer;';
 const ERROR_STYLE = 'margin:0;color:#f87171;font-size:0.875rem;';
 
 /**
  * A 6-digit code input with the exact hints password managers (Bitwarden,
  * 1Password, …) key off of to recognize and autofill a TOTP field.
+ *
  * @returns {HTMLInputElement}
  */
 function createCodeInput() {
@@ -132,8 +132,7 @@ function renderLoginForm(error) {
     root.innerHTML = '';
 
     const wrapper = document.createElement('div');
-    wrapper.style.cssText =
-        'display:flex;align-items:center;justify-content:center;height:100vh;';
+    wrapper.style.cssText = 'display:flex;align-items:center;justify-content:center;height:100vh;';
 
     const form = document.createElement('form');
     form.style.cssText = FORM_STYLE;
@@ -183,6 +182,7 @@ function renderLoginForm(error) {
  * Google Authenticator, 1Password, Authy, …), the raw secret for manual
  * entry, and a confirm-code field proving it was actually scanned/entered
  * correctly before anything is persisted server-side.
+ *
  * @param {string} secret
  * @param {string} uri
  * @param {string} [error]
@@ -191,8 +191,7 @@ function renderSetupForm(secret, uri, error) {
     root.innerHTML = '';
 
     const wrapper = document.createElement('div');
-    wrapper.style.cssText =
-        'display:flex;align-items:center;justify-content:center;height:100vh;';
+    wrapper.style.cssText = 'display:flex;align-items:center;justify-content:center;height:100vh;';
 
     const form = document.createElement('form');
     form.style.cssText = FORM_STYLE;
@@ -202,8 +201,7 @@ function renderSetupForm(secret, uri, error) {
     title.style.cssText = TITLE_STYLE;
 
     const instructions = document.createElement('p');
-    instructions.textContent =
-        'Scan this with a 2FA app, then enter the current code to confirm.';
+    instructions.textContent = 'Scan this with a 2FA app, then enter the current code to confirm.';
     instructions.style.cssText = 'margin:0;font-size:0.875rem;color:#bbb;';
 
     const qr = qrcode(0, 'M');
@@ -212,8 +210,7 @@ function renderSetupForm(secret, uri, error) {
     const qrImage = document.createElement('img');
     qrImage.src = qr.createDataURL(6, 4);
     qrImage.alt = 'TOTP QR code';
-    qrImage.style.cssText =
-        'align-self:center;border-radius:0.25rem;background:#fff;padding:0.5rem;';
+    qrImage.style.cssText = 'align-self:center;border-radius:0.25rem;background:#fff;padding:0.5rem;';
 
     const secretText = document.createElement('p');
     secretText.textContent = secret;
@@ -248,11 +245,7 @@ function renderSetupForm(secret, uri, error) {
                 }
             })
             .catch((err) => {
-                renderSetupForm(
-                    secret,
-                    uri,
-                    err.message ?? 'Could not reach the server.'
-                );
+                renderSetupForm(secret, uri, err.message ?? 'Could not reach the server.');
             });
     });
 
@@ -298,7 +291,8 @@ async function confirmSetup(secret, code) {
  * `/api/totp/setup`'s status code doubles as "is this server already
  * enrolled?" — 200 means no (and hands back a fresh secret + QR URI to
  * enroll with), 403 means yes (nothing to do here but log in normally).
- * @returns {Promise<{ needed: true, secret: string, uri: string } | { needed: false }>}
+ *
+ * @returns {Promise<{ needed: true; secret: string; uri: string } | { needed: false }>}
  */
 async function checkTotpSetupNeeded() {
     const response = await fetch('/api/totp/setup', {
@@ -328,6 +322,7 @@ async function checkTotpSetupNeeded() {
  * expired), anything else means the login form can be skipped entirely.
  * The new cookie is set by the response's `Set-Cookie` header; nothing
  * here needs to touch the token itself.
+ *
  * @returns {Promise<boolean>}
  */
 async function refreshSession() {

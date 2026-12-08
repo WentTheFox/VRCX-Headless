@@ -27,10 +27,7 @@ import { installSQLiteGlobal, SQLiteShim } from './shims/sqlite.js';
 export function readTargetDatabaseVersion() {
     const fallback = 16;
     try {
-        const source = readFileSync(
-            path.join(repoRoot, 'src', 'stores', 'vrcx.js'),
-            'utf8'
-        );
+        const source = readFileSync(path.join(repoRoot, 'src', 'stores', 'vrcx.js'), 'utf8');
         const match = source.match(/const\s+databaseVersion\s*=\s*(\d+)\s*;/);
         if (match) {
             return Number(match[1]);
@@ -40,10 +37,7 @@ export function readTargetDatabaseVersion() {
                 `falling back to ${fallback}. Check the upstream-merge checklist in CLAUDE.md.`
         );
     } catch (err) {
-        log.warn(
-            'Could not read src/stores/vrcx.js for the schema version',
-            err
-        );
+        log.warn('Could not read src/stores/vrcx.js for the schema version', err);
     }
     return fallback;
 }
@@ -52,21 +46,19 @@ export function readTargetDatabaseVersion() {
  * @typedef {object} DatabaseHandle
  * @property {string} databasePath
  * @property {SQLiteShim} sqlite
- * @property {Record<string, Function>} database the ~190-method repository facade
- * @property {{ userId: string, userPrefix: string, maxTableSize: number, searchTableSize: number }} dbVars
+ * @property {Record<string, Function>} database The ~190-method repository facade
+ * @property {{ userId: string; userPrefix: string; maxTableSize: number; searchTableSize: number }} dbVars
  * @property {any} configRepository
  * @property {() => void} close
  */
 
 /**
- * @param {{ readOnly?: boolean, create?: boolean, databasePath?: string }} [options]
+ * @param {{ readOnly?: boolean; create?: boolean; databasePath?: string }} [options]
  * @returns {Promise<DatabaseHandle>}
  */
 export async function openDatabase(options = {}) {
     const resolved = resolveDatabasePath();
-    const databasePath = options.databasePath
-        ? path.resolve(options.databasePath)
-        : resolved.databasePath;
+    const databasePath = options.databasePath ? path.resolve(options.databasePath) : resolved.databasePath;
 
     if (!existsSync(databasePath)) {
         if (options.create === false) {
@@ -87,10 +79,8 @@ export async function openDatabase(options = {}) {
     // Imported *after* `window.SQLite` exists. These are the real upstream
     // modules; the alias map in server/aliases.js swaps out their browser-only
     // dependencies at resolution time.
-    const { database, dbVars } =
-        await import('../../src/services/database/index.js');
-    const { default: configRepository } =
-        await import('../../src/services/config.js');
+    const { database, dbVars } = await import('../../src/services/database/index.js');
+    const { default: configRepository } = await import('../../src/services/config.js');
     installFeedDedup(database, dbVars);
     // After the dedup wrapper, so a collapsed duplicate event still upserts once.
     installSeenAvatars(database, dbVars);
@@ -117,19 +107,16 @@ export async function openDatabase(options = {}) {
  * (src/stores/vrcx.js:updateDatabaseVersion), minus the UI.
  *
  * @param {DatabaseHandle} handle
- * @param {{ userId?: string }} [options] when given, also creates that account's
+ * @param {{ userId?: string }} [options] When given, also creates that account's
  *   per-user prefixed tables, as the desktop app does after login.
- * @returns {Promise<{ fromVersion: number, toVersion: number, migrated: boolean }>}
+ * @returns {Promise<{ fromVersion: number; toVersion: number; migrated: boolean }>}
  */
 export async function migrate(handle, options = {}) {
     const { database, configRepository } = handle;
     const toVersion = readTargetDatabaseVersion();
 
     await configRepository.init();
-    const fromVersion = await configRepository.getInt(
-        'VRCX_databaseVersion',
-        0
-    );
+    const fromVersion = await configRepository.getInt('VRCX_databaseVersion', 0);
 
     if (options.userId) {
         // `upgradeDatabaseVersion` discovers per-user tables via `sqlite_schema`

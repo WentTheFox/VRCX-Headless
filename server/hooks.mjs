@@ -3,10 +3,8 @@
  *
  * Two jobs, both in service of the "never edit `src/**`" invariant:
  *
- *   1. Emulate Vite's resolver, so VRCX's extensionless / directory imports
- *      (`from '../database'`) work under plain Node.
- *   2. Apply the alias map in ./aliases.js, swapping browser-only modules for
- *      headless stubs at resolution time.
+ * 1. Emulate Vite's resolver, so VRCX's extensionless / directory imports (`from '../database'`) work under plain Node.
+ * 2. Apply the alias map in ./aliases.js, swapping browser-only modules for headless stubs at resolution time.
  *
  * It also forces `format: 'module'` for everything under `src/`, because the
  * root package.json has no `"type": "module"` and Node would otherwise parse
@@ -16,40 +14,25 @@ import { existsSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import {
-    aliases,
-    packageAliases,
-    resolveExtensions,
-    resolveIndexFiles
-} from './aliases.js';
+import { aliases, packageAliases, resolveExtensions, resolveIndexFiles } from './aliases.js';
 
-const repoRoot = path.resolve(
-    path.dirname(fileURLToPath(import.meta.url)),
-    '..'
-);
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const srcRoot = path.join(repoRoot, 'src');
 
 /** Alias map with absolute, normalised keys. */
 const aliasMap = new Map(
-    Object.entries(aliases).map(([from, to]) => [
-        path.join(repoRoot, from),
-        path.join(repoRoot, to)
-    ])
+    Object.entries(aliases).map(([from, to]) => [path.join(repoRoot, from), path.join(repoRoot, to)])
 );
 
 /** Bare npm specifier -> absolute shim path. */
-const packageAliasMap = new Map(
-    Object.entries(packageAliases).map(([from, to]) => [
-        from,
-        path.join(repoRoot, to)
-    ])
-);
+const packageAliasMap = new Map(Object.entries(packageAliases).map(([from, to]) => [from, path.join(repoRoot, to)]));
 
 /**
  * Resolve a path the way Vite would: exact file, then with extensions, then as
  * a directory index.
- * @param {string} basePath absolute, extension-less or exact path
- * @returns {string | null} absolute path to an existing file
+ *
+ * @param {string} basePath Absolute, extension-less or exact path
+ * @returns {string | null} Absolute path to an existing file
  */
 function resolveLikeVite(basePath) {
     for (const ext of resolveExtensions) {
@@ -83,11 +66,7 @@ export async function resolve(specifier, context, nextResolve) {
         };
     }
 
-    if (
-        specifier.startsWith('./') ||
-        specifier.startsWith('../') ||
-        specifier.startsWith('/')
-    ) {
+    if (specifier.startsWith('./') || specifier.startsWith('../') || specifier.startsWith('/')) {
         const parentPath = context.parentURL?.startsWith('file:')
             ? fileURLToPath(context.parentURL)
             : path.join(process.cwd(), 'index.js');

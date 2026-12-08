@@ -8,7 +8,7 @@
  * `src/services/webapi.js` takes the **non-LINUX** branch:
  *
  *     const item = await WebApi.Execute(options);
- *     if (item.Item1 === -1) throw item.Item2;      // a bare STRING, not Error
+ *     if (item.Item1 === -1) throw item.Item2; // a bare STRING, not Error
  *     return { status: item.Item1, data: item.Item2 };
  *
  * So `Execute` returns a `{Item1, Item2}` tuple and never throws; transport
@@ -30,12 +30,7 @@ const MAX_REDIRECTS = 20;
  * for these; no server-side call site reaches them yet, so they fail loudly
  * rather than silently doing the wrong thing.
  */
-const UPLOAD_FLAGS = [
-    'uploadImage',
-    'uploadImageLegacy',
-    'uploadImagePrint',
-    'uploadFilePUT'
-];
+const UPLOAD_FLAGS = ['uploadImage', 'uploadImageLegacy', 'uploadImagePrint', 'uploadFilePUT'];
 
 /**
  * @param {unknown} headers
@@ -67,9 +62,7 @@ export function describeFetchError(err) {
     let cause = err?.cause;
     while (cause && !seen.has(cause)) {
         seen.add(cause);
-        const parts = [cause.code, cause.message]
-            .filter(Boolean)
-            .filter((part, i, all) => all.indexOf(part) === i);
+        const parts = [cause.code, cause.message].filter(Boolean).filter((part, i, all) => all.indexOf(part) === i);
         if (cause.errors?.length) {
             parts.push(...cause.errors.map((e) => [e.code, e.message].filter(Boolean).join(' ')));
         }
@@ -87,7 +80,7 @@ export class WebApiShim {
     #userAgent;
 
     /**
-     * @param {{ cookies: import('../cookies.js').CookieStore, userAgent: string }} options
+     * @param {{ cookies: import('../cookies.js').CookieStore; userAgent: string }} options
      */
     constructor({ cookies, userAgent }) {
         this.#cookies = cookies;
@@ -96,7 +89,7 @@ export class WebApiShim {
 
     /**
      * @param {Record<string, any>} options
-     * @returns {Promise<{ Item1: number, Item2: string }>}
+     * @returns {Promise<{ Item1: number; Item2: string }>}
      */
     async Execute(options) {
         try {
@@ -128,7 +121,7 @@ export class WebApiShim {
     }
 
     /**
-     * @returns {string} base64 cookie blob, in Dotnet/WebApi.cs's format
+     * @returns {string} Base64 cookie blob, in Dotnet/WebApi.cs's format
      */
     GetCookies() {
         return this.#cookies.serialize();
@@ -147,7 +140,7 @@ export class WebApiShim {
     }
 
     /**
-     * api.avtrdb.com requires every client to identify itself with app name,
+     * Api.avtrdb.com requires every client to identify itself with app name,
      * version and contact details (https://avtrdb.com/faq#06_public_use) and
      * blocks the bare `VRCX <version>` agent, which carries no contact. The
      * headless server is its own client, so it identifies as such there, using
@@ -178,7 +171,7 @@ export class WebApiShim {
 
     /**
      * @param {Record<string, any>} options
-     * @returns {Promise<{ Item1: number, Item2: string }>}
+     * @returns {Promise<{ Item1: number; Item2: string }>}
      */
     async #send(options) {
         const method = String(options.method ?? 'GET').toUpperCase();
@@ -209,14 +202,9 @@ export class WebApiShim {
         }
 
         let body;
-        if (
-            method !== 'GET' &&
-            method !== 'HEAD' &&
-            options.body !== undefined
-        ) {
+        if (method !== 'GET' && method !== 'HEAD' && options.body !== undefined) {
             body = String(options.body);
-            outgoing['Content-Type'] =
-                contentType ?? 'text/plain;charset=utf-8';
+            outgoing['Content-Type'] = contentType ?? 'text/plain;charset=utf-8';
         }
 
         let url = String(options.url);
@@ -245,12 +233,7 @@ export class WebApiShim {
             }
 
             const location = response.headers.get('location');
-            if (
-                location &&
-                response.status >= 300 &&
-                response.status < 400 &&
-                redirects < MAX_REDIRECTS
-            ) {
+            if (location && response.status >= 300 && response.status < 400 && redirects < MAX_REDIRECTS) {
                 redirects += 1;
                 url = new URL(location, url).href;
                 log.debug(`Following redirect to ${url}`);
@@ -263,15 +246,12 @@ export class WebApiShim {
 
     /**
      * @param {Response} response
-     * @returns {Promise<{ Item1: number, Item2: string }>}
+     * @returns {Promise<{ Item1: number; Item2: string }>}
      */
     async #readBody(response) {
         const responseContentType = response.headers.get('content-type') ?? '';
 
-        if (
-            responseContentType.includes('image/') ||
-            responseContentType.includes('application/octet-stream')
-        ) {
+        if (responseContentType.includes('image/') || responseContentType.includes('application/octet-stream')) {
             // Dotnet/WebApi.cs:468 hardcodes the `image/png` prefix regardless
             // of the real type. Callers depend on that exact shape.
             const buffer = Buffer.from(await response.arrayBuffer());
@@ -295,7 +275,7 @@ export class WebApiShim {
      * `worlds/{id}`, or either from any other JSON).
      *
      * @param {Record<string, any>} options
-     * @param {{ Item1: number, Item2: string }} result
+     * @param {{ Item1: number; Item2: string }} result
      */
     #observe(options, result) {
         recordUserFromResponse(options, result);

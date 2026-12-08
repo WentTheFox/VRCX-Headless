@@ -6,13 +6,12 @@
  * since the last restart is unknown until the API is asked again. This table
  * is the server-side memory behind that:
  *
- *  - **Writes** happen at the one choke point every VRChat response passes
- *    through, the WebApi shim ({@link recordFromResponse}): `GET users/{id}`,
- *    the friends list pages and user searches. That covers fetches made by the
- *    server's own stores and by clients proxying through `/api/rpc`, mass calls
- *    included, without touching a single upstream call site.
- *  - **Reads** go through {@link resolveUser} (public API) and
- *    {@link getStoredUser} (the `usercache` RPC target the clients use).
+ * - **Writes** happen at the one choke point every VRChat response passes through, the WebApi shim
+ *   ({@link recordFromResponse}): `GET users/{id}`, the friends list pages and user searches. That covers fetches made
+ *   by the server's own stores and by clients proxying through `/api/rpc`, mass calls included, without touching a
+ *   single upstream call site.
+ * - **Reads** go through {@link resolveUser} (public API) and {@link getStoredUser} (the `usercache` RPC target the
+ *   clients use).
  *
  * The stored object is the full user JSON as VRChat returned it. Nothing
  * private lives in it: `users/{id}` and friend-list entries are what any
@@ -22,11 +21,11 @@
  *
  * `resolveUser` order for the single-user public route:
  *
- *  1. the in-memory store cache (always fresh enough, kept current by the pipeline);
- *  2. this table, if the row is younger than {@link FRESH_MS};
- *  3. VRChat (`users/{id}`), then persisted here, when logged in;
- *  4. a stale row from this table if VRChat can't be reached or errors;
- *  5. otherwise `null` (the route answers 404).
+ * 1. The in-memory store cache (always fresh enough, kept current by the pipeline);
+ * 2. This table, if the row is younger than {@link FRESH_MS};
+ * 3. VRChat (`users/{id}`), then persisted here, when logged in;
+ * 4. A stale row from this table if VRChat can't be reached or errors;
+ * 5. Otherwise `null` (the route answers 404).
  *
  * Protection for the account's rate limit: concurrent lookups of one id share
  * a single request, and a failed lookup is remembered for {@link NEGATIVE_MS}.
@@ -63,13 +62,13 @@ const inFlight = new Map();
 /** @type {Map<string, number>} */
 const failedAt = new Map();
 
-/** @returns {number} milliseconds a stored user may be served in place of an API call */
+/** @returns {number} Milliseconds a stored user may be served in place of an API call */
 export function storedTtlMs() {
     const configured = Number(process.env.VRCX_USER_CACHE_TTL);
     return Number.isFinite(configured) && configured > 0 ? configured * 1000 : DEFAULT_STORED_TTL_MS;
 }
 
-/** @returns {Promise<boolean>} whether the table is usable */
+/** @returns {Promise<boolean>} Whether the table is usable */
 function ensureTable() {
     ready ??= sqliteService.executeNonQuery(CREATE_TABLE).then(
         () => true,
@@ -179,7 +178,7 @@ export function recordFromResponse(options, result) {
  * A stored user for the clients' "do I need to ask VRChat?" check.
  *
  * @param {string} userId
- * @returns {Promise<{ user: any; fetchedAt: number } | null>} null if unknown or older than {@link storedTtlMs}
+ * @returns {Promise<{ user: any; fetchedAt: number } | null>} Null if unknown or older than {@link storedTtlMs}
  */
 export async function getStoredUser(userId) {
     if (typeof userId !== 'string' || !USER_ID_RE.test(userId)) {

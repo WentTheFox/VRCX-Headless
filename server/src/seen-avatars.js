@@ -12,12 +12,11 @@
  * `database/index.js` (which would be a merge surface), and absent from the
  * desktop app, which simply ignores it.
  *
- *  - `initUserTables` is wrapped: the user's feed table name is only known
- *    after login, so that is when the table is created and, once, backfilled
- *    from the feed in the background (resumable, batched, and never holding
- *    the event loop for more than one small batch: see `backfill`).
- *  - `addAvatarToDatabase` is wrapped: every new feed event upserts its row.
- *  - `getSeenAvatarsByOwner(ownerId)` is the read the client calls over RPC.
+ * - `initUserTables` is wrapped: the user's feed table name is only known after login, so that is when the table is
+ *   created and, once, backfilled from the feed in the background (resumable, batched, and never holding the event loop
+ *   for more than one small batch: see `backfill`).
+ * - `addAvatarToDatabase` is wrapped: every new feed event upserts its row.
+ * - `getSeenAvatarsByOwner(ownerId)` is the read the client calls over RPC.
  */
 import sqliteService from '../../src/services/sqlite.js';
 import { extractFileId } from '../../src/shared/utils/fileUtils.js';
@@ -68,7 +67,7 @@ FROM json_each(@rows) WHERE true
 ${MERGE}`;
 
 /**
- * @param {{ ownerId?: string, avatarName?: string, imageUrl?: string, thumbnailImageUrl?: string, seen?: string }} row
+ * @param {{ ownerId?: string; avatarName?: string; imageUrl?: string; thumbnailImageUrl?: string; seen?: string }} row
  */
 async function upsert({ ownerId, avatarName, imageUrl, thumbnailImageUrl, seen }) {
     const fileId = extractFileId(imageUrl ?? '');
@@ -193,7 +192,7 @@ export async function backfill(userPrefix) {
 }
 
 /**
- * @param {Record<string, Function>} database the real `database` facade
+ * @param {Record<string, Function>} database The real `database` facade
  * @param {{ userPrefix: string }} dbVars
  */
 export function installSeenAvatars(database, dbVars) {

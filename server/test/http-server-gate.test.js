@@ -13,7 +13,7 @@ import { createHttpServer } from '../src/http-server.js';
 let servers = [];
 
 /**
- * @returns {{ promise: Promise<void>, resolve: (value?: any) => void, reject: (reason?: any) => void }}
+ * @returns {{ promise: Promise<void>; resolve: (value?: any) => void; reject: (reason?: any) => void }}
  */
 function deferred() {
     /** @type {(value?: any) => void} */
@@ -29,7 +29,7 @@ function deferred() {
 
 /**
  * @param {Promise<void>} ready
- * @returns {Promise<string>} origin
+ * @returns {Promise<string>} Origin
  */
 async function startGatedServer(ready) {
     // Avoids `hasServerTotp` needing a real database once the gate opens.

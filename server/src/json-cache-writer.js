@@ -27,12 +27,14 @@ export const WRITE_CHUNK = 100;
  *     scopeColumn?: string;
  *     noun?: string;
  *     ensureTable: () => Promise<boolean>;
- * }} options `scopeColumn` is a second key column every write names a value for (`entity_type`); `noun` names an item
+ * }} options
+ *   `scopeColumn` is a second key column every write names a value for (`entity_type`); `noun` names an item
  *   in log lines when a write has no scope (`user`; default `row`); `ensureTable` says whether the table is usable
  * @returns {{
  *     write: (items: { id: string }[], scope?: string) => Promise<void>;
  *     reset: () => void;
- * }} `write` persists items that are already validated; `reset` is for tests
+ * }}
+ *   `write` persists items that are already validated; `reset` is for tests
  */
 export function createJsonCacheWriter({ table, idColumn, scopeColumn, noun = 'row', ensureTable }) {
     const key = scopeColumn ? `${scopeColumn}, ${idColumn}` : idColumn;
@@ -47,7 +49,7 @@ ON CONFLICT (${key}) DO UPDATE SET data = excluded.data, fetched_at = excluded.f
     /**
      * @param {string[]} ids
      * @param {string | undefined} scope
-     * @returns {Promise<Map<string, any>>} the stored objects among them; a row that no longer parses counts as absent
+     * @returns {Promise<Map<string, any>>} The stored objects among them; a row that no longer parses counts as absent
      */
     async function readStored(ids, scope) {
         /** @type {Map<string, any>} */

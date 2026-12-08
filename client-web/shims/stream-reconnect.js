@@ -21,10 +21,10 @@ const MAX_DELAY_MS = 10000;
 
 /**
  * @param {{
- *   reconnect?: () => unknown,
- *   shouldRetry?: () => boolean,
- *   schedule?: typeof setTimeout,
- *   cancel?: typeof clearTimeout
+ *     reconnect?: () => unknown;
+ *     shouldRetry?: () => boolean;
+ *     schedule?: typeof setTimeout;
+ *     cancel?: typeof clearTimeout;
  * }} [deps]
  */
 export function createStreamReconnector({

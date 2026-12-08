@@ -73,7 +73,7 @@ export function base32Decode(encoded) {
 }
 
 /**
- * @returns {string} a new random base32-encoded secret
+ * @returns {string} A new random base32-encoded secret
  */
 export function generateTotpSecret() {
     return base32Encode(crypto.randomBytes(SECRET_BYTES));
@@ -81,17 +81,15 @@ export function generateTotpSecret() {
 
 /**
  * RFC 4226 HOTP with dynamic truncation.
+ *
  * @param {Buffer} secretBytes
  * @param {number} counter
- * @returns {string} zero-padded `DIGITS`-length code
+ * @returns {string} Zero-padded `DIGITS`-length code
  */
 function hotp(secretBytes, counter) {
     const counterBuffer = Buffer.alloc(8);
     counterBuffer.writeBigUInt64BE(BigInt(counter));
-    const hmac = crypto
-        .createHmac('sha1', secretBytes)
-        .update(counterBuffer)
-        .digest();
+    const hmac = crypto.createHmac('sha1', secretBytes).update(counterBuffer).digest();
     const offset = hmac[hmac.length - 1] & 0xf;
     const binary =
         ((hmac[offset] & 0x7f) << 24) |
@@ -103,7 +101,7 @@ function hotp(secretBytes, counter) {
 
 /**
  * @param {string} base32Secret
- * @param {number} [at] unix ms — defaults to `Date.now()`, parameterized so
+ * @param {number} [at] Unix ms — defaults to `Date.now()`, parameterized so
  *   tests can pin it against RFC 6238's own published test vectors
  * @returns {string}
  */
@@ -141,11 +139,7 @@ export function verifyTotpCode(base32Secret, code, at = Date.now()) {
     }
     const secretBytes = base32Decode(base32Secret);
     const counter = Math.floor(at / 1000 / STEP_SECONDS);
-    for (
-        let delta = -VERIFY_WINDOW_STEPS;
-        delta <= VERIFY_WINDOW_STEPS;
-        delta++
-    ) {
+    for (let delta = -VERIFY_WINDOW_STEPS; delta <= VERIFY_WINDOW_STEPS; delta++) {
         if (timingSafeStringEqual(hotp(secretBytes, counter + delta), code)) {
             return true;
         }
@@ -157,6 +151,7 @@ export function verifyTotpCode(base32Secret, code, at = Date.now()) {
  * A standard `otpauth://` provisioning URI (the informal "Key URI Format"
  * every mainstream TOTP app, including Bitwarden, accepts for manual
  * import/paste) — `setup-totp` prints this alongside the raw secret.
+ *
  * @param {string} base32Secret
  * @param {string} label
  * @param {string} [issuer]

@@ -37,7 +37,6 @@ import { createStreamReconnector } from '../../client-web/shims/stream-reconnect
 
 const RELAY_DOMAIN = 'vrcx-desktop-stream:';
 
-
 export function installPipelineRelay() {
     AppDebug.websocketDomain = RELAY_DOMAIN;
 

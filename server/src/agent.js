@@ -42,7 +42,12 @@ class DesktopAgent extends EventEmitter {
         super();
         /** @type {import('ws').WebSocket | null} */
         this.socket = null;
-        /** @type {Map<string, { resolve: (value: any) => void, reject: (err: Error) => void, timer: NodeJS.Timeout }>} */
+        /**
+         * @type {Map<
+         *     string,
+         *     { resolve: (value: any) => void; reject: (err: Error) => void; timer: NodeJS.Timeout }
+         * >}
+         */
         this.pending = new Map();
         // Bounds `server/src/shims/clock.js`'s "self" activity horizon — see
         // that file's own doc comment. Pinned to server-boot time until a
@@ -65,7 +70,7 @@ class DesktopAgent extends EventEmitter {
      * present: live (`Date.now()`) while connected, frozen at the moment of
      * the most recent disconnect otherwise.
      *
-     * @returns {number} epoch ms
+     * @returns {number} Epoch ms
      */
     getPresenceHorizon() {
         return this.isConnected() ? Date.now() : this.lastSeenAt;
@@ -96,7 +101,7 @@ class DesktopAgent extends EventEmitter {
      * @param {import('node:buffer').Buffer | ArrayBuffer | Buffer[]} data
      */
     #handleMessage(data) {
-        /** @type {{ requestId?: unknown, ok?: unknown, result?: unknown, error?: unknown }} */
+        /** @type {{ requestId?: unknown; ok?: unknown; result?: unknown; error?: unknown }} */
         let message;
         try {
             message = JSON.parse(data.toString());
@@ -116,9 +121,7 @@ class DesktopAgent extends EventEmitter {
         if (ok) {
             pending.resolve(result);
         } else {
-            pending.reject(
-                new Error(typeof error === 'string' ? error : 'Agent call failed')
-            );
+            pending.reject(new Error(typeof error === 'string' ? error : 'Agent call failed'));
         }
     }
 
@@ -147,16 +150,10 @@ class DesktopAgent extends EventEmitter {
         return new Promise((resolve, reject) => {
             const timer = setTimeout(() => {
                 this.pending.delete(requestId);
-                reject(
-                    new Error(
-                        `Desktop agent call timed out: ${className}.${methodName}`
-                    )
-                );
+                reject(new Error(`Desktop agent call timed out: ${className}.${methodName}`));
             }, CALL_TIMEOUT_MS);
             this.pending.set(requestId, { resolve, reject, timer });
-            this.socket.send(
-                JSON.stringify({ requestId, className, methodName, args })
-            );
+            this.socket.send(JSON.stringify({ requestId, className, methodName, args }));
         });
     }
 }

@@ -43,7 +43,12 @@ describe('entity cache backfill helpers', () => {
     });
 
     it('lets newer data win and older data only fill gaps', () => {
-        const item = { type: 'world', id: WORLD, at: '2026-02-01T00:00:00.000Z', fields: { name: 'New', imageUrl: 'i' } };
+        const item = {
+            type: 'world',
+            id: WORLD,
+            at: '2026-02-01T00:00:00.000Z',
+            fields: { name: 'New', imageUrl: 'i' }
+        };
         expect(mergeCandidate(item, undefined)).toEqual({
             data: { id: WORLD, name: 'New', imageUrl: 'i', $backfilled: true },
             fetchedAt: item.at
@@ -58,7 +63,9 @@ describe('entity cache backfill helpers', () => {
             data: { id: WORLD, name: 'Live', imageUrl: 'i' },
             fetchedAt: newer.fetchedAt
         });
-        expect(mergeCandidate(item, { data: { id: WORLD, name: 'Live', imageUrl: 'x' }, fetchedAt: newer.fetchedAt })).toBeNull();
+        expect(
+            mergeCandidate(item, { data: { id: WORLD, name: 'Live', imageUrl: 'x' }, fetchedAt: newer.fetchedAt })
+        ).toBeNull();
     });
 });
 
@@ -158,7 +165,7 @@ describe('backfillEntityCache', () => {
         });
         expect((await getFreshEntity('world', WORLD))?.entity.name).toBe('Live Name');
 
-        run("DELETE FROM entity_cache_meta");
+        run('DELETE FROM entity_cache_meta');
         run('DELETE FROM entity_cache');
         await backfillEntityCache(PREFIX);
         expect(await getFreshEntity('world', WORLD)).toBeNull();
@@ -168,10 +175,12 @@ describe('backfillEntityCache', () => {
 
     it('resumes from its cursor instead of rescanning', async () => {
         await backfillEntityCache(PREFIX);
-        const before = handle.sqlite.Execute("SELECT key, value FROM entity_cache_meta WHERE key = 'cursor:gamelog_location'");
+        const before = handle.sqlite.Execute(
+            "SELECT key, value FROM entity_cache_meta WHERE key = 'cursor:gamelog_location'"
+        );
         run('DELETE FROM entity_cache');
         await backfillEntityCache(PREFIX);
-        const after = handle.sqlite.Execute("SELECT COUNT(*) FROM entity_cache");
+        const after = handle.sqlite.Execute('SELECT COUNT(*) FROM entity_cache');
         expect(before[0][1]).not.toBe('0');
         expect(after[0][0]).toBe(0);
     });

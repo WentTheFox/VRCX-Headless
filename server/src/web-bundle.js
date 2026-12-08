@@ -37,15 +37,7 @@
  * automatic path entirely (the CLI still works).
  */
 import { createHash } from 'node:crypto';
-import {
-    createWriteStream,
-    existsSync,
-    mkdirSync,
-    readFileSync,
-    renameSync,
-    rmSync,
-    writeFileSync
-} from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import https from 'node:https';
 import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
@@ -80,6 +72,7 @@ export function webBundleRoot() {
  * Automatic installs are on by default (matching the desktop client's own
  * fork-updater behaviour); `VRCX_WEB_BUNDLE_UPDATE=0` turns them off without
  * disabling the explicit `update-web-bundle` command.
+ *
  * @returns {boolean}
  */
 export function isWebBundleAutoUpdateEnabled() {
@@ -89,7 +82,8 @@ export function isWebBundleAutoUpdateEnabled() {
 /**
  * The installed bundle's metadata, or `null` when nothing has been installed
  * (or the directory it points at vanished — e.g. a wiped volume).
- * @returns {{ tag: string, digest: string, asset: string, installedAt: string } | null}
+ *
+ * @returns {{ tag: string; digest: string; asset: string; installedAt: string } | null}
  */
 export function readInstalledWebBundle() {
     const statePath = path.join(webBundleRoot(), STATE_FILE_NAME);
@@ -112,6 +106,7 @@ export function readInstalledWebBundle() {
  * Directories `serveWebClient()` searches, in order: the installed bundle,
  * the previous bundle (still needed by a browser that loaded the old
  * `index.html` a moment before the swap), then the one baked into the image.
+ *
  * @returns {string[]}
  */
 export function getWebClientRoots() {
@@ -134,11 +129,10 @@ export function getWebClientRoots() {
 /**
  * @param {unknown} digest GitHub's `asset.digest` (e.g. `sha256:<64 hex>`)
  * @param {string} assetName
- * @returns {string} the lower-case hex digest
+ * @returns {string} The lower-case hex digest
  */
 export function parseSha256Digest(digest, assetName) {
-    const match =
-        typeof digest === 'string' ? digest.match(/^sha256:([0-9a-f]{64})$/) : null;
+    const match = typeof digest === 'string' ? digest.match(/^sha256:([0-9a-f]{64})$/) : null;
     if (!match) {
         throw new Error(
             `Release asset ${assetName} has no usable sha256 digest (got ${JSON.stringify(digest)}); refusing to install it unverified.`
@@ -148,8 +142,8 @@ export function parseSha256Digest(digest, assetName) {
 }
 
 /**
- * @param {{ assets?: Array<{ name: string }> } | null} release
- * @returns {{ name: string, digest?: string, downloadUrl: string, size?: number } | null}
+ * @param {{ assets?: { name: string }[] } | null} release
+ * @returns {{ name: string; digest?: string; downloadUrl: string; size?: number } | null}
  */
 export function selectWebBundleAsset(release) {
     const assets = release?.assets;
@@ -167,12 +161,11 @@ export function selectWebBundleAsset(release) {
 }
 
 /**
- * @param {string} tag e.g. `v20261114.10.1`, with or without the `v`
- * @returns {{ major: number, minor: number, patch: number } | null}
+ * @param {string} tag E.g. `v20261114.10.1`, with or without the `v`
+ * @returns {{ major: number; minor: number; patch: number } | null}
  */
 export function parseForkTag(tag) {
-    const match =
-        typeof tag === 'string' ? tag.match(/^v?(\d{8})\.(\d+)\.(\d+)$/) : null;
+    const match = typeof tag === 'string' ? tag.match(/^v?(\d{8})\.(\d+)\.(\d+)$/) : null;
     if (!match) {
         return null;
     }
@@ -239,6 +232,7 @@ function tarOctal(header, offset, length) {
 /**
  * PAX extended header records: `<length> <key>=<value>\n`, where `<length>`
  * counts the whole record including itself.
+ *
  * @param {Buffer} data
  * @returns {Record<string, string>}
  */
@@ -250,10 +244,7 @@ function parsePaxRecords(data) {
         if (space === -1) {
             break;
         }
-        const length = Number.parseInt(
-            data.subarray(offset, space).toString('latin1'),
-            10
-        );
+        const length = Number.parseInt(data.subarray(offset, space).toString('latin1'), 10);
         if (!Number.isFinite(length) || length <= 0 || offset + length > data.length) {
             break;
         }
@@ -270,8 +261,9 @@ function parsePaxRecords(data) {
 /**
  * Rejects anything that could land outside the extraction directory, plus
  * backslashes (never produced by the CI tar, and an escape vector on Windows).
+ *
  * @param {string} name
- * @returns {string} the normalized, relative path
+ * @returns {string} The normalized, relative path
  */
 function normalizeEntryName(name) {
     if (name.includes('\0') || name.includes('\\')) {
@@ -297,8 +289,8 @@ function normalizeEntryName(name) {
  * and any path that would escape it.
  *
  * @param {string} archivePath
- * @param {string} destDir must already exist
- * @returns {string[]} relative paths written
+ * @param {string} destDir Must already exist
+ * @returns {string[]} Relative paths written
  */
 export function extractTarGz(archivePath, destDir) {
     const buffer = gunzipSync(readFileSync(archivePath), {
@@ -366,8 +358,7 @@ export function extractTarGz(archivePath, destDir) {
             throw new Error('Refusing truncated archive entry');
         }
         const data = buffer.subarray(offset + 512, dataEnd);
-        const rawName =
-            pendingName ?? (isUstar && prefixField ? `${prefixField}/${nameField}` : nameField);
+        const rawName = pendingName ?? (isUstar && prefixField ? `${prefixField}/${nameField}` : nameField);
         pendingName = null;
         pendingSize = null;
         const relative = normalizeEntryName(rawName);
@@ -402,10 +393,14 @@ export function extractTarGz(archivePath, destDir) {
 /**
  * @param {string} url
  * @param {string} destPath
- * @param {{ expectedSha256: string, maxBytes?: number, redirectsLeft?: number }} options
+ * @param {{ expectedSha256: string; maxBytes?: number; redirectsLeft?: number }} options
  * @returns {Promise<{ bytes: number }>}
  */
-function downloadToFile(url, destPath, { expectedSha256, maxBytes = MAX_ARCHIVE_BYTES, redirectsLeft = MAX_REDIRECTS }) {
+function downloadToFile(
+    url,
+    destPath,
+    { expectedSha256, maxBytes = MAX_ARCHIVE_BYTES, redirectsLeft = MAX_REDIRECTS }
+) {
     return new Promise((resolve, reject) => {
         let settled = false;
         /** @param {Error} error */
@@ -500,15 +495,13 @@ function downloadToFile(url, destPath, { expectedSha256, maxBytes = MAX_ARCHIVE_
 /**
  * Downloads, verifies and swaps in the given release's web bundle.
  *
- * @param {{ tag: string, assets?: Array<{ name: string, digest?: string, downloadUrl: string, size?: number }> }} release
- * @returns {Promise<{ tag: string, digest: string, asset: string, installedAt: string }>}
+ * @param {{ tag: string; assets?: { name: string; digest?: string; downloadUrl: string; size?: number }[] }} release
+ * @returns {Promise<{ tag: string; digest: string; asset: string; installedAt: string }>}
  */
 export async function installWebBundleAsset(release) {
     const asset = selectWebBundleAsset(release);
     if (!asset) {
-        throw new Error(
-            `Release ${release.tag} has no ${WEB_BUNDLE_ASSET_PREFIX}*${WEB_BUNDLE_ASSET_SUFFIX} asset`
-        );
+        throw new Error(`Release ${release.tag} has no ${WEB_BUNDLE_ASSET_PREFIX}*${WEB_BUNDLE_ASSET_SUFFIX} asset`);
     }
     if (typeof asset.downloadUrl !== 'string' || asset.downloadUrl.length === 0) {
         throw new Error(`Release asset ${asset.name} has no download URL`);
@@ -561,10 +554,10 @@ export async function installWebBundleAsset(release) {
 let inFlight = null;
 
 /**
- * @param {{ force?: boolean, manual?: boolean }} [options] `manual` (the CLI)
+ * @param {{ force?: boolean; manual?: boolean }} [options] `manual` (the CLI)
  *   ignores `VRCX_WEB_BUNDLE_UPDATE=0`; `force` bypasses the stale update
  *   check cache.
- * @returns {Promise<object>} a short result object, also used by the CLI
+ * @returns {Promise<object>} A short result object, also used by the CLI
  */
 export function checkForWebBundleUpdate({ force = false, manual = false } = {}) {
     if (!manual && !isWebBundleAutoUpdateEnabled()) {

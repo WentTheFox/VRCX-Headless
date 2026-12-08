@@ -83,9 +83,7 @@ export const dbVars = {
 const localOverrides = {
     setMaxTableSize(limit) {
         dbVars.maxTableSize = limit;
-        rpcCall('db', 'setMaxTableSize', [limit]).catch((err) =>
-            console.error('setMaxTableSize RPC failed', err)
-        );
+        rpcCall('db', 'setMaxTableSize', [limit]).catch((err) => console.error('setMaxTableSize RPC failed', err));
     },
     setSearchTableSize(limit) {
         dbVars.searchTableSize = limit;

@@ -5,13 +5,10 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 
-import {
-    groupInstanceRelay,
-    installGroupInstanceRelay
-} from '../src/group-instance-relay.js';
+import { groupInstanceRelay, installGroupInstanceRelay } from '../src/group-instance-relay.js';
 
 /**
- * @param {(options: any) => Promise<{ Item1: number, Item2: string }>} execute
+ * @param {(options: any) => Promise<{ Item1: number; Item2: string }>} execute
  */
 function fakeWebApi(execute) {
     return { Execute: execute };

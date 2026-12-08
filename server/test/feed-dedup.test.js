@@ -151,7 +151,11 @@ describe('feed write deduplication', () => {
         const [first, second] = await Promise.all([
             handle.database.addGPSToDatabase(entry),
             // From a client over RPC: `undefined` arrives as `null`.
-            handle.database.addGPSToDatabase({ ...entry, previousLocation: null, created_at: '2026-08-18T08:00:01.000Z' })
+            handle.database.addGPSToDatabase({
+                ...entry,
+                previousLocation: null,
+                created_at: '2026-08-18T08:00:01.000Z'
+            })
         ]);
 
         expect(gpsRowCount('wrld_h:1~private(usr_test)')).toBe(1);
@@ -193,8 +197,12 @@ describe('feed write deduplication', () => {
         it('collapses onto the server row for every client, once each', async () => {
             const location = 'wrld_two_clients:1~private(usr_test)';
             await handle.database.addGPSToDatabase(gps(location, '2026-08-19T05:00:00.000Z'));
-            await asClient('clientAAAA1', () => handle.database.addGPSToDatabase(gps(location, '2026-08-19T05:01:00.000Z')));
-            await asClient('clientBBBB2', () => handle.database.addGPSToDatabase(gps(location, '2026-08-19T04:59:00.000Z')));
+            await asClient('clientAAAA1', () =>
+                handle.database.addGPSToDatabase(gps(location, '2026-08-19T05:01:00.000Z'))
+            );
+            await asClient('clientBBBB2', () =>
+                handle.database.addGPSToDatabase(gps(location, '2026-08-19T04:59:00.000Z'))
+            );
 
             expect(gpsRowCount(location)).toBe(1);
         });
@@ -209,7 +217,9 @@ describe('feed write deduplication', () => {
             // A real repeat of the trip the server records later is matched by
             // this client's next report, not swallowed by the first one.
             await handle.database.addGPSToDatabase(gps(location, '2026-08-19T06:05:00.000Z'));
-            await asClient('clientAAAA1', () => handle.database.addGPSToDatabase(gps(location, '2026-08-19T06:05:45.000Z')));
+            await asClient('clientAAAA1', () =>
+                handle.database.addGPSToDatabase(gps(location, '2026-08-19T06:05:45.000Z'))
+            );
 
             expect(gpsRowCount(location)).toBe(2);
         });
@@ -239,7 +249,9 @@ describe('feed write deduplication', () => {
                 groupName: ''
             });
             await handle.database.addOnlineOfflineToDatabase(entry('2026-08-19T08:00:00.000Z'));
-            await asClient('clientAAAA1', () => handle.database.addOnlineOfflineToDatabase(entry('2026-08-19T08:00:45.000Z')));
+            await asClient('clientAAAA1', () =>
+                handle.database.addOnlineOfflineToDatabase(entry('2026-08-19T08:00:45.000Z'))
+            );
 
             const rows = handle.sqlite.Execute(
                 `SELECT COUNT(*) FROM ${handle.dbVars.userPrefix}_feed_online_offline WHERE user_id = 'usr_skew-offline'`

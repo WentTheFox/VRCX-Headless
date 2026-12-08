@@ -24,14 +24,12 @@ import https from 'node:https';
 import { checkForUpdate } from '../src/update-check.js';
 
 /**
- * @param {Record<string, any>} responses keyed by request path
+ * @param {Record<string, any>} responses Keyed by request path
  */
 function mockGithubResponses(responses) {
     https.get.mockImplementation((url, _options, callback) => {
         const path = new URL(url).pathname + new URL(url).search;
-        const matchKey = Object.keys(responses).find((key) =>
-            path.startsWith(key)
-        );
+        const matchKey = Object.keys(responses).find((key) => path.startsWith(key));
         const body = responses[matchKey];
         const res = new EventEmitter();
         res.statusCode = body === undefined ? 404 : 200;
@@ -93,10 +91,7 @@ describe('checkForUpdate', () => {
             '/repos/vrcx-team/VRCX/releases/latest': {
                 tag_name: 'v2026.08.01'
             },
-            '/repos/WentTheFox/VRCX-Headless/tags': [
-                { name: 'v20260718.4.0' },
-                { name: 'v20260718.3.0' }
-            ]
+            '/repos/WentTheFox/VRCX-Headless/tags': [{ name: 'v20260718.4.0' }, { name: 'v20260718.3.0' }]
         });
 
         const result = await checkForUpdate({ force: true });
@@ -106,9 +101,7 @@ describe('checkForUpdate', () => {
         expect(result.forkReleaseTag).toBeNull();
         expect(result.issueTitle).toContain('2026.08.01');
         expect(result.issueBody).toContain('2026.08.01');
-        expect(result.issueUrl).toContain(
-            'https://github.com/WentTheFox/VRCX-Headless/issues/new?'
-        );
+        expect(result.issueUrl).toContain('https://github.com/WentTheFox/VRCX-Headless/issues/new?');
         expect(result.issueUrl).toContain('2026.08.01');
     });
 

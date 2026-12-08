@@ -88,7 +88,7 @@ const BACKUP_INTERMEDIATE = /^VRCX-.*\.(work|work-wal|part)$/;
  * default rather than stopping the server: a typo in a backup setting must
  * not cost more uptime than having no backups would.
  *
- * @param {{ flags?: Record<string, unknown>, env?: Record<string, string | undefined> }} [options]
+ * @param {{ flags?: Record<string, unknown>; env?: Record<string, string | undefined> }} [options]
  * @returns {number}
  */
 export function resolveBackupCount({ flags = {}, env = process.env } = {}) {
@@ -112,8 +112,8 @@ export function resolveBackupCount({ flags = {}, env = process.env } = {}) {
  * Takes one compressed snapshot and rotates older ones out.
  *
  * @param {string} databasePath
- * @param {{ keep?: number, now?: Date }} [options]
- * @returns {Promise<string | null>} the snapshot path, or `null` when nothing
+ * @param {{ keep?: number; now?: Date }} [options]
+ * @returns {Promise<string | null>} The snapshot path, or `null` when nothing
  *   was written (backups disabled, or no database yet - a fresh install
  *   creates one on first run, and there is nothing to protect)
  */
@@ -205,7 +205,7 @@ async function gzipFile(source, destination) {
 /**
  * @param {string} databasePath
  * @param {string} destination
- * @returns {boolean} whether the snapshot was written
+ * @returns {boolean} Whether the snapshot was written
  */
 function writeSqliteSnapshot(databasePath, destination) {
     /** @type {SQLiteShim | undefined} */
@@ -240,7 +240,7 @@ function writeSqliteSnapshot(databasePath, destination) {
  *
  * @param {string} databasePath
  * @param {string} stashPath
- * @returns {boolean} whether a WAL was stashed
+ * @returns {boolean} Whether a WAL was stashed
  */
 function stashWal(databasePath, stashPath) {
     const walPath = `${databasePath}-wal`;
@@ -312,7 +312,7 @@ export const BACKUP_ANCHOR_AGE_MS = 24 * 60 * 60 * 1000;
  *
  * @param {string} directory
  * @param {number} keep
- * @param {Date} now the time of the snapshot just taken
+ * @param {Date} now The time of the snapshot just taken
  */
 function rotateBackups(directory, keep, now) {
     const names = readdirSync(directory)
@@ -343,8 +343,8 @@ function rotateBackups(directory, keep, now) {
 /**
  * Inverse of {@link backupFileName}.
  *
- * @param {string} name a name matching `BACKUP_MAIN`
- * @returns {number} epoch milliseconds
+ * @param {string} name A name matching `BACKUP_MAIN`
+ * @returns {number} Epoch milliseconds
  */
 function backupTime(name) {
     const match = /^VRCX-(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z/.exec(name);

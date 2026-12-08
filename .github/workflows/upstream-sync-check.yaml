@@ -14,172 +14,172 @@
 name: Upstream Sync Check
 
 on:
-    schedule:
-        # Arbitrary time, deliberately not top-of-hour (GitHub Actions'
-        # schedule queue is busiest then, so scheduled runs can lag).
-        - cron: '17 8 * * *'
-    workflow_dispatch:
+  schedule:
+    # Arbitrary time, deliberately not top-of-hour (GitHub Actions'
+    # schedule queue is busiest then, so scheduled runs can lag).
+    - cron: '17 8 * * *'
+  workflow_dispatch:
 
 permissions:
-    contents: read
-    issues: write
+  contents: read
+  issues: write
 
 jobs:
-    check:
-        name: Check for a pending upstream sync
-        runs-on: ubuntu-latest
-        steps:
-            - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-              with:
-                  # The commit comparison below walks main's full ancestry;
-                  # skipping blobs keeps that clone a few MB.
-                  fetch-depth: 0
-                  filter: blob:none
+  check:
+    name: Check for a pending upstream sync
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          # The commit comparison below walks main's full ancestry;
+          # skipping blobs keeps that clone a few MB.
+          fetch-depth: 0
+          filter: blob:none
 
-            - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
 
-            - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-              with:
-                  node-version: lts/*
-                  cache: pnpm
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: lts/*
+          cache: pnpm
 
-            - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile
 
-            # --force bypasses update-check.js's own 6h cache — this runs
-            # once a day, a fresh answer every time is exactly the point.
-            - name: Run check-update
-              id: check
-              env:
-                  # Authenticated GitHub API calls are capped at 5000/hour
-                  # instead of 60/hour *per IP*, and hosted runners share IPs
-                  # — the 2026-12-04 run died on a 403 rate limit.
-                  GH_TOKEN: ${{ github.token }}
-              run: |
-                  set -uo pipefail
-                  status=0
-                  pnpm run --silent server -- check-update --json --force > result.json || status=$?
-                  cat result.json
+      # --force bypasses update-check.js's own 6h cache — this runs
+      # once a day, a fresh answer every time is exactly the point.
+      - name: Run check-update
+        id: check
+        env:
+          # Authenticated GitHub API calls are capped at 5000/hour
+          # instead of 60/hour *per IP*, and hosted runners share IPs
+          # — the 2026-12-04 run died on a 403 rate limit.
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          status=0
+          pnpm run --silent server -- check-update --json --force > result.json || status=$?
+          cat result.json
 
-                  # Exit 0 means "up to date, or a fork release already
-                  # exists". Exit 1 is overloaded: cli.js uses it both for "a
-                  # sync is needed" and for a fatal error (e.g. the GitHub
-                  # API call failing, which writes nothing to result.json and
-                  # used to be misread as "open an issue", then crashed the
-                  # next step parsing an empty file). Discriminate on the
-                  # payload, not the exit code.
-                  if [ "$status" -eq 0 ]; then
-                      echo "needs_issue=false" >> "$GITHUB_OUTPUT"
-                      exit 0
-                  fi
-                  issue_title=$(node -e "try{process.stdout.write(JSON.parse(require('fs').readFileSync('result.json','utf8')).issueTitle||'')}catch{}")
-                  if [ -n "$issue_title" ]; then
-                      echo "needs_issue=true" >> "$GITHUB_OUTPUT"
-                      exit 0
-                  fi
-                  echo "::error::check-update exited $status without a usable result — the GitHub API call itself failed (see the log above). Not opening an issue."
-                  exit 1
+          # Exit 0 means "up to date, or a fork release already
+          # exists". Exit 1 is overloaded: cli.js uses it both for "a
+          # sync is needed" and for a fatal error (e.g. the GitHub
+          # API call failing, which writes nothing to result.json and
+          # used to be misread as "open an issue", then crashed the
+          # next step parsing an empty file). Discriminate on the
+          # payload, not the exit code.
+          if [ "$status" -eq 0 ]; then
+              echo "needs_issue=false" >> "$GITHUB_OUTPUT"
+              exit 0
+          fi
+          issue_title=$(node -e "try{process.stdout.write(JSON.parse(require('fs').readFileSync('result.json','utf8')).issueTitle||'')}catch{}")
+          if [ -n "$issue_title" ]; then
+              echo "needs_issue=true" >> "$GITHUB_OUTPUT"
+              exit 0
+          fi
+          echo "::error::check-update exited $status without a usable result — the GitHub API call itself failed (see the log above). Not opening an issue."
+          exit 1
 
-            # No bookkeeping needed: every synced upstream commit is an
-            # ancestor of main, so "what's outstanding" is just the commits
-            # reachable from upstream master but not from main. A tag-based
-            # release check can't see this — 6 such commits existed on
-            # 2026-12-04 with no newer tag.
-            - name: Count commits behind upstream master
-              id: commits
-              run: |
-                  set -euo pipefail
-                  git fetch --no-tags --filter=blob:none \
-                      https://github.com/vrcx-team/VRCX.git master
-                  ahead=$(git rev-list --count HEAD..FETCH_HEAD)
-                  echo "ahead=$ahead" >> "$GITHUB_OUTPUT"
-                  echo "Upstream master is $ahead commit(s) ahead of main."
-                  if [ "$ahead" -eq 0 ]; then
-                      exit 0
-                  fi
-                  {
-                      echo "Upstream \`vrcx-team/VRCX\` \`master\` is **$ahead** commit(s) ahead of \`main\`:"
-                      echo
-                      echo '```'
-                      git --no-pager log --oneline --no-decorate -20 HEAD..FETCH_HEAD
-                      if [ "$ahead" -gt 20 ]; then
-                          echo "... and $((ahead - 20)) more"
-                      fi
-                      echo '```'
-                      echo
-                      echo "See AGENTS.md §6 for the sync procedure."
-                  } > commits.md
-                  cat commits.md
+      # No bookkeeping needed: every synced upstream commit is an
+      # ancestor of main, so "what's outstanding" is just the commits
+      # reachable from upstream master but not from main. A tag-based
+      # release check can't see this — 6 such commits existed on
+      # 2026-12-04 with no newer tag.
+      - name: Count commits behind upstream master
+        id: commits
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --filter=blob:none \
+              https://github.com/vrcx-team/VRCX.git master
+          ahead=$(git rev-list --count HEAD..FETCH_HEAD)
+          echo "ahead=$ahead" >> "$GITHUB_OUTPUT"
+          echo "Upstream master is $ahead commit(s) ahead of main."
+          if [ "$ahead" -eq 0 ]; then
+              exit 0
+          fi
+          {
+              echo "Upstream \`vrcx-team/VRCX\` \`master\` is **$ahead** commit(s) ahead of \`main\`:"
+              echo
+              echo '```'
+              git --no-pager log --oneline --no-decorate -20 HEAD..FETCH_HEAD
+              if [ "$ahead" -gt 20 ]; then
+                  echo "... and $((ahead - 20)) more"
+              fi
+              echo '```'
+              echo
+              echo "See AGENTS.md §6 for the sync procedure."
+          } > commits.md
+          cat commits.md
 
-            # One issue per pending sync, kept current: the daily run edits it
-            # when the answer changes (more commits, a release crossing the
-            # fork-release line) and closes it once main has caught up, so the
-            # open issue always reflects today's state rather than the day it
-            # was opened.
-            - name: Track the issue (create, update, or close)
-              env:
-                  GH_TOKEN: ${{ github.token }}
-                  RELEASE_ISSUE: ${{ steps.check.outputs.needs_issue }}
-                  COMMITS_AHEAD: ${{ steps.commits.outputs.ahead }}
-              run: |
-                  set -euo pipefail
-                  gh label create upstream-sync-needed \
-                      --color B60205 \
-                      --description "Upstream has a release or commits this fork hasn't synced to yet" \
-                      --force
+      # One issue per pending sync, kept current: the daily run edits it
+      # when the answer changes (more commits, a release crossing the
+      # fork-release line) and closes it once main has caught up, so the
+      # open issue always reflects today's state rather than the day it
+      # was opened.
+      - name: Track the issue (create, update, or close)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ISSUE: ${{ steps.check.outputs.needs_issue }}
+          COMMITS_AHEAD: ${{ steps.commits.outputs.ahead }}
+        run: |
+          set -euo pipefail
+          gh label create upstream-sync-needed \
+              --color B60205 \
+              --description "Upstream has a release or commits this fork hasn't synced to yet" \
+              --force
 
-                  # Body, not just the number: an unchanged body must not be
-                  # re-edited every day.
-                  gh issue list --label upstream-sync-needed --state open --limit 1 --json number,title,body > existing-issue.json
-                  existing=$(node -pe "JSON.parse(require('fs').readFileSync('existing-issue.json', 'utf8'))[0]?.number ?? ''")
+          # Body, not just the number: an unchanged body must not be
+          # re-edited every day.
+          gh issue list --label upstream-sync-needed --state open --limit 1 --json number,title,body > existing-issue.json
+          existing=$(node -pe "JSON.parse(require('fs').readFileSync('existing-issue.json', 'utf8'))[0]?.number ?? ''")
 
-                  # Either signal can be the only one: a release with no fork
-                  # release tag (result.json's own title/body, shared with the
-                  # CLI and the in-app status), commits on master, or both.
-                  title=""
-                  body=""
-                  if [ "$RELEASE_ISSUE" = "true" ]; then
-                      title=$(node -pe "JSON.parse(require('fs').readFileSync('result.json', 'utf8')).issueTitle")
-                      body=$(node -pe "JSON.parse(require('fs').readFileSync('result.json', 'utf8')).issueBody")
-                  fi
-                  if [ "${COMMITS_AHEAD:-0}" -gt 0 ]; then
-                      commits=$(cat commits.md)
-                      if [ -n "$title" ]; then
-                          title="$title (+$COMMITS_AHEAD newer commit(s) on master)"
-                      else
-                          title="Sync needed: upstream master has $COMMITS_AHEAD commit(s) not in main"
-                      fi
-                      if [ -n "$body" ]; then
-                          body="$body"$'\n\n'"$commits"
-                      else
-                          body="$commits"
-                      fi
-                  fi
+          # Either signal can be the only one: a release with no fork
+          # release tag (result.json's own title/body, shared with the
+          # CLI and the in-app status), commits on master, or both.
+          title=""
+          body=""
+          if [ "$RELEASE_ISSUE" = "true" ]; then
+              title=$(node -pe "JSON.parse(require('fs').readFileSync('result.json', 'utf8')).issueTitle")
+              body=$(node -pe "JSON.parse(require('fs').readFileSync('result.json', 'utf8')).issueBody")
+          fi
+          if [ "${COMMITS_AHEAD:-0}" -gt 0 ]; then
+              commits=$(cat commits.md)
+              if [ -n "$title" ]; then
+                  title="$title (+$COMMITS_AHEAD newer commit(s) on master)"
+              else
+                  title="Sync needed: upstream master has $COMMITS_AHEAD commit(s) not in main"
+              fi
+              if [ -n "$body" ]; then
+                  body="$body"$'\n\n'"$commits"
+              else
+                  body="$commits"
+              fi
+          fi
 
-                  # Assigning + @-mentioning the owner is what actually
-                  # notifies them: issues opened by github-actions[bot]
-                  # otherwise only notify repo watchers.
-                  owner="${{ github.repository_owner }}"
-                  body="$body"$'\n\n'"cc @$owner"
+          # Assigning + @-mentioning the owner is what actually
+          # notifies them: issues opened by github-actions[bot]
+          # otherwise only notify repo watchers.
+          owner="${{ github.repository_owner }}"
+          body="$body"$'\n\n'"cc @$owner"
 
-                  if [ -z "$title" ]; then
-                      if [ -n "$existing" ]; then
-                          gh issue close "$existing" --comment 'Upstream is in sync with `main` again: no newer release without a fork release, and no commits on `master` outside `main`. The daily check reopens a new issue if that changes.'
-                      else
-                          echo "Upstream is in sync; nothing to open or close."
-                      fi
-                      exit 0
-                  fi
+          if [ -z "$title" ]; then
+              if [ -n "$existing" ]; then
+                  gh issue close "$existing" --comment 'Upstream is in sync with `main` again: no newer release without a fork release, and no commits on `master` outside `main`. The daily check reopens a new issue if that changes.'
+              else
+                  echo "Upstream is in sync; nothing to open or close."
+              fi
+              exit 0
+          fi
 
-                  if [ -z "$existing" ]; then
-                      gh issue create --title "$title" --body "$body" --label upstream-sync-needed --assignee "$owner"
-                      exit 0
-                  fi
+          if [ -z "$existing" ]; then
+              gh issue create --title "$title" --body "$body" --label upstream-sync-needed --assignee "$owner"
+              exit 0
+          fi
 
-                  current_title=$(node -pe "JSON.parse(require('fs').readFileSync('existing-issue.json', 'utf8'))[0]?.title ?? ''")
-                  current_body=$(node -pe "JSON.parse(require('fs').readFileSync('existing-issue.json', 'utf8'))[0]?.body ?? ''")
-                  if [ "$current_title" = "$title" ] && [ "$current_body" = "$body" ]; then
-                      echo "Issue #$existing already reflects the current state."
-                      exit 0
-                  fi
-                  gh issue edit "$existing" --title "$title" --body "$body"
-                  echo "Updated issue #$existing to the current state."
+          current_title=$(node -pe "JSON.parse(require('fs').readFileSync('existing-issue.json', 'utf8'))[0]?.title ?? ''")
+          current_body=$(node -pe "JSON.parse(require('fs').readFileSync('existing-issue.json', 'utf8'))[0]?.body ?? ''")
+          if [ "$current_title" = "$title" ] && [ "$current_body" = "$body" ]; then
+              echo "Issue #$existing already reflects the current state."
+              exit 0
+          fi
+          gh issue edit "$existing" --title "$title" --body "$body"
+          echo "Updated issue #$existing to the current state."

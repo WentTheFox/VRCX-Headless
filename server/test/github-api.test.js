@@ -22,7 +22,7 @@ import { githubGet } from '../src/github-api.js';
 /**
  * @param {number} statusCode
  * @param {string} statusMessage
- * @param {unknown} body string, or anything `JSON.stringify` can encode
+ * @param {unknown} body String, or anything `JSON.stringify` can encode
  */
 function respondWith(statusCode, statusMessage, body) {
     https.get.mockImplementation((_url, _options, callback) => {
@@ -30,10 +30,7 @@ function respondWith(statusCode, statusMessage, body) {
         res.statusCode = statusCode;
         res.statusMessage = statusMessage;
         callback(res);
-        res.emit(
-            'data',
-            typeof body === 'string' ? body : JSON.stringify(body)
-        );
+        res.emit('data', typeof body === 'string' ? body : JSON.stringify(body));
         res.emit('end');
         return new EventEmitter();
     });
@@ -55,9 +52,7 @@ describe('githubGet', () => {
 
         await githubGet('/repos/x/y/tags');
 
-        expect(
-            https.get.mock.calls[0][1].headers.Authorization
-        ).toBeUndefined();
+        expect(https.get.mock.calls[0][1].headers.Authorization).toBeUndefined();
     });
 
     it('sends a bearer token from GITHUB_TOKEN or GH_TOKEN', async () => {
@@ -66,9 +61,7 @@ describe('githubGet', () => {
 
         await githubGet('/repos/x/y/tags');
 
-        expect(https.get.mock.calls[0][1].headers.Authorization).toBe(
-            'Bearer ghs_test'
-        );
+        expect(https.get.mock.calls[0][1].headers.Authorization).toBe('Bearer ghs_test');
     });
 
     it("surfaces GitHub's own message on an error status", async () => {
@@ -84,8 +77,6 @@ describe('githubGet', () => {
     it('falls back to the status line when the error body is not JSON', async () => {
         respondWith(502, 'Bad Gateway', '<html>');
 
-        await expect(githubGet('/repos/x/y/tags')).rejects.toThrow(
-            'returned 502 Bad Gateway'
-        );
+        await expect(githubGet('/repos/x/y/tags')).rejects.toThrow('returned 502 Bad Gateway');
     });
 });

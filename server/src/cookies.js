@@ -3,10 +3,10 @@
  *
  * `Dotnet/WebApi.cs` stores the whole jar as one row in the `cookies` table:
  *
- *     key   = 'default'
- *     value = base64( JSON.stringify( List<System.Net.Cookie> ) )
+ *     key = 'default';
+ *     value = base64(JSON.stringify(List<System.Net.Cookie>));
  *
- * with System.Text.Json's default (PascalCase) property names. Nothing in
+ * With System.Text.Json's default (PascalCase) property names. Nothing in
  * `src/**` ever parses that blob — `src/stores/auth.js` only moves it between
  * `WebApi.GetCookies()` and the `savedCredentials` config entry — so the format
  * is ours to choose. We deliberately keep .NET's, so the same database file
@@ -32,7 +32,7 @@ const COOKIE_ROW_KEY = 'default';
 
 /**
  * @param {import('tough-cookie').Cookie} cookie
- * @returns {Record<string, unknown>} a System.Net.Cookie-shaped object
+ * @returns {Record<string, unknown>} A System.Net.Cookie-shaped object
  */
 function toDotNetCookie(cookie) {
     return {
@@ -56,8 +56,8 @@ function toDotNetCookie(cookie) {
 }
 
 /**
- * @param {Record<string, any>} entry a System.Net.Cookie-shaped object
- * @returns {{ cookie: Cookie, url: string } | null}
+ * @param {Record<string, any>} entry A System.Net.Cookie-shaped object
+ * @returns {{ cookie: Cookie; url: string } | null}
  */
 function fromDotNetCookie(entry) {
     const name = entry.Name ?? entry.name;
@@ -100,9 +100,7 @@ export class CookieStore {
      */
     attach(sqlite) {
         this.#sqlite = sqlite;
-        sqlite.ExecuteNonQuery(
-            'CREATE TABLE IF NOT EXISTS `cookies` (`key` TEXT PRIMARY KEY, `value` TEXT)'
-        );
+        sqlite.ExecuteNonQuery('CREATE TABLE IF NOT EXISTS `cookies` (`key` TEXT PRIMARY KEY, `value` TEXT)');
         return this;
     }
 
@@ -120,15 +118,15 @@ export class CookieStore {
 
     /**
      * @param {string} url
-     * @returns {string} value for the `Cookie` request header
+     * @returns {string} Value for the `Cookie` request header
      */
     headerFor(url) {
         return this.#jar.getCookieStringSync(url);
     }
 
     /**
-     * @param {string[]} setCookieHeaders raw `Set-Cookie` values
-     * @param {string} url the URL they came from
+     * @param {string[]} setCookieHeaders Raw `Set-Cookie` values
+     * @param {string} url The URL they came from
      */
     store(setCookieHeaders, url) {
         for (const header of setCookieHeaders) {
@@ -162,16 +160,14 @@ export class CookieStore {
      * The `WebApi.SetCookies(blob)` contract. Adds to the existing jar rather
      * than replacing it, matching `CookieContainer.Add`.
      *
-     * @param {string} blob base64 of the .NET cookie array
+     * @param {string} blob Base64 of the .NET cookie array
      */
     deserialize(blob) {
         if (!blob) {
             return;
         }
         try {
-            const parsed = JSON.parse(
-                Buffer.from(blob, 'base64').toString('utf8')
-            );
+            const parsed = JSON.parse(Buffer.from(blob, 'base64').toString('utf8'));
             if (!Array.isArray(parsed)) {
                 return;
             }
@@ -205,10 +201,9 @@ export class CookieStore {
             return this;
         }
         try {
-            const rows = this.#sqlite.Execute(
-                'SELECT `value` FROM `cookies` WHERE `key` = @key',
-                { '@key': COOKIE_ROW_KEY }
-            );
+            const rows = this.#sqlite.Execute('SELECT `value` FROM `cookies` WHERE `key` = @key', {
+                '@key': COOKIE_ROW_KEY
+            });
             if (rows.length > 0 && rows[0][0]) {
                 this.deserialize(String(rows[0][0]));
                 this.#dirty = false;
@@ -227,10 +222,10 @@ export class CookieStore {
             return;
         }
         try {
-            this.#sqlite.ExecuteNonQuery(
-                'INSERT OR REPLACE INTO `cookies` (`key`, `value`) VALUES (@key, @value)',
-                { '@key': COOKIE_ROW_KEY, '@value': this.serialize() }
-            );
+            this.#sqlite.ExecuteNonQuery('INSERT OR REPLACE INTO `cookies` (`key`, `value`) VALUES (@key, @value)', {
+                '@key': COOKIE_ROW_KEY,
+                '@value': this.serialize()
+            });
             this.#dirty = false;
         } catch (err) {
             log.error(`Failed to save cookies: ${err.message}`);

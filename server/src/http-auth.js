@@ -19,13 +19,11 @@
  * convention already used for non-interactive VRChat login
  * (`server/src/cli.js`):
  *
- * 1. `VRCX_SERVER_TOTP_SECRET` env var — a base32 secret, for
- *    non-interactive/Docker setup. Used directly; never re-stored.
- * 2. A secret stored via `configRepository.setString('VRCX_ServerTotpSecret', …)`,
- *    set through the `setup-totp` CLI command (which also confirms the user
- *    actually enrolled it in a real app before persisting it).
- * 3. Neither set — `serve` refuses to start rather than open an
- *    unauthenticated listener.
+ * 1. `VRCX_SERVER_TOTP_SECRET` env var — a base32 secret, for non-interactive/Docker setup. Used directly; never
+ *    re-stored.
+ * 2. A secret stored via `configRepository.setString('VRCX_ServerTotpSecret', …)`, set through the `setup-totp` CLI
+ *    command (which also confirms the user actually enrolled it in a real app before persisting it).
+ * 3. Neither set — `serve` refuses to start rather than open an unauthenticated listener.
  *
  * ## Sessions
  *
@@ -69,6 +67,7 @@ export const SESSION_TTL_MS = 180 * 24 * 60 * 60 * 1000; // 180 days
  * `/api/rpc` request and WS upgrade — doesn't hit `configRepository` each
  * time. Populated once, lazily, the first time a session is created or
  * checked against a given handle.
+ *
  * @type {WeakMap<import('./db.js').DatabaseHandle, Promise<string>>}
  */
 const sessionSecretCache = new WeakMap();
@@ -78,7 +77,7 @@ const revokedTokenIds = new Set();
 
 /**
  * @param {import('./db.js').DatabaseHandle} handle
- * @returns {Promise<string | null>} the stored secret, or `null` if unset
+ * @returns {Promise<string | null>} The stored secret, or `null` if unset
  */
 async function getStoredTotpSecret(handle) {
     const value = await handle.configRepository.getString(TOTP_CONFIG_KEY, '');
@@ -87,7 +86,7 @@ async function getStoredTotpSecret(handle) {
 
 /**
  * @param {import('./db.js').DatabaseHandle} handle
- * @param {string} secret base32, from `./totp.js`'s `generateTotpSecret()`
+ * @param {string} secret Base32, from `./totp.js`'s `generateTotpSecret()`
  */
 export async function setServerTotp(handle, secret) {
     await handle.configRepository.setString(TOTP_CONFIG_KEY, secret);
@@ -95,7 +94,7 @@ export async function setServerTotp(handle, secret) {
 
 /**
  * @param {import('./db.js').DatabaseHandle} handle
- * @returns {Promise<boolean>} whether a TOTP secret is configured (env var or stored)
+ * @returns {Promise<boolean>} Whether a TOTP secret is configured (env var or stored)
  */
 export async function hasServerTotp(handle) {
     if (process.env.VRCX_SERVER_TOTP_SECRET) {
@@ -106,13 +105,11 @@ export async function hasServerTotp(handle) {
 
 /**
  * @param {import('./db.js').DatabaseHandle} handle
- * @param {string} code the 6-digit code from the user's authenticator app
+ * @param {string} code The 6-digit code from the user's authenticator app
  * @returns {Promise<boolean>}
  */
 export async function checkTotpCode(handle, code) {
-    const secret =
-        process.env.VRCX_SERVER_TOTP_SECRET ||
-        (await getStoredTotpSecret(handle));
+    const secret = process.env.VRCX_SERVER_TOTP_SECRET || (await getStoredTotpSecret(handle));
     if (!secret) {
         return false;
     }
@@ -124,6 +121,7 @@ export async function checkTotpCode(handle, code) {
  * therefore every token signed with it) survives a `serve` restart.
  * Generated once, on first use — unlike the TOTP secret, this one is never
  * shown to a user, so there's no enrollment step to gate it behind.
+ *
  * @param {import('./db.js').DatabaseHandle} handle
  * @returns {Promise<string>}
  */
@@ -131,18 +129,12 @@ function getSessionSecret(handle) {
     let cached = sessionSecretCache.get(handle);
     if (!cached) {
         cached = (async () => {
-            const stored = await handle.configRepository.getString(
-                SESSION_SECRET_CONFIG_KEY,
-                ''
-            );
+            const stored = await handle.configRepository.getString(SESSION_SECRET_CONFIG_KEY, '');
             if (stored) {
                 return stored;
             }
             const generated = crypto.randomBytes(32).toString('hex');
-            await handle.configRepository.setString(
-                SESSION_SECRET_CONFIG_KEY,
-                generated
-            );
+            await handle.configRepository.setString(SESSION_SECRET_CONFIG_KEY, generated);
             return generated;
         })();
         sessionSecretCache.set(handle, cached);
@@ -162,23 +154,20 @@ function base64url(value) {
 const JWT_HEADER = base64url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
 
 /**
- * @param {{ iat: number, exp: number, jti: string }} payload
+ * @param {{ iat: number; exp: number; jti: string }} payload
  * @param {string} secret
  * @returns {string}
  */
 function signToken(payload, secret) {
     const body = base64url(JSON.stringify(payload));
-    const signature = crypto
-        .createHmac('sha256', secret)
-        .update(`${JWT_HEADER}.${body}`)
-        .digest('base64url');
+    const signature = crypto.createHmac('sha256', secret).update(`${JWT_HEADER}.${body}`).digest('base64url');
     return `${JWT_HEADER}.${body}.${signature}`;
 }
 
 /**
  * @param {string} token
  * @param {string} secret
- * @returns {{ iat: number, exp: number, jti: string } | null} the decoded
+ * @returns {{ iat: number; exp: number; jti: string } | null} The decoded
  *   payload, or `null` if the token is malformed, unsigned by this secret,
  *   or expired
  */
@@ -191,19 +180,13 @@ function verifyToken(token, secret) {
         return null;
     }
     const [header, body, signature] = parts;
-    const expected = crypto
-        .createHmac('sha256', secret)
-        .update(`${header}.${body}`)
-        .digest('base64url');
+    const expected = crypto.createHmac('sha256', secret).update(`${header}.${body}`).digest('base64url');
     const signatureBuffer = Buffer.from(signature);
     const expectedBuffer = Buffer.from(expected);
-    if (
-        signatureBuffer.length !== expectedBuffer.length ||
-        !crypto.timingSafeEqual(signatureBuffer, expectedBuffer)
-    ) {
+    if (signatureBuffer.length !== expectedBuffer.length || !crypto.timingSafeEqual(signatureBuffer, expectedBuffer)) {
         return null;
     }
-    /** @type {{ iat: number, exp: number, jti: string }} */
+    /** @type {{ iat: number; exp: number; jti: string }} */
     let payload;
     try {
         payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
@@ -218,7 +201,7 @@ function verifyToken(token, secret) {
 
 /**
  * @param {import('./db.js').DatabaseHandle} handle
- * @returns {Promise<string>} the new session token
+ * @returns {Promise<string>} The new session token
  */
 export async function createSession(handle) {
     const secret = await getSessionSecret(handle);

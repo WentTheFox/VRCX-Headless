@@ -182,7 +182,10 @@ export const schemas = {
                 description: 'Profile picture override, else current avatar image, else user icon. Empty if none.'
             },
             avatarThumbnailUrl: { type: 'string' },
-            discordId: { type: ['string', 'null'], description: 'Discord user id, if VRChat has ever shown one for this user (persisted; null otherwise)' }
+            discordId: {
+                type: ['string', 'null'],
+                description: 'Discord user id, if VRChat has ever shown one for this user (persisted; null otherwise)'
+            }
         }
     },
     TogetherInterval: {
@@ -217,8 +220,15 @@ export const schemas = {
             },
             profilePictureUrl: { type: 'string', description: 'Empty if the user is not cached' },
             avatarThumbnailUrl: { type: 'string', description: 'Empty if the user is not cached' },
-            note: { type: ['string', 'null'], description: 'Your private VRChat note on this user (null if none). Present only for keys with the notes:read scope.' },
-            discordId: { type: ['string', 'null'], description: 'Discord user id, if VRChat has ever shown one for this user (persisted; null otherwise)' }
+            note: {
+                type: ['string', 'null'],
+                description:
+                    'Your private VRChat note on this user (null if none). Present only for keys with the notes:read scope.'
+            },
+            discordId: {
+                type: ['string', 'null'],
+                description: 'Discord user id, if VRChat has ever shown one for this user (persisted; null otherwise)'
+            }
         }
     },
     CachedUser: {
@@ -229,8 +239,15 @@ export const schemas = {
             displayName: { type: 'string' },
             profilePictureUrl: { type: 'string' },
             avatarThumbnailUrl: { type: 'string' },
-            note: { type: ['string', 'null'], description: 'Your private VRChat note on this user (null if none). Present only for keys with the notes:read scope.' },
-            discordId: { type: ['string', 'null'], description: 'Discord user id, if VRChat has ever shown one for this user (persisted; null otherwise)' }
+            note: {
+                type: ['string', 'null'],
+                description:
+                    'Your private VRChat note on this user (null if none). Present only for keys with the notes:read scope.'
+            },
+            discordId: {
+                type: ['string', 'null'],
+                description: 'Discord user id, if VRChat has ever shown one for this user (persisted; null otherwise)'
+            }
         }
     }
 };
@@ -262,7 +279,8 @@ const okEnvelope = (key, schema) => ({
  * @property {import('./db.js').DatabaseHandle} handle
  * @property {() => any} getCurrentUser
  * @property {(id: string) => any} getCachedUser
- * @property {(id: string) => { note?: string | null }} noteFor `{ note }` (null when none) if the key has `notes:read`, else `{}`
+ * @property {(id: string) => { note?: string | null }} noteFor `{ note }` (null when none) if the key has `notes:read`,
+ *   else `{}`
  * @property {() => any[]} getFriends The friend store's contexts (`{ id, state, ref, name }`)
  * @property {URL} url
  * @property {Record<string, string>} params
@@ -777,7 +795,7 @@ export const routes = [
         operationId: 'getUser',
         summary: 'Details for one user',
         description:
-            "Served from the in-memory cache, else the persistent local cache (fresh for 24 h), else fetched from VRChat and stored. Bulk routes never query VRChat. `404` if no source has the user.",
+            'Served from the in-memory cache, else the persistent local cache (fresh for 24 h), else fetched from VRChat and stored. Bulk routes never query VRChat. `404` if no source has the user.',
         parameters: [
             {
                 name: 'userId',

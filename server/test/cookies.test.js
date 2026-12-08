@@ -44,9 +44,7 @@ describe('CookieStore', () => {
         const store = new CookieStore();
         store.store(['session=abc; Path=/'], 'https://api.vrchat.cloud/');
 
-        expect(decode(store.serialize())[0].Expires).toBe(
-            '9999-12-31T23:59:59.9999999'
-        );
+        expect(decode(store.serialize())[0].Expires).toBe('9999-12-31T23:59:59.9999999');
     });
 
     it('marks host-only cookies without a leading dot', () => {
@@ -57,18 +55,13 @@ describe('CookieStore', () => {
 
     it('round-trips its own blob', () => {
         const source = new CookieStore();
-        source.store(
-            ['auth=token123; Path=/; Domain=.vrchat.cloud; Secure'],
-            'https://api.vrchat.cloud/api/1'
-        );
+        source.store(['auth=token123; Path=/; Domain=.vrchat.cloud; Secure'], 'https://api.vrchat.cloud/api/1');
         const blob = source.serialize();
 
         const target = new CookieStore();
         target.deserialize(blob);
 
-        expect(target.headerFor('https://api.vrchat.cloud/api/1')).toBe(
-            'auth=token123'
-        );
+        expect(target.headerFor('https://api.vrchat.cloud/api/1')).toBe('auth=token123');
     });
 
     it('reads a blob produced by the .NET desktop app', () => {
@@ -98,9 +91,7 @@ describe('CookieStore', () => {
         const store = new CookieStore();
         store.deserialize(dotnetBlob);
 
-        expect(store.headerFor('https://api.vrchat.cloud/api/1')).toBe(
-            'auth=from-dotnet'
-        );
+        expect(store.headerFor('https://api.vrchat.cloud/api/1')).toBe('auth=from-dotnet');
     });
 
     it('survives a corrupt blob instead of refusing to start', () => {
@@ -112,10 +103,7 @@ describe('CookieStore', () => {
         const sqlite = new SQLiteShim().open(':memory:');
         try {
             const store = new CookieStore().attach(sqlite);
-            store.store(
-                ['auth=persisted; Path=/; Domain=.vrchat.cloud'],
-                'https://api.vrchat.cloud/'
-            );
+            store.store(['auth=persisted; Path=/; Domain=.vrchat.cloud'], 'https://api.vrchat.cloud/');
             store.save();
 
             // The `cookies` table is created by the C# side, not by the JS
@@ -125,9 +113,7 @@ describe('CookieStore', () => {
             expect(rows[0][0]).toBe('default');
 
             const reloaded = new CookieStore().attach(sqlite).load();
-            expect(reloaded.headerFor('https://api.vrchat.cloud/')).toBe(
-                'auth=persisted'
-            );
+            expect(reloaded.headerFor('https://api.vrchat.cloud/')).toBe('auth=persisted');
         } finally {
             sqlite.close();
         }
@@ -142,13 +128,7 @@ describe('CookieStore', () => {
             store.clear();
 
             expect(store.headerFor('https://api.vrchat.cloud/')).toBe('');
-            expect(
-                decode(
-                    String(
-                        sqlite.Execute('SELECT `value` FROM `cookies`')[0][0]
-                    )
-                )
-            ).toEqual([]);
+            expect(decode(String(sqlite.Execute('SELECT `value` FROM `cookies`')[0][0]))).toEqual([]);
         } finally {
             sqlite.close();
         }

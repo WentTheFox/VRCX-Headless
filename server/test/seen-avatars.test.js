@@ -83,9 +83,7 @@ describe('seen_avatars', () => {
     });
 
     it('ignores events without an author or a file id, and other authors', async () => {
-        await handle.database.addAvatarToDatabase(
-            event({ created_at: '2026-09-03T10:00:00.000Z', ownerId: '' })
-        );
+        await handle.database.addAvatarToDatabase(event({ created_at: '2026-09-03T10:00:00.000Z', ownerId: '' }));
         await handle.database.addAvatarToDatabase(
             event({
                 created_at: '2026-09-03T11:00:00.000Z',

@@ -26,7 +26,7 @@ const FORK_REPO = 'WentTheFox/VRCX-Headless';
 // every client poll or CI run, not track changes in near-real-time.
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 
-/** @type {{ result: Awaited<ReturnType<typeof computeUpdateStatus>>, at: number } | null} */
+/** @type {{ result: Awaited<ReturnType<typeof computeUpdateStatus>>; at: number } | null} */
 let cached = null;
 
 /**
@@ -42,8 +42,9 @@ export const ISSUE_LABEL = 'upstream-sync-needed';
  * that wants the text directly) plus the pre-encoded `github.com/.../issues/
  * new?...` URL (for a UI that just wants a clickable link) — built from the
  * same two strings so they can't drift apart.
+ *
  * @param {string} latestVrcxVersion
- * @returns {{ title: string, body: string, url: string }}
+ * @returns {{ title: string; body: string; url: string }}
  */
 function buildIssueContent(latestVrcxVersion) {
     const title = `Sync needed: upstream VRCX ${latestVrcxVersion} has no fork release yet`;
@@ -61,26 +62,21 @@ function buildIssueContent(latestVrcxVersion) {
 
 /**
  * @returns {Promise<{
- *   currentVrcxVersion: string,
- *   latestVrcxVersion: string,
- *   vrcxUpdateAvailable: boolean,
- *   forkReleaseAvailable: boolean,
- *   forkReleaseTag: string | null,
- *   issueTitle: string | null,
- *   issueBody: string | null,
- *   issueUrl: string | null
+ *     currentVrcxVersion: string;
+ *     latestVrcxVersion: string;
+ *     vrcxUpdateAvailable: boolean;
+ *     forkReleaseAvailable: boolean;
+ *     forkReleaseTag: string | null;
+ *     issueTitle: string | null;
+ *     issueBody: string | null;
+ *     issueUrl: string | null;
  * }>}
  */
 async function computeUpdateStatus() {
     const currentVrcxVersion = readVersion();
 
-    const latestRelease = await githubGet(
-        `/repos/${UPSTREAM_REPO}/releases/latest`
-    );
-    const latestVrcxVersion = String(latestRelease.tag_name).replace(
-        /^v/,
-        ''
-    );
+    const latestRelease = await githubGet(`/repos/${UPSTREAM_REPO}/releases/latest`);
+    const latestVrcxVersion = String(latestRelease.tag_name).replace(/^v/, '');
     const vrcxUpdateAvailable = latestVrcxVersion !== currentVrcxVersion;
 
     let forkReleaseAvailable = true;
@@ -93,20 +89,14 @@ async function computeUpdateStatus() {
         // publish workflow), so `/releases` always returns empty here and
         // would make this report a gap that doesn't exist on every single
         // check.
-        const forkTags = await githubGet(
-            `/repos/${FORK_REPO}/tags?per_page=100`
-        );
-        const match = forkTags.find((tag) =>
-            String(tag.name).startsWith(majorPrefix)
-        );
+        const forkTags = await githubGet(`/repos/${FORK_REPO}/tags?per_page=100`);
+        const match = forkTags.find((tag) => String(tag.name).startsWith(majorPrefix));
         forkReleaseAvailable = Boolean(match);
         forkReleaseTag = match?.name ?? null;
     }
 
     const needsIssue = vrcxUpdateAvailable && !forkReleaseAvailable;
-    const issueContent = needsIssue
-        ? buildIssueContent(latestVrcxVersion)
-        : null;
+    const issueContent = needsIssue ? buildIssueContent(latestVrcxVersion) : null;
 
     return {
         currentVrcxVersion,
@@ -140,6 +130,7 @@ export async function checkForUpdate({ force = false } = {}) {
  * turn into a 500 for every connected client, and stale-but-present cached
  * data is more useful than an error. Logs and falls back to the last good
  * cache entry (if any) on failure.
+ *
  * @returns {Promise<Awaited<ReturnType<typeof computeUpdateStatus>> | null>}
  */
 export async function checkForUpdateSafe() {

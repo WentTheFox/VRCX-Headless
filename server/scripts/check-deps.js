@@ -15,11 +15,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const repoRoot = path.resolve(
-    path.dirname(fileURLToPath(import.meta.url)),
-    '..',
-    '..'
-);
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 /**
  * @param {string} relativePath
@@ -47,16 +43,12 @@ for (const [name, range] of Object.entries(serverDeps)) {
         continue;
     }
     if (rootRange !== range) {
-        problems.push(
-            `  ${name}: server declares ${range}, root declares ${rootRange}`
-        );
+        problems.push(`  ${name}: server declares ${range}, root declares ${rootRange}`);
     }
 }
 
 if (serverOnly.length > 0) {
-    console.log(
-        `Server-only dependencies (not used by the client build): ${serverOnly.join(', ')}`
-    );
+    console.log(`Server-only dependencies (not used by the client build): ${serverOnly.join(', ')}`);
 }
 
 if (problems.length > 0) {

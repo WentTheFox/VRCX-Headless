@@ -15,14 +15,10 @@ import { desktopAgent } from './agent.js';
 import { log } from './log.js';
 import { installPipelineRelayPolyfill } from './pipeline-relay.js';
 
-export const repoRoot = path.resolve(
-    path.dirname(fileURLToPath(import.meta.url)),
-    '..',
-    '..'
-);
+export const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 /**
- * @returns {string} the contents of the repo-root `Version` file
+ * @returns {string} The contents of the repo-root `Version` file
  */
 export function readVersion() {
     try {
@@ -45,14 +41,12 @@ export function readVersion() {
  * resets to `1.0` on every upstream sync, since that happens far less often
  * than either kind of fork-only release does. See CLAUDE.md's "Server/
  * Docker versioning".
- * @returns {string} the contents of `server/VERSION`, e.g. `20.3`
+ *
+ * @returns {string} The contents of `server/VERSION`, e.g. `20.3`
  */
 export function readForkVersion() {
     try {
-        return readFileSync(
-            path.join(repoRoot, 'server', 'VERSION'),
-            'utf8'
-        ).trim();
+        return readFileSync(path.join(repoRoot, 'server', 'VERSION'), 'utf8').trim();
     } catch {
         return '0.0';
     }
@@ -65,8 +59,9 @@ export function readForkVersion() {
  * well") since a PATCH-only release never requires this server to actually
  * be redeployed, so the running server's own PATCH can legitimately lag
  * behind the newest one published for its MINOR.
+ *
  * @param {string} forkVersion `readForkVersion()`'s output, e.g. `20.3`
- * @returns {string} e.g. `20`
+ * @returns {string} E.g. `20`
  */
 export function readForkMinorVersion(forkVersion) {
     return forkVersion.split('.')[0];
@@ -86,6 +81,7 @@ export function readForkMinorVersion(forkVersion) {
  * because a semver identifier can't contain them. `forkVersion` already
  * carries both the MINOR and PATCH components (`readForkVersion()`'s
  * `<minor>.<patch>` shape), so this just joins the two halves.
+ *
  * @param {string} forkVersion `readForkVersion()`'s output, e.g. `20.3`
  * @param {string} vrcxVersion `readVersion()`'s output, e.g. `2026.07.18`
  * @returns {string}
@@ -103,14 +99,12 @@ export function buildServerVersion(forkVersion, vrcxVersion) {
  * `installWebSocketUserAgentPolyfill` below (the actual pipeline handshake)
  * need it.
  *
- * @param {string} version contents of the repo-root `Version` file
+ * @param {string} version Contents of the repo-root `Version` file
  * @returns {string}
  */
 export function buildUserAgent(version) {
     const parts = String(version).trim().split('-');
-    return parts.length > 0 && parts[parts.length - 1].length === 7
-        ? `VRCX Nightly ${version}`
-        : `VRCX ${version}`;
+    return parts.length > 0 && parts[parts.length - 1].length === 7 ? `VRCX Nightly ${version}` : `VRCX ${version}`;
 }
 
 /**
@@ -129,7 +123,7 @@ export function installCloseEventPolyfill() {
     globalThis.CloseEvent = class CloseEvent extends Event {
         /**
          * @param {string} type
-         * @param {{ code?: number, reason?: string, wasClean?: boolean }} [init]
+         * @param {{ code?: number; reason?: string; wasClean?: boolean }} [init]
          */
         constructor(type, init = {}) {
             super(type, init);
@@ -171,15 +165,10 @@ export function installWebSocketUserAgentPolyfill() {
     class UserAgentWebSocket extends NativeWebSocket {
         /**
          * @param {string | URL} url
-         * @param {*} [options]
+         * @param {any} [options]
          */
         constructor(url, options) {
-            super(
-                url,
-                options === undefined
-                    ? { headers: { 'User-Agent': userAgent } }
-                    : options
-            );
+            super(url, options === undefined ? { headers: { 'User-Agent': userAgent } } : options);
         }
     }
     UserAgentWebSocket.__vrcxUserAgentPatched = true;
@@ -208,12 +197,10 @@ export const CONNECT_ATTEMPT_TIMEOUT_MS = 2500;
  * and the IPv6 lines are only the fallback after IPv4 was given up on. Two
  * things set the timer off:
  *
- *  - a handshake that really takes longer than 250 ms (one dropped SYN: Linux
- *    resends it after 1 s);
- *  - this process being busy. The timer and the "connected" event are both
- *    served by the event loop, timers first, so if synchronous work holds the
- *    loop for 250 ms the attempt is closed even though the kernel finished
- *    the handshake in 5 ms.
+ * - A handshake that really takes longer than 250 ms (one dropped SYN: Linux resends it after 1 s);
+ * - This process being busy. The timer and the "connected" event are both served by the event loop, timers first, so if
+ *   synchronous work holds the loop for 250 ms the attempt is closed even though the kernel finished the handshake in 5
+ *   ms.
  *
  * Found live (2026-12-05) in the deployed container, and it was the second:
  * handshakes measured from inside the container took 4-5 ms, while the
@@ -230,13 +217,8 @@ export const CONNECT_ATTEMPT_TIMEOUT_MS = 2500;
  * of 250 ms (`--dns-result-order=ipv4first` in `NODE_OPTIONS` avoids it).
  */
 export function installConnectAttemptTimeout() {
-    if (
-        net.getDefaultAutoSelectFamilyAttemptTimeout() <
-        CONNECT_ATTEMPT_TIMEOUT_MS
-    ) {
-        net.setDefaultAutoSelectFamilyAttemptTimeout(
-            CONNECT_ATTEMPT_TIMEOUT_MS
-        );
+    if (net.getDefaultAutoSelectFamilyAttemptTimeout() < CONNECT_ATTEMPT_TIMEOUT_MS) {
+        net.setDefaultAutoSelectFamilyAttemptTimeout(CONNECT_ATTEMPT_TIMEOUT_MS);
     }
 }
 
@@ -338,6 +320,7 @@ export function installVrcxStoragePolyfill() {
  * re-sends when it changes, and sending it twice is harmless. Anything that
  * returns data, consumes something on the device or raises an alert must not
  * be listed.
+ *
  * @type {Record<string, Set<string>>}
  */
 export const REPLAYED_AGENT_METHODS = {
@@ -373,11 +356,7 @@ export const REPLAYED_AGENT_METHODS = {
  * @param {Record<string, (...args: any[]) => Promise<any>>} [overrides]
  * @returns {object}
  */
-function createAgentAwarePolyfill(
-    className,
-    overrides = {},
-    agentClassName = className
-) {
+function createAgentAwarePolyfill(className, overrides = {}, agentClassName = className) {
     const cache = new Map();
     // Last args forwarded per method, replayed to a freshly attached agent
     // (see agent.js's `'attach'` doc comment) so a real reconnect doesn't get
@@ -392,10 +371,7 @@ function createAgentAwarePolyfill(
     desktopAgent.on('attach', () => {
         for (const [prop, args] of lastArgs) {
             desktopAgent.call(agentClassName, prop, args).catch((err) => {
-                log.debug(
-                    `${className}.${prop} replay to newly attached agent failed`,
-                    { err: err?.message }
-                );
+                log.debug(`${className}.${prop} replay to newly attached agent failed`, { err: err?.message });
             });
         }
     });
@@ -416,21 +392,14 @@ function createAgentAwarePolyfill(
                             if (replayed.has(prop)) {
                                 lastArgs.set(prop, args);
                             }
-                            return desktopAgent.call(
-                                agentClassName,
-                                prop,
-                                args
-                            );
+                            return desktopAgent.call(agentClassName, prop, args);
                         }
                         // Logged at `debug`, not `info` like
                         // `server/src/shims/app-actions.js`'s UI-action
                         // suppressions — some of these (`CheckGameRunning`)
                         // are on `updateLoop`'s poll path and would
                         // otherwise spam the log every cycle.
-                        log.debug(
-                            `${className}.${prop} suppressed (no desktop agent connected)`,
-                            { args }
-                        );
+                        log.debug(`${className}.${prop} suppressed (no desktop agent connected)`, { args });
                     };
                     cache.set(prop, fn);
                 }
@@ -512,8 +481,7 @@ export function installAssetBundleManagerPolyfill() {
     if (globalThis.AssetBundleManager !== undefined) {
         return;
     }
-    globalThis.AssetBundleManager =
-        createAgentAwarePolyfill('AssetBundleManager');
+    globalThis.AssetBundleManager = createAgentAwarePolyfill('AssetBundleManager');
 }
 
 /**

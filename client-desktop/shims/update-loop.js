@@ -43,9 +43,6 @@ export const useUpdateLoopStore = defineStore('UpdateLoop', () => {
     const vrStore = useVrStore();
     let started = false;
 
-    /**
-     *
-     */
     async function localMachineLoop() {
         try {
             if (watchState.isLoggedIn) {
@@ -53,10 +50,7 @@ export const useUpdateLoopStore = defineStore('UpdateLoop', () => {
                 if (logLines) {
                     await Promise.all(logLines.map((logLine) => addGameLogEvent(logLine)));
                 }
-                await runUpdateIsGameRunningFlow(
-                    await AppApi.IsGameRunning(),
-                    await AppApi.IsSteamVRRunning()
-                );
+                await runUpdateIsGameRunningFlow(await AppApi.IsGameRunning(), await AppApi.IsSteamVRRunning());
                 vrStore.vrInit(); // TODO: make this event based
             }
         } catch (err) {
@@ -65,9 +59,6 @@ export const useUpdateLoopStore = defineStore('UpdateLoop', () => {
         setTimeout(() => localMachineLoop(), 1000);
     }
 
-    /**
-     *
-     */
     function updateLoop() {
         if (started) {
             return;

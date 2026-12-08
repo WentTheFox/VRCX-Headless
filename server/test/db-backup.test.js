@@ -5,15 +5,7 @@
  * mode) and that the copy is compressed while remaining restorable with a
  * plain `gunzip`.
  */
-import {
-    existsSync,
-    mkdtempSync,
-    readdirSync,
-    readFileSync,
-    rmSync,
-    statSync,
-    writeFileSync
-} from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -96,9 +88,7 @@ describe('backupDatabaseBeforeStartup', () => {
             expect(readFileSync(backup).subarray(0, 2)).toEqual(Buffer.from([0x1f, 0x8b]));
             expect(readColumn(backup)).toEqual(['one', 'two']);
             // No `.work`/`.part` leftovers.
-            expect(readdirSync(backupDirectoryFor(databasePath))).toEqual([
-                'VRCX-2026-12-04T19-30-00-123Z.sqlite3.gz'
-            ]);
+            expect(readdirSync(backupDirectoryFor(databasePath))).toEqual(['VRCX-2026-12-04T19-30-00-123Z.sqlite3.gz']);
         } finally {
             source.close();
         }
@@ -218,9 +208,7 @@ describe('backupDatabaseBeforeStartup', () => {
             for (const time of ['2026-12-01T10:00:00.000Z', '2026-12-05T10:00:00.000Z']) {
                 await backupDatabaseBeforeStartup(databasePath, { keep: 1, now: new Date(time) });
             }
-            expect(readdirSync(backupDirectoryFor(databasePath))).toEqual([
-                'VRCX-2026-12-05T10-00-00-000Z.sqlite3.gz'
-            ]);
+            expect(readdirSync(backupDirectoryFor(databasePath))).toEqual(['VRCX-2026-12-05T10-00-00-000Z.sqlite3.gz']);
         } finally {
             source.close();
         }
@@ -265,9 +253,7 @@ describe('backupDatabaseBeforeStartup', () => {
         });
         expect(existsSync(backup)).toBe(false);
         expect(existsSync(wal)).toBe(false);
-        expect(readdirSync(backupDirectoryFor(databasePath))).toEqual([
-            'VRCX-2026-12-05T19-30-00-123Z.sqlite3.gz'
-        ]);
+        expect(readdirSync(backupDirectoryFor(databasePath))).toEqual(['VRCX-2026-12-05T19-30-00-123Z.sqlite3.gz']);
     });
 });
 
@@ -282,20 +268,12 @@ describe('resolveBackupCount', () => {
     });
 
     it('lets --db-backups win over the env var, including 0 to disable', () => {
-        expect(
-            resolveBackupCount({ flags: { 'db-backups': '1' }, env: { VRCX_DB_BACKUPS: '9' } })
-        ).toBe(1);
-        expect(
-            resolveBackupCount({ flags: { 'db-backups': '0' }, env: { VRCX_DB_BACKUPS: '9' } })
-        ).toBe(0);
+        expect(resolveBackupCount({ flags: { 'db-backups': '1' }, env: { VRCX_DB_BACKUPS: '9' } })).toBe(1);
+        expect(resolveBackupCount({ flags: { 'db-backups': '0' }, env: { VRCX_DB_BACKUPS: '9' } })).toBe(0);
     });
 
     it('warns and falls back on an unparseable value instead of failing startup', () => {
-        expect(resolveBackupCount({ flags: {}, env: { VRCX_DB_BACKUPS: 'lots' } })).toBe(
-            DEFAULT_BACKUP_COUNT
-        );
-        expect(resolveBackupCount({ flags: {}, env: { VRCX_DB_BACKUPS: '-1' } })).toBe(
-            DEFAULT_BACKUP_COUNT
-        );
+        expect(resolveBackupCount({ flags: {}, env: { VRCX_DB_BACKUPS: 'lots' } })).toBe(DEFAULT_BACKUP_COUNT);
+        expect(resolveBackupCount({ flags: {}, env: { VRCX_DB_BACKUPS: '-1' } })).toBe(DEFAULT_BACKUP_COUNT);
     });
 });

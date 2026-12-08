@@ -34,16 +34,12 @@ describe('agent-aware globals', () => {
     it('no-ops without throwing when no agent is connected', async () => {
         vi.spyOn(desktopAgent, 'isConnected').mockReturnValue(false);
         installLogWatcherPolyfill();
-        await expect(
-            globalThis.LogWatcher.GetLogLines()
-        ).resolves.toBeUndefined();
+        await expect(globalThis.LogWatcher.GetLogLines()).resolves.toBeUndefined();
     });
 
     it('forwards to the agent when one is connected', async () => {
         vi.spyOn(desktopAgent, 'isConnected').mockReturnValue(true);
-        const call = vi
-            .spyOn(desktopAgent, 'call')
-            .mockResolvedValue(['line one', 'line two']);
+        const call = vi.spyOn(desktopAgent, 'call').mockResolvedValue(['line one', 'line two']);
         installLogWatcherPolyfill();
 
         const result = await globalThis.LogWatcher.GetLogLines();
@@ -70,28 +66,18 @@ describe('agent-aware globals', () => {
 
         const result = await globalThis.AssetBundleManager.GetCacheSize();
 
-        expect(call).toHaveBeenCalledWith(
-            'AssetBundleManager',
-            'GetCacheSize',
-            []
-        );
+        expect(call).toHaveBeenCalledWith('AssetBundleManager', 'GetCacheSize', []);
         expect(result).toBe(1024);
     });
 
     it('AppApi forwards as the concrete AppApiElectron class, not the abstract AppApi base', async () => {
         vi.spyOn(desktopAgent, 'isConnected').mockReturnValue(true);
-        const call = vi
-            .spyOn(desktopAgent, 'call')
-            .mockResolvedValue(undefined);
+        const call = vi.spyOn(desktopAgent, 'call').mockResolvedValue(undefined);
         installAppApiPolyfill();
 
         await globalThis.AppApi.CheckGameRunning();
 
-        expect(call).toHaveBeenCalledWith(
-            'AppApiElectron',
-            'CheckGameRunning',
-            []
-        );
+        expect(call).toHaveBeenCalledWith('AppApiElectron', 'CheckGameRunning', []);
     });
 
     it('AppApi.GetVersion stays a real override, never forwarded', async () => {
@@ -125,14 +111,10 @@ describe('agent-aware globals', () => {
 
     it('propagates a rejected agent call rather than swallowing it', async () => {
         vi.spyOn(desktopAgent, 'isConnected').mockReturnValue(true);
-        vi.spyOn(desktopAgent, 'call').mockRejectedValue(
-            new Error('native call exploded')
-        );
+        vi.spyOn(desktopAgent, 'call').mockRejectedValue(new Error('native call exploded'));
         installLogWatcherPolyfill();
 
-        await expect(globalThis.LogWatcher.Get()).rejects.toThrow(
-            'native call exploded'
-        );
+        await expect(globalThis.LogWatcher.Get()).rejects.toThrow('native call exploded');
     });
 });
 
@@ -192,21 +174,15 @@ describe('installConnectAttemptTimeout', () => {
 
         installConnectAttemptTimeout();
 
-        expect(net.getDefaultAutoSelectFamilyAttemptTimeout()).toBe(
-            CONNECT_ATTEMPT_TIMEOUT_MS
-        );
+        expect(net.getDefaultAutoSelectFamilyAttemptTimeout()).toBe(CONNECT_ATTEMPT_TIMEOUT_MS);
     });
 
     it('keeps a higher value the operator set', () => {
-        net.setDefaultAutoSelectFamilyAttemptTimeout(
-            CONNECT_ATTEMPT_TIMEOUT_MS * 2
-        );
+        net.setDefaultAutoSelectFamilyAttemptTimeout(CONNECT_ATTEMPT_TIMEOUT_MS * 2);
 
         installConnectAttemptTimeout();
 
-        expect(net.getDefaultAutoSelectFamilyAttemptTimeout()).toBe(
-            CONNECT_ATTEMPT_TIMEOUT_MS * 2
-        );
+        expect(net.getDefaultAutoSelectFamilyAttemptTimeout()).toBe(CONNECT_ATTEMPT_TIMEOUT_MS * 2);
     });
 });
 

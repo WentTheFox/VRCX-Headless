@@ -5,23 +5,20 @@
  * the only consumer and is used unmodified, so the contract below must match
  * the C# one exactly:
  *
- *   Execute(sql, args)        -> object[][]  (rows as POSITIONAL arrays)
- *   ExecuteJson(sql, args)    -> string      (JSON of the above)
- *   ExecuteNonQuery(sql, args)-> number      (rows affected)
- *   ExecuteInsert(sql, args)  -> number      (last_insert_rowid, 0 if no row inserted)
+ * Execute(sql, args)        -> object[][]  (rows as POSITIONAL arrays)
+ * ExecuteJson(sql, args)    -> string      (JSON of the above)
+ * ExecuteNonQuery(sql, args)-> number      (rows affected)
+ * ExecuteInsert(sql, args)  -> number      (last_insert_rowid, 0 if no row inserted)
  *
  * Three fidelity requirements, each load-bearing:
  *
- *  1. Rows are positional arrays, not objects. Every caller in
- *     `src/services/database/**` indexes `row[0]`, `row[1]`, ... and depends on
- *     `SELECT` column order. Object rows would also silently collapse duplicate
- *     column names in joins.
- *  2. Unknown named parameters are ignored, matching System.Data.SQLite, which
- *     accepts parameters the statement never references.
- *  3. Error messages are SQLite's native text. `handleSQLiteError` in
- *     `src/services/sqlite.js` string-matches on 'database disk image is
- *     malformed', 'database or disk is full', 'database is locked' and
- *     'disk I/O error' to decide which dialog to raise.
+ * 1. Rows are positional arrays, not objects. Every caller in `src/services/database/**` indexes `row[0]`, `row[1]`, ...
+ *    and depends on `SELECT` column order. Object rows would also silently collapse duplicate column names in joins.
+ * 2. Unknown named parameters are ignored, matching System.Data.SQLite, which accepts parameters the statement never
+ *    references.
+ * 3. Error messages are SQLite's native text. `handleSQLiteError` in `src/services/sqlite.js` string-matches on 'database
+ *    disk image is malformed', 'database or disk is full', 'database is locked' and 'disk I/O error' to decide which
+ *    dialog to raise.
  */
 import { DatabaseSync } from 'node:sqlite';
 import { setImmediate } from 'node:timers';
@@ -31,7 +28,7 @@ import { PacedSQLite } from './sqlite-pacer.js';
 /**
  * Coerce a JS value into something node:sqlite can bind.
  *
- * node:sqlite accepts only null / number / bigint / string / Uint8Array and
+ * Node:sqlite accepts only null / number / bigint / string / Uint8Array and
  * throws on anything else. System.Data.SQLite is more forgiving, and the data
  * layer relies on that: optional VRChat API fields arrive as `undefined`, and
  * flags are passed as booleans.
@@ -62,9 +59,7 @@ function coerceParameter(value) {
     }
     // Deliberately not stringified: an object here is a bug at the call site,
     // and System.Data.SQLite would reject it too.
-    throw new TypeError(
-        `Cannot bind value of type ${Object.prototype.toString.call(value)} to a SQLite parameter`
-    );
+    throw new TypeError(`Cannot bind value of type ${Object.prototype.toString.call(value)} to a SQLite parameter`);
 }
 
 /**
@@ -78,8 +73,7 @@ function normaliseArgs(args) {
     if (args === null || args === undefined) {
         return undefined;
     }
-    const entries =
-        args instanceof Map ? [...args.entries()] : Object.entries(args);
+    const entries = args instanceof Map ? [...args.entries()] : Object.entries(args);
     if (entries.length === 0) {
         return undefined;
     }
@@ -118,7 +112,7 @@ export class SQLiteShim {
     #location = '';
 
     /**
-     * @param {string} location absolute path to the VRCX.sqlite3 file
+     * @param {string} location Absolute path to the VRCX.sqlite3 file
      * @param {{ readOnly?: boolean }} [options]
      */
     open(location, options = {}) {
@@ -176,7 +170,7 @@ export class SQLiteShim {
     /**
      * @param {string} sql
      * @param {Record<string, unknown> | Map<string, unknown> | null} [args]
-     * @returns {unknown[][]} rows as positional arrays
+     * @returns {unknown[][]} Rows as positional arrays
      */
     Execute(sql, args = null) {
         const statement = this.#require().prepare(sql);
@@ -198,7 +192,7 @@ export class SQLiteShim {
     /**
      * @param {string} sql
      * @param {Record<string, unknown> | Map<string, unknown> | null} [args]
-     * @returns {number} rows affected
+     * @returns {number} Rows affected
      */
     ExecuteNonQuery(sql, args = null) {
         const db = this.#require();

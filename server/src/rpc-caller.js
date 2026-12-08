@@ -18,7 +18,7 @@ const storage = new AsyncLocalStorage();
  * Runs `fn` as the given RPC client.
  *
  * @template T
- * @param {string | null | undefined} clientId the normalised `X-Vrcx-Client` value
+ * @param {string | null | undefined} clientId The normalised `X-Vrcx-Client` value
  * @param {() => T} fn
  * @returns {T}
  */
@@ -26,7 +26,7 @@ export function runAsRpcClient(clientId, fn) {
     return storage.run(clientId ? `client:${clientId}` : UNNAMED_CLIENT, fn);
 }
 
-/** @returns {string} the current caller: `server`, or one id per client */
+/** @returns {string} The current caller: `server`, or one id per client */
 export function currentCaller() {
     return storage.getStore() ?? SERVER_CALLER;
 }

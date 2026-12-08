@@ -82,9 +82,7 @@ describe('headless database', () => {
      */
     function tableNames() {
         return handle.sqlite
-            .Execute(
-                "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
-            )
+            .Execute("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
             .map((row) => String(row[0]));
     }
 
@@ -97,33 +95,23 @@ describe('headless database', () => {
             toVersion: target,
             migrated: true
         });
-        expect(
-            await handle.configRepository.getInt('VRCX_databaseVersion', 0)
-        ).toBe(target);
+        expect(await handle.configRepository.getInt('VRCX_databaseVersion', 0)).toBe(target);
     });
 
     it('creates every global table', () => {
-        expect(tableNames()).toEqual(
-            expect.arrayContaining(EXPECTED_GLOBAL_TABLES)
-        );
+        expect(tableNames()).toEqual(expect.arrayContaining(EXPECTED_GLOBAL_TABLES));
     });
 
     it('creates every per-user table under the sanitised prefix', () => {
         expect(handle.dbVars.userPrefix).toBe(EXPECTED_USER_PREFIX);
         expect(tableNames()).toEqual(
-            expect.arrayContaining(
-                EXPECTED_USER_TABLES.map(
-                    (name) => `${EXPECTED_USER_PREFIX}_${name}`
-                )
-            )
+            expect.arrayContaining(EXPECTED_USER_TABLES.map((name) => `${EXPECTED_USER_PREFIX}_${name}`))
         );
     });
 
     it('creates the performance indexes added by the v16 migration', () => {
         const indexes = handle.sqlite
-            .Execute(
-                "SELECT name FROM sqlite_schema WHERE type = 'index' AND name NOT LIKE 'sqlite_%'"
-            )
+            .Execute("SELECT name FROM sqlite_schema WHERE type = 'index' AND name NOT LIKE 'sqlite_%'")
             .map((row) => String(row[0]));
         expect(indexes.length).toBeGreaterThan(0);
     });
@@ -155,19 +143,13 @@ describe('headless database', () => {
 
     it('round-trips through the real configRepository', async () => {
         await handle.configRepository.setString('headlessTest', 'hello');
-        expect(await handle.configRepository.getString('headlessTest')).toBe(
-            'hello'
-        );
+        expect(await handle.configRepository.getString('headlessTest')).toBe('hello');
 
         await handle.configRepository.setBool('headlessFlag', true);
-        expect(await handle.configRepository.getBool('headlessFlag')).toBe(
-            true
-        );
+        expect(await handle.configRepository.getBool('headlessFlag')).toBe(true);
 
         await handle.configRepository.remove('headlessTest');
-        expect(
-            await handle.configRepository.getString('headlessTest', 'gone')
-        ).toBe('gone');
+        expect(await handle.configRepository.getString('headlessTest', 'gone')).toBe('gone');
     });
 
     it('reads back gamelog rows written through the repository', async () => {
@@ -180,9 +162,7 @@ describe('headless database', () => {
             time: 0
         });
 
-        const rows = handle.sqlite.Execute(
-            'SELECT location, world_name FROM gamelog_location'
-        );
+        const rows = handle.sqlite.Execute('SELECT location, world_name FROM gamelog_location');
         expect(rows).toEqual([['wrld_test:1~private(usr_test)', 'Test World']]);
     });
 });

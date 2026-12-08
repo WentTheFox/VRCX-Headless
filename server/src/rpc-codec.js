@@ -8,14 +8,11 @@
  * `Map`, a `Set` or an `undefined` argument reaches the method as itself.
  * Plain JSON loses all three:
  *
- * - a `Map` or `Set` becomes `{}`. `saveMutualGraphSnapshot(map)` then saved
- *   an empty snapshot, deleting the stored graph, and
- *   `bulkUpsertMutualGraphMeta(map)` threw `entries.forEach is not a
- *   function`;
- * - an `undefined` in an argument list becomes `null`, so a defaulted
- *   parameter no longer gets its default. Upstream's
- *   `lookupFeedDatabase(filter, vipList, undefined, excludedUserIds)` then
- *   bound `null` as the row limit and SQLite answered "datatype mismatch".
+ * - A `Map` or `Set` becomes `{}`. `saveMutualGraphSnapshot(map)` then saved an empty snapshot, deleting the stored
+ *   graph, and `bulkUpsertMutualGraphMeta(map)` threw `entries.forEach is not a function`;
+ * - An `undefined` in an argument list becomes `null`, so a defaulted parameter no longer gets its default. Upstream's
+ *   `lookupFeedDatabase(filter, vipList, undefined, excludedUserIds)` then bound `null` as the row limit and SQLite
+ *   answered "datatype mismatch".
  *
  * Both directions use the same tags. An `undefined` inside an object is still
  * dropped, as JSON does: a missing property and an `undefined` one read the
@@ -73,9 +70,7 @@ export function decodeRpcValue(value) {
     }
     if (value && typeof value === 'object') {
         if (value.__rpcType === 'Map' && Array.isArray(value.entries)) {
-            return new Map(
-                value.entries.map(([k, v]) => [decodeRpcValue(k), decodeRpcValue(v)])
-            );
+            return new Map(value.entries.map(([k, v]) => [decodeRpcValue(k), decodeRpcValue(v)]));
         }
         if (value.__rpcType === 'Set' && Array.isArray(value.values)) {
             return new Set(value.values.map(decodeRpcValue));

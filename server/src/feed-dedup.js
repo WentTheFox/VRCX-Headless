@@ -53,11 +53,9 @@
  * Matching by caller. Each write knows who made it (`currentCaller()`: the
  * server, or one id per client page from `X-Vrcx-Client`). A write matches:
  *
- * 1. a recent write by the same caller whose `created_at` is within 10 s: the
- *    same flow run twice for one event; or
- * 2. failing that, the oldest recent write (30 min) with the same content
- *    that this caller has not already been matched to, whatever its
- *    `created_at`: the same event, reported by another process.
+ * 1. A recent write by the same caller whose `created_at` is within 10 s: the same flow run twice for one event; or
+ * 2. Failing that, the oldest recent write (30 min) with the same content that this caller has not already been matched
+ *    to, whatever its `created_at`: the same event, reported by another process.
  *
  * Rule 2 is what makes a client with a skewed clock, or one that handles a
  * relayed frame late (a device resumed from sleep), still collapse onto the
@@ -80,7 +78,7 @@ const DEDUP_WINDOW_SECONDS = 10;
 // buffered minutes later.
 const RECENT_RETENTION_MS = 30 * 60 * 1000;
 
-/** @type {Record<string, { table: string, fields: (entry: object) => Record<string, unknown> }>} */
+/** @type {Record<string, { table: string; fields: (entry: object) => Record<string, unknown> }>} */
 const DEDUP_CONFIGS = {
     addGPSToDatabase: {
         table: 'feed_gps',
@@ -186,7 +184,7 @@ function dedupKey(table, scope, fields) {
  * other's write.
  */
 class RecentWrites {
-    /** @type {Map<string, { writtenAt: number, callers: Map<string, number>, result: Promise<any> }[]>} */
+    /** @type {Map<string, { writtenAt: number; callers: Map<string, number>; result: Promise<any> }[]>} */
     #byKey = new Map();
     #lastSweep = 0;
 
@@ -197,13 +195,10 @@ class RecentWrites {
             // `strftime` gives NULL for an unparseable date, and NULL never matched.
             return null;
         }
-        const records = (this.#byKey.get(key) ?? []).filter(
-            (record) => now - record.writtenAt < RECENT_RETENTION_MS
-        );
+        const records = (this.#byKey.get(key) ?? []).filter((record) => now - record.writtenAt < RECENT_RETENTION_MS);
         const sameCaller = records.find(
             (record) =>
-                record.callers.has(caller) &&
-                Math.abs(record.callers.get(caller) - seconds) <= DEDUP_WINDOW_SECONDS
+                record.callers.has(caller) && Math.abs(record.callers.get(caller) - seconds) <= DEDUP_WINDOW_SECONDS
         );
         if (sameCaller) {
             return sameCaller;
@@ -247,7 +242,7 @@ class RecentWrites {
 }
 
 /**
- * @param {Record<string, Function>} database the real `database` facade
+ * @param {Record<string, Function>} database The real `database` facade
  * @param {{ userPrefix: string }} dbVars
  */
 export function installFeedDedup(database, dbVars) {

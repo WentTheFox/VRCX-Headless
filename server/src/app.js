@@ -60,7 +60,7 @@
  * `router.push(...)` do it from inside
  * UI-event handlers, and `router.currentRoute` is a real ref either way.
  *
- * i18n is real (`vue-i18n`'s `createI18n`) for the same reason, and is the
+ * I18n is real (`vue-i18n`'s `createI18n`) for the same reason, and is the
  * very instance `server/src/shims/i18n.js` exports (English messages loaded),
  * so `useI18n()` in stores and direct `i18n.global.t` importers such as
  * `src/services/request.js` translate identically.
@@ -79,11 +79,7 @@ import { createMemoryHistory, createRouter } from 'vue-router';
 
 import { i18n } from './shims/i18n.js';
 
-import {
-    createGlobalStores,
-    initPiniaPlugins,
-    pinia
-} from '../../src/stores/index.js';
+import { createGlobalStores, initPiniaPlugins, pinia } from '../../src/stores/index.js';
 
 /** Every DOM op this component could reach is a no-op — it never renders. */
 const inertNodeOps = {
@@ -102,7 +98,15 @@ const inertNodeOps = {
     insertStaticContent: () => [null, null]
 };
 
-/** @type {{ app: import('vue').App, pinia: import('pinia').Pinia, router: import('vue-router').Router, i18n: typeof i18n, stores: ReturnType<typeof createGlobalStores> } | null} */
+/**
+ * @type {{
+ *     app: import('vue').App;
+ *     pinia: import('pinia').Pinia;
+ *     router: import('vue-router').Router;
+ *     i18n: typeof i18n;
+ *     stores: ReturnType<typeof createGlobalStores>;
+ * } | null}
+ */
 let instance = null;
 
 /**

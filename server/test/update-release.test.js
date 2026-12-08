@@ -22,8 +22,7 @@ vi.mock('../src/globals.js', () => ({
     readVersion: () => '2026.07.18',
     readForkVersion: () => '11.0',
     readForkMinorVersion: (forkVersion) => forkVersion.split('.')[0],
-    buildServerVersion: (forkVersion, vrcxVersion) =>
-        `${vrcxVersion.replaceAll('.', '')}.${forkVersion}`
+    buildServerVersion: (forkVersion, vrcxVersion) => `${vrcxVersion.replaceAll('.', '')}.${forkVersion}`
 }));
 
 import https from 'node:https';
@@ -31,14 +30,12 @@ import https from 'node:https';
 import { getUpdateInfo, parseRepoSlug, resolveRepo } from '../src/update-release.js';
 
 /**
- * @param {Record<string, any>} responses keyed by request path
+ * @param {Record<string, any>} responses Keyed by request path
  */
 function mockGithubResponses(responses) {
     https.get.mockImplementation((url, _options, callback) => {
         const path = new URL(url).pathname + new URL(url).search;
-        const matchKey = Object.keys(responses).find((key) =>
-            path.startsWith(key)
-        );
+        const matchKey = Object.keys(responses).find((key) => path.startsWith(key));
         const body = responses[matchKey];
         const res = new EventEmitter();
         res.statusCode = body === undefined ? 404 : 200;
@@ -63,8 +60,7 @@ describe('getUpdateInfo', () => {
             '/repos/WentTheFox/VRCX-Headless/releases': [
                 {
                     tag_name: 'v20260718.11.0',
-                    html_url:
-                        'https://github.com/WentTheFox/VRCX-Headless/releases/tag/v20260718.11.0',
+                    html_url: 'https://github.com/WentTheFox/VRCX-Headless/releases/tag/v20260718.11.0',
                     published_at: '2026-08-23T21:00:00Z',
                     assets: [
                         {
@@ -105,7 +101,7 @@ describe('getUpdateInfo', () => {
         });
     });
 
-    it('offers the newest PATCH under this server\'s MINOR even though the server itself is still on an older PATCH', async () => {
+    it("offers the newest PATCH under this server's MINOR even though the server itself is still on an older PATCH", async () => {
         // The running server reports 20260718.11.0 (mocked readForkVersion
         // above), but two client-only releases have shipped since without
         // anyone needing to redeploy the server — the client should be

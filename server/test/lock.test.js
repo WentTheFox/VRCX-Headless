@@ -3,15 +3,7 @@
  * lock cleanup, and refusal against a genuinely live process.
  */
 import { spawnSync } from 'node:child_process';
-import {
-    existsSync,
-    mkdtempSync,
-    readFileSync,
-    rmSync,
-    statSync,
-    utimesSync,
-    writeFileSync
-} from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -95,9 +87,7 @@ describe('acquireLock / releaseLock', () => {
             })
         );
         expect(() => acquireLock(databasePath)).not.toThrow();
-        const contents = JSON.parse(
-            readFileSync(`${databasePath}.lock`, 'utf8')
-        );
+        const contents = JSON.parse(readFileSync(`${databasePath}.lock`, 'utf8'));
         expect(contents.pid).toBe(process.pid);
     });
 
@@ -120,43 +110,39 @@ describe('acquireLock / releaseLock', () => {
 
     it('writes procStart alongside pid/startedAt', () => {
         acquireLock(databasePath);
-        const contents = JSON.parse(
-            readFileSync(`${databasePath}.lock`, 'utf8')
-        );
+        const contents = JSON.parse(readFileSync(`${databasePath}.lock`, 'utf8'));
         // null on a platform without /proc (procStart stays a graceful
         // no-op there — see isProcessAlive's kill-based fallback), a
         // non-empty string on Linux.
-        expect(
-            contents.procStart === null ||
-                typeof contents.procStart === 'string'
-        ).toBe(true);
+        expect(contents.procStart === null || typeof contents.procStart === 'string').toBe(true);
     });
 
     // The start-time identity check reads /proc/<pid>/stat, so it only exists
     // where procfs does; elsewhere isProcessAlive falls back to kill(pid, 0).
-    it.skipIf(!existsSync('/proc/self/stat'))('reclaims a lock whose pid was reused by an unrelated process (the container-restart bug)', () => {
-        // Reproduces a real deployment failure: serve is SIGKILLed/OOM-killed
-        // instead of exiting cleanly, so the lockfile survives on the
-        // bind-mounted data volume with the old container's pid. A fresh
-        // container gets its own pid namespace, and its own main process
-        // can easily land on the exact same pid (most commonly pid 1) —
-        // which a plain kill(pid, 0) can't distinguish from "still the same
-        // process". Simulated here by claiming our own (definitely alive)
-        // pid, but with a procStart that cannot possibly match our real one.
-        writeFileSync(
-            `${databasePath}.lock`,
-            JSON.stringify({
-                pid: process.pid,
-                startedAt: new Date().toISOString(),
-                procStart: 'not-our-actual-start-time'
-            })
-        );
-        expect(() => acquireLock(databasePath)).not.toThrow();
-        const contents = JSON.parse(
-            readFileSync(`${databasePath}.lock`, 'utf8')
-        );
-        expect(contents.pid).toBe(process.pid);
-    });
+    it.skipIf(!existsSync('/proc/self/stat'))(
+        'reclaims a lock whose pid was reused by an unrelated process (the container-restart bug)',
+        () => {
+            // Reproduces a real deployment failure: serve is SIGKILLed/OOM-killed
+            // instead of exiting cleanly, so the lockfile survives on the
+            // bind-mounted data volume with the old container's pid. A fresh
+            // container gets its own pid namespace, and its own main process
+            // can easily land on the exact same pid (most commonly pid 1) —
+            // which a plain kill(pid, 0) can't distinguish from "still the same
+            // process". Simulated here by claiming our own (definitely alive)
+            // pid, but with a procStart that cannot possibly match our real one.
+            writeFileSync(
+                `${databasePath}.lock`,
+                JSON.stringify({
+                    pid: process.pid,
+                    startedAt: new Date().toISOString(),
+                    procStart: 'not-our-actual-start-time'
+                })
+            );
+            expect(() => acquireLock(databasePath)).not.toThrow();
+            const contents = JSON.parse(readFileSync(`${databasePath}.lock`, 'utf8'));
+            expect(contents.pid).toBe(process.pid);
+        }
+    );
 
     it('still refuses when pid and procStart both genuinely match the current process', () => {
         acquireLock(databasePath);
@@ -200,9 +186,7 @@ describe('locks across PID namespaces (containers on one volume)', () => {
 
     it('refuses while another namespace keeps its lock fresh', () => {
         writeForeignLock(otherContainer);
-        expect(() => acquireLock(databasePath)).toThrow(
-            /already has.*another container/i
-        );
+        expect(() => acquireLock(databasePath)).toThrow(/already has.*another container/i);
         expect(isLocked(databasePath)).toEqual({ locked: true, pid: 1 });
     });
 
@@ -210,9 +194,7 @@ describe('locks across PID namespaces (containers on one volume)', () => {
         writeForeignLock(otherContainer, STALE_AFTER_MS + 1000);
         expect(isLocked(databasePath)).toEqual({ locked: false });
         expect(() => acquireLock(databasePath)).not.toThrow();
-        const contents = JSON.parse(
-            readFileSync(`${databasePath}.lock`, 'utf8')
-        );
+        const contents = JSON.parse(readFileSync(`${databasePath}.lock`, 'utf8'));
         expect(contents.pid).toBe(process.pid);
         expect(contents.ns).toBe(currentNamespaceId());
         releaseLock(databasePath);
@@ -228,9 +210,7 @@ describe('locks across PID namespaces (containers on one volume)', () => {
         acquireLock(databasePath);
         writeForeignLock(otherContainer);
         releaseLock(databasePath);
-        expect(
-            JSON.parse(readFileSync(`${databasePath}.lock`, 'utf8')).token
-        ).toBe('someone-else');
+        expect(JSON.parse(readFileSync(`${databasePath}.lock`, 'utf8')).token).toBe('someone-else');
     });
 
     it('waits for a takeover in progress instead of deleting under it', () => {
@@ -238,9 +218,7 @@ describe('locks across PID namespaces (containers on one volume)', () => {
         // Another process is mid-takeover of the same stale lock.
         writeFileSync(`${databasePath}.lock.takeover`, '');
         expect(() => acquireLock(databasePath)).toThrow(/racing/i);
-        expect(
-            JSON.parse(readFileSync(`${databasePath}.lock`, 'utf8')).token
-        ).toBe('someone-else');
+        expect(JSON.parse(readFileSync(`${databasePath}.lock`, 'utf8')).token).toBe('someone-else');
     });
 
     it('clears a takeover file left by a crash', () => {
@@ -297,10 +275,7 @@ describe('heartbeat', () => {
     it('a pid reused by another process does not keep a stale lock (no procfs needed)', () => {
         // Same namespace, pid alive (our parent), but nothing has refreshed
         // the lock for over STALE_AFTER_MS: the writer is gone.
-        writeForeignLock(
-            { pid: process.ppid, ns: currentNamespaceId(), procStart: null },
-            STALE_AFTER_MS + 1000
-        );
+        writeForeignLock({ pid: process.ppid, ns: currentNamespaceId(), procStart: null }, STALE_AFTER_MS + 1000);
         expect(() => acquireLock(databasePath)).not.toThrow();
         releaseLock(databasePath);
     });

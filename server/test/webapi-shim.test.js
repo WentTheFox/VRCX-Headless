@@ -15,7 +15,7 @@ import { describeFetchError, WebApiShim } from '../src/shims/webapi.js';
 let server;
 /** @type {string} */
 let origin;
-/** @type {{ method: string, url: string, headers: any, body: string }[]} */
+/** @type {{ method: string; url: string; headers: any; body: string }[]} */
 let received;
 
 beforeAll(async () => {
@@ -107,12 +107,10 @@ describe('WebApiShim', () => {
     it('identifies as VRCX-Headless with contact info to api.avtrdb.com only', async () => {
         const seen = [];
         vi.stubEnv('AVTRDB_CONTACT', 'https://went.tf#contact');
-        const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(
-            async (url, init) => {
-                seen.push([String(url), init.headers['User-Agent']]);
-                return new Response('[]');
-            }
-        );
+        const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+            seen.push([String(url), init.headers['User-Agent']]);
+            return new Response('[]');
+        });
         try {
             await createShim().Execute({
                 url: 'https://api.avtrdb.com/v3/avatar/search/vrcx?authorId=x'
@@ -124,9 +122,7 @@ describe('WebApiShim', () => {
             spy.mockRestore();
             vi.unstubAllEnvs();
         }
-        expect(seen[0][1]).toMatch(
-            /^VRCX-Headless\/2026\.07\.18 \(.+\)$/
-        );
+        expect(seen[0][1]).toMatch(/^VRCX-Headless\/2026\.07\.18 \(.+\)$/);
         expect(seen[1][1]).toBe('VRCX 2026.07.18');
     });
 
@@ -137,9 +133,7 @@ describe('WebApiShim', () => {
             if (contact === undefined) {
                 delete process.env.AVTRDB_CONTACT;
             }
-            const spy = vi
-                .spyOn(globalThis, 'fetch')
-                .mockResolvedValue(new Response('[]'));
+            const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('[]'));
             try {
                 const result = await createShim().Execute({
                     url: 'https://api.avtrdb.com/v3/avatar/search/vrcx?authorId=x'
@@ -168,9 +162,7 @@ describe('WebApiShim', () => {
         const last = received.at(-1);
         expect(last.method).toBe('POST');
         expect(last.body).toBe('{"a":1}');
-        expect(last.headers['content-type']).toBe(
-            'application/json;charset=utf-8'
-        );
+        expect(last.headers['content-type']).toBe('application/json;charset=utf-8');
         expect(last.headers.authorization).toBe('Basic abc');
     });
 
@@ -187,9 +179,7 @@ describe('WebApiShim', () => {
         // Dotnet/WebApi.cs:468 hardcodes image/png regardless of the real type.
         const result = await createShim().Execute({ url: `${origin}/image` });
         expect(result.Item1).toBe(200);
-        expect(result.Item2).toBe(
-            `data:image/png;base64,${Buffer.from([1, 2, 3]).toString('base64')}`
-        );
+        expect(result.Item2).toBe(`data:image/png;base64,${Buffer.from([1, 2, 3]).toString('base64')}`);
     });
 
     it('stores cookies from responses and replays them on the next request', async () => {
@@ -220,9 +210,7 @@ describe('WebApiShim', () => {
     });
 
     it('ExecuteJson mirrors the Electron-path shape', async () => {
-        const json = await createShim().ExecuteJson(
-            JSON.stringify({ url: `${origin}/echo` })
-        );
+        const json = await createShim().ExecuteJson(JSON.stringify({ url: `${origin}/echo` }));
         expect(JSON.parse(json)).toEqual({
             status: 200,
             message: '{"ok":true}'

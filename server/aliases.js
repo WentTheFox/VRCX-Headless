@@ -51,16 +51,14 @@ export const aliases = {
     // from `src/shared/utils/activityEngine.js`, so this runs the same
     // dispatch in-process rather than aliasing away the real `activity.js`
     // store. Phase 2b step 2.
-    'src/workers/activityWorkerRunner.js':
-        'server/src/shims/activity-worker-runner.js',
+    'src/workers/activityWorkerRunner.js': 'server/src/shims/activity-worker-runner.js',
 
     // Same Vite-only `?worker&inline` problem as activityWorkerRunner.js
     // above, but this worker's search logic is stateful and deliberately
     // has zero imports (can't be split into an importable pure-function
     // module), so this alias loads the real file for real instead of
     // reimplementing it — see the shim's own header for how. Phase 2b step 4.
-    'src/stores/quickSearchWorker.js':
-        'server/src/shims/quick-search-worker.js',
+    'src/stores/quickSearchWorker.js': 'server/src/shims/quick-search-worker.js',
 
     // Dialog bookkeeping only; calls `document.body.addEventListener` and
     // `useMagicKeys()` (@vueuse/core) at store-setup scope. A headless
@@ -88,7 +86,7 @@ export const aliases = {
 };
 
 /**
- * Aliases for *bare npm specifiers*, as opposed to the repo-relative map above.
+ * Aliases for _bare npm specifiers_, as opposed to the repo-relative map above.
  *
  * Same rule applies — alias only what genuinely cannot run under Node — but the
  * matching is by exact package name, since there is no path to resolve.

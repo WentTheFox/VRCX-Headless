@@ -294,7 +294,10 @@ describe('planning against a repository', () => {
         write(dir, 'src/components/StatusBar.vue', '<template />\n');
         commit('Client change');
 
-        execFileSync(process.execPath, [SCRIPT, '--write', '--date', '2026-12-06', '--no-prs'], { cwd: dir, encoding: 'utf8' });
+        execFileSync(process.execPath, [SCRIPT, '--write', '--date', '2026-12-06', '--no-prs'], {
+            cwd: dir,
+            encoding: 'utf8'
+        });
 
         expect(readFileSync(path.join(dir, 'server/VERSION'), 'utf8')).toBe('1.1\n');
         const changelog = readFileSync(path.join(dir, 'CHANGELOG.md'), 'utf8');
@@ -312,7 +315,10 @@ describe('planning against a repository', () => {
         // A second release goes above the first one.
         write(dir, 'server/src/db.js', 'export {};\n');
         commit('Server change for the next release');
-        execFileSync(process.execPath, [SCRIPT, '--write', '--date', '2026-12-07', '--no-prs'], { cwd: dir, encoding: 'utf8' });
+        execFileSync(process.execPath, [SCRIPT, '--write', '--date', '2026-12-07', '--no-prs'], {
+            cwd: dir,
+            encoding: 'utf8'
+        });
         const updated = readFileSync(path.join(dir, 'CHANGELOG.md'), 'utf8');
         expect(updated.indexOf('## v20261114.2.0')).toBeLessThan(updated.indexOf('## v20261114.1.1'));
         expect(readFileSync(path.join(dir, 'server/VERSION'), 'utf8')).toBe('2.0\n');

@@ -16,7 +16,7 @@ import { log } from '../log.js';
 
 export default class Noty {
     /**
-     * @param {{ type?: string, text?: string }} [options]
+     * @param {{ type?: string; text?: string }} [options]
      */
     constructor(options = {}) {
         this.type = options.type ?? 'info';

@@ -21,385 +21,385 @@
 name: Desktop Client Release
 
 on:
-    push:
-        tags:
-            - 'v*'
-    workflow_dispatch:
-    # Called by warm-caches.yaml on main, to run these same builds without
-    # publishing anything (publish-release only runs for refs/tags/v*) so the
-    # caches they save are visible to later tag runs. See that file.
-    workflow_call:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+  # Called by warm-caches.yaml on main, to run these same builds without
+  # publishing anything (publish-release only runs for refs/tags/v*) so the
+  # caches they save are visible to later tag runs. See that file.
+  workflow_call:
 
 permissions:
-    contents: write
+  contents: write
 
 jobs:
-    build:
-        name: Build (${{ matrix.id }})
-        runs-on: ${{ matrix.runs-on }}
-        # A hung step (a network call that never returns) would otherwise run for
-        # GitHub's 6 hour default. Per leg, about 4x the slowest successful run seen.
-        timeout-minutes: ${{ matrix.timeout }}
-        strategy:
-            fail-fast: false
-            matrix:
-                include:
-                    - id: linux-x64
-                      timeout: 15
-                      runs-on: ubuntu-latest
-                      csproj: Dotnet/VRCX-Electron.csproj
-                      dotnet-platform: x64
-                      dotnet-rid: linux-x64
-                      electron-script: build-electron
-                      os-family: linux
-                    - id: linux-arm64
-                      timeout: 15
-                      runs-on: ubuntu-latest
-                      csproj: Dotnet/VRCX-Electron.csproj
-                      dotnet-platform: arm64
-                      dotnet-rid: linux-arm64
-                      electron-script: build-electron-arm64
-                      os-family: linux
-                    # Windows x64's dotnet build -> pnpm -> build-electron
-                    # sequence is already manually live-verified (see
-                    # client-desktop/README.md's "Windows" section) -- CI
-                    # automation and signing are what's new here, not the
-                    # build mechanics themselves.
-                    - id: win-x64
-                      timeout: 25
-                      runs-on: windows-latest
-                      csproj: Dotnet/VRCX-Electron.csproj
-                      dotnet-platform: x64
-                      dotnet-rid: win-x64
-                      electron-script: build-electron
-                      os-family: windows
-                    # Native arm64 runner, not a cross-compile from
-                    # windows-latest -- avoids node-api-dotnet resolving the
-                    # wrong (host-arch) prebuilt native binary via pnpm's
-                    # normal optionalDependency selection. Genuinely
-                    # first-of-its-kind here: verify this runner label is
-                    # actually available before trusting this leg; if not,
-                    # the fallback is `-r win-arm64` on windows-latest.
-                    - id: win-arm64
-                      timeout: 40
-                      runs-on: windows-11-arm
-                      csproj: Dotnet/VRCX-Electron.csproj
-                      dotnet-platform: arm64
-                      dotnet-rid: win-arm64
-                      electron-script: build-electron-arm64
-                      os-family: windows
-        defaults:
-            run:
-                # windows-latest/windows-11-arm default to pwsh -- matches
-                # github_actions.yml's own build_dotnet_windows job, which
-                # sets this for the same reason.
-                shell: bash
-        steps:
-            - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+  build:
+    name: Build (${{ matrix.id }})
+    runs-on: ${{ matrix.runs-on }}
+    # A hung step (a network call that never returns) would otherwise run for
+    # GitHub's 6 hour default. Per leg, about 4x the slowest successful run seen.
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: linux-x64
+            timeout: 15
+            runs-on: ubuntu-latest
+            csproj: Dotnet/VRCX-Electron.csproj
+            dotnet-platform: x64
+            dotnet-rid: linux-x64
+            electron-script: build-electron
+            os-family: linux
+          - id: linux-arm64
+            timeout: 15
+            runs-on: ubuntu-latest
+            csproj: Dotnet/VRCX-Electron.csproj
+            dotnet-platform: arm64
+            dotnet-rid: linux-arm64
+            electron-script: build-electron-arm64
+            os-family: linux
+          # Windows x64's dotnet build -> pnpm -> build-electron
+          # sequence is already manually live-verified (see
+          # client-desktop/README.md's "Windows" section) -- CI
+          # automation and signing are what's new here, not the
+          # build mechanics themselves.
+          - id: win-x64
+            timeout: 25
+            runs-on: windows-latest
+            csproj: Dotnet/VRCX-Electron.csproj
+            dotnet-platform: x64
+            dotnet-rid: win-x64
+            electron-script: build-electron
+            os-family: windows
+          # Native arm64 runner, not a cross-compile from
+          # windows-latest -- avoids node-api-dotnet resolving the
+          # wrong (host-arch) prebuilt native binary via pnpm's
+          # normal optionalDependency selection. Genuinely
+          # first-of-its-kind here: verify this runner label is
+          # actually available before trusting this leg; if not,
+          # the fallback is `-r win-arm64` on windows-latest.
+          - id: win-arm64
+            timeout: 40
+            runs-on: windows-11-arm
+            csproj: Dotnet/VRCX-Electron.csproj
+            dotnet-platform: arm64
+            dotnet-rid: win-arm64
+            electron-script: build-electron-arm64
+            os-family: windows
+    defaults:
+      run:
+        # windows-latest/windows-11-arm default to pwsh -- matches
+        # github_actions.yml's own build_dotnet_windows job, which
+        # sets this for the same reason.
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
-            - name: Setup .NET 10
-              uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
-              with:
-                  dotnet-version: '10.0.x'
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '10.0.x'
 
-            # No NuGet package cache, on purpose. A cold restore of everything a
-            # leg needs takes ~7s (measured: ~600 MiB on disk), about what
-            # restoring the cache did (~10s), while each leg's cache entry was
-            # 750-890 MiB of the repository's 10 GB cache budget, ~4.7 GiB in
-            # all. The downloads that actually flaked were Electron's and
-            # electron-builder's from github.com (cached in install-deps), not
-            # nuget.org.
+      # No NuGet package cache, on purpose. A cold restore of everything a
+      # leg needs takes ~7s (measured: ~600 MiB on disk), about what
+      # restoring the cache did (~10s), while each leg's cache entry was
+      # 750-890 MiB of the repository's 10 GB cache budget, ~4.7 GiB in
+      # all. The downloads that actually flaked were Electron's and
+      # electron-builder's from github.com (cached in install-deps), not
+      # nuget.org.
 
-            - name: Build the .NET side (${{ matrix.id }})
-              timeout-minutes: 10
-              run: |
-                  set -euo pipefail
-                  # Every leg passes an explicit RID: since upstream consolidated
-                  # onto one csproj (Dotnet/Directory.Build.props), -r picks
-                  # both the target and the output folder,
-                  # build/Electron/<rid>/, which electron-builder.config.js
-                  # packages from.
-                  dotnet build '${{ matrix.csproj }}' -p:Configuration=Release -p:WarningLevel=0 -p:Platform=${{ matrix.dotnet-platform }} -p:PlatformTarget=${{ matrix.dotnet-platform }} -p:RestorePackagesConfig=true -t:"Restore;Clean;Build" -m -r ${{ matrix.dotnet-rid }}
-
-            - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
-
-            - name: Node.js
-              uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-              with:
-                  node-version: lts/*
-                  cache: pnpm
-
-            - uses: ./.github/actions/install-deps
-              with:
-                  cache-name: ${{ matrix.id }}
-
-            # PLATFORM=linux means "the Electron client", not "runs on
-            # Linux" -- this is the correct script even for Windows/macOS
-            # builds, per client-desktop/README.md.
-            - name: Build the Vue app (PLATFORM=linux, i.e. the Electron client)
-              run: pnpm run prod-linux
-
-            # Fails if an alias missed and the real SQLite-backed modules were
-            # bundled (`SQLite is not defined` at runtime); see
-            # build-scripts/check-client-bundle.js.
-            - name: Check the client bundle has no native SQLite
-              run: node build-scripts/check-client-bundle.js build/html
-
-            # electron-builder treats CSC_LINK/WIN_CSC_LINK being merely SET
-            # (even to an empty string) as "sign, with this identity" --
-            # found live on the first dry run, unsigned builds broke with
-            # "not a file" once these were set as job-level env with an
-            # empty-string fallback. Exporting it only when the secret is
-            # genuinely non-empty is what actually gets "no secret
-            # configured yet -> unsigned build" right. No
-            # WIN_CSC_KEY_PASSWORD secret exists -- Windows signing is
-            # confirmed live to work with no password env var at all.
-            - name: Package the Electron app (${{ matrix.id }})
-              run: |
-                  set -euo pipefail
-                  if [ "${{ matrix.os-family }}" = "windows" ] && [ -n "${{ secrets.WIN_CSC_LINK }}" ]; then
-                      export WIN_CSC_LINK="${{ secrets.WIN_CSC_LINK }}"
-                  fi
-                  pnpm run ${{ matrix.electron-script }}
-
-            # Renames Windows's output to include the arch -- found live
-            # (2026-08-18): electron-builder's implicit NSIS target (no
-            # explicit `win` block in electron-builder.config.js) names
-            # every arch's installer identically ("VRCX Setup <version>.exe",
-            # no arch suffix), unlike the Linux/macOS targets which already
-            # get one from build-scripts/rename-builds.js. win-x64 and
-            # win-arm64 silently overwrote each other once merged into one
-            # flat dist/ dir in publish-release, losing one installer
-            # entirely with no error from anything until the actual release
-            # was compared against by hand. Linux/macOS filenames are left
-            # exactly as rename-builds.js already produces them.
-            - name: Locate the built installer/AppImage/dmg
-              id: artifact
-              run: |
-                  set -euo pipefail
-                  path="$(find build -maxdepth 1 \( -name '*.AppImage' -o -name '*.exe' -o -name '*.dmg' \) -print -quit)"
-                  if [ -z "$path" ]; then
-                      echo "No packaged artifact found under build/ for ${{ matrix.id }}" >&2
-                      exit 1
-                  fi
-                  if [ "${{ matrix.os-family }}" = "windows" ]; then
-                      dir="$(dirname "$path")"
-                      base="$(basename "$path" .exe)"
-                      renamed="$dir/${base} (${{ matrix.id }}).exe"
-                      mv "$path" "$renamed"
-                      path="$renamed"
-                  fi
-                  echo "path=$path" >> "$GITHUB_OUTPUT"
-
-            - name: Upload artifact
-              uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-              with:
-                  name: desktop-${{ matrix.id }}
-                  path: ${{ steps.artifact.outputs.path }}
-                  # Only tag runs produce artifacts that matter (publish-release
-                  # attaches them to the release). The cache-warming runs on main
-                  # build the same files; keep those for a day, not the default.
-                  retention-days: ${{ !startsWith(github.ref, 'refs/tags/v') && '1' || '' }}
-
-    # Publishes the same web client bundle `server/Dockerfile` bakes into the
-    # image (`pnpm run prod-web`), as a release asset the *server* itself can
-    # install into a running instance (server/src/web-bundle.js). It has to be
-    # built and uploaded here, before publish-release creates the release:
-    # this repo has "Immutable releases" on, so nothing can be added to a
-    # published release afterwards.
-    build-web:
-        name: Build web client bundle
-        timeout-minutes: 15
-        runs-on: ubuntu-latest
-        steps:
-            - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-
-            - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
-
-            - name: Node.js
-              uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-              with:
-                  node-version: lts/*
-                  cache: pnpm
-
-            - uses: ./.github/actions/install-deps
-              with:
-                  cache-name: web-client
-
-            # PLATFORM=web is the browser client served by `serve` -- the same
-            # build server/Dockerfile's `webclient` stage makes.
-            - name: Build the web client (PLATFORM=web)
-              run: pnpm run prod-web
-
-            # `--format=ustar` because server/src/web-bundle.js parses the
-            # archive itself (no zip dependency), and deterministic metadata
-            # so an unchanged bundle produces an identical asset. The name
-            # must keep the `VRCX-Headless-Web_*.tar.gz` shape the server looks
-            # for, and the version must be buildServerVersion()'s output.
-            - name: Package the web client bundle
-              run: |
-                  set -euo pipefail
-                  vrcx=$(cat Version)
-                  fork=$(cat server/VERSION)
-                  version="$(echo "$vrcx" | tr -d '.').$fork"
-                  name="VRCX-Headless-Web_${version}.tar.gz"
-                  mkdir -p dist
-                  tar --format=ustar --sort=name --owner=0 --group=0 \
-                      --numeric-owner --mtime='@0' \
-                      -czf "dist/$name" -C build/html-web .
-                  ls -la dist
-
-            - name: Upload artifact
-              uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-              with:
-                  name: web-client
-                  path: dist/*.tar.gz
-                  # Same reasoning as the desktop legs: only tag runs publish.
-                  retention-days: ${{ !startsWith(github.ref, 'refs/tags/v') && '1' || '' }}
-
-    publish-release:
-        name: Publish release
+      - name: Build the .NET side (${{ matrix.id }})
         timeout-minutes: 10
-        needs: [build, build-web]
-        if: ${{ !cancelled() && needs.build.result == 'success' && needs.build-web.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}
-        runs-on: ubuntu-latest
-        permissions:
-            contents: write
-        steps:
-            # gh release create needs a git repo context to resolve which
-            # repo it's targeting -- found live (2026-08-18): without this,
-            # it fails with "fatal: not a git repository" before creating
-            # anything, even though GH_TOKEN and the gh CLI itself are fine.
-            - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-              with:
-                  # Full history + tags, not the default shallow single commit --
-                  # the changelog step below walks `git log prevTag..tag`, which
-                  # needs every commit and tag in between to exist locally.
-                  fetch-depth: 0
+        run: |
+          set -euo pipefail
+          # Every leg passes an explicit RID: since upstream consolidated
+          # onto one csproj (Dotnet/Directory.Build.props), -r picks
+          # both the target and the output folder,
+          # build/Electron/<rid>/, which electron-builder.config.js
+          # packages from.
+          dotnet build '${{ matrix.csproj }}' -p:Configuration=Release -p:WarningLevel=0 -p:Platform=${{ matrix.dotnet-platform }} -p:PlatformTarget=${{ matrix.dotnet-platform }} -p:RestorePackagesConfig=true -t:"Restore;Clean;Build" -m -r ${{ matrix.dotnet-rid }}
 
-            - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-              with:
-                  pattern: desktop-*
-                  path: dist
-                  merge-multiple: true
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
 
-            # The web client bundle (see build-web above) is a release asset
-            # too, so a *running* server on this MINOR can install it without
-            # a redeploy -- server/src/web-bundle.js picks it by name.
-            - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-              with:
-                  name: web-client
-                  path: dist
+      - name: Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: lts/*
+          cache: pnpm
 
-            - name: List collected assets
-              run: ls -la dist
+      - uses: ./.github/actions/install-deps
+        with:
+          cache-name: ${{ matrix.id }}
 
-            # The release plan (release-plan.yaml) has already put a reviewed,
-            # server/client-classified section for this version into
-            # CHANGELOG.md, so that section is the release body. The git-log
-            # fallback below is for tags cut outside that flow (release-tag.yaml
-            # or a manual `git tag`): those have no entry, and this is the same
-            # behaviour releases had before the changelog existed.
-            - name: Build changelog
-              run: |
-                  set -euo pipefail
-                  tag="${GITHUB_REF_NAME}"
-                  node server/scripts/release-plan.js --notes "$tag" > changelog.md || true
-                  if [ -s changelog.md ]; then
-                      echo "Using the CHANGELOG.md section for $tag."
-                  else
-                  major="${tag%%.*}"  # e.g. "v20260718" from "v20260718.20.1"
-                  # Ascending version sort, then take the entry right before
-                  # this tag -- NOT "sort descending and skip the tag itself",
-                  # which would happily hand back a *newer* tag if this script
-                  # ever runs for something other than the just-pushed latest
-                  # (e.g. a manual backfill over old releases).
-                  mapfile -t tags < <(git tag -l "${major}.*" --sort=v:refname)
-                  prev_tag=""
-                  for i in "${!tags[@]}"; do
-                      if [ "${tags[$i]}" = "$tag" ]; then
-                          [ "$i" -gt 0 ] && prev_tag="${tags[$((i - 1))]}"
-                          break
-                      fi
-                  done
-                  if [ -n "$prev_tag" ]; then
-                      range="${prev_tag}..${tag}"
-                      echo "Diffing $range (previous release: $prev_tag)"
-                  else
-                      # First release under a new VRCX base (right after an
-                      # upstream sync): fall back to the newest fork release of
-                      # any *earlier* major, not the repo root -- diffing from
-                      # the first commit produced a >125000-char body that
-                      # GitHub rejects (v20260916.1.0). Fork tags are
-                      # `v<8-digit-date>.<minor>.<patch>`, which also keeps
-                      # upstream's own `v2026.09.16`-style tags out of this.
-                      mapfile -t all_tags < <(git tag -l 'v*' --sort=v:refname | grep -E '^v[0-9]{8}\.[0-9]+\.[0-9]+$')
-                      for i in "${!all_tags[@]}"; do
-                          if [ "${all_tags[$i]}" = "$tag" ]; then
-                              [ "$i" -gt 0 ] && prev_tag="${all_tags[$((i - 1))]}"
-                              break
-                          fi
-                      done
+      # PLATFORM=linux means "the Electron client", not "runs on
+      # Linux" -- this is the correct script even for Windows/macOS
+      # builds, per client-desktop/README.md.
+      - name: Build the Vue app (PLATFORM=linux, i.e. the Electron client)
+        run: pnpm run prod-linux
+
+      # Fails if an alias missed and the real SQLite-backed modules were
+      # bundled (`SQLite is not defined` at runtime); see
+      # build-scripts/check-client-bundle.js.
+      - name: Check the client bundle has no native SQLite
+        run: node build-scripts/check-client-bundle.js build/html
+
+      # electron-builder treats CSC_LINK/WIN_CSC_LINK being merely SET
+      # (even to an empty string) as "sign, with this identity" --
+      # found live on the first dry run, unsigned builds broke with
+      # "not a file" once these were set as job-level env with an
+      # empty-string fallback. Exporting it only when the secret is
+      # genuinely non-empty is what actually gets "no secret
+      # configured yet -> unsigned build" right. No
+      # WIN_CSC_KEY_PASSWORD secret exists -- Windows signing is
+      # confirmed live to work with no password env var at all.
+      - name: Package the Electron app (${{ matrix.id }})
+        run: |
+          set -euo pipefail
+          if [ "${{ matrix.os-family }}" = "windows" ] && [ -n "${{ secrets.WIN_CSC_LINK }}" ]; then
+              export WIN_CSC_LINK="${{ secrets.WIN_CSC_LINK }}"
+          fi
+          pnpm run ${{ matrix.electron-script }}
+
+      # Renames Windows's output to include the arch -- found live
+      # (2026-08-18): electron-builder's implicit NSIS target (no
+      # explicit `win` block in electron-builder.config.js) names
+      # every arch's installer identically ("VRCX Setup <version>.exe",
+      # no arch suffix), unlike the Linux/macOS targets which already
+      # get one from build-scripts/rename-builds.js. win-x64 and
+      # win-arm64 silently overwrote each other once merged into one
+      # flat dist/ dir in publish-release, losing one installer
+      # entirely with no error from anything until the actual release
+      # was compared against by hand. Linux/macOS filenames are left
+      # exactly as rename-builds.js already produces them.
+      - name: Locate the built installer/AppImage/dmg
+        id: artifact
+        run: |
+          set -euo pipefail
+          path="$(find build -maxdepth 1 \( -name '*.AppImage' -o -name '*.exe' -o -name '*.dmg' \) -print -quit)"
+          if [ -z "$path" ]; then
+              echo "No packaged artifact found under build/ for ${{ matrix.id }}" >&2
+              exit 1
+          fi
+          if [ "${{ matrix.os-family }}" = "windows" ]; then
+              dir="$(dirname "$path")"
+              base="$(basename "$path" .exe)"
+              renamed="$dir/${base} (${{ matrix.id }}).exe"
+              mv "$path" "$renamed"
+              path="$renamed"
+          fi
+          echo "path=$path" >> "$GITHUB_OUTPUT"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: desktop-${{ matrix.id }}
+          path: ${{ steps.artifact.outputs.path }}
+          # Only tag runs produce artifacts that matter (publish-release
+          # attaches them to the release). The cache-warming runs on main
+          # build the same files; keep those for a day, not the default.
+          retention-days: ${{ !startsWith(github.ref, 'refs/tags/v') && '1' || '' }}
+
+  # Publishes the same web client bundle `server/Dockerfile` bakes into the
+  # image (`pnpm run prod-web`), as a release asset the *server* itself can
+  # install into a running instance (server/src/web-bundle.js). It has to be
+  # built and uploaded here, before publish-release creates the release:
+  # this repo has "Immutable releases" on, so nothing can be added to a
+  # published release afterwards.
+  build-web:
+    name: Build web client bundle
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+
+      - name: Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: lts/*
+          cache: pnpm
+
+      - uses: ./.github/actions/install-deps
+        with:
+          cache-name: web-client
+
+      # PLATFORM=web is the browser client served by `serve` -- the same
+      # build server/Dockerfile's `webclient` stage makes.
+      - name: Build the web client (PLATFORM=web)
+        run: pnpm run prod-web
+
+      # `--format=ustar` because server/src/web-bundle.js parses the
+      # archive itself (no zip dependency), and deterministic metadata
+      # so an unchanged bundle produces an identical asset. The name
+      # must keep the `VRCX-Headless-Web_*.tar.gz` shape the server looks
+      # for, and the version must be buildServerVersion()'s output.
+      - name: Package the web client bundle
+        run: |
+          set -euo pipefail
+          vrcx=$(cat Version)
+          fork=$(cat server/VERSION)
+          version="$(echo "$vrcx" | tr -d '.').$fork"
+          name="VRCX-Headless-Web_${version}.tar.gz"
+          mkdir -p dist
+          tar --format=ustar --sort=name --owner=0 --group=0 \
+              --numeric-owner --mtime='@0' \
+              -czf "dist/$name" -C build/html-web .
+          ls -la dist
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: web-client
+          path: dist/*.tar.gz
+          # Same reasoning as the desktop legs: only tag runs publish.
+          retention-days: ${{ !startsWith(github.ref, 'refs/tags/v') && '1' || '' }}
+
+  publish-release:
+    name: Publish release
+    timeout-minutes: 10
+    needs: [build, build-web]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.build-web.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # gh release create needs a git repo context to resolve which
+      # repo it's targeting -- found live (2026-08-18): without this,
+      # it fails with "fatal: not a git repository" before creating
+      # anything, even though GH_TOKEN and the gh CLI itself are fine.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          # Full history + tags, not the default shallow single commit --
+          # the changelog step below walks `git log prevTag..tag`, which
+          # needs every commit and tag in between to exist locally.
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          pattern: desktop-*
+          path: dist
+          merge-multiple: true
+
+      # The web client bundle (see build-web above) is a release asset
+      # too, so a *running* server on this MINOR can install it without
+      # a redeploy -- server/src/web-bundle.js picks it by name.
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: web-client
+          path: dist
+
+      - name: List collected assets
+        run: ls -la dist
+
+      # The release plan (release-plan.yaml) has already put a reviewed,
+      # server/client-classified section for this version into
+      # CHANGELOG.md, so that section is the release body. The git-log
+      # fallback below is for tags cut outside that flow (release-tag.yaml
+      # or a manual `git tag`): those have no entry, and this is the same
+      # behaviour releases had before the changelog existed.
+      - name: Build changelog
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          node server/scripts/release-plan.js --notes "$tag" > changelog.md || true
+          if [ -s changelog.md ]; then
+              echo "Using the CHANGELOG.md section for $tag."
+          else
+          major="${tag%%.*}"  # e.g. "v20260718" from "v20260718.20.1"
+          # Ascending version sort, then take the entry right before
+          # this tag -- NOT "sort descending and skip the tag itself",
+          # which would happily hand back a *newer* tag if this script
+          # ever runs for something other than the just-pushed latest
+          # (e.g. a manual backfill over old releases).
+          mapfile -t tags < <(git tag -l "${major}.*" --sort=v:refname)
+          prev_tag=""
+          for i in "${!tags[@]}"; do
+              if [ "${tags[$i]}" = "$tag" ]; then
+                  [ "$i" -gt 0 ] && prev_tag="${tags[$((i - 1))]}"
+                  break
+              fi
+          done
+          if [ -n "$prev_tag" ]; then
+              range="${prev_tag}..${tag}"
+              echo "Diffing $range (previous release: $prev_tag)"
+          else
+              # First release under a new VRCX base (right after an
+              # upstream sync): fall back to the newest fork release of
+              # any *earlier* major, not the repo root -- diffing from
+              # the first commit produced a >125000-char body that
+              # GitHub rejects (v20260916.1.0). Fork tags are
+              # `v<8-digit-date>.<minor>.<patch>`, which also keeps
+              # upstream's own `v2026.09.16`-style tags out of this.
+              mapfile -t all_tags < <(git tag -l 'v*' --sort=v:refname | grep -E '^v[0-9]{8}\.[0-9]+\.[0-9]+$')
+              for i in "${!all_tags[@]}"; do
+                  if [ "${all_tags[$i]}" = "$tag" ]; then
+                      [ "$i" -gt 0 ] && prev_tag="${all_tags[$((i - 1))]}"
+                      break
                   fi
-                  if [ -n "$prev_tag" ]; then
-                      range=("${prev_tag}..${tag}")
-                      echo "Diffing ${range[*]} (previous release: $prev_tag)"
-                  else
-                      # No earlier fork release tag at all (e.g. after the
-                      # 2026-09-26 history rewrite, which deleted every tag):
-                      # list only the fork's own commits, i.e. everything not
-                      # in upstream master. Diffing from the repo root instead
-                      # would pull in thousands of upstream commits, and
-                      # `rev-list --max-parents=0` returns several roots here,
-                      # which made a malformed range.
-                      git fetch --quiet https://github.com/vrcx-team/VRCX.git master
-                      range=("${tag}" "^FETCH_HEAD")
-                      echo "No previous fork release tag found, listing fork-only commits: ${range[*]}"
-                  fi
-                  {
-                      echo "## Changes"
-                      echo
-                      git log "${range[@]}" --no-merges --pretty=format:'- %s (%h)'
-                      echo
-                  } > changelog.md
-                  fi
-                  # GitHub rejects release bodies over 125000 characters; cap
-                  # well under that so a huge commit range degrades to a
-                  # truncated changelog instead of no release at all.
-                  if [ "$(wc -c < changelog.md)" -gt 100000 ]; then
-                      head -c 100000 changelog.md > changelog.trunc
-                      { cat changelog.trunc; echo; echo; echo "_(changelog truncated -- see the commit history for the full range)_"; } > changelog.md
-                      rm changelog.trunc
-                  fi
-                  cat changelog.md
+              done
+          fi
+          if [ -n "$prev_tag" ]; then
+              range=("${prev_tag}..${tag}")
+              echo "Diffing ${range[*]} (previous release: $prev_tag)"
+          else
+              # No earlier fork release tag at all (e.g. after the
+              # 2026-09-26 history rewrite, which deleted every tag):
+              # list only the fork's own commits, i.e. everything not
+              # in upstream master. Diffing from the repo root instead
+              # would pull in thousands of upstream commits, and
+              # `rev-list --max-parents=0` returns several roots here,
+              # which made a malformed range.
+              git fetch --quiet https://github.com/vrcx-team/VRCX.git master
+              range=("${tag}" "^FETCH_HEAD")
+              echo "No previous fork release tag found, listing fork-only commits: ${range[*]}"
+          fi
+          {
+              echo "## Changes"
+              echo
+              git log "${range[@]}" --no-merges --pretty=format:'- %s (%h)'
+              echo
+          } > changelog.md
+          fi
+          # GitHub rejects release bodies over 125000 characters; cap
+          # well under that so a huge commit range degrades to a
+          # truncated changelog instead of no release at all.
+          if [ "$(wc -c < changelog.md)" -gt 100000 ]; then
+              head -c 100000 changelog.md > changelog.trunc
+              { cat changelog.trunc; echo; echo; echo "_(changelog truncated -- see the commit history for the full range)_"; } > changelog.md
+              rm changelog.trunc
+          fi
+          cat changelog.md
 
-            # Published immediately, not draft -- was draft-only through
-            # 2026-09-06 (this repo has "Immutable releases" enabled, so a
-            # *published* release's assets can never be replaced afterward,
-            # and this pipeline's first several releases needed a human to
-            # confirm the self-signed cross-platform artifacts actually
-            # worked before crossing that point of no return). Switched to
-            # immediate-publish once the pipeline had proven itself reliable
-            # across enough real releases that a manual publish step stopped
-            # catching anything. If a future artifact/signing change needs
-            # that safety net back, reintroduce `--draft` below (see git
-            # history for the exact flag) rather than redesigning this step.
-            - name: Create GitHub Release
-              env:
-                  GH_TOKEN: ${{ github.token }}
-              run: |
-                  set -euo pipefail
-                  tag="${GITHUB_REF_NAME}"
-                  {
-                      cat changelog.md
-                      echo
-                      echo "## Platform notes"
-                      echo
-                      echo "Desktop client (Electron) build for $tag. Self-signed installers for Windows (x64/arm64), unsigned images for Linux (x64/arm64) -- see CLAUDE.md's \"Desktop client OS support\" table for what's actually verified per platform. Windows builds require a system-wide .NET 10 runtime install."
-                      echo
-                      echo "The browser client is also attached as \`VRCX-Headless-Web_*.tar.gz\`. A running server on the same MINOR.PATCH base installs a newer PATCH's bundle automatically -- no restart or redeploy (see \`server/src/web-bundle.js\`)."
-                  } > release-notes.md
-                  gh release create "$tag" \
-                      --title "$tag" \
-                      --notes-file release-notes.md \
-                      dist/*
+      # Published immediately, not draft -- was draft-only through
+      # 2026-09-06 (this repo has "Immutable releases" enabled, so a
+      # *published* release's assets can never be replaced afterward,
+      # and this pipeline's first several releases needed a human to
+      # confirm the self-signed cross-platform artifacts actually
+      # worked before crossing that point of no return). Switched to
+      # immediate-publish once the pipeline had proven itself reliable
+      # across enough real releases that a manual publish step stopped
+      # catching anything. If a future artifact/signing change needs
+      # that safety net back, reintroduce `--draft` below (see git
+      # history for the exact flag) rather than redesigning this step.
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          {
+              cat changelog.md
+              echo
+              echo "## Platform notes"
+              echo
+              echo "Desktop client (Electron) build for $tag. Self-signed installers for Windows (x64/arm64), unsigned images for Linux (x64/arm64) -- see CLAUDE.md's \"Desktop client OS support\" table for what's actually verified per platform. Windows builds require a system-wide .NET 10 runtime install."
+              echo
+              echo "The browser client is also attached as \`VRCX-Headless-Web_*.tar.gz\`. A running server on the same MINOR.PATCH base installs a newer PATCH's bundle automatically -- no restart or redeploy (see \`server/src/web-bundle.js\`)."
+          } > release-notes.md
+          gh release create "$tag" \
+              --title "$tag" \
+              --notes-file release-notes.md \
+              dist/*

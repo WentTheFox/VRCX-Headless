@@ -31,16 +31,13 @@ import {
 function computeSessionsSnapshot(payload) {
     const sourceRevision = payload.sourceRevision || '';
     if (payload.sourceType === 'self_gamelog') {
-        const sessions = buildSessionsFromGamelog(
-            payload.rows,
-            payload.mergeGapMs,
-            payload.nowMs
-        ).map((session, index, list) => ({
-            ...session,
-            isOpenTail:
-                index === list.length - 1 && payload.mayHaveOpenTail === true,
-            sourceRevision
-        }));
+        const sessions = buildSessionsFromGamelog(payload.rows, payload.mergeGapMs, payload.nowMs).map(
+            (session, index, list) => ({
+                ...session,
+                isOpenTail: index === list.length - 1 && payload.mayHaveOpenTail === true,
+                sourceRevision
+            })
+        );
         return { sessions, pendingSessionStartAt: null };
     }
 
@@ -70,17 +67,10 @@ export async function runActivityWorkerTask(type, payload) {
             return computeOverlapView(payload);
         case 'buildSessionsFromGamelog':
             return {
-                sessions: buildSessionsFromGamelog(
-                    payload.rows || [],
-                    payload.mergeGapMs,
-                    payload.nowMs
-                )
+                sessions: buildSessionsFromGamelog(payload.rows || [], payload.mergeGapMs, payload.nowMs)
             };
         case 'buildSessionsFromEvents':
-            return buildSessionsFromEvents(
-                payload.events || [],
-                payload.initialStart ?? null
-            );
+            return buildSessionsFromEvents(payload.events || [], payload.initialStart ?? null);
         case 'buildHeatmapBuckets':
             return {
                 buckets: buildHeatmapBuckets(
@@ -106,11 +96,7 @@ export async function runActivityWorkerTask(type, payload) {
             };
         case 'computeDailySummary':
             return {
-                dailySummary: buildDailySummary(
-                    payload.sessions || [],
-                    payload.rangeStartMs,
-                    payload.rangeEndMs
-                )
+                dailySummary: buildDailySummary(payload.sessions || [], payload.rangeStartMs, payload.rangeEndMs)
             };
         default:
             throw new Error(`Unknown activity worker task: ${type}`);

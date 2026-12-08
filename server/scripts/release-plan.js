@@ -9,14 +9,12 @@
  *
  * The rule (docs/release.md's MINOR/PATCH):
  *
- *  - MINOR when anything the running server executes changed, because the
- *    container has to be redeployed for the release to take effect;
- *  - PATCH when only client code changed (components, views, `src-electron`,
- *    `Dotnet`, the client shims), because the browser bundle and the desktop
- *    client update themselves;
- *  - a new VRCX base (the root `Version` file changed) restarts the counter at
- *    `<new-date>.1.0`;
- *  - documentation, tests and release tooling do not need a release at all.
+ * - MINOR when anything the running server executes changed, because the container has to be redeployed for the release
+ *   to take effect;
+ * - PATCH when only client code changed (components, views, `src-electron`, `Dotnet`, the client shims), because the
+ *   browser bundle and the desktop client update themselves;
+ * - A new VRCX base (the root `Version` file changed) restarts the counter at `<new-date>.1.0`;
+ * - Documentation, tests and release tooling do not need a release at all.
  *
  * Classification defaults to **server** for anything not on the explicit
  * client or ignored list. That asymmetry is deliberate: an unnecessary MINOR
@@ -37,11 +35,11 @@
  *
  * Usage (from the repo root):
  *
- *   node server/scripts/release-plan.js                  plan between the last tag and HEAD
- *   node server/scripts/release-plan.js --json           the same as machine-readable JSON
- *   node server/scripts/release-plan.js --write          plan, then write CHANGELOG.md + server/VERSION
- *   node server/scripts/release-plan.js --notes v20261114.13.0
- *                                                        print one release's changelog section
+ * Node server/scripts/release-plan.js                  plan between the last tag and HEAD
+ * node server/scripts/release-plan.js --json           the same as machine-readable JSON
+ * node server/scripts/release-plan.js --write          plan, then write CHANGELOG.md + server/VERSION
+ * node server/scripts/release-plan.js --notes v20261114.13.0
+ * print one release's changelog section
  *
  * Options: `--from <tag>`, `--to <ref>`, `--date <YYYY-MM-DD>`, `--no-prs`
  * (list commits instead of looking up their pull requests).
@@ -117,7 +115,7 @@ function strongest(a, b) {
 }
 
 /**
- * @param {string} file repo-relative path with forward slashes
+ * @param {string} file Repo-relative path with forward slashes
  * @returns {'major' | 'server' | 'client' | 'none'}
  */
 export function classifyFile(file) {
@@ -185,7 +183,7 @@ function isAncestor(ancestor, descendant, cwd) {
 
 /**
  * @param {string} tag
- * @returns {{ major: number, minor: number, patch: number }}
+ * @returns {{ major: number; minor: number; patch: number }}
  */
 export function parseForkTag(tag) {
     const match = FORK_TAG_RE.exec(tag ?? '');
@@ -195,7 +193,7 @@ export function parseForkTag(tag) {
     return { major: Number(match[1]), minor: Number(match[2]), patch: Number(match[3]) };
 }
 
-/** @returns {string[]} fork tags, oldest first */
+/** @returns {string[]} Fork tags, oldest first */
 export function forkTags() {
     const tags = gitOutput(['tag', '--list', 'v*'])
         .split('\n')
@@ -212,8 +210,12 @@ export function forkTags() {
 /**
  * The next version, given the last tag and what the range contains.
  *
- * @param {{ last: { major: number, minor: number, patch: number } | null, vrcxVersion: string, level: 'major' | 'server' | 'client' | 'none' }} input
- * @returns {{ version: string, bump: 'major' | 'server' | 'client' } | null}
+ * @param {{
+ *     last: { major: number; minor: number; patch: number } | null;
+ *     vrcxVersion: string;
+ *     level: 'major' | 'server' | 'client' | 'none';
+ * }} input
+ * @returns {{ version: string; bump: 'major' | 'server' | 'client' } | null}
  */
 export function nextVersion({ last, vrcxVersion, level }) {
     const major = vrcxVersion.replaceAll('.', '');
@@ -238,7 +240,7 @@ export function nextVersion({ last, vrcxVersion, level }) {
  * Fetch upstream's `master` into a private ref, so the sync's upstream commits
  * can be excluded without depending on an `upstream` remote being configured.
  *
- * @returns {string | null} the ref to exclude, or null when the fetch failed
+ * @returns {string | null} The ref to exclude, or null when the fetch failed
  */
 function fetchUpstreamRef() {
     try {
@@ -254,7 +256,7 @@ function fetchUpstreamRef() {
  * Resolve the GitHub API config, or null when the caller has no credentials
  * (local runs and tests). The token is never written to disk or logged.
  *
- * @param {{ repo?: string, token?: string, prs?: boolean }} options
+ * @param {{ repo?: string; token?: string; prs?: boolean }} options
  */
 function githubConfig({ repo, token, prs = true } = {}) {
     if (!prs) {
@@ -269,11 +271,11 @@ function githubConfig({ repo, token, prs = true } = {}) {
 }
 
 /**
- * @typedef {{ number: number, title: string, url: string, login: string | null }} PullRequestEntry
+ * @typedef {{ number: number; title: string; url: string; login: string | null }} PullRequestEntry
  */
 
 /**
- * @param {{ number: number, title: string, html_url: string, user?: { login?: string } | null }} pull
+ * @param {{ number: number; title: string; html_url: string; user?: { login?: string } | null }} pull
  * @returns {PullRequestEntry}
  */
 function pullEntry(pull) {
@@ -286,8 +288,8 @@ function pullEntry(pull) {
 }
 
 /**
- * @param {{ repo: string, token: string }} github
- * @param {string} path e.g. `commits/<hash>/pulls`
+ * @param {{ repo: string; token: string }} github
+ * @param {string} path E.g. `commits/<hash>/pulls`
  * @returns {Promise<any>}
  */
 async function githubGet(github, path) {
@@ -311,7 +313,7 @@ async function githubGet(github, path) {
  * closed before its merge); `undefined` means the lookup itself failed, in
  * which case the caller should not spend a second lookup per commit.
  *
- * @param {{ repo: string, token: string }} github
+ * @param {{ repo: string; token: string }} github
  * @param {string} hash
  * @returns {Promise<PullRequestEntry | null | undefined>}
  */
@@ -330,7 +332,7 @@ async function fetchPullRequest(github, hash) {
  * A pull request by number: unlike `commits/<hash>/pulls`, this also answers
  * for a PR that was closed without being merged.
  *
- * @param {{ repo: string, token: string }} github
+ * @param {{ repo: string; token: string }} github
  * @param {number} number
  * @param {Map<number, PullRequestEntry | null>} [cache]
  * @returns {Promise<PullRequestEntry | null>}
@@ -394,7 +396,12 @@ export function mergePullRequestNumber(hash, to, cwd = REPO_ROOT) {
  * One changelog entry per merged PR (all commits of a PR collapse into its
  * title and author), or one per commit when there is no PR to point at.
  *
- * @param {{ hash: string, subject: string, level: 'major' | 'server' | 'client' | 'none', pr: { number: number, title: string, url: string, login: string | null } | null }[]} changes
+ * @param {{
+ *     hash: string;
+ *     subject: string;
+ *     level: 'major' | 'server' | 'client' | 'none';
+ *     pr: { number: number; title: string; url: string; login: string | null } | null;
+ * }[]} changes
  */
 export function groupUnits(changes) {
     /** @type {Map<number, object>} */
@@ -420,7 +427,7 @@ export function groupUnits(changes) {
 }
 
 /**
- * @param {{ title: string, number?: number, url?: string, login?: string | null, hash?: string }} unit
+ * @param {{ title: string; number?: number; url?: string; login?: string | null; hash?: string }} unit
  * @returns {string}
  */
 export function formatEntry(unit) {
@@ -444,10 +451,10 @@ function entries(units, level) {
 
 /**
  * @param {{
- *   version: string,
- *   date: string,
- *   newBase: string | null,
- *   units: object[]
+ *     version: string;
+ *     date: string;
+ *     newBase: string | null;
+ *     units: object[];
  * }} plan
  * @returns {string}
  */
@@ -492,7 +499,15 @@ function countCommits(range, excludeRef) {
 }
 
 /**
- * @param {{ from?: string, to?: string, date?: string, repo?: string, token?: string, prs?: boolean, excludeUpstream?: boolean }} options
+ * @param {{
+ *     from?: string;
+ *     to?: string;
+ *     date?: string;
+ *     repo?: string;
+ *     token?: string;
+ *     prs?: boolean;
+ *     excludeUpstream?: boolean;
+ * }} options
  */
 export async function planRelease({ from, to = 'HEAD', date, repo, token, prs = true, excludeUpstream = false } = {}) {
     const tags = forkTags();
@@ -532,7 +547,7 @@ export async function planRelease({ from, to = 'HEAD', date, repo, token, prs = 
         ...(upstreamRef ? ['--not', upstreamRef] : [])
     ]);
 
-    /** @type {{ hash: string, subject: string, level: 'major' | 'server' | 'client' | 'none', pr: object | null }[]} */
+    /** @type {{ hash: string; subject: string; level: 'major' | 'server' | 'client' | 'none'; pr: object | null }[]} */
     const changes = [];
     /** @type {Map<number, PullRequestEntry | null>} */
     const pullCache = new Map();
@@ -569,7 +584,9 @@ export async function planRelease({ from, to = 'HEAD', date, repo, token, prs = 
     // release does carry upstream's (server) changes even though they are not
     // in the fork changelog.
     const upstreamCommits =
-        excludeUpstream && upstreamRef ? countCommits(`${rangeFrom}..${to}`, null) - countCommits(`${rangeFrom}..${to}`, upstreamRef) : 0;
+        excludeUpstream && upstreamRef
+            ? countCommits(`${rangeFrom}..${to}`, null) - countCommits(`${rangeFrom}..${to}`, upstreamRef)
+            : 0;
     if (upstreamCommits > 0) {
         units.unshift({
             title: `Sync upstream master (${upstreamCommits} upstream commit${upstreamCommits === 1 ? '' : 's'})`,
@@ -629,7 +646,7 @@ export function writeRelease(plan) {
 
 /**
  * @param {string} tag `vX.Y.Z` or `X.Y.Z`
- * @returns {string} the changelog section for that release, or '' when missing
+ * @returns {string} The changelog section for that release, or '' when missing
  */
 export function extractNotes(tag) {
     const changelogPath = path.join(REPO_ROOT, 'CHANGELOG.md');
@@ -662,7 +679,13 @@ function parseArgs(argv) {
             throw new Error(`Unexpected argument: ${arg}`);
         }
         const name = arg.slice(2);
-        if (name === 'json' || name === 'write' || name === 'help' || name === 'no-prs' || name === 'exclude-upstream') {
+        if (
+            name === 'json' ||
+            name === 'write' ||
+            name === 'help' ||
+            name === 'no-prs' ||
+            name === 'exclude-upstream'
+        ) {
             flags[name] = true;
         } else if (name === 'notes' || name === 'from' || name === 'to' || name === 'date' || name === 'repo') {
             const value = argv[index + 1];

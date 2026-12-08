@@ -17,12 +17,10 @@ import { generateTotpCode, generateTotpSecret } from '../src/totp.js';
 
 /**
  * @param {string} suffix
- * @returns {Promise<{ dir: string, handle: any, server: import('node:http').Server, origin: string }>}
+ * @returns {Promise<{ dir: string; handle: any; server: import('node:http').Server; origin: string }>}
  */
 async function startServer(suffix) {
-    const dir = mkdtempSync(
-        path.join(tmpdir(), `vrcx-headless-http-server-${suffix}-`)
-    );
+    const dir = mkdtempSync(path.join(tmpdir(), `vrcx-headless-http-server-${suffix}-`));
     const handle = await openDatabase({
         databasePath: path.join(dir, 'VRCX.sqlite3'),
         create: true
@@ -161,9 +159,7 @@ describe('/api/totp/setup + /api/totp/confirm — first-run enrollment', () => {
         // No setServerTotp call here — this database genuinely has no
         // secret configured yet, the real state `serve` starts in before
         // anyone has ever run setup-totp or used the browser flow.
-        dir = mkdtempSync(
-            path.join(tmpdir(), 'vrcx-headless-http-server-unconfigured-')
-        );
+        dir = mkdtempSync(path.join(tmpdir(), 'vrcx-headless-http-server-unconfigured-'));
         handle = await openDatabase({
             databasePath: path.join(dir, 'VRCX.sqlite3'),
             create: true
@@ -241,11 +237,7 @@ describe('/api/session/refresh', () => {
     });
 
     it('rejects without a valid session', async () => {
-        const { status, body } = await post(
-            ctx.origin,
-            '/api/session/refresh',
-            {}
-        );
+        const { status, body } = await post(ctx.origin, '/api/session/refresh', {});
         expect(status).toBe(401);
         expect(body.ok).toBe(false);
     });
@@ -256,12 +248,7 @@ describe('/api/session/refresh', () => {
         });
         const oldToken = login.body.token;
 
-        const refresh = await post(
-            ctx.origin,
-            '/api/session/refresh',
-            {},
-            { Authorization: `Bearer ${oldToken}` }
-        );
+        const refresh = await post(ctx.origin, '/api/session/refresh', {}, { Authorization: `Bearer ${oldToken}` });
         expect(refresh.status).toBe(200);
         expect(refresh.body.ok).toBe(true);
         expect(typeof refresh.body.token).toBe('string');
@@ -340,8 +327,7 @@ describe('/api/rpc — Map/Set return values survive the JSON round trip', () =>
     });
 
     it('tags a Set result with its values, not a bare array', async () => {
-        ctx.handle.database.__testReturnsSet = async () =>
-            new Set(['alice', 'bob']);
+        ctx.handle.database.__testReturnsSet = async () => new Set(['alice', 'bob']);
 
         const { status, body } = await post(
             ctx.origin,
@@ -374,17 +360,13 @@ describe('/api/web/* — cookie-only mirrors never expose the raw token', () => 
     });
 
     it('/api/web/login sets a session cookie but never returns the token', async () => {
-        const { status, body, setCookie } = await post(
-            ctx.origin,
-            '/api/web/login',
-            { code: generateTotpCode(ctx.secret) }
-        );
+        const { status, body, setCookie } = await post(ctx.origin, '/api/web/login', {
+            code: generateTotpCode(ctx.secret)
+        });
         expect(status).toBe(200);
         expect(body).toEqual({ ok: true });
         expect(body.token).toBeUndefined();
-        expect(setCookie).toMatch(
-            /^vrcx_session=.+; HttpOnly; SameSite=Strict; Path=\//
-        );
+        expect(setCookie).toMatch(/^vrcx_session=.+; HttpOnly; SameSite=Strict; Path=\//);
         // Without Max-Age this becomes a browser *session* cookie, deleted
         // on browser close well before SESSION_TTL_MS's 180-day server-side
         // expiry — found live, this silently forced re-auth far sooner than
@@ -416,12 +398,7 @@ describe('/api/web/* — cookie-only mirrors never expose the raw token', () => 
         });
         const oldCookie = login.setCookie.split(';')[0];
 
-        const refresh = await post(
-            ctx.origin,
-            '/api/web/session/refresh',
-            {},
-            { Cookie: oldCookie }
-        );
+        const refresh = await post(ctx.origin, '/api/web/session/refresh', {}, { Cookie: oldCookie });
         expect(refresh.status).toBe(200);
         expect(refresh.body).toEqual({ ok: true });
         expect(refresh.body.token).toBeUndefined();
@@ -455,11 +432,7 @@ describe('/api/web/* — cookie-only mirrors never expose the raw token', () => 
     });
 
     it('/api/web/session/refresh rejects without a valid cookie', async () => {
-        const { status, body } = await post(
-            ctx.origin,
-            '/api/web/session/refresh',
-            {}
-        );
+        const { status, body } = await post(ctx.origin, '/api/web/session/refresh', {});
         expect(status).toBe(401);
         expect(body.ok).toBe(false);
     });
@@ -500,9 +473,7 @@ describe('Secure cookie flag — trustProxy', () => {
     let secret;
 
     beforeAll(async () => {
-        dir = mkdtempSync(
-            path.join(tmpdir(), 'vrcx-headless-http-server-trust-proxy-')
-        );
+        dir = mkdtempSync(path.join(tmpdir(), 'vrcx-headless-http-server-trust-proxy-'));
         handle = await openDatabase({
             databasePath: path.join(dir, 'VRCX.sqlite3'),
             create: true

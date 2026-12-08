@@ -39,7 +39,7 @@ import { generateTotpCode } from '../totp.js';
 
 /**
  * @param {string} kind
- * @param {{ title?: string, description?: string }} options
+ * @param {{ title?: string; description?: string }} options
  */
 function record(kind, options) {
     log.warn(`modal.${kind}`, {
@@ -62,8 +62,8 @@ const BASE32_SHAPE = /^[A-Za-z2-7]+$/;
 
 /**
  * @param {string} rawSecret
- * @returns {string | null} the normalized secret, or `null` if it isn't
- *   plausibly base32
+ * @returns {string | null} The normalized secret, or `null` if it isn't
+ * plausibly base32
  */
 function normalizeBase32Secret(rawSecret) {
     const stripped = rawSecret.replace(/[\s-]/g, '');
@@ -73,15 +73,15 @@ function normalizeBase32Secret(rawSecret) {
 export function useModalStore() {
     return {
         /**
-         * @param {{ title?: string, description?: string }} options
-         * @returns {Promise<{ ok: boolean }>} always declined — there is no user
+         * @param {{ title?: string; description?: string }} options
+         * @returns {Promise<{ ok: boolean }>} Always declined — there is no user
          */
         confirm(options) {
             record('confirm', options);
             return Promise.resolve({ ok: false });
         },
         /**
-         * @param {{ title?: string, description?: string }} options
+         * @param {{ title?: string; description?: string }} options
          */
         alert(options) {
             record('alert', options);
@@ -92,8 +92,8 @@ export function useModalStore() {
             return Promise.resolve({ ok: false, value: '' });
         },
         /**
-         * @param {{ title?: string, description?: string }} options
-         * @returns {Promise<{ ok: boolean, reason: 'ok' | 'cancel', value: string }>}
+         * @param {{ title?: string; description?: string }} options
+         * @returns {Promise<{ ok: boolean; reason: 'ok' | 'cancel'; value: string }>}
          */
         async otpPrompt(options) {
             const label = options?.title ? `${options.title}: ` : '2FA code: ';

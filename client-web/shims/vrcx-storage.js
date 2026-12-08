@@ -24,8 +24,7 @@ export const vrcxStorageTarget = {
         for (let i = 0; i < localStorage.length; i++) {
             const storageKey = localStorage.key(i);
             if (storageKey?.startsWith(PREFIX)) {
-                all[storageKey.slice(PREFIX.length)] =
-                    localStorage.getItem(storageKey);
+                all[storageKey.slice(PREFIX.length)] = localStorage.getItem(storageKey);
             }
         }
         return JSON.stringify(all);
@@ -35,9 +34,7 @@ export const vrcxStorageTarget = {
     },
     async GetArray(key) {
         try {
-            const array = JSON.parse(
-                localStorage.getItem(PREFIX + key) ?? '[]'
-            );
+            const array = JSON.parse(localStorage.getItem(PREFIX + key) ?? '[]');
             if (Array.isArray(array)) return array;
         } catch {
             // fall through to the [] default below
@@ -49,9 +46,7 @@ export const vrcxStorageTarget = {
     },
     async GetObject(key) {
         try {
-            const object = JSON.parse(
-                localStorage.getItem(PREFIX + key) ?? '{}'
-            );
+            const object = JSON.parse(localStorage.getItem(PREFIX + key) ?? '{}');
             if (object === Object(object)) return object;
         } catch {
             // fall through to the {} default below

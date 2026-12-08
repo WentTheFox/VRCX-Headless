@@ -52,8 +52,14 @@ function readJsonBody(req) {
  * @param {import('./db.js').DatabaseHandle} handle
  * @param {import('node:http').IncomingMessage} req
  * @param {URL} url
- * @param {{ apiEnabled?: boolean; getCurrentUser?: () => any; getCachedUser?: (id: string) => any; fetchUser?: (id: string) => Promise<any>;
- *     getFriends?: () => any[]; getNote?: (id: string) => string | undefined }} options
+ * @param {{
+ *     apiEnabled?: boolean;
+ *     getCurrentUser?: () => any;
+ *     getCachedUser?: (id: string) => any;
+ *     fetchUser?: (id: string) => Promise<any>;
+ *     getFriends?: () => any[];
+ *     getNote?: (id: string) => string | undefined;
+ * }} options
  * @returns {Promise<{ status: number; body: any } | null>} `null` when the
  *   path isn't a `/api/v1/*` route at all, so the caller falls through
  */
@@ -111,7 +117,10 @@ export async function handlePublicApi(handle, req, url, options) {
         getCurrentUser: () => options.getCurrentUser?.(),
         getCachedUser: (id) => options.getCachedUser?.(id) ?? null,
         resolveUser: (id) =>
-            resolveUser(id, { getCachedUser: (uid) => options.getCachedUser?.(uid) ?? null, fetchUser: options.fetchUser }),
+            resolveUser(id, {
+                getCachedUser: (uid) => options.getCachedUser?.(uid) ?? null,
+                fetchUser: options.fetchUser
+            }),
         getFriends: () => options.getFriends?.() ?? [],
         noteFor: (id) => (key.scopes.includes('notes:read') ? { note: options.getNote?.(id) || null } : {}),
         url,
@@ -143,7 +152,11 @@ export function createPublicApiServer(handle, options = {}) {
                 body: { ok: false, error: 'Not found' }
             };
         } catch (err) {
-            log.error('Public API request failed', { path: req.url?.split('?')[0], message: err.message, stack: err.stack });
+            log.error('Public API request failed', {
+                path: req.url?.split('?')[0],
+                message: err.message,
+                stack: err.stack
+            });
             result = {
                 status: 500,
                 body: { ok: false, error: 'Internal error' }

@@ -35,14 +35,12 @@ class FakeSocket extends EventEmitter {
 
     /**
      * Simulates the agent replying to the most recently sent request.
-     * @param {{ ok: boolean, result?: any, error?: string }} response
+     *
+     * @param {{ ok: boolean; result?: any; error?: string }} response
      */
     reply(response) {
         const { requestId } = this.sent.at(-1);
-        this.emit(
-            'message',
-            Buffer.from(JSON.stringify({ requestId, ...response }))
-        );
+        this.emit('message', Buffer.from(JSON.stringify({ requestId, ...response })));
     }
 }
 
@@ -64,9 +62,7 @@ describe('desktopAgent', () => {
     });
 
     it('rejects a call when no agent is connected', async () => {
-        await expect(
-            desktopAgent.call('AppApi', 'GetVersion', [])
-        ).rejects.toThrow(/no desktop agent connected/i);
+        await expect(desktopAgent.call('AppApi', 'GetVersion', [])).rejects.toThrow(/no desktop agent connected/i);
     });
 
     it('is connected once a socket attaches', () => {
@@ -134,19 +130,14 @@ describe('desktopAgent', () => {
         const socket = new FakeSocket();
         desktopAgent.attach(socket);
         expect(() =>
-            socket.emit(
-                'message',
-                Buffer.from(JSON.stringify({ requestId: 'bogus', ok: true }))
-            )
+            socket.emit('message', Buffer.from(JSON.stringify({ requestId: 'bogus', ok: true })))
         ).not.toThrow();
     });
 
     it('ignores unparseable messages', () => {
         const socket = new FakeSocket();
         desktopAgent.attach(socket);
-        expect(() =>
-            socket.emit('message', Buffer.from('not json'))
-        ).not.toThrow();
+        expect(() => socket.emit('message', Buffer.from('not json'))).not.toThrow();
     });
 
     describe('getPresenceHorizon', () => {

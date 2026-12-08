@@ -17,8 +17,7 @@ import { log } from '../log.js';
  */
 function channel(level) {
     return (message, options) => {
-        const text =
-            typeof message === 'string' ? message : JSON.stringify(message);
+        const text = typeof message === 'string' ? message : JSON.stringify(message);
         log[level](`toast: ${text}`, options?.description);
     };
 }

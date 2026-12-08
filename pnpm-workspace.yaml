@@ -6,7 +6,7 @@
 # versions CI tests with. Before, the image resolved server/package.json
 # afresh on every build.
 packages:
-    - server
+  - server
 
 # minimumReleaseAge: supply-chain hardening. A compromised maintainer
 # account publishing a malicious version is typically caught and unpublished
@@ -20,7 +20,7 @@ minimumReleaseAge: 20160
 # runs or ships) that upstream pins to a nightly. Exempted from the age rule only so
 # the 2026-10-15 upstream sync can install; remove this once it is older than 14 days.
 minimumReleaseAgeExclude:
-    - vrchat
+  - vrchat
 
 # Migrated from package.json's old `allowScripts` field (same 5 packages,
 # all previously `true`) — pnpm blocks a dependency's install/postinstall
@@ -29,8 +29,8 @@ minimumReleaseAgeExclude:
 # binaries, @sentry/cli to fetch its own binary, core-js/vue-demi run
 # harmless postinstall notices.
 allowBuilds:
-    '@sentry/cli': true
-    core-js: true
-    electron: true
-    electron-winstaller: true
-    vue-demi: true
+  '@sentry/cli': true
+  core-js: true
+  electron: true
+  electron-winstaller: true
+  vue-demi: true

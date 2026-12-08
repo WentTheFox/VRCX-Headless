@@ -4,13 +4,11 @@
  * upstream's `database` facade; most of them are what a client needs, but a
  * few belong to the server alone:
  *
- * - `begin`/`commit`: a client could hold the only writer's transaction open
- *   across two requests. No `src/**` caller uses them.
- * - The migrations and one-off table fixes (`tableAlter.js`, `tableFixes.js`):
- *   the server runs them itself when it starts (`src/stores/vrcx.js`'s
- *   `updateDatabaseVersion`, or the `migrate` command), before any client
- *   connects, so a client reaching them would be a second, concurrent
- *   migrator. They are read from upstream's own modules, so a migration
+ * - `begin`/`commit`: a client could hold the only writer's transaction open across two requests. No `src/**` caller uses
+ *   them.
+ * - The migrations and one-off table fixes (`tableAlter.js`, `tableFixes.js`): the server runs them itself when it starts
+ *   (`src/stores/vrcx.js`'s `updateDatabaseVersion`, or the `migrate` command), before any client connects, so a client
+ *   reaching them would be a second, concurrent migrator. They are read from upstream's own modules, so a migration
  *   upstream adds later is covered without a change here.
  *
  * Sizes: the table and search limits are clamped to the range upstream's own
@@ -41,6 +39,7 @@ export const SERVER_ONLY_DB_METHODS = new Set([
 
 /**
  * Argument position of a row limit, and the range it is clamped to.
+ *
  * @type {Record<string, { index: number; min: number; max: number }>}
  */
 const SIZE_ARGUMENTS = {
@@ -58,13 +57,12 @@ const SIZE_ARGUMENTS = {
  * @returns {string | null} Why the call is refused, or null if it may run
  */
 export function refuseDbMethod(method) {
-    return SERVER_ONLY_DB_METHODS.has(method)
-        ? `database.${method} is run by the server only`
-        : null;
+    return SERVER_ONLY_DB_METHODS.has(method) ? `database.${method} is run by the server only` : null;
 }
 
 /**
  * Clamps a call's row-limit argument, if the method has one.
+ *
  * @param {string} method
  * @param {unknown[]} args Decoded call arguments; not modified
  * @returns {unknown[]}

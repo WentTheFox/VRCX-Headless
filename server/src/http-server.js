@@ -22,12 +22,7 @@ import { WebSocketServer } from 'ws';
 
 import { desktopAgent } from './agent.js';
 import { API_KEYS_PAGE } from './api-keys-page.js';
-import {
-    createApiKey,
-    listApiKeys,
-    revokeApiKey,
-    SCOPES
-} from './api-keys.js';
+import { createApiKey, listApiKeys, revokeApiKey, SCOPES } from './api-keys.js';
 import { groupInstanceRelay } from './group-instance-relay.js';
 import {
     checkTotpCode,
@@ -49,16 +44,8 @@ import { dispatchRpc } from './rpc.js';
 import { runAsRpcClient } from './rpc-caller.js';
 import { checkForUpdateSafe } from './update-check.js';
 import { getUpdateInfo } from './update-release.js';
-import {
-    checkForWebBundleUpdate,
-    getWebClientRoots,
-    readInstalledWebBundle
-} from './web-bundle.js';
-import {
-    generateTotpSecret,
-    totpProvisioningUri,
-    verifyTotpCode
-} from './totp.js';
+import { checkForWebBundleUpdate, getWebClientRoots, readInstalledWebBundle } from './web-bundle.js';
+import { generateTotpSecret, totpProvisioningUri, verifyTotpCode } from './totp.js';
 
 const MAX_BODY_BYTES = 1024 * 1024; // 1 MiB: every route but a signed-in /api/rpc
 /**
@@ -89,6 +76,7 @@ const CONTENT_TYPES = {
  * name, so those can be cached forever; everything else (index.html above
  * all) must be revalidated — otherwise a swapped-in web bundle wouldn't be
  * seen until the browser's heuristic cache happened to expire.
+ *
  * @param {string} filePath
  * @returns {string}
  */
@@ -106,7 +94,7 @@ function cacheControlFor(filePath) {
  *
  * @param {string[]} roots
  * @param {string} pathname
- * @returns {{ filePath: string, contentType: string, cacheControl: string } | null}
+ * @returns {{ filePath: string; contentType: string; cacheControl: string } | null}
  */
 export function resolveWebClientFile(roots, pathname) {
     for (const root of roots) {
@@ -127,8 +115,7 @@ export function resolveWebClientFile(roots, pathname) {
         }
         return {
             filePath: candidate,
-            contentType:
-                CONTENT_TYPES[path.extname(candidate)] ?? 'application/octet-stream',
+            contentType: CONTENT_TYPES[path.extname(candidate)] ?? 'application/octet-stream',
             cacheControl: cacheControlFor(candidate)
         };
     }
@@ -155,7 +142,7 @@ export function resolveWebClientFile(roots, pathname) {
  *
  * @param {http.IncomingMessage} req
  * @param {http.ServerResponse} res
- * @returns {boolean} whether this request was handled
+ * @returns {boolean} Whether this request was handled
  */
 function serveWebClient(req, res) {
     const url = new URL(req.url, 'http://localhost');
@@ -190,7 +177,7 @@ class BodyTooLargeError extends Error {
  *
  * @param {http.IncomingMessage} req
  * @param {number} [limit]
- * @returns {Promise<any>} parsed JSON body, or `{}` for an empty one
+ * @returns {Promise<any>} Parsed JSON body, or `{}` for an empty one
  */
 function readJsonBody(req, limit = MAX_BODY_BYTES) {
     return new Promise((resolve, reject) => {
@@ -322,6 +309,7 @@ function expiredSessionCookieHeader(secure) {
  * Shared by every route that mints a session — the bearer routes
  * (`/api/login`, `/api/totp/confirm`, `/api/session/refresh`) and their
  * cookie-only `/api/web/*` mirrors below.
+ *
  * @param {import('./db.js').DatabaseHandle} handle
  * @param {http.ServerResponse} res
  * @param {boolean} secure
@@ -329,7 +317,7 @@ function expiredSessionCookieHeader(secure) {
  *   JSON body. `true` for the desktop agent — not same-origin, so it can't
  *   rely on the cookie at all and needs the raw value to send back as
  *   `Authorization: Bearer <token>`. `false` for the browser's `/api/web/*`
- *   routes: the whole point of those is that the token *never* reaches
+ *   routes: the whole point of those is that the token _never_ reaches
  *   browser JS, not even transiently in a fetch() response it immediately
  *   discards — an `HttpOnly` cookie is worthless against XSS if the same
  *   response that sets it also hands the value back in a JS-readable body.
@@ -344,8 +332,7 @@ async function sendNewSession(handle, res, secure, includeToken) {
 
 /**
  * @param {import('./db.js').DatabaseHandle} handle
- * @param {{ tls?: { cert: Buffer | string, key: Buffer | string } }} [options]
- *   `tls`, when given, must have both `cert` and `key` — the CLI's `serve`
+ * @param {{ tls?: { cert: Buffer | string; key: Buffer | string } }} [options] `tls`, when given, must have both `cert` and `key` — the CLI's `serve`
  *   command is what reads the actual PEM files off disk
  *   (`VRCX_SERVER_TLS_CERT`/`VRCX_SERVER_TLS_KEY`, or `--tls-cert`/
  *   `--tls-key`) and validates that a partial pair is a config error, not
@@ -360,7 +347,7 @@ async function sendNewSession(handle, res, secure, includeToken) {
  *   the common deployment this project's own docs recommend. Without this,
  *   `serve` has no way to know the browser's actual connection was HTTPS
  *   (its own listener genuinely is plain HTTP in that setup), so it would
- *   never add `; Secure` to the session cookie — silently *wrong* in the
+ *   never add `; Secure` to the session cookie — silently _wrong_ in the
  *   opposite direction of the usual worry: not "insecure cookie sent over
  *   HTTP", but "cookie missing the one flag that would have caught it if
  *   it ever were". Only honour `X-Forwarded-Proto` when this is explicitly
@@ -405,9 +392,7 @@ export async function createHttpServer(handle, options = {}) {
      * @param {http.IncomingMessage} req
      * @returns {boolean}
      */
-    const isSecureRequest = (req) =>
-        useHttps ||
-        (trustProxy && req.headers['x-forwarded-proto'] === 'https');
+    const isSecureRequest = (req) => useHttps || (trustProxy && req.headers['x-forwarded-proto'] === 'https');
     // Tells the other clients about a config write; see config-sync.js.
     const requestOptions = {
         ...options,
@@ -476,10 +461,7 @@ export async function createHttpServer(handle, options = {}) {
         }
     };
     const server = useHttps
-        ? https.createServer(
-              { cert: options.tls.cert, key: options.tls.key },
-              requestListener
-          )
+        ? https.createServer({ cert: options.tls.cert, key: options.tls.key }, requestListener)
         : http.createServer(requestListener);
 
     const wss = new WebSocketServer({ noServer: true });
@@ -566,8 +548,7 @@ export async function createHttpServer(handle, options = {}) {
         // client-web/bootstrap.js override can't avoid adding, since it
         // only controls websocketDomain, not the concatenation. So the
         // real request path is '/api/stream/', not '/api/stream'.
-        const isStream =
-            url.pathname === '/api/stream' || url.pathname === '/api/stream/';
+        const isStream = url.pathname === '/api/stream' || url.pathname === '/api/stream/';
         const isAgent = url.pathname === '/api/agent';
         if (!isStream && !isAgent) {
             socket.destroy();
@@ -600,7 +581,7 @@ export async function createHttpServer(handle, options = {}) {
      * `server.close()` never ends these: Node detaches an upgraded socket from
      * the HTTP server, so `closeAllConnections()` can't reach them either.
      *
-     * @param {boolean} [force] terminate instead of sending a close frame
+     * @param {boolean} [force] Terminate instead of sending a close frame
      */
     const closeSockets = (force = false) => {
         for (const client of wss.clients) {
@@ -645,11 +626,7 @@ async function handleRequest(handle, req, res, secure, options = {}) {
     // Fork-only key-management UI (api-keys-page.js). The page holds no data;
     // it calls the session-authenticated /api/keys routes below with the
     // browser's cookie, so it only works from a logged-in web client session.
-    if (
-        options.apiEnabled &&
-        req.method === 'GET' &&
-        url.pathname === '/admin/api-keys'
-    ) {
+    if (options.apiEnabled && req.method === 'GET' && url.pathname === '/admin/api-keys') {
         res.writeHead(200, API_KEYS_PAGE.headers);
         res.end(API_KEYS_PAGE.html);
         return;
@@ -659,10 +636,7 @@ async function handleRequest(handle, req, res, secure, options = {}) {
     // authenticated: a key must never be able to mint or list keys. Lives
     // here rather than in the CLI because `serve` holds the database write
     // lock, so a separate process can't write while it's running.
-    if (
-        options.apiEnabled &&
-        (url.pathname === '/api/keys' || url.pathname.startsWith('/api/keys/'))
-    ) {
+    if (options.apiEnabled && (url.pathname === '/api/keys' || url.pathname.startsWith('/api/keys/'))) {
         if (!(await validateSession(handle, readSessionToken(req)))) {
             sendJson(res, 401, { ok: false, error: 'Not authenticated' });
             return;
@@ -686,10 +660,7 @@ async function handleRequest(handle, req, res, secure, options = {}) {
             return;
         }
         if (req.method === 'DELETE' && url.pathname.startsWith('/api/keys/')) {
-            const removed = await revokeApiKey(
-                handle,
-                decodeURIComponent(url.pathname.slice('/api/keys/'.length))
-            );
+            const removed = await revokeApiKey(handle, decodeURIComponent(url.pathname.slice('/api/keys/'.length)));
             sendJson(res, removed ? 200 : 404, { ok: removed });
             return;
         }
@@ -837,12 +808,7 @@ async function handleRequest(handle, req, res, secure, options = {}) {
 
     if (req.method === 'POST' && url.pathname === '/api/logout') {
         await destroySession(handle, readSessionToken(req));
-        sendJson(
-            res,
-            200,
-            { ok: true },
-            { 'Set-Cookie': expiredSessionCookieHeader(secure) }
-        );
+        sendJson(res, 200, { ok: true }, { 'Set-Cookie': expiredSessionCookieHeader(secure) });
         return;
     }
 
@@ -907,11 +873,7 @@ async function handleRequest(handle, req, res, secure, options = {}) {
     // for the built web client (or a 404 if it was never built — `serve`
     // still works API-only, e.g. a container that only needs the RPC/stream
     // surface, no bundled client).
-    if (
-        req.method === 'GET' &&
-        !url.pathname.startsWith('/api/') &&
-        serveWebClient(req, res)
-    ) {
+    if (req.method === 'GET' && !url.pathname.startsWith('/api/') && serveWebClient(req, res)) {
         return;
     }
 

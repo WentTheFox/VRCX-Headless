@@ -46,14 +46,17 @@ export function normalizeBody(body) {
     if (shift === 0) {
         return text;
     }
-    return text.replace(/^(#{1,6})(\s)/gm, (_, hashes, space) => `${'#'.repeat(Math.min(6, hashes.length + shift))}${space}`);
+    return text.replace(
+        /^(#{1,6})(\s)/gm,
+        (_, hashes, space) => `${'#'.repeat(Math.min(6, hashes.length + shift))}${space}`
+    );
 }
 
 /**
  * @param {{ tag_name?: string; draft?: boolean; prerelease?: boolean; published_at?: string; body?: string }[]} releases
  * @param {string} baseVersion `YYYY.MM.DD`
  * @param {number} limit
- * @returns {string} the whole file
+ * @returns {string} The whole file
  */
 export function renderUpstreamChangelog(releases, baseVersion, limit = DEFAULT_LIMIT) {
     const sections = releases

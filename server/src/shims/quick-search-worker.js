@@ -50,13 +50,9 @@ globalThis.self ??= {
     }
 };
 
-const realFilePath = fileURLToPath(
-    new URL('../../../src/stores/quickSearchWorker.js', import.meta.url)
-);
+const realFilePath = fileURLToPath(new URL('../../../src/stores/quickSearchWorker.js', import.meta.url));
 const realFileSource = readFileSync(realFilePath, 'utf8');
-await import(
-    `data:text/javascript;base64,${Buffer.from(realFileSource).toString('base64')}`
-);
+await import(`data:text/javascript;base64,${Buffer.from(realFileSource).toString('base64')}`);
 
 export default class QuickSearchWorker {
     constructor() {

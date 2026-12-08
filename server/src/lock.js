@@ -302,10 +302,7 @@ function withTakeoverMutex(lockPath, fn) {
                 throw err;
             }
             try {
-                if (
-                    Date.now() - statSync(mutexPath).mtimeMs >
-                    TAKEOVER_STALE_MS
-                ) {
+                if (Date.now() - statSync(mutexPath).mtimeMs > TAKEOVER_STALE_MS) {
                     unlinkSync(mutexPath);
                     continue;
                 }
@@ -375,17 +372,10 @@ export function isLocked(databasePath) {
 export async function waitForForeignLock(databasePath, { pollMs = 2000 } = {}) {
     const lockPath = lockPathFor(databasePath);
     const first = readLockFile(lockPath);
-    if (
-        !first?.record ||
-        first.record.ns === undefined ||
-        first.record.ns === currentNamespaceId() ||
-        !isHeld(first)
-    ) {
+    if (!first?.record || first.record.ns === undefined || first.record.ns === currentNamespaceId() || !isHeld(first)) {
         return;
     }
-    const waitS = Math.ceil(
-        (STALE_AFTER_MS - (Date.now() - first.mtimeMs)) / 1000
-    );
+    const waitS = Math.ceil((STALE_AFTER_MS - (Date.now() - first.mtimeMs)) / 1000);
     log.warn(
         `${lockPath} belongs to ${first.record.ns.split('/')[0]}, another container or machine. ` +
             `Waiting up to ${waitS}s to see whether it is still running.`
@@ -409,8 +399,8 @@ export async function waitForForeignLock(databasePath, { pollMs = 2000 } = {}) {
  * this process wrote.
  *
  * - `lost`: the file holds another process's lock. That process judged this one stale and took the lock over.
- * - `unknown`: the file could not be read, parsed or touched this time (a network volume's hiccup, a lock another
- *   process is in the middle of writing). Not evidence of a takeover, so the next beat tries again.
+ * - `unknown`: the file could not be read, parsed or touched this time (a network volume's hiccup, a lock another process
+ *   is in the middle of writing). Not evidence of a takeover, so the next beat tries again.
  * - A missing file (deleted by hand, or by a takeover that has not written its own yet) is written again with an
  *   exclusive create, so of this process and one taking over, exactly one ends up with the lock.
  *
@@ -677,8 +667,7 @@ export function acquireLock(databasePath, options = {}) {
         }
     }
     throw new Error(
-        `Could not acquire the lock for ${databasePath} — a concurrent process ` +
-            'is racing to acquire it too.'
+        `Could not acquire the lock for ${databasePath} — a concurrent process ` + 'is racing to acquire it too.'
     );
 }
 

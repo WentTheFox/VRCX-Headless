@@ -14,9 +14,7 @@ describe('SQLiteShim', () => {
 
     beforeEach(() => {
         sqlite = new SQLiteShim().open(':memory:');
-        sqlite.ExecuteNonQuery(
-            'CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT, flag INTEGER, note TEXT)'
-        );
+        sqlite.ExecuteNonQuery('CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT, flag INTEGER, note TEXT)');
     });
 
     afterEach(() => {
@@ -24,10 +22,11 @@ describe('SQLiteShim', () => {
     });
 
     it('returns rows as positional arrays, not objects', () => {
-        sqlite.ExecuteNonQuery(
-            'INSERT INTO t (id, name, flag) VALUES (@id, @name, @flag)',
-            { '@id': 1, '@name': 'alice', '@flag': 7 }
-        );
+        sqlite.ExecuteNonQuery('INSERT INTO t (id, name, flag) VALUES (@id, @name, @flag)', {
+            '@id': 1,
+            '@name': 'alice',
+            '@flag': 7
+        });
 
         const rows = sqlite.Execute('SELECT id, name, flag FROM t');
 
@@ -44,43 +43,30 @@ describe('SQLiteShim', () => {
 
     it('preserves SELECT column order', () => {
         sqlite.ExecuteNonQuery("INSERT INTO t (id, name) VALUES (1, 'alice')");
-        expect(sqlite.Execute('SELECT name, id FROM t')).toEqual([
-            ['alice', 1]
-        ]);
-        expect(sqlite.Execute('SELECT id, name FROM t')).toEqual([
-            [1, 'alice']
-        ]);
+        expect(sqlite.Execute('SELECT name, id FROM t')).toEqual([['alice', 1]]);
+        expect(sqlite.Execute('SELECT id, name FROM t')).toEqual([[1, 'alice']]);
     });
 
     it('ignores named parameters the statement does not use', () => {
         // System.Data.SQLite accepts surplus parameters; node:sqlite throws
         // unless setAllowUnknownNamedParameters is enabled.
-        expect(() =>
-            sqlite.Execute('SELECT @used', { '@used': 1, '@unused': 2 })
-        ).not.toThrow();
+        expect(() => sqlite.Execute('SELECT @used', { '@used': 1, '@unused': 2 })).not.toThrow();
     });
 
     it('coerces values node:sqlite cannot bind but System.Data.SQLite accepts', () => {
-        sqlite.ExecuteNonQuery(
-            'INSERT INTO t (id, name, flag, note) VALUES (@id, @name, @flag, @note)',
-            {
-                '@id': 1,
-                // Optional VRChat API fields arrive as undefined.
-                '@name': undefined,
-                '@flag': true,
-                '@note': new Date(0)
-            }
-        );
+        sqlite.ExecuteNonQuery('INSERT INTO t (id, name, flag, note) VALUES (@id, @name, @flag, @note)', {
+            '@id': 1,
+            // Optional VRChat API fields arrive as undefined.
+            '@name': undefined,
+            '@flag': true,
+            '@note': new Date(0)
+        });
 
-        expect(sqlite.Execute('SELECT name, flag, note FROM t')).toEqual([
-            [null, 1, '1970-01-01T00:00:00.000Z']
-        ]);
+        expect(sqlite.Execute('SELECT name, flag, note FROM t')).toEqual([[null, 1, '1970-01-01T00:00:00.000Z']]);
     });
 
     it('rejects values that are a bug at the call site', () => {
-        expect(() => sqlite.Execute('SELECT @x', { '@x': { a: 1 } })).toThrow(
-            /Cannot bind value/
-        );
+        expect(() => sqlite.Execute('SELECT @x', { '@x': { a: 1 } })).toThrow(/Cannot bind value/);
     });
 
     it('accepts args as a Map, as the Electron path passes them', () => {
@@ -98,24 +84,18 @@ describe('SQLiteShim', () => {
     it('ExecuteJson returns the JSON encoding of Execute', () => {
         sqlite.ExecuteNonQuery("INSERT INTO t (id, name) VALUES (1, 'alice')");
         const sql = 'SELECT id, name FROM t';
-        expect(sqlite.ExecuteJson(sql)).toBe(
-            JSON.stringify(sqlite.Execute(sql))
-        );
+        expect(sqlite.ExecuteJson(sql)).toBe(JSON.stringify(sqlite.Execute(sql)));
     });
 
     it('ExecuteNonQuery returns the number of affected rows', () => {
-        expect(
-            sqlite.ExecuteNonQuery("INSERT INTO t (id, name) VALUES (1, 'a')")
-        ).toBe(1);
+        expect(sqlite.ExecuteNonQuery("INSERT INTO t (id, name) VALUES (1, 'a')")).toBe(1);
         sqlite.ExecuteNonQuery("INSERT INTO t (id, name) VALUES (2, 'b')");
         expect(sqlite.ExecuteNonQuery('DELETE FROM t')).toBe(2);
     });
 
     it('surfaces SQLite error text verbatim', () => {
         // handleSQLiteError in src/services/sqlite.js string-matches on these.
-        expect(() => sqlite.Execute('SELECT * FROM missing_table')).toThrow(
-            /no such table: missing_table/
-        );
+        expect(() => sqlite.Execute('SELECT * FROM missing_table')).toThrow(/no such table: missing_table/);
     });
 
     it('supports null args and no args', () => {

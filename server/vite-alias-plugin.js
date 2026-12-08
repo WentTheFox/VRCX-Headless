@@ -9,12 +9,7 @@
 import { existsSync, statSync } from 'node:fs';
 import path from 'node:path';
 
-import {
-    aliases,
-    packageAliases,
-    resolveExtensions,
-    resolveIndexFiles
-} from './aliases.js';
+import { aliases, packageAliases, resolveExtensions, resolveIndexFiles } from './aliases.js';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 
@@ -53,22 +48,13 @@ function resolveLikeVite(basePath) {
  *   which doesn't export the real `Toaster` component the client needs).
  * @returns {import('vite').Plugin}
  */
-export function headlessAliasPlugin(
-    aliasMapSource = aliases,
-    packageAliasMapSource = packageAliases
-) {
+export function headlessAliasPlugin(aliasMapSource = aliases, packageAliasMapSource = packageAliases) {
     const aliasMap = new Map(
-        Object.entries(aliasMapSource).map(([from, to]) => [
-            path.join(repoRoot, from),
-            path.join(repoRoot, to)
-        ])
+        Object.entries(aliasMapSource).map(([from, to]) => [path.join(repoRoot, from), path.join(repoRoot, to)])
     );
 
     const packageAliasMap = new Map(
-        Object.entries(packageAliasMapSource).map(([from, to]) => [
-            from,
-            path.join(repoRoot, to)
-        ])
+        Object.entries(packageAliasMapSource).map(([from, to]) => [from, path.join(repoRoot, to)])
     );
 
     return {

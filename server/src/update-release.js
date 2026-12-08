@@ -27,12 +27,7 @@
  * client just reports "can't check right now" rather than erroring.
  */
 import { githubGet } from './github-api.js';
-import {
-    buildServerVersion,
-    readForkMinorVersion,
-    readForkVersion,
-    readVersion
-} from './globals.js';
+import { buildServerVersion, readForkMinorVersion, readForkVersion, readVersion } from './globals.js';
 
 // The server's own version only changes on a restart after a redeploy, so a
 // cached answer can live a while — this just needs to avoid a fresh GitHub
@@ -49,6 +44,7 @@ const MAX_CACHED_REPOS = 20;
  * canonical `owner/name` — or `null` if it isn't a valid GitHub repo
  * reference. The result is interpolated into an API path, so this is also
  * the validation that keeps arbitrary client input out of it.
+ *
  * @param {unknown} input
  * @returns {string | null}
  */
@@ -80,9 +76,7 @@ export const REPO_CONFIG_KEY = 'VRCX_forkUpdateRepo';
 export function assertUpdateRepoEnv() {
     const raw = process.env.VRCX_UPDATE_REPO;
     if (raw && !parseRepoSlug(raw)) {
-        throw new Error(
-            `VRCX_UPDATE_REPO is not a valid GitHub repository: ${raw}`
-        );
+        throw new Error(`VRCX_UPDATE_REPO is not a valid GitHub repository: ${raw}`);
     }
 }
 
@@ -92,7 +86,8 @@ export function assertUpdateRepoEnv() {
  * change it); otherwise the shared `VRCX_forkUpdateRepo` config value that
  * clients write; otherwise this fork. A set-but-invalid value throws
  * rather than silently falling back.
- * @returns {Promise<{ repo: string, locked: boolean }>}
+ *
+ * @returns {Promise<{ repo: string; locked: boolean }>}
  */
 export async function resolveRepo() {
     assertUpdateRepoEnv();
@@ -103,14 +98,10 @@ export async function resolveRepo() {
         };
     }
     // Lazy: config.js needs the SQLite shim installed first (db.js).
-    const { default: configRepository } = await import(
-        '../../src/services/config.js'
-    );
+    const { default: configRepository } = await import('../../src/services/config.js');
     const saved = await configRepository.getString(REPO_CONFIG_KEY, '');
     if (saved && !parseRepoSlug(saved)) {
-        throw new Error(
-            `Saved update repository is not a valid GitHub repository: ${saved}`
-        );
+        throw new Error(`Saved update repository is not a valid GitHub repository: ${saved}`);
     }
     return {
         repo: saved ? parseRepoSlug(saved) : DEFAULT_FORK_REPO,
@@ -118,12 +109,17 @@ export async function resolveRepo() {
     };
 }
 
-/** @type {Map<string, { release: object | null, at: number }>} keyed by `repo|prefix` */
+/** @type {Map<string, { release: object | null; at: number }>} keyed by `repo|prefix` */
 const cache = new Map();
 
 /**
- * @param {object} data raw GitHub release object
- * @returns {{ tag: string, htmlUrl: string, publishedAt: string, assets: Array<{name: string, contentType: string, size: number, digest: string | undefined, downloadUrl: string}> }}
+ * @param {object} data Raw GitHub release object
+ * @returns {{
+ *     tag: string;
+ *     htmlUrl: string;
+ *     publishedAt: string;
+ *     assets: { name: string; contentType: string; size: number; digest: string | undefined; downloadUrl: string }[];
+ * }}
  */
 function normalizeRelease(data) {
     return {
@@ -144,8 +140,8 @@ function normalizeRelease(data) {
 
 /**
  * @param {string} repo `owner/name`
- * @param {string} prefix e.g. `v20260718.20.`
- * @returns {Promise<object | null>} the raw GitHub release object with the
+ * @param {string} prefix E.g. `v20260718.20.`
+ * @returns {Promise<object | null>} The raw GitHub release object with the
  *   highest PATCH matching `prefix`, or `null` if none do
  */
 async function findLatestReleaseForMinor(repo, prefix) {
@@ -176,7 +172,12 @@ async function findLatestReleaseForMinor(repo, prefix) {
  *   by the Settings page's manual "Retry" action (CLAUDE.md's desktop
  *   updater write-up) so a retry after a transient failure doesn't have to
  *   wait out the full TTL.
- * @returns {Promise<{ serverVersion: string, release: ReturnType<typeof normalizeRelease> | null, repo: string, repoLocked: boolean }>}
+ * @returns {Promise<{
+ *     serverVersion: string;
+ *     release: ReturnType<typeof normalizeRelease> | null;
+ *     repo: string;
+ *     repoLocked: boolean;
+ * }>}
  */
 export async function getUpdateInfo({ force = false } = {}) {
     const { repo: repoSlug, locked } = await resolveRepo();

@@ -25,27 +25,27 @@
 name: Warm build caches
 
 on:
-    push:
-        branches:
-            - main
-        paths:
-            - 'pnpm-lock.yaml'
-            - 'package.json'
-            - 'electron-builder.config.js'
-            - '.github/actions/install-deps/**'
-            - '.github/workflows/warm-caches.yaml'
-            - '.github/workflows/desktop-release.yaml'
-    schedule:
-        - cron: '17 4 */3 * *'
-    workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'pnpm-lock.yaml'
+      - 'package.json'
+      - 'electron-builder.config.js'
+      - '.github/actions/install-deps/**'
+      - '.github/workflows/warm-caches.yaml'
+      - '.github/workflows/desktop-release.yaml'
+  schedule:
+    - cron: '17 4 */3 * *'
+  workflow_dispatch:
 
 permissions:
-    contents: write
+  contents: write
 
 jobs:
-    warm:
-        name: Build (cache warm-up, no release)
-        uses: ./.github/workflows/desktop-release.yaml
-        # desktop-release.yaml's packaging step reads WIN_CSC_LINK, and signing
-        # is part of what downloads (and so caches) electron-builder's Windows tools.
-        secrets: inherit
+  warm:
+    name: Build (cache warm-up, no release)
+    uses: ./.github/workflows/desktop-release.yaml
+    # desktop-release.yaml's packaging step reads WIN_CSC_LINK, and signing
+    # is part of what downloads (and so caches) electron-builder's Windows tools.
+    secrets: inherit

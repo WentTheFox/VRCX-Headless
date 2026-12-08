@@ -15,7 +15,7 @@ import { rpcCall } from './agent-rpc.js';
 export const updateService = {
     /**
      * @param {{ force?: boolean }} [options]
-     * @returns {Promise<{ serverVersion: string, release: object | null }>}
+     * @returns {Promise<{ serverVersion: string; release: object | null }>}
      */
     async getUpdateInfo(options = {}) {
         return rpcCall('update', 'getUpdateInfo', [options]);

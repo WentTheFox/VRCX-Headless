@@ -4,14 +4,7 @@
  * (the archive comes off the network, so every escape/oddity case matters),
  * and which directory a request resolves to once a bundle has been installed.
  */
-import {
-    existsSync,
-    mkdirSync,
-    mkdtempSync,
-    readFileSync,
-    rmSync,
-    writeFileSync
-} from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -48,7 +41,8 @@ afterEach(() => {
 
 /**
  * Writes one ustar header (checksum included).
- * @param {{ name: string, size: number, type?: string, prefix?: string }} entry
+ *
+ * @param {{ name: string; size: number; type?: string; prefix?: string }} entry
  * @returns {Buffer}
  */
 function tarHeader({ name, size, type = '0', prefix = '' }) {
@@ -73,7 +67,7 @@ function tarHeader({ name, size, type = '0', prefix = '' }) {
 }
 
 /**
- * @param {Array<{ name: string, data?: string, type?: string, prefix?: string }>} entries
+ * @param {{ name: string; data?: string; type?: string; prefix?: string }[]} entries
  * @returns {Buffer}
  */
 function makeTar(entries) {
@@ -94,7 +88,7 @@ function makeTar(entries) {
 /**
  * @param {string} key
  * @param {string} value
- * @returns {string} one PAX extended-header record
+ * @returns {string} One PAX extended-header record
  */
 function paxRecord(key, value) {
     const body = ` ${key}=${value}\n`;
@@ -107,7 +101,7 @@ function paxRecord(key, value) {
 
 /**
  * @param {Buffer} tar
- * @returns {string} path to a written `.tar.gz`
+ * @returns {string} Path to a written `.tar.gz`
  */
 function writeArchive(tar) {
     const archivePath = path.join(tempDir(), 'bundle.tar.gz');
@@ -117,7 +111,7 @@ function writeArchive(tar) {
 
 /**
  * @param {Buffer} tar
- * @returns {{ dir: string, files: string[] }}
+ * @returns {{ dir: string; files: string[] }}
  */
 function extract(tar) {
     const dir = tempDir();
@@ -139,9 +133,7 @@ describe('parseSha256Digest', () => {
         ['uppercase hex', `sha256:${'A'.repeat(64)}`],
         ['bare hex', 'a'.repeat(64)]
     ])('refuses a %s digest', (_label, digest) => {
-        expect(() => parseSha256Digest(digest, 'bundle.tar.gz')).toThrow(
-            /refusing to install it unverified/i
-        );
+        expect(() => parseSha256Digest(digest, 'bundle.tar.gz')).toThrow(/refusing to install it unverified/i);
     });
 });
 
@@ -166,36 +158,12 @@ describe('parseForkTag / shouldApplyWebBundle', () => {
 
     test('never downgrades an installed bundle', () => {
         const server = '20261114.10.0';
-        expect(
-            shouldApplyWebBundle(
-                { tag: 'v20261114.10.1' },
-                { tag: 'v20261114.10.1' },
-                server
-            )
-        ).toBe(false);
-        expect(
-            shouldApplyWebBundle(
-                { tag: 'v20261114.10.1' },
-                { tag: 'v20261114.10.2' },
-                server
-            )
-        ).toBe(false);
-        expect(
-            shouldApplyWebBundle(
-                { tag: 'v20261114.10.3' },
-                { tag: 'v20261114.10.2' },
-                server
-            )
-        ).toBe(true);
+        expect(shouldApplyWebBundle({ tag: 'v20261114.10.1' }, { tag: 'v20261114.10.1' }, server)).toBe(false);
+        expect(shouldApplyWebBundle({ tag: 'v20261114.10.1' }, { tag: 'v20261114.10.2' }, server)).toBe(false);
+        expect(shouldApplyWebBundle({ tag: 'v20261114.10.3' }, { tag: 'v20261114.10.2' }, server)).toBe(true);
         // A bundle from before a MINOR redeploy is replaced even if its
         // PATCH number is higher (10.9 -> 11.0 is a real server change).
-        expect(
-            shouldApplyWebBundle(
-                { tag: 'v20261114.11.0' },
-                { tag: 'v20261114.10.9' },
-                '20261114.11.0'
-            )
-        ).toBe(true);
+        expect(shouldApplyWebBundle({ tag: 'v20261114.11.0' }, { tag: 'v20261114.10.9' }, '20261114.11.0')).toBe(true);
     });
 });
 
@@ -254,9 +222,7 @@ describe('extractTarGz', () => {
         ['hardlink', '1'],
         ['character device', '3']
     ])('refuses a %s entry', (_label, type) => {
-        expect(() => extract(makeTar([{ name: 'link', type }]))).toThrow(
-            /unsupported type/
-        );
+        expect(() => extract(makeTar([{ name: 'link', type }]))).toThrow(/unsupported type/);
     });
 
     test('uses a preceding PAX path and size record', () => {
@@ -298,7 +264,7 @@ describe('extractTarGz', () => {
 
 describe('resolveWebClientFile', () => {
     /**
-     * @returns {string[]} current dir, then the previous dir
+     * @returns {string[]} Current dir, then the previous dir
      */
     function roots() {
         const current = tempDir();

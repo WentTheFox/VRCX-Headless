@@ -29,7 +29,9 @@ const rows = {
     },
     set(k, [data, fetchedAt]) {
         memoryDb
-            .prepare('INSERT OR REPLACE INTO entity_cache (entity_type, entity_id, data, fetched_at) VALUES (?, ?, ?, ?)')
+            .prepare(
+                'INSERT OR REPLACE INTO entity_cache (entity_type, entity_id, data, fetched_at) VALUES (?, ?, ?, ?)'
+            )
             .run(...split(k), data, fetchedAt);
     },
     clear() {
@@ -124,10 +126,10 @@ describe('entity-cache write side', () => {
     });
 
     it('drops non-world/avatar entries from collection responses', async () => {
-        await mod.writeEntities(
-            'avatar',
-            [{ id: 'style_1', name: 'Style' }, { id: AVATAR, name: 'A' }]
-        );
+        await mod.writeEntities('avatar', [
+            { id: 'style_1', name: 'Style' },
+            { id: AVATAR, name: 'A' }
+        ]);
         expect(rows.size).toBe(1);
         expect(rows.has(key('avatar', AVATAR))).toBe(true);
     });
