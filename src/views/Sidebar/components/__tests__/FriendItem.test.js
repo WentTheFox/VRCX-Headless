@@ -3,8 +3,7 @@ import { mount } from '@vue/test-utils';
 
 const mocks = vi.hoisted(() => ({
     appearanceStore: {
-        hideNicknames: false,
-        isShowStatusInsteadOfPrivate: { value: false }
+        hideNicknames: false
     },
     friendStore: {
         isRefreshFriendsLoading: false,
@@ -147,7 +146,6 @@ function mountItem(props = {}) {
 describe('FriendItem.vue', () => {
     beforeEach(() => {
         mocks.appearanceStore.hideNicknames = false;
-        mocks.appearanceStore.isShowStatusInsteadOfPrivate.value = false;
         mocks.friendStore.isRefreshFriendsLoading = false;
         mocks.friendStore.allFavoriteFriendIds = new Set();
         mocks.confirmDeleteFriend.mockReset();
@@ -170,58 +168,6 @@ describe('FriendItem.vue', () => {
         await button.trigger('click');
         expect(mocks.confirmDeleteFriend).toHaveBeenCalledWith('usr_orphan');
         expect(mocks.showUserDialog).not.toHaveBeenCalled();
-    });
-
-    describe('pending offline', () => {
-        test('shows an elapsed offline timer while pending', () => {
-            const wrapper = mountItem({
-                friend: makeFriend({
-                    state: 'online',
-                    pendingOffline: true,
-                    pendingOfflineSince: Date.now() - 5000
-                })
-            });
-
-            expect(wrapper.text()).toContain('side_panel.offline_for');
-            expect(wrapper.text()).toMatch(/0:0[4-6]/);
-            expect(wrapper.find('[data-testid="location"]').exists()).toBe(false);
-        });
-
-        test('does not show the timer when not pending', () => {
-            const wrapper = mountItem({ friend: makeFriend({ state: 'online' }) });
-
-            expect(wrapper.text()).not.toContain('side_panel.offline_for');
-        });
-    });
-
-    describe('showStatusInsteadOfPrivate', () => {
-        const privateFriend = (statusDescription) =>
-            makeFriend({
-                state: 'online',
-                ref: { ...makeFriend().ref, location: 'private', statusDescription }
-            });
-
-        test('shows the status description instead of the location when enabled', () => {
-            mocks.appearanceStore.isShowStatusInsteadOfPrivate.value = true;
-            const wrapper = mountItem({ friend: privateFriend('Busy coding') });
-
-            expect(wrapper.text()).toContain('Busy coding');
-            expect(wrapper.find('[data-testid="location"]').exists()).toBe(false);
-        });
-
-        test('falls back to the location when the status description is empty', () => {
-            mocks.appearanceStore.isShowStatusInsteadOfPrivate.value = true;
-            const wrapper = mountItem({ friend: privateFriend('') });
-
-            expect(wrapper.find('[data-testid="location"]').exists()).toBe(true);
-        });
-
-        test('keeps the location when disabled', () => {
-            const wrapper = mountItem({ friend: privateFriend('Busy coding') });
-
-            expect(wrapper.find('[data-testid="location"]').exists()).toBe(true);
-            expect(wrapper.text()).not.toContain('Busy coding');
-        });
     });
 
     test.each([

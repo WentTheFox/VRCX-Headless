@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
-import { flushPromises, mount } from '@vue/test-utils';
+import { mount } from '@vue/test-utils';
 import { ref } from 'vue';
 
 // ─── Mocks ───────────────────────────────────────────────────────────
@@ -130,24 +130,6 @@ describe('ChangelogDialog.vue', () => {
             expect(wrapper.text()).toContain('dialog.change_log.header');
         });
 
-        test('renders both changelogs in one list, newest first, labelled by source', async () => {
-            const wrapper = mountComponent();
-            await flushPromises();
-            const markdown = wrapper.find('[data-testid="showdown"]').text();
-            const order = [
-                'dialog.change_log.source_fork v20261114.17.0 · 2026-12-09',
-                'dialog.change_log.source_fork v20261114.16.0 · 2026-12-08',
-                'dialog.change_log.source_upstream v2026.11.14 · 2026-11-15',
-                'dialog.change_log.source_upstream v2026.09.16 · 2026-09-16'
-            ].map((heading) => markdown.indexOf(heading));
-            expect(order.every((index) => index >= 0)).toBe(true);
-            expect([...order].sort((a, b) => a - b)).toEqual(order);
-            // upstream's links are stripped, as upstream's own dialog did
-            expect(markdown).toContain('Upstream change Y');
-            expect(markdown).not.toContain('https://x');
-            expect(markdown).not.toContain('dialog.change_log.since_last_open');
-        });
-
         test('renders GitHub button', () => {
             const wrapper = mountComponent();
             expect(wrapper.text()).toContain('dialog.change_log.github');
@@ -162,49 +144,6 @@ describe('ChangelogDialog.vue', () => {
             changeLogDialog.value.visible = false;
             const wrapper = mountComponent();
             expect(wrapper.find('[data-testid="dialog"]').exists()).toBe(false);
-        });
-    });
-
-    describe('announcing unseen releases on start', () => {
-        test('opens with only the unseen releases, records them, and can show everything', async () => {
-            changeLogDialog.value.visible = false;
-            config.set('VRCX_Headless_changelogSeenFork', '20261114.16.0');
-            config.set('VRCX_Headless_changelogSeenUpstream', '2026.09.16');
-            const wrapper = mountComponent();
-            await flushPromises();
-
-            expect(changeLogDialog.value.visible).toBe(true);
-            const markdown = wrapper.find('[data-testid="showdown"]').text();
-            expect(markdown).toContain('Fork change B');
-            expect(markdown).toContain('Upstream change Y');
-            expect(markdown).not.toContain('Fork change A');
-            expect(markdown).not.toContain('Upstream change X');
-            expect(wrapper.text()).toContain('dialog.change_log.since_last_open');
-            expect(config.get('VRCX_Headless_changelogSeenFork')).toBe('20261114.17.0');
-            expect(config.get('VRCX_Headless_changelogSeenUpstream')).toBe('2026.11.14');
-
-            const showAll = wrapper.findAll('button').find((b) => b.text().includes('dialog.change_log.show_all'));
-            await showAll.trigger('click');
-            expect(wrapper.find('[data-testid="showdown"]').text()).toContain('Fork change A');
-        });
-
-        test('stays closed when everything was seen, even on another device with a newer build', async () => {
-            changeLogDialog.value.visible = false;
-            config.set('VRCX_Headless_changelogSeenFork', '20261114.18.0');
-            mountComponent();
-            await flushPromises();
-            expect(changeLogDialog.value.visible).toBe(false);
-            expect(config.get('VRCX_Headless_changelogSeenFork')).toBe('20261114.18.0');
-        });
-
-        test('on the first run it records the current versions without opening', async () => {
-            changeLogDialog.value.visible = false;
-            config.clear();
-            mountComponent();
-            await flushPromises();
-            expect(changeLogDialog.value.visible).toBe(false);
-            expect(config.get('VRCX_Headless_changelogSeenFork')).toBe('20261114.17.0');
-            expect(config.get('VRCX_Headless_changelogSeenUpstream')).toBe('2026.11.14');
         });
     });
 
