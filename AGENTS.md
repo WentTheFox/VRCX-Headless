@@ -311,6 +311,7 @@ pnpm test                 # upstream's suite must not regress
 pnpm run lint && pnpm run format:check
 node scripts/check-upstream-format.mjs   # the fork's lines in upstream files
 node scripts/dotnet-format.mjs --check   # the fork's C# files
+node scripts/coverage.mjs --base=main    # coverage floors: overall, and 70% of the fork lines the change adds
 dotnet test tests/dotnet/VRCX.Tests   # the fork's native helpers (Windows-only tests skip off Windows)
 node --import ./server/register-hooks.mjs server/src/cli.js info
 ```

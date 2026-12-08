@@ -142,7 +142,7 @@ jobs:
         run: |
           set -euo pipefail
           head="$(git rev-parse HEAD)"
-          for workflow in ci.yaml server-docker.yaml fork-format.yaml; do
+          for workflow in ci.yaml server-docker.yaml fork-format.yaml coverage.yaml; do
               run_id=""
               for _ in $(seq 1 15); do
                   run_id="$(gh run list --workflow "$workflow" --branch release/next \
