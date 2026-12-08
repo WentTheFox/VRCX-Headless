@@ -27,7 +27,7 @@ A conflicting file with no row here should have no fork edit: take upstream's ve
 | --- | --- | --- |
 | [`build-packaging-ci.md`](patch-inventory/build-packaging-ci.md) | Build, packaging, CI and dependencies | 20 |
 | [`upstream-test-fixes.md`](patch-inventory/upstream-test-fixes.md) | Upstream test and format fixes | 6 |
-| [`split-seams.md`](patch-inventory/split-seams.md) | Client/server split seams | 15 |
+| [`split-seams.md`](patch-inventory/split-seams.md) | Client/server split seams | 16 |
 | [`branding-and-versioning.md`](patch-inventory/branding-and-versioning.md) | Fork branding and version display | 4 |
 | [`updater.md`](patch-inventory/updater.md) | Fork updater and self-update | 7 |
 | [`windows-native-dotnet.md`](patch-inventory/windows-native-dotnet.md) | Windows native support in the Electron client (`Dotnet/**`) | 8 |
@@ -112,6 +112,7 @@ A conflicting file with no row here should have no fork edit: take upstream's ve
 | `src/**/__tests__/**` | [upstream-test-fixes](patch-inventory/upstream-test-fixes.md) |
 | `src/api/avatar.ts` | [split-seams](patch-inventory/split-seams.md) |
 | `src/api/entityCache.ts` | [split-seams](patch-inventory/split-seams.md) |
+| `src/api/group.ts` | [split-seams](patch-inventory/split-seams.md) |
 | `src/api/queryRequest.ts` | [split-seams](patch-inventory/split-seams.md) |
 | `src/api/userCache.ts` | [split-seams](patch-inventory/split-seams.md) |
 | `src/api/world.ts` | [split-seams](patch-inventory/split-seams.md) |
@@ -130,6 +131,7 @@ A conflicting file with no row here should have no fork edit: take upstream's ve
 | `src/components/nav-menu/NavMenuFooter.vue` | [branding-and-versioning](patch-inventory/branding-and-versioning.md) |
 | `src/components/StatusBar.vue` | [split-seams](patch-inventory/split-seams.md) |
 | `src/components/statusBarUtils.js` | [split-seams](patch-inventory/split-seams.md) |
+| `src/coordinators/__tests__/groupCoordinator.test.js` | [split-seams](patch-inventory/split-seams.md) |
 | `src/coordinators/avatarCoordinator.js` | [friends-and-users](patch-inventory/friends-and-users.md), [split-seams](patch-inventory/split-seams.md) |
 | `src/coordinators/cacheCoordinator.js` | [split-seams](patch-inventory/split-seams.md) |
 | `src/coordinators/favoriteCoordinator.js` | [split-seams](patch-inventory/split-seams.md) |
@@ -138,6 +140,7 @@ A conflicting file with no row here should have no fork edit: take upstream's ve
 | `src/coordinators/friendSyncCoordinator.js` | [friends-and-users](patch-inventory/friends-and-users.md) |
 | `src/coordinators/gameCoordinator.js` | [other-features](patch-inventory/other-features.md) |
 | `src/coordinators/gameLogCoordinator.js` | [notifications](patch-inventory/notifications.md) |
+| `src/coordinators/groupCoordinator.js` | [split-seams](patch-inventory/split-seams.md) |
 | `src/coordinators/userCoordinator.js` | [friends-and-users](patch-inventory/friends-and-users.md) |
 | `src/coordinators/worldCoordinator.js` | [split-seams](patch-inventory/split-seams.md) |
 | `src/localization/en.json` | [split-seams](patch-inventory/split-seams.md), [branding-and-versioning](patch-inventory/branding-and-versioning.md), [updater](patch-inventory/updater.md), [startup-and-host-os](patch-inventory/startup-and-host-os.md), [notifications](patch-inventory/notifications.md), [friends-and-users](patch-inventory/friends-and-users.md), [current-instance](patch-inventory/current-instance.md), [other-features](patch-inventory/other-features.md) |

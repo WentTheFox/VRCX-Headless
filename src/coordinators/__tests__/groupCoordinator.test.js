@@ -174,4 +174,16 @@ describe('getGroupDialogGroup', () => {
         expect(mocks.getGroupModerationInstances).not.toHaveBeenCalled();
         expect(mocks.instanceStore.applyGroupDialogInstances).toHaveBeenCalledWith([instance]);
     });
+
+    // Fork (VRCX-Headless): a deleted group opened from its stored copy.
+    test('skips posts, instances and calendar for an unavailable group', async () => {
+        await getGroupDialogGroup('grp_a', { id: 'grp_a', roles: [], myMember: {}, $unavailable: true });
+        await flushPromises();
+
+        expect(mocks.groupStore.groupDialog.ref.id).toBe('grp_a');
+        expect(mocks.groupStore.getAllGroupPosts).not.toHaveBeenCalled();
+        expect(mocks.getGroupInstances).not.toHaveBeenCalled();
+        expect(mocks.getGroupModerationInstances).not.toHaveBeenCalled();
+        expect(mocks.fetchGroup).not.toHaveBeenCalled();
+    });
 });

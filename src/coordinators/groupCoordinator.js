@@ -629,6 +629,12 @@ export function getGroupDialogGroup(groupId, existingRef) {
                         D.memberRoles.push(role);
                     }
                 }
+                // Fork (VRCX-Headless): a group VRChat no longer returns, opened from
+                // its stored copy (src/api/group.ts), has no posts, instances or
+                // calendar to load; each request would only toast a 404.
+                if (ref.$unavailable) {
+                    return result.args || result;
+                }
                 groupStore.getAllGroupPosts({
                     groupId
                 });

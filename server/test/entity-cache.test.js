@@ -44,6 +44,7 @@ const mod = await import('../src/entity-cache.js');
 const WORLD = 'wrld_00000000-0000-0000-0000-000000000001';
 const AVATAR = 'avtr_00000000-0000-0000-0000-000000000002';
 const OTHER_WORLD = 'wrld_00000000-0000-0000-0000-000000000003';
+const GROUP = 'grp_00000000-0000-0000-0000-000000000004';
 const get = (path, extra = {}) => ({ url: `https://api.vrchat.cloud/api/1/${path}`, method: 'GET', ...extra });
 
 describe('entity-cache write side', () => {
@@ -96,6 +97,30 @@ describe('entity-cache write side', () => {
         expect(mod.extractEntities(get(`worlds/${WORLD}`), 404, world)).toBeNull();
         expect(mod.extractEntities(get(`worlds/${WORLD}`, { method: 'DELETE' }), 200, world)).toBeNull();
         expect(mod.extractEntities(get(`worlds/${WORLD}`), 200, 'not json')).toBeNull();
+    });
+
+    it('extracts groups from single fetches, PUTs and the search list, not memberships', () => {
+        const group = JSON.stringify({ id: GROUP, name: 'G' });
+        expect(mod.extractEntities(get(`groups/${GROUP}?includeRoles=true`), 200, group)).toEqual({
+            type: 'group',
+            entities: [{ id: GROUP, name: 'G' }]
+        });
+        expect(mod.extractEntities(get(`groups/${GROUP}`, { method: 'PUT' }), 200, group)).toEqual({
+            type: 'group',
+            entities: [{ id: GROUP, name: 'G' }]
+        });
+        expect(mod.extractEntities(get('groups?query=x'), 200, JSON.stringify([{ id: GROUP }]))).toEqual({
+            type: 'group',
+            entities: [{ id: GROUP }]
+        });
+        expect(mod.extractEntities(get(`groups/${GROUP}/posts`), 200, JSON.stringify({ posts: [] }))).toBeNull();
+        expect(mod.extractEntities(get('users/usr_1/groups'), 200, JSON.stringify([{ id: 'gmem_1' }]))).toBeNull();
+    });
+
+    it('stores groups and serves them from the long window', async () => {
+        await mod.writeEntities('group', [{ id: 'gmem_1' }, { id: GROUP, name: 'G' }]);
+        expect(rows.size).toBe(1);
+        expect((await mod.getStoredEntity('group', GROUP))?.entity).toEqual({ id: GROUP, name: 'G' });
     });
 
     it('drops non-world/avatar entries from collection responses', async () => {

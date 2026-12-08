@@ -1,7 +1,11 @@
 /**
- * `entity_cache`: a persistent copy of the worlds and avatars VRChat has shown
- * this server, so one that later becomes unavailable (deleted, made private or
- * delisted) can still be rendered from its last known data.
+ * `entity_cache`: a persistent copy of the worlds, avatars and groups VRChat
+ * has shown this server, so one that later becomes unavailable (deleted, made
+ * private or delisted) can still be rendered from its last known data.
+ *
+ * Groups (added 2026-12-08) only use the stored fallback: `src/api/group.ts`
+ * never answers from the fresh window, because a group carries the current
+ * user's own membership and roles, which change when they join or leave.
  *
  * Companion to `user-cache.js`, and deliberately the same shape:
  *
@@ -43,11 +47,12 @@ import { log } from './log.js';
 
 export { WRITE_CHUNK } from './json-cache-writer.js';
 
-const TYPES = Object.freeze(['world', 'avatar']);
+const TYPES = Object.freeze(['world', 'avatar', 'group']);
 
 const ID_PATTERNS = Object.freeze({
     world: /^wrld_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
-    avatar: /^avtr_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+    avatar: /^avtr_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+    group: /^grp_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 });
 
 const DEFAULT_STORED_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -77,14 +82,14 @@ export function storedTtlMs() {
 
 /**
  * @param {unknown} type
- * @returns {type is 'world' | 'avatar'}
+ * @returns {type is 'world' | 'avatar' | 'group'}
  */
 function isType(type) {
     return typeof type === 'string' && TYPES.includes(type);
 }
 
 /**
- * @param {'world' | 'avatar'} type
+ * @param {'world' | 'avatar' | 'group'} type
  * @param {unknown} id
  * @returns {id is string}
  */
@@ -105,7 +110,7 @@ function ensureTable() {
 }
 
 /**
- * @param {'world' | 'avatar'} type
+ * @param {'world' | 'avatar' | 'group'} type
  * @param {string} id
  * @returns {Promise<{ entity: any; fetchedAt: number } | null>}
  */
@@ -141,7 +146,7 @@ const writer = createJsonCacheWriter({
  * fields only the full fetch has. Batched, queued and off the event loop: see
  * `json-cache-writer.js`.
  *
- * @param {'world' | 'avatar'} type
+ * @param {'world' | 'avatar' | 'group'} type
  * @param {any[]} entities
  * @returns {Promise<void>}
  */
@@ -162,7 +167,9 @@ export function writeEntities(type, entities) {
  *
  * A single entity is identified by the response id matching the path segment;
  * anything else shaped like an array is a collection endpoint (`worlds`,
- * `worlds/active`, `worlds/favorites`, `avatars`, `avatars/favorites`, …).
+ * `worlds/active`, `worlds/favorites`, `avatars`, `avatars/favorites`, the
+ * `groups` search, …). `users/{id}/groups` is a different path and shape
+ * (memberships) and is not matched.
  * `writeEntities` drops entries whose id doesn't fit the type, so `avatars/styles`
  * (an `AvatarStyle[]`) cannot leak in.
  *
@@ -174,7 +181,7 @@ export function writeEntities(type, entities) {
  * @param {{ url?: unknown; method?: unknown }} options
  * @param {number} status
  * @param {string} body
- * @returns {{ type: 'world' | 'avatar'; entities: any[] } | null}
+ * @returns {{ type: 'world' | 'avatar' | 'group'; entities: any[] } | null}
  */
 export function extractEntities(options, status, body) {
     const method = String(options?.method ?? 'GET').toUpperCase();
@@ -188,13 +195,13 @@ export function extractEntities(options, status, body) {
         return null;
     }
     const path = pathname.replace(/^\/api\/1/, '');
-    // `/worlds`/`/avatars` and one level below. Sub-routes such as
-    // `.../rating` or `.../gallery` deliberately don't match.
-    const match = /^\/(worlds|avatars)(?:\/([^/]+))?$/.exec(path);
+    // `/worlds`/`/avatars`/`/groups` and one level below. Sub-routes such as
+    // `.../rating`, `.../gallery` or `.../posts` deliberately don't match.
+    const match = /^\/(worlds|avatars|groups)(?:\/([^/]+))?$/.exec(path);
     if (!match) {
         return null;
     }
-    const type = /** @type {'world' | 'avatar'} */ (match[1].slice(0, -1));
+    const type = /** @type {'world' | 'avatar' | 'group'} */ (match[1].slice(0, -1));
     let json;
     try {
         json = JSON.parse(body);
@@ -230,7 +237,7 @@ export function recordFromResponse(options, result) {
  * A stored world/avatar for the clients' cache-first read: recent enough to
  * answer instead of asking VRChat.
  *
- * @param {'world' | 'avatar'} type
+ * @param {'world' | 'avatar' | 'group'} type
  * @param {string} id
  * @returns {Promise<{ entity: any; fetchedAt: number } | null>} null if unknown or older than {@link freshTtlMs}
  */
@@ -246,7 +253,7 @@ export async function getFreshEntity(type, id) {
  * A stored world/avatar for the clients' "VRChat no longer has this, show the
  * last copy we saw" fallback.
  *
- * @param {'world' | 'avatar'} type
+ * @param {'world' | 'avatar' | 'group'} type
  * @param {string} id
  * @returns {Promise<{ entity: any; fetchedAt: number } | null>} null if unknown or older than {@link storedTtlMs}
  */

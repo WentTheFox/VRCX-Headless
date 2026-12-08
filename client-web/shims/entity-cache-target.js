@@ -1,6 +1,6 @@
 /**
  * Client-side `window.EntityCache`, installed by `src/plugins/interopApi.js`.
- * Two reads from the server's persistent world/avatar cache
+ * Two reads from the server's persistent world/avatar/group cache
  * (`server/src/entity-cache.js`, the `entitycache` RPC target):
  *
  *  - `getFresh`, a very short window, backs the cache-first read in
@@ -15,7 +15,7 @@ import { rpcCall } from './rpc-client.js';
 
 export const entityCacheTarget = {
     /**
-     * @param {'world' | 'avatar'} type
+     * @param {'world' | 'avatar' | 'group'} type
      * @param {string} id
      * @returns {Promise<{ entity: any; fetchedAt: number } | null>}
      */
@@ -28,7 +28,7 @@ export const entityCacheTarget = {
     },
 
     /**
-     * @param {'world' | 'avatar'} type
+     * @param {'world' | 'avatar' | 'group'} type
      * @param {string} id
      * @returns {Promise<{ entity: any; fetchedAt: number } | null>}
      */

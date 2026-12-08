@@ -77,10 +77,11 @@ import type {
     UserAllGroupPermissions
 } from 'vrchat';
 import type { Json, VrcxGroup } from '../types/vrcx';
-import { useUserStore } from '../stores';
+import { useGroupStore, useUserStore } from '../stores';
 import { applyGroup } from '../coordinators/groupCoordinator';
 import { queryClient } from '../queries';
 import { request } from '../services/request';
+import { getStoredEntity, isUnavailableEntityError } from './entityCache';
 
 function getCurrentUserId() {
     return useUserStore().currentUser.id;
@@ -105,6 +106,25 @@ type GroupLogsParams = GetGroupAuditLogs['path'] &
         startDate?: string;
         endDate?: string;
     };
+
+/**
+ * Fork (VRCX-Headless): the last known copy of a group VRChat no longer
+ * returns, flagged `$unavailable` so `getGroupDialogGroup` skips the posts,
+ * instances and calendar requests that would only 404.
+ *
+ * @param groupId
+ */
+async function getUnavailableGroup(groupId: string): Promise<any | null> {
+    const stored = await getStoredEntity('group', groupId);
+    if (stored) {
+        return { ...stored.entity, $lastFetch: stored.fetchedAt, $unavailable: true };
+    }
+    const cached = useGroupStore().cachedGroups.get(groupId);
+    if (cached?.name) {
+        return { ...cached, $unavailable: true };
+    }
+    return null;
+}
 
 const groupReq = {
     setGroupRepresentation(groupId: string, params: UpdateGroupRepresentation['body']) {
@@ -146,22 +166,34 @@ const groupReq = {
             return args;
         });
     },
-    getGroup(
+    async getGroup(
         params: { groupId: string } & GetGroup['query']
     ): Promise<{ json: Json<Group>; params: { groupId: string } & GetGroup['query']; ref: VrcxGroup }> {
-        return request(`groups/${params.groupId}`, {
-            method: 'GET',
-            params: {
-                includeRoles: params.includeRoles || false
+        let json;
+        try {
+            json = await request(`groups/${params.groupId}`, {
+                method: 'GET',
+                params: {
+                    includeRoles: params.includeRoles || false
+                }
+            });
+            // Fork (VRCX-Headless): clear the flag below once VRChat answers again.
+            json.$unavailable = false;
+        } catch (err) {
+            // Fork (VRCX-Headless): a deleted/private group (403/404, or
+            // request.js's -1 bail for a repeat of one) opens from the last copy
+            // the server stored, else from this client's in-memory one.
+            json = isUnavailableEntityError(err) ? await getUnavailableGroup(params.groupId) : null;
+            if (!json) {
+                throw err;
             }
-        }).then((json) => {
-            const args = {
-                json,
-                params,
-                ref: applyGroup(json)
-            };
-            return args;
-        });
+        }
+        const args = {
+            json,
+            params,
+            ref: applyGroup(json)
+        };
+        return args;
     },
     getRepresentedGroup(params: GetUserRepresentedGroup['path']): Promise<{ json: Json<RepresentedGroup>; params }> {
         return request(`users/${params.userId}/groups/represented`, {

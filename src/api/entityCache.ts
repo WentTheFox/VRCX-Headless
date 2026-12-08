@@ -15,7 +15,8 @@
 // the entity gone.
 import type { Json } from '../types/vrcx';
 
-export type EntityType = 'world' | 'avatar';
+// Groups use only `getStoredEntity` (see `group.ts`).
+export type EntityType = 'world' | 'avatar' | 'group';
 
 export type StoredEntity = { entity: Json<any>; fetchedAt: number };
 
