@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { loadDiscordIds } from './discord-ids.js';
+import { installEntityCacheBackfill } from './entity-cache-backfill.js';
 import { installFeedDedup } from './feed-dedup.js';
 import { installSeenAvatars } from './seen-avatars.js';
 import { repoRoot } from './globals.js';
@@ -93,6 +94,7 @@ export async function openDatabase(options = {}) {
     installFeedDedup(database, dbVars);
     // After the dedup wrapper, so a collapsed duplicate event still upserts once.
     installSeenAvatars(database, dbVars);
+    installEntityCacheBackfill(database, dbVars);
     // Outermost: a transaction belongs to the facade call that began it
     // (`sqlite-pacer.js`), so the wrappers above run inside that call too.
     scopeDatabaseCalls(database);

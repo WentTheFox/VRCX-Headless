@@ -5,8 +5,7 @@
 //    world/avatar the server saw within `VRCX_ENTITY_CACHE_FRESH_TTL` (a very
 //    short window, one minute by default) is answered without asking VRChat.
 //  - `getStoredEntity` is the fallback for when VRChat says the entity is gone
-//    (deleted/private): the last copy the server saw, kept for the much longer
-//    `VRCX_ENTITY_CACHE_TTL`.
+//    (deleted/private): the last copy the server saw, kept with no expiry.
 //
 // Unlike `userCache.ts` both reads live in the API functions themselves, so
 // every caller (dialogs, `queryRequest` resources, favourites) shares them.

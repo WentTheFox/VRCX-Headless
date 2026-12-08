@@ -21,21 +21,23 @@
  *    window) and {@link getStoredEntity} (last-known fallback), both exposed to
  *    clients as the `entitycache` RPC target (`window.EntityCache`).
  *
- * Two different windows, for two different jobs:
+ * Two different reads, for two different jobs:
  *
  *  - **Fresh** (`VRCX_ENTITY_CACHE_FRESH_TTL`, default 60 s): the client may
  *    answer straight from this table instead of asking VRChat, so repeated
  *    lookups of the same world/avatar in a short span (dialog reopened, two
  *    clients, instance refreshes) cost nothing. Kept short so it cannot hide a
  *    real change for long.
- *  - **Stored** (`VRCX_ENTITY_CACHE_TTL`, default 30 days): used only when
- *    VRChat says the entity is gone (`403`/`404`, or the `-1` its own
- *    recent-failure bail produces). This is the "unavailable worlds keep their
- *    last data" window and can be much longer, since a deleted entity will
- *    never produce a fresher answer.
+ *  - **Stored** (no expiry): used only when VRChat says the entity is gone
+ *    (`403`/`404`, or the `-1` its own recent-failure bail produces). A deleted
+ *    entity will never produce a fresher answer, so the latest copy is kept
+ *    and served for as long as the row exists. (It had a 30-day
+ *    `VRCX_ENTITY_CACHE_TTL` until 2026-12-08.)
  *
- * Rows are not deleted when they expire (same as the user cache); raising
- * either TTL makes old rows usable again.
+ * Rows written by `entity-cache-backfill.js` from past notifications and logs
+ * carry `$backfilled: true`: they are partial (an id, a name, maybe an image)
+ * and are never served by the fresh read. A real VRChat response for the same
+ * entity clears the flag ({@link writeEntities}).
  *
  * Server-owned and additive, like `discord_ids` and `public_user_cache`:
  * created here, not in upstream's `database/index.js`, and ignored by the
@@ -55,7 +57,6 @@ const ID_PATTERNS = Object.freeze({
     group: /^grp_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 });
 
-const DEFAULT_STORED_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const DEFAULT_FRESH_TTL_MS = 60 * 1000;
 
 const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS entity_cache (
@@ -74,17 +75,11 @@ export function freshTtlMs() {
     return Number.isFinite(configured) && configured > 0 ? configured * 1000 : DEFAULT_FRESH_TTL_MS;
 }
 
-/** @returns {number} milliseconds a stale world/avatar may still be served when VRChat says it is gone */
-export function storedTtlMs() {
-    const configured = Number(process.env.VRCX_ENTITY_CACHE_TTL);
-    return Number.isFinite(configured) && configured > 0 ? configured * 1000 : DEFAULT_STORED_TTL_MS;
-}
-
 /**
  * @param {unknown} type
  * @returns {type is 'world' | 'avatar' | 'group'}
  */
-function isType(type) {
+export function isType(type) {
     return typeof type === 'string' && TYPES.includes(type);
 }
 
@@ -93,12 +88,12 @@ function isType(type) {
  * @param {unknown} id
  * @returns {id is string}
  */
-function isValidId(type, id) {
+export function isValidId(type, id) {
     return typeof id === 'string' && ID_PATTERNS[type].test(id);
 }
 
 /** @returns {Promise<boolean>} whether the table is usable */
-function ensureTable() {
+export function ensureTable() {
     ready ??= sqliteService.executeNonQuery(CREATE_TABLE).then(
         () => true,
         (err) => {
@@ -155,7 +150,12 @@ export function writeEntities(type, entities) {
         return Promise.resolve();
     }
     return writer.write(
-        entities.filter((entity) => entity && isValidId(type, entity.id)),
+        entities
+            .filter((entity) => entity && isValidId(type, entity.id))
+            // A real response replaces a backfilled row's partial data. The
+            // writer merges over the stored object, and `undefined` is dropped
+            // when it is serialized, so this clears the flag.
+            .map((entity) => ({ ...entity, $backfilled: undefined })),
         type
     );
 }
@@ -246,7 +246,7 @@ export async function getFreshEntity(type, id) {
         return null;
     }
     const row = await readRow(type, id);
-    return row && Date.now() - row.fetchedAt < freshTtlMs() ? row : null;
+    return row && !row.entity?.$backfilled && Date.now() - row.fetchedAt < freshTtlMs() ? row : null;
 }
 
 /**
@@ -255,14 +255,18 @@ export async function getFreshEntity(type, id) {
  *
  * @param {'world' | 'avatar' | 'group'} type
  * @param {string} id
- * @returns {Promise<{ entity: any; fetchedAt: number } | null>} null if unknown or older than {@link storedTtlMs}
+ * @returns {Promise<{ entity: any; fetchedAt: number } | null>} null if unknown; never expires
  */
 export async function getStoredEntity(type, id) {
     if (!isType(type) || !isValidId(type, id)) {
         return null;
     }
     const row = await readRow(type, id);
-    return row && Date.now() - row.fetchedAt < storedTtlMs() ? row : null;
+    if (!row) {
+        return null;
+    }
+    const { $backfilled: _, ...entity } = row.entity ?? {};
+    return { entity, fetchedAt: row.fetchedAt };
 }
 
 /** Test hook. */

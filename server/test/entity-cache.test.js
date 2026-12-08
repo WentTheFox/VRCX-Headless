@@ -200,14 +200,25 @@ describe('entity-cache read side', () => {
         mod.resetEntityCacheForTests();
     });
 
-    it('serves stored entities to clients only while fresh', async () => {
+    it('serves stored entities however old they are', async () => {
         expect(await mod.getStoredEntity('world', WORLD)).toBeNull();
         await mod.writeEntities('world', [{ id: WORLD, name: 'W' }]);
         await mod.writeEntities('avatar', [{ id: AVATAR, name: 'A' }]);
         expect((await mod.getStoredEntity('world', WORLD)).entity.name).toBe('W');
         expect((await mod.getStoredEntity('avatar', AVATAR)).entity.name).toBe('A');
-        rows.set(key('world', WORLD), [JSON.stringify({ id: WORLD }), '2020-01-01T00:00:00.000Z']);
-        expect(await mod.getStoredEntity('world', WORLD)).toBeNull();
+        rows.set(key('world', WORLD), [JSON.stringify({ id: WORLD, name: 'Ancient' }), '2020-01-01T00:00:00.000Z']);
+        expect((await mod.getStoredEntity('world', WORLD)).entity.name).toBe('Ancient');
+    });
+
+    it('never serves a backfilled row as fresh, hides the flag, and clears it on a live write', async () => {
+        const now = new Date().toISOString();
+        rows.set(key('world', WORLD), [JSON.stringify({ id: WORLD, name: 'From log', $backfilled: true }), now]);
+        expect(await mod.getFreshEntity('world', WORLD)).toBeNull();
+        expect((await mod.getStoredEntity('world', WORLD)).entity).toEqual({ id: WORLD, name: 'From log' });
+
+        await mod.writeEntities('world', [{ id: WORLD, name: 'Live' }]);
+        expect(JSON.parse(rows.get(key('world', WORLD))[0])).toEqual({ id: WORLD, name: 'Live' });
+        expect((await mod.getFreshEntity('world', WORLD)).entity.name).toBe('Live');
     });
 
     it('serves only the short fresh window for cache-first reads', async () => {
@@ -217,7 +228,7 @@ describe('entity-cache read side', () => {
         const justOutside = new Date(Date.now() - 2 * 60 * 1000).toISOString();
         rows.set(key('world', WORLD), [JSON.stringify({ id: WORLD, name: 'Old' }), justOutside]);
         expect(await mod.getFreshEntity('world', WORLD)).toBeNull();
-        // still inside the long fallback window
+        // the fallback has no expiry
         expect((await mod.getStoredEntity('world', WORLD)).entity.name).toBe('Old');
     });
 
