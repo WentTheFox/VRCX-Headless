@@ -70,6 +70,10 @@ function installGroupInstanceRelayTap() {
                 return;
             }
             this.addEventListener('open', () => reconnector.onOpen());
+            // Without this the reconnector never arms: a dropped stream stayed
+            // down after upstream's single 5 s retry until the user pressed
+            // Refresh. The desktop relay wires both (`pipeline-relay.js`).
+            this.addEventListener('close', () => reconnector.onClose());
             // Synthetic server frames (settings sync, group instances) are applied
             // here and kept from `.onmessage`: `handlePipeline` would log them.
             let onmessage = null;

@@ -55,3 +55,13 @@ describe('stream frames', () => {
         expect(read('client-desktop/shims/pipeline-relay.js')).toContain('tapInternalFrame');
     });
 });
+
+describe('stream reconnect wiring', () => {
+    it('arms the reconnector on close in both clients, not only on open', () => {
+        for (const file of ['client-web/bootstrap.js', 'client-desktop/shims/pipeline-relay.js']) {
+            const source = read(file);
+            expect(source, file).toContain('reconnector.onOpen()');
+            expect(source, file).toContain('reconnector.onClose()');
+        }
+    });
+});
