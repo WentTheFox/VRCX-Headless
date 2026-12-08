@@ -18,6 +18,7 @@ import {
     installDiscordPolyfill,
     installHistoryPolyfill,
     installLogWatcherPolyfill,
+    installNarrowWindowPolyfill,
     installUnhandledRejectionReporting
 } from '../src/globals.js';
 
@@ -132,6 +133,23 @@ describe('agent-aware globals', () => {
         await expect(globalThis.LogWatcher.Get()).rejects.toThrow(
             'native call exploded'
         );
+    });
+});
+
+describe('installNarrowWindowPolyfill', () => {
+    it('gives the server an inert window.electron for the outputs its stores reach', () => {
+        const savedWindow = globalThis.window;
+        delete globalThis.window;
+        try {
+            installNarrowWindowPolyfill();
+            const electron = globalThis.window.electron;
+            expect(() => electron.desktopNotification('name', 'message', '', false)).not.toThrow();
+            expect(() => electron.flashWindow()).not.toThrow();
+            // Not a catch-all: bridge feature checks must still see a non-desktop.
+            expect(electron.getTempAutoAccept).toBeUndefined();
+        } finally {
+            globalThis.window = savedWindow;
+        }
     });
 });
 

@@ -636,6 +636,33 @@ export function installHistoryPolyfill() {
 }
 
 /**
+ * `window.electron` is the Electron preload's bridge (`src-electron/preload.js`).
+ * The server has no window, tray or toasts, but its store graph still reaches
+ * a few outputs through it: `overlayDispatch.js`'s `desktopNotification` calls
+ * `window.electron.desktopNotification` whenever the desktop-toast setting
+ * the server read is "Always", "Outside VR" or "Game Closed" (the server
+ * always looks like "game closed, outside VR"). With `window.electron`
+ * undefined that threw, and the throw skipped the rest of the server's
+ * handling of that notification, auto-accept and auto-decline included.
+ *
+ * Only these output methods are defined, each a logged no-op. A catch-all
+ * would make code that feature-checks a bridge method (the fork's
+ * `tempAutoAccept.js` checks `getTempAutoAccept`) believe it runs on a
+ * desktop.
+ *
+ * @returns {Record<string, (...args: unknown[]) => void>}
+ */
+function createInertElectron() {
+    const inert = {};
+    for (const name of ['desktopNotification', 'flashWindow', 'setTrayIconNotification', 'updateVr']) {
+        inert[name] = () => {
+            log.debug(`window.electron.${name} suppressed (no window on the server)`);
+        };
+    }
+    return inert;
+}
+
+/**
  * `window = globalThis` (the previous behaviour) makes `typeof window !==
  * 'undefined'` true everywhere, which defeats the SSR guards in
  * `@tanstack/query-core` and `@vueuse/core` — nothing in the current server
@@ -676,7 +703,8 @@ export function installHistoryPolyfill() {
  * `window.crypto` (`services/security.js`, reached through `stores/auth.js`;
  * this is CLAUDE.md §8's own "carried forward" note — `window.crypto.subtle`
  * exists natively in Node). Must run after `installMatchMediaPolyfill()`,
- * which is what `globalThis.matchMedia` here actually resolves to.
+ * which is what `globalThis.matchMedia` here actually resolves to. A third,
+ * `window.electron`, is the inert bridge from `createInertElectron()` above.
  */
 export function installNarrowWindowPolyfill() {
     if (globalThis.window !== undefined) {
@@ -684,7 +712,8 @@ export function installNarrowWindowPolyfill() {
     }
     const store = {
         matchMedia: globalThis.matchMedia,
-        crypto: globalThis.crypto
+        crypto: globalThis.crypto,
+        electron: createInertElectron()
     };
     globalThis.window = new Proxy(store, {
         set(target, prop, value) {
