@@ -186,3 +186,66 @@ describe('dispatchRpc', () => {
         });
     });
 });
+
+describe('dispatchRpc db policy', () => {
+    /**
+     * @returns {{ handle: import('../src/db.js').DatabaseHandle; calls: unknown[][] }}
+     */
+    function recordingHandle() {
+        /** @type {unknown[][]} */
+        const calls = [];
+        const record =
+            (name) =>
+            async (...args) => {
+                calls.push([name, ...args]);
+                return null;
+            };
+        const handle = /** @type {any} */ ({
+            database: {
+                begin: record('begin'),
+                commit: record('commit'),
+                upgradeDatabaseVersion: record('upgradeDatabaseVersion'),
+                fixNegativeGPS: record('fixNegativeGPS'),
+                vacuum: record('vacuum'),
+                setMaxTableSize: record('setMaxTableSize'),
+                lookupFeedDatabase: record('lookupFeedDatabase'),
+                searchGameLogDatabase: record('searchGameLogDatabase')
+            },
+            configRepository: {}
+        });
+        return { handle, calls };
+    }
+
+    it.each(['begin', 'commit', 'upgradeDatabaseVersion', 'fixNegativeGPS'])(
+        'refuses the server-only method %s without running it',
+        async (method) => {
+            const { handle, calls } = recordingHandle();
+            const result = await dispatchRpc(handle, { target: 'db', method, args: [] });
+            expect(result).toEqual({ ok: false, error: `database.${method} is run by the server only` });
+            expect(calls).toEqual([]);
+        }
+    );
+
+    it('still runs maintenance a user can trigger', async () => {
+        const { handle, calls } = recordingHandle();
+        const result = await dispatchRpc(handle, { target: 'db', method: 'vacuum', args: [] });
+        expect(result.ok).toBe(true);
+        expect(calls).toEqual([['vacuum']]);
+    });
+
+    it('clamps row limits to the range upstream settings allow', async () => {
+        const { handle, calls } = recordingHandle();
+        await dispatchRpc(handle, { target: 'db', method: 'setMaxTableSize', args: [10_000_000] });
+        await dispatchRpc(handle, { target: 'db', method: 'setMaxTableSize', args: ['lots'] });
+        await dispatchRpc(handle, { target: 'db', method: 'lookupFeedDatabase', args: [{}, [], 1e9] });
+        await dispatchRpc(handle, { target: 'db', method: 'lookupFeedDatabase', args: [{}, []] });
+        await dispatchRpc(handle, { target: 'db', method: 'searchGameLogDatabase', args: ['x', {}, [], 250.7] });
+        expect(calls).toEqual([
+            ['setMaxTableSize', 10000],
+            ['setMaxTableSize', 100],
+            ['lookupFeedDatabase', {}, [], 10000],
+            ['lookupFeedDatabase', {}, []],
+            ['searchGameLogDatabase', 'x', {}, [], 250]
+        ]);
+    });
+});

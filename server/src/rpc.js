@@ -5,11 +5,10 @@
  * methods respectively, per CLAUDE.md's seam table — which is exactly what
  * makes one generic dispatcher possible instead of per-method wiring.
  *
- * No per-method allowlist beyond "is this actually a callable method": that
- * full surface is what the desktop app itself uses locally with no
- * additional restriction, and the authenticated session
- * (`server/src/http-auth.js`) is the security boundary here, not method
- * filtering. `target`/`method` are still validated defensively — a bad
+ * The authenticated session (`server/src/http-auth.js`) decides who may call
+ * at all. On top of that, the `db` target refuses the facade methods only the
+ * server may run (transactions, migrations) and clamps row limits
+ * (`server/src/rpc-db-policy.js`). `target`/`method` are still validated defensively — a bad
  * request should reach a `{ ok: false }` response, not a crash, and
  * `constructor`/other non-function properties are rejected the same way an
  * unknown method name is.
@@ -38,6 +37,7 @@ import { createApiKey, listApiKeys, revokeApiKey, SCOPES } from './api-keys.js';
 import { getFreshEntity, getStoredEntity } from './entity-cache.js';
 import { log } from './log.js';
 import { decodeRpcValue } from './rpc-codec.js';
+import { limitDbArguments, refuseDbMethod } from './rpc-db-policy.js';
 import { getUpdateInfo } from './update-release.js';
 import { getStoredUser } from './user-cache.js';
 import { checkForWebBundleUpdate } from './web-bundle.js';
@@ -131,8 +131,15 @@ export async function dispatchRpc(handle, request, options = {}) {
             error: `Unknown RPC method: ${target}.${method}`
         };
     }
+    if (target === 'db') {
+        const refusal = refuseDbMethod(method);
+        if (refusal) {
+            return { ok: false, error: refusal };
+        }
+    }
     // Undo the client's Map/Set/undefined tags (`rpc-codec.js`).
-    const callArgs = Array.isArray(args) ? decodeRpcValue(args) : [];
+    const decodedArgs = Array.isArray(args) ? decodeRpcValue(args) : [];
+    const callArgs = target === 'db' ? limitDbArguments(method, decodedArgs) : decodedArgs;
 
     try {
         const result = await fn.apply(targetObject, callArgs);
