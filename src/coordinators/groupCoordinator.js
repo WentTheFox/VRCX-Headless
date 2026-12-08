@@ -290,6 +290,9 @@ export function showGroupDialog(groupId, options = {}) {
     }
     D.loading = true;
     D.id = groupId;
+    // Fork: clear the previous group, as showUserDialog does, so a group that
+    // is still loading (or fails to load) never shows the last one's data.
+    D.ref = {};
     D.inGroup = false;
     D.ownerDisplayName = '';
     D.announcement = {};

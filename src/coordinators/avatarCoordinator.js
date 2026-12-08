@@ -117,6 +117,11 @@ export function showAvatarDialog(avatarId, options = {}) {
         D.ref = ref2;
         uiStore.setDialogCrumbLabel('avatar', D.id, D.ref?.name || D.id);
         nextTick(() => (D.loading = false));
+    } else {
+        // Fork: clear the previous avatar, as showUserDialog does, so an
+        // uncached avatar that is still loading (or fails to load) never
+        // shows the last one's data.
+        D.ref = {};
     }
     const loadAvatarRequest = forceRefresh
         ? avatarRequest.getAvatar({ avatarId }, { force: true })

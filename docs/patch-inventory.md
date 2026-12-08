@@ -33,7 +33,7 @@ A conflicting file with no row here should have no fork edit: take upstream's ve
 | [`windows-native-dotnet.md`](patch-inventory/windows-native-dotnet.md) | Windows native support in the Electron client (`Dotnet/**`) | 8 |
 | [`startup-and-host-os.md`](patch-inventory/startup-and-host-os.md) | Startup, SteamVR launch and host-OS gating | 12 |
 | [`notifications.md`](patch-inventory/notifications.md) | Notifications, tray dots and auto-accept | 7 |
-| [`friends-and-users.md`](patch-inventory/friends-and-users.md) | Friends, friend log, sidebar and user/avatar lookups | 7 |
+| [`friends-and-users.md`](patch-inventory/friends-and-users.md) | Friends, friend log, sidebar and user/avatar lookups | 8 |
 | [`current-instance.md`](patch-inventory/current-instance.md) | Current Instance page and shared instance card | 4 |
 | [`other-features.md`](patch-inventory/other-features.md) | Other fork features and fixes | 6 |
 | [`activity.md`](patch-inventory/activity.md) | Activity tab sessions, caches and counting | 2 |
@@ -131,6 +131,7 @@ A conflicting file with no row here should have no fork edit: take upstream's ve
 | `src/components/nav-menu/NavMenuFooter.vue` | [branding-and-versioning](patch-inventory/branding-and-versioning.md) |
 | `src/components/StatusBar.vue` | [split-seams](patch-inventory/split-seams.md) |
 | `src/components/statusBarUtils.js` | [split-seams](patch-inventory/split-seams.md) |
+| `src/coordinators/__tests__/dialogStaleRef.test.js` | [friends-and-users](patch-inventory/friends-and-users.md) |
 | `src/coordinators/__tests__/groupCoordinator.test.js` | [split-seams](patch-inventory/split-seams.md) |
 | `src/coordinators/avatarCoordinator.js` | [friends-and-users](patch-inventory/friends-and-users.md), [split-seams](patch-inventory/split-seams.md) |
 | `src/coordinators/cacheCoordinator.js` | [split-seams](patch-inventory/split-seams.md) |
@@ -140,9 +141,9 @@ A conflicting file with no row here should have no fork edit: take upstream's ve
 | `src/coordinators/friendSyncCoordinator.js` | [friends-and-users](patch-inventory/friends-and-users.md) |
 | `src/coordinators/gameCoordinator.js` | [other-features](patch-inventory/other-features.md) |
 | `src/coordinators/gameLogCoordinator.js` | [notifications](patch-inventory/notifications.md) |
-| `src/coordinators/groupCoordinator.js` | [split-seams](patch-inventory/split-seams.md) |
+| `src/coordinators/groupCoordinator.js` | [split-seams](patch-inventory/split-seams.md), [friends-and-users](patch-inventory/friends-and-users.md) |
 | `src/coordinators/userCoordinator.js` | [friends-and-users](patch-inventory/friends-and-users.md) |
-| `src/coordinators/worldCoordinator.js` | [split-seams](patch-inventory/split-seams.md) |
+| `src/coordinators/worldCoordinator.js` | [split-seams](patch-inventory/split-seams.md), [friends-and-users](patch-inventory/friends-and-users.md) |
 | `src/localization/en.json` | [split-seams](patch-inventory/split-seams.md), [branding-and-versioning](patch-inventory/branding-and-versioning.md), [updater](patch-inventory/updater.md), [startup-and-host-os](patch-inventory/startup-and-host-os.md), [notifications](patch-inventory/notifications.md), [friends-and-users](patch-inventory/friends-and-users.md), [current-instance](patch-inventory/current-instance.md), [other-features](patch-inventory/other-features.md) |
 | `src/plugins/interopApi.js` | [split-seams](patch-inventory/split-seams.md) |
 | `src/plugins/router.js` | [current-instance](patch-inventory/current-instance.md) |
