@@ -21,10 +21,11 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
+      # Fork change: upstream sets `continue-on-error: true` here, so lint could
+      # never fail a pull request. Blocking since 2026-12-09 (it was clean).
       - uses: oxc-project/oxlint-action@d77e44ee001f4d94c4191fdb03af8be0c98f3d35 # v2.0.1
         with:
           config: oxlint.config.mts
-        continue-on-error: true
 
   format_js:
     name: Format JS (Oxfmt)
