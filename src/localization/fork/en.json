@@ -1,0 +1,251 @@
+{
+    "nav_menu": {
+        "github": "VRCX Headless on GitHub"
+    },
+    "side_panel": {
+        "offline_for": "Offline for",
+        "settings": {
+            "show_status_instead_of_private": "Show Status Instead of Private"
+        },
+        "notification_center": {
+            "tab_toast": "Toasts",
+            "no_toasts": "No toasts since the client was started",
+            "clear_toasts": "Clear"
+        }
+    },
+    "view": {
+        "friend_log": {
+            "filters": {
+                "PendingFriendRequestImport": "Pending friend request (imported)",
+                "PendingFriendRequestDeclined": "Pending friend request (declined)"
+            }
+        },
+        "tools": {
+            "other": {
+                "current_instance": "Current Instance",
+                "current_instance_description": "See everyone in your current instance, or the last one you were in"
+            }
+        },
+        "current_instance": {
+            "header": "Current Instance",
+            "empty": "No instance recorded yet. It appears here once you join one in game.",
+            "last_known": "Not in game · last seen {time} ago"
+        },
+        "settings": {
+            "vr": {
+                "vr_core": {
+                    "start_with_steamvr": "Start with SteamVR",
+                    "start_with_steamvr_description": "Registers this app with SteamVR so it launches automatically whenever SteamVR starts."
+                }
+            },
+            "general": {
+                "general": {
+                    "upstream_version": "Based on VRCX version"
+                },
+                "fork_update": {
+                    "header": "Fork Update",
+                    "status": "Status",
+                    "idle": "Not checked yet",
+                    "checking": "Checking...",
+                    "in_sync": "Up to date with the connected server",
+                    "installing": "Downloading update ({progress})",
+                    "mismatch": "This client ({client}) doesn't match the connected server ({server}) and couldn't be updated automatically — this may cause issues until it's updated manually.",
+                    "retry": "Retry",
+                    "check_now": "Check Now",
+                    "repo": "Update from GitHub repository",
+                    "repo_locked": "Set by the server (VRCX_UPDATE_REPO) and can't be changed here.",
+                    "unsupported": "Self-update isn't available: this isn't an installed build (on Linux, it only works when running from the AppImage)."
+                },
+                "application": {
+                    "startup_system": "Start at System Startup"
+                }
+            },
+            "appearance": {
+                "appearance": {
+                    "tray_dot": {
+                        "header": "Notification Dot Colors",
+                        "description": "Choose which unseen items light the dot (tray icon, or tab icon in a browser) and in which color. When several are unseen at once, the color higher in the list wins. Shared by every client on this account; other open clients pick up changes the next time they load.",
+                        "disabled_hint": "The notification dot is switched off above, so these colors are not in use.",
+                        "fallback": "Everything else",
+                        "fallback_description": "Any type not assigned to a color below.",
+                        "priority": "Priority, highest first",
+                        "no_types": "No types assigned. Add some, or remove this color.",
+                        "add_color": "Add color",
+                        "add_type": "Add type",
+                        "assigned_elsewhere": "Currently in another color",
+                        "move_up": "Higher priority",
+                        "move_down": "Lower priority",
+                        "remove_color": "Remove color",
+                        "remove_type": "Back to everything else",
+                        "reset": "Reset to default",
+                        "off": "No dot",
+                        "colors": {
+                            "red": "Red",
+                            "orange": "Orange",
+                            "yellow": "Yellow",
+                            "green": "Green",
+                            "cyan": "Cyan",
+                            "blue": "Blue",
+                            "purple": "Purple"
+                        },
+                        "groups": {
+                            "friends": "Invites & requests",
+                            "friendLog": "Friend list changes",
+                            "groups": "Groups",
+                            "moderation": "Moderation",
+                            "system": "System"
+                        }
+                    }
+                }
+            },
+            "notifications": {
+                "notifications": {
+                    "desktop_notifications": {
+                        "persistent_invite_toast": "Keep Invite Requests Until Dismissed",
+                        "persistent_invite_toast_description": "While VRChat isn't running, invite requests and replies show a system notification that stays until you dismiss it, regardless of the setting above"
+                    }
+                }
+            }
+        }
+    },
+    "dialog": {
+        "temp_auto_accept": {
+            "header": "Auto-accept invite requests from specific friends",
+            "hint": "Pick friends whose invite requests are accepted automatically. Turns off again when the computer restarts.",
+            "open": "Choose friends…",
+            "description": "While this is on, an invite request from any of these friends is accepted right away (you invite them to your current instance), whatever the settings above say. Useful if you might fall asleep and still want them to be able to join you. This app has to stay open for it to work.",
+            "enable": "Auto-accept for these friends",
+            "friends": "Friends",
+            "friends_placeholder": "Choose friends",
+            "reset_hint": "This survives restarting or updating the app, but switches off and clears the list when the computer restarts. In a browser it lasts until the tab is closed."
+        },
+        "avatar": {
+            "performance": {
+                "header": "Performance",
+                "no_data": "No performance stats available for this avatar yet.",
+                "only_issues": "Only stats below Excellent",
+                "vrchat_rating": "VRChat rating:",
+                "computed_rating": "From stats:",
+                "limited_by": "Limited by:",
+                "all_excellent": "All stats are within the Excellent limits.",
+                "mismatch": "VRChat's rating differs from the stats. It can also count Mesh Read/Write being disabled, face tracking operations and forwarded parameters, which aren't listed here.",
+                "unrated": "Unrated",
+                "column_stat": "Stat",
+                "column_value": "Value",
+                "column_rank": "Rank",
+                "column_next_limit": "Next rank needs",
+                "yes": "Yes",
+                "no": "No",
+                "allowed": "allowed",
+                "not_allowed": "off",
+                "footnote_pc": "Rated against VRChat's PC limits. Disabled objects and components count too.",
+                "footnote_mobile": "Rated against VRChat's mobile (Android/iOS) limits. Lights, cloth, physics colliders/rigidbodies and audio sources are removed on mobile, so they aren't ranked.",
+                "stats": {
+                    "triangles": "Triangles",
+                    "bounds": "Bounds size",
+                    "texture_memory": "Texture memory",
+                    "skinned_meshes": "Skinned meshes",
+                    "basic_meshes": "Basic meshes",
+                    "material_slots": "Material slots",
+                    "physbone_components": "PhysBones components",
+                    "physbone_transforms": "PhysBones affected transforms",
+                    "physbone_colliders": "PhysBones colliders",
+                    "physbone_collision_checks": "PhysBones collision checks",
+                    "contacts": "Contacts",
+                    "constraints": "Constraints",
+                    "constraint_depth": "Constraint depth",
+                    "animators": "Animators",
+                    "bones": "Bones",
+                    "lights": "Lights",
+                    "particle_systems": "Particle systems",
+                    "total_particles": "Total particles active",
+                    "mesh_particle_polys": "Mesh particle active polys",
+                    "particle_trails": "Particle trails",
+                    "particle_collision": "Particle collision",
+                    "trail_renderers": "Trail renderers",
+                    "line_renderers": "Line renderers",
+                    "raycasts": "Raycasts",
+                    "cloths": "Cloths",
+                    "cloth_vertices": "Total cloth vertices",
+                    "physics_colliders": "Physics colliders",
+                    "physics_rigidbodies": "Physics rigidbodies",
+                    "audio_sources": "Audio sources",
+                    "vertices": "Vertices",
+                    "materials": "Materials",
+                    "blend_shapes": "Blend shapes",
+                    "cameras": "Cameras",
+                    "write_defaults": "Write defaults"
+                }
+            }
+        },
+        "translation_api": {
+            "deepl_description": "Enter your DeepL API Key (Free keys end in :fx)",
+            "mode_deepl": "DeepL",
+            "test_disabled_tooltip": "The translation API is disabled. Enable it in Settings → Integrations first."
+        },
+        "change_log": {
+            "since_last_open": "Changes since you last opened VRCX Headless:",
+            "show_all": "Show full changelog",
+            "source_fork": "VRCX Headless",
+            "source_upstream": "VRCX"
+        }
+    },
+    "message": {
+        "vrcx_updater": {
+            "fork_repo_invalid": "Enter a GitHub repository URL like https://github.com/owner/repo",
+            "fork_check_failed": "Couldn't check for a fork update: {message}",
+            "fork_mismatch": "This client ({client}) doesn't match the connected server ({server}) and couldn't be updated automatically — this may cause issues until it's updated manually.",
+            "fork_install_failed": "Fork update failed: {message} — the client version may now be mismatched with the server."
+        },
+        "registry": {
+            "auto_restored": "VRChat settings were missing on this computer and were restored from backup",
+            "backup_too_large": "Backups are using all of their storage budget, delete one first",
+            "backup_limit": "Backup limit reached ({max} manual backups), delete one first"
+        }
+    },
+    "status_bar": {
+        "headless": "Headless",
+        "headless_servers": "Headless Servers",
+        "headless_reachable": "Reachable",
+        "headless_unreachable": "Unreachable",
+        "headless_none": "No servers saved yet.",
+        "headless_add": "Add server",
+        "headless_set_default": "Set default",
+        "headless_switch": "Switch",
+        "headless_switch_confirm": "Switch to {url}? The app will restart to reload against it.",
+        "headless_switch_confirm_web": "Open {url}? This page will reload and you may need to sign in there.",
+        "headless_add_web_hint": "Saved in this browser only. Opens that server's own web client when you pick it.",
+        "headless_url_invalid": "Enter a valid http(s) URL.",
+        "headless_switch_failed": "Could not switch servers.",
+        "headless_remove": "Remove",
+        "headless_remove_confirm": "Remove {url}? You'll need to pair with it again to reconnect.",
+        "headless_cancel": "Cancel",
+        "headless_continue": "Continue",
+        "headless_confirm": "Confirm",
+        "headless_connect": "Connect",
+        "headless_scan": "Scan this with a 2FA app, then enter the current code to confirm.",
+        "headless_url_required": "Server URL is required.",
+        "headless_connect_failed": "Could not connect.",
+        "headless_code_mismatch": "That code didn't match.",
+        "headless_api_keys": "API keys",
+        "headless_api_keys_hint": "Create read-only keys for external tools. Requires the API to be enabled on the server.",
+        "headless_api_keys_open": "Manage API keys",
+        "headless_api_keys_open_browser": "Open in browser",
+        "headless_api_keys_description": "Read-only keys that let external tools read from this server's cache. Each key only does what its scopes allow.",
+        "headless_api_keys_disabled": "The external API is disabled on this server. Set VRCX_API_ENABLED=1 on the server and restart it.",
+        "headless_api_keys_loading": "Loading…",
+        "headless_api_keys_load_failed": "Could not load API keys.",
+        "headless_ca_cert": "Custom CA certificate",
+        "headless_ca_cert_imported": "Trusted (custom certificate imported).",
+        "headless_ca_cert_none": "Connecting to a self-signed HTTPS server? Import its CA certificate here.",
+        "headless_ca_cert_restart_required": "Restart VRCX to apply.",
+        "headless_ca_cert_import": "Import certificate…",
+        "headless_ca_cert_remove": "Remove",
+        "headless_ca_cert_restart_now": "Restart now",
+        "update_check": "VRCX Update",
+        "update_check_available": "VRCX {version} is out.",
+        "update_check_fork_ready": "This fork already has a build for it: {tag}. Redeploy your server to pick it up.",
+        "update_check_fork_missing": "This fork hasn't synced to it yet.",
+        "update_check_open_issue": "Open an issue"
+    }
+}

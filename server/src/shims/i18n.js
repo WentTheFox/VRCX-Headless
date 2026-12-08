@@ -14,8 +14,15 @@ import { readFileSync } from 'node:fs';
 
 import { createI18n } from 'vue-i18n';
 
-export const enMessages = JSON.parse(
-    readFileSync(new URL('../../../src/localization/en.json', import.meta.url), 'utf8')
+import { mergeMessages } from '../../../src/localization/fork/merge.js';
+
+const readLocale = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
+
+// Upstream's English strings with the fork's laid over them, as
+// src/localization/fork/index.js does in the clients.
+export const enMessages = mergeMessages(
+    readLocale('../../../src/localization/en.json'),
+    readLocale('../../../src/localization/fork/en.json')
 );
 
 export const i18n = createI18n({

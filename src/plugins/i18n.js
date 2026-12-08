@@ -1,6 +1,7 @@
 import { createI18n } from 'vue-i18n';
 
 import { getLocalizedStrings } from '../localization';
+import { withForkStrings } from '../localization/fork'; // fork
 
 const FALLBACK_LOCALE = 'en';
 
@@ -19,7 +20,7 @@ async function loadLocalizedStrings(code) {
 
     for (const locale of localesToLoad) {
         const messages = await getLocalizedStrings(locale);
-        i18n.global.setLocaleMessage(locale, messages);
+        i18n.global.setLocaleMessage(locale, withForkStrings(locale, messages));
     }
 }
 
