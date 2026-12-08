@@ -115,8 +115,8 @@ Two releases. The first adds everything and runs server ingest as a dry run. The
 | 4.1 | `device` table, registry, session and cursor. `hello` and `events` endpoints. | M | A |
 | 4.2 | Server ingest, after spike SP4, in dry-run mode ([09](09-tests.md) §5). | L | A |
 | 4.3 | Native answer table. The server stops forwarding native calls. | M | A |
-| 4.4 | Device reader and stored outbox, after spike SP6. | L | A |
-| 4.5 | The desktop loop runs Discord presence. | S | A |
+| 4.4 | Device reader and stored outbox, one per server ([06](06-device-channel.md) §5.6), after spike SP6. | L | A |
+| 4.5 | The desktop loop runs Discord presence and the hourly VRChat settings backup. The server stops taking the backup ([06](06-device-channel.md) §7). | S | A |
 | 4.6 | The switch: writers a log line can reach become `event`; the desktop shim forwards the crash-relaunch row; dry-run mode removed. | M | B |
 | 4.7 | `/api/agent`, `agent.js` and the agent socket removed. The Current Instance publisher moves to the server. The clock shim reads the device registry. | M | B |
 
@@ -183,6 +183,9 @@ Each gets or extends a patch-inventory row.
 | `src-electron/main.js`, `src-electron/preload.js` | The agent socket and stream relay are replaced by one sync relay, a device-event channel and the outbox file fallback if SP6 needs it. Net removal. |
 | `src/stores/currentInstance.js` (fork-added) | A flag for which process publishes. |
 | `src/shared/utils/tempAutoAccept.js` (fork-added) | Aliased on clients to a shim backed by the server. |
+| `src/stores/vrcx.js` | The fork's early return in `tryAutoBackupVrcRegistry` also covers the server ([06](06-device-channel.md) §7). Extends an existing patch-inventory row. |
+
+The plan also relies on fork patches already inside upstream files: the game log as a notification source (`handleGameLogNotification`, `recordNotificationDelivery`, `LogWatcher.GetNotificationLog`) and the friend-request import rule in `friendRelationshipCoordinator.js`. They are in the patch inventory. An upstream change to those files can conflict with them, as it can today, and the contract test ([08](08-structure-and-tooling.md) §3) checks them with upstream's own functions.
 
 No upstream call site is edited. No new server alias is expected. The workspace package and `shared/` touch no upstream file: the workspace is declared in `pnpm-workspace.yaml`, which the fork added when it moved to pnpm. The fork's tools, scripts, configs and CI jobs go in fork-owned files ([08](08-structure-and-tooling.md) §7), so the root `package.json`, `.github/workflows/ci.yaml` and upstream's lint, format, type and test configs are not changed.
 
@@ -241,7 +244,7 @@ Five were taken on 8 December 2026. The rest have a recommendation and are open.
 | D10 | Build the database worker first? | Yes, as phase 1 (§1). | decided |
 | D2 | Should alerts be tied to committed rows as well? | No. Revisit with the figure from R7. | open |
 | D3 | Build the read worker? | Only on the measurement in [07](07-database-worker.md) §6. | open |
-| D4 | What does "session-only" mean for the temporary auto-accept list once the server owns it? | Entries last until the server restarts or for 12 hours, whichever comes first. | open |
+| D4 | What does "session-only" mean for the temporary auto-accept list once the server owns it? | Today it survives an app restart or update but not a system restart ([05](05-commit-gate.md) §7). Proposal: the server keeps it across its own restarts and updates, and it ends 12 hours after it was turned on. Ending it at a server restart would drop it at every redeploy, which today's app restart does not. | open |
 | D8 | Playwright in CI? | Yes. Locally it stays optional. | open |
 | D9 | The old-print clean-up still runs in every process. | Accept, as the one listed exception. | open |
 | D11 | When is this folder committed? | When the agent replay is fixed or removed, or with [01](01-problems.md) §5 taken out. | open |

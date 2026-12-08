@@ -43,14 +43,14 @@ The first five are static and are checked by dependency-cruiser. The last is che
 
 ## 3. The upstream contract
 
-`server/src/upstream/` re-exports the upstream functions the fork calls:
+`server/src/upstream/` re-exports the functions in upstream files that the fork calls. All but one are upstream's own, checked against vrcx-team/VRCX `master` at `f61760d1`. `handleGameLogNotification` is a fork patch inside an upstream file, listed in the patch inventory. An upstream change to that file can conflict with it, as it can today.
 
 | Function | Used by |
 |---|---|
 | `applyUser`, `applyCurrentUser` | REST observation |
 | `addGameLogEntry`, `parseRawGameLog`, `tryLoadPlayerList` | device ingest, session rebuild |
 | `runUpdateIsGameRunningFlow`, `runLastLocationResetFlow` | session state |
-| `notificationStore.handleGameLogNotification` | notification lines |
+| `notificationStore.handleGameLogNotification` (fork patch) | notification lines |
 | the settings stores' `$patch` | settings |
 
 Client-side, the row router and the resync procedure use store actions named in [04](04-sync-channel.md) §7 and [05](05-commit-gate.md) §3.2.
@@ -118,6 +118,8 @@ An upstream sync merges upstream's root files, and AGENTS.md §6.1 says to take 
 | Lint, type-check, boundary and test configs | under `server/` | the root `oxlint.config.mts`, `oxfmt.config.mts`, `tsconfig*.json` and `vitest.config.js`, which are upstream's |
 | CI jobs | a fork-owned workflow; `server-docker.yaml` runs the server tests today | `.github/workflows/ci.yaml` |
 | The lefthook hook | installed by hand with `pnpm exec lefthook install` | a root `prepare` script |
+
+Upstream's own root configs do not reach the new folders. Its `tsconfig*.json` files include only `src/` and `src-electron/` (plus a few build scripts), and its Vitest config only `src/**`. Its oxlint config ignores only `build/` and `Dotnet/`, so upstream's advisory lint job also lints fork folders. That is harmless and needs no change. All checked against vrcx-team/VRCX `master` at `f61760d1`.
 
 ### 7.1 One copy of each shared package
 

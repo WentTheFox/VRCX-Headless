@@ -45,7 +45,7 @@ This gives up one convenience: a new upstream method no longer works over RPC au
 - If the write is keyed by an id and repeating it changes nothing (`UPDATE … WHERE id`, `DELETE … WHERE id`), the class is `user`. The server's own event path and a client's click can both run it.
 - If the write inserts a row with no unique key, one class cannot fit both callers, and the manifest decides by argument. There is one such method, `addFriendLogHistory`. Appendix A gives its rule.
 
-**Writers a log line can reach change class in phase 4.** Until the server ingests log lines ([06](06-device-channel.md)), the desktop is the only process that can compute those rows. In phase 3 the game-log writers, `addAvatarTimeSpent`, and the two notification writers a log line reaches (`recordNotificationDelivery`, `addNotificationToDatabase`; `src/stores/notification/index.js:275-318`) are `user`. Phase 4 makes them `event` in the same release that turns server ingestion on.
+**Writers a log line can reach change class in phase 4.** Until the server ingests log lines ([06](06-device-channel.md)), the desktop is the only process that can compute those rows. In phase 3 the game-log writers, `addAvatarTimeSpent`, and the two notification writers a log line reaches (`recordNotificationDelivery`, fork-added, and `addNotificationToDatabase`; `src/stores/notification/index.js:275-318`) are `user`. Phase 4 makes them `event` in the same release that turns server ingestion on.
 
 ## 2. Client database shim
 
@@ -180,7 +180,9 @@ Pipeline `notification` is the one type with replies attached (`src/services/web
 
 The server has the information it needs in phase 3: without a game-log location, upstream falls back to the API location (`src/stores/notification/index.js:384-394`). From phase 4 it has the real one.
 
-**The temporary auto-accept list** (`src/shared/utils/tempAutoAccept.js`, fork-added) is module state in each process today. The server's copy becomes the one `handlePipelineNotification` reads. On clients the module is aliased to a shim with the same exports that reads and changes the server's list over RPC and refreshes on `changed`. What "session-only" means for a server that runs for weeks is decision D4 in [10](10-delivery-plan.md) §8.
+**The temporary auto-accept list** (`src/shared/utils/tempAutoAccept.js`, fork-added) is kept per app today. The desktop's main process keeps it in a file tied to the system's boot time, and a browser keeps it in `sessionStorage`. The server's copy is always empty, so only the app that turned it on answers requests. It survives an app restart or update but not a system restart.
+
+From phase 3 clients no longer answer requests (above), so the list moves to the server, and the server's copy becomes the one `handlePipelineNotification` reads. On clients the module is aliased to a shim with the same exports that reads and changes the server's list over RPC and refreshes on `changed`. How long the list lasts on a server that runs for weeks is decision D4 in [10](10-delivery-plan.md) §8.
 
 **Toasts for what the server did on the user's behalf.** Upstream raises these in the same code that sends the request:
 

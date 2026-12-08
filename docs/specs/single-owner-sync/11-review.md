@@ -80,3 +80,14 @@ Raised by the question "what if two clients connect?" on 8 December 2026.
 | C4 | The expected setup, one client, was not stated. | A reader could not tell what the multi-client parts are for. | Stated, with what happens with two. | [02](02-model.md) §9 |
 | C5 | Once the server was the only sender, the "Auto invite sent" and "Auto declined" toasts would have stopped appearing in clients, and the draft accepted that. | A visible regression. Auto Change Status's toast would never reach a client either. | The server relays these toasts as `notice` messages. | [05](05-commit-gate.md) §7 |
 | C6 | Where the fork's tools, scripts, configs and CI jobs go was not stated, and `check-deps.js` was to be deleted with nothing taking over its version check. | Fork entries in upstream's root files, conflicting or lost at each sync; after an upstream dependency bump, possibly two copies of Vue and Pinia in the server. | All of it goes in fork-owned files. The loaded-modules test keeps the version check and adds a one-copy check. SP5 proves it before the workspace change. | [08](08-structure-and-tooling.md) §7 |
+
+## 7. Checked against what the app does today
+
+Raised on 8 December 2026 by two questions: does the plan keep upstream syncs working, and does it keep everything the app does today? Every behaviour checked is in [12](12-today-and-after.md).
+
+| # | Finding | What it would have caused | Change | Where |
+|---|---|---|---|---|
+| C7 | The automatic VRChat settings backup works today only because the server reads the registry through the agent channel, which phase 4 removes. | No automatic backups. The server would still move the shared last-backup date, so the desktop would not take one either. | The desktop's loop takes the backup, and the fork's early return covers the server. Scenario S25. | [06](06-device-channel.md) §7 |
+| C8 | Four names were called upstream's that are fork patches inside upstream files: `handleGameLogNotification`, `GetNotificationLog`, `recordNotificationDelivery` and the friend-request import rule. | A sync conflict there read as an upstream change to the contract, not as a fork patch to re-apply. | Labelled as fork patches. [10](10-delivery-plan.md) §6.1 lists them. | [08](08-structure-and-tooling.md) §3 |
+| C9 | The temporary auto-accept list was described as module state in each process. It is kept per app, survives an app restart or update, and only the app that turned it on answers. | D4's proposal would have cleared it at every server redeploy, which today's app restart does not. | Today's behaviour described. D4's proposal changed. | [05](05-commit-gate.md) §7 |
+| C10 | The desktop's server switcher was not considered. | Events recorded for one server sent to another. | One outbox, stream and cursor per server. Scenario S26. | [06](06-device-channel.md) §5.6 |

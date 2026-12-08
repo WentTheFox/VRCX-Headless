@@ -30,8 +30,8 @@ The table has no unique key (`src/services/database/index.js:132`), and the meth
 | Entry type | Who creates it | From a client |
 |---|---|---|
 | `Friend`, `Unfriend`, `DisplayName`, `TrustLevel` | derived from events in every process (`src/coordinators/friendRelationshipCoordinator.js:219`, `:277`, `:317`, `:445`) | dropped; the server's own derivation is the row |
-| `FriendRequest`, `CancelFriendRequest`, `PendingFriendRequestDeclined` | a click in one client (`src/components/dialogs/UserDialog/useUserDialogCommands.js:97-141`) | written |
-| `PendingFriendRequestImport` | the server when it fetches notifications (`src/stores/notification/index.js:891`), and a client when a profile is opened (`src/coordinators/userCoordinator.js:491`) | written, unless the row exists. The server applies upstream's own rule (`friendRelationshipCoordinator.js:122-134`): the same user and `created_at`, or the user's latest entry is already of this type. |
+| `FriendRequest`, `CancelFriendRequest`, `PendingFriendRequestDeclined` (the last fork-added) | a click in one client (`src/components/dialogs/UserDialog/useUserDialogCommands.js:97-141`) | written |
+| `PendingFriendRequestImport` (fork-added) | the server when it fetches notifications (`src/stores/notification/index.js:891`), and a client when a profile is opened (`src/coordinators/userCoordinator.js:491`) | written, unless the row exists. The server applies the fork's existing rule (`friendRelationshipCoordinator.js:122-134`): the same user and `created_at`, or the user's latest entry is already of this type. |
 
 A test collects the type strings passed to `addFriendLogHistory` in `src/**` and fails on one this table does not list.
 

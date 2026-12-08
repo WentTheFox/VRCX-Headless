@@ -2,7 +2,7 @@
 
 A proposal to make the headless server the only process that writes event-derived data, and to give it the game-log data it cannot see today.
 
-- **Status:** proposal, second draft. Nothing here is implemented. The first draft was reviewed on 8 December 2026; [11-review.md](11-review.md) lists what the review found and what changed. Five decisions were taken the same day (below).
+- **Status:** proposal, second draft. Nothing here is implemented. The first draft was reviewed on 8 December 2026; [11-review.md](11-review.md) lists what the review found and what changed. Five decisions were taken the same day (below). The same day it was checked against everything the app does today ([12-today-and-after.md](12-today-and-after.md)).
 - **Written against:** `main` at `614a76ea`.
 - **Expected setup:** one server and one client at a time. More clients are supported; [02-model.md](02-model.md) §9 says what happens with two.
 - **Keep private for now:** [01-problems.md](01-problems.md) §5 describes how the agent channel replays native calls, which `issues/` tracks as unfixed. Treat this folder like `issues/`.
@@ -48,6 +48,7 @@ Detail and evidence: [01-problems.md](01-problems.md) §2.
 
 | File | Answers |
 |---|---|
+| [0-why.md](0-why.md) | Why this beats what the app does today, in one page |
 | [01-problems.md](01-problems.md) | What is wrong today, with the code that shows it |
 | [02-model.md](02-model.md) | Goals, the ownership model, alternatives rejected, what users will notice |
 | [03-guarantees.md](03-guarantees.md) | What each data path guarantees, where transactions are used, what can still be lost |
@@ -58,16 +59,17 @@ Detail and evidence: [01-problems.md](01-problems.md) §2.
 | [08-structure-and-tooling.md](08-structure-and-tooling.md) | Code layout, boundary rules, checks that fail a pull request |
 | [09-tests.md](09-tests.md) | Test harness, scenarios, properties, spikes |
 | [10-delivery-plan.md](10-delivery-plan.md) | Phases, acceptance, rollback, risks, decisions |
-| [11-review.md](11-review.md) | Findings of the review of the first draft |
+| [11-review.md](11-review.md) | Findings of the reviews of the drafts |
+| [12-today-and-after.md](12-today-and-after.md) | Every behaviour the plan touches: where it runs today, where it runs after, whether it is kept |
 | [appendix-a-database-methods.md](appendix-a-database-methods.md) | Class of each database method |
 | [appendix-b-schemas.md](appendix-b-schemas.md) | Message schemas |
 | [appendix-c-queries.md](appendix-c-queries.md) | Queries that show the problems in an existing database |
 
-To decide whether to go ahead, read 01, 02, 03 and 10. To implement a phase, read the document for that phase, then 08 and 09.
+Start with 0-why. To decide whether to go ahead, read 01, 02, 03, 10 and 12. To implement a phase, read the document for that phase, then 08 and 09.
 
 ## How evidence is marked
 
-Statements about current behaviour were confirmed by reading the code at the lines cited. Nothing was run against a live server, a real database or VRChat.
+Statements about current behaviour were confirmed by reading the code at the lines cited. Names attributed to upstream were checked against vrcx-team/VRCX `master` at `f61760d1` (7 December 2026). Nothing was run against a live server, a real database or VRChat.
 
 Three things were run locally, none of them on real data: SQLite's default sync level on a scratch file, the schema sketch in appendix B against the installed `zod`, and every diagram through Mermaid's parser.
 

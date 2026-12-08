@@ -47,6 +47,8 @@ Each is written before the code it tests. Most fail on today's code. S1 and S13 
 | S22 | The server stays unreachable past the retry window | the call rejects and the "not saved" toast is raised once | 2 |
 | S23 | A second scripted device posts a past session while the first device's session is open | the second device is told to wait and none of its rows are stored; the first session's player list is unchanged; after that session ends, the second device's rows are stored once | 4 |
 | S24 | A device the server has not seen connects with two days of log, part of it already stored | the missing rows from the last 24 hours are added, none twice; older lines are not processed | 4 |
+| S25 | The desktop is connected when an automatic VRChat settings backup is due | the desktop stores one backup holding the registry and `config.json`; the server stores none and does not move the last-backup date | 4 |
+| S26 | A desktop with a backlog for server A switches to server B, then back | A's events wait on disk while B is used and are stored by A afterwards; B receives none of them | 4 |
 
 S14 uses the server's own record of which caller made each proxied request (`server/src/rpc-caller.js`).
 

@@ -27,7 +27,7 @@ A device sends one ordered stream. Each event has a number `n` that rises by one
 | Kind | Content | Source |
 |---|---|---|
 | `log` | one parsed line `[file, dt, type, ...args]`, and a `replay` flag | `LogWatcher.GetLogLines()` (live) and `LogWatcher.Get()` (replay) |
-| `notification-log` | one parsed notification line | `LogWatcher.GetNotificationLog()` |
+| `notification-log` | one parsed notification line | `LogWatcher.GetNotificationLog()` (fork-added) |
 | `state` | `gameRunning`, `steamVRRunning`, the device time `at`, and an `initial` flag | the one-second loop |
 
 A *stream* is one outbox. It has a random id and its own numbering from 1, and it survives a restart of the desktop client. A new stream starts only when the outbox is discarded (§3).
@@ -96,7 +96,7 @@ One module consumes each device's stream in order, one event at a time.
 
 - While a session is running, `location` is `locationStore.lastLocation.location`, as in upstream's live path (`gameLogCoordinator.js:505-519`).
 - Otherwise it is the location tracked across the replayed lines, as in upstream's start-up replay (`:539-547`).
-- Notification lines go to upstream's `notificationStore.handleGameLogNotification` (`src/stores/notification/index.js:275`).
+- Notification lines go to `notificationStore.handleGameLogNotification` (`src/stores/notification/index.js:275`). This is the fork's patch that makes the game log a second notification source, not upstream code.
 - With the "game log disabled" setting on, upstream returns at once (`gameLogCoordinator.js:152`). The line is acknowledged and the cursor moves.
 
 **Unknown players.** For a player not in its cache the flow fetches the user and their public profile (`gameLogCoordinator.js:239-245`). The desktop processes the line first, its request goes through the proxy, and REST observation puts the user in the server's cache ([05](05-commit-gate.md) §5.1). If the server reaches the line while that request is in flight, the two share it ([05](05-commit-gate.md) §5.3).
@@ -185,6 +185,14 @@ The expected setup has one desktop client ([02](02-model.md) §9). A second one 
 - **Two games at once.** A second device that reports its game running while the seat holder is attached waits like any other. *Not verified here:* VRChat is expected to end the older game when the account signs in elsewhere; the first device then reports its game stopped and the second takes over. If the seat holder is detached instead, the third rule in §5.4 closes its session at once.
 - **Outputs** stay per device. A desktop whose game is not running raises alerts under "Game Closed", as it does today.
 
+### 5.6 More than one server
+
+The desktop client can hold several servers in its switcher and connects to one at a time.
+
+- Each server in the switcher has its own outbox, stream id and cursor on the device.
+- The reader writes into the outbox of the server currently selected. Switching servers leaves the other outbox on disk. It is sent when the desktop next connects to that server, within the outbox cap (§3).
+- A server the desktop has not used before treats it as an unseen device and takes the last 24 hours of the log (§2). See §11 for what that means when two servers belong to different accounts.
+
 ## 6. A row only the device can compute
 
 One upstream flow writes a game-log row from knowledge that is not in the log. When the crash-relaunch setting is on and VRChat did not close cleanly, the desktop relaunches the game and writes an `Event` row saying so (`src/coordinators/gameCoordinator.js:220-248`).
@@ -201,9 +209,15 @@ The answers matter where upstream branches on them. `VrcClosedGracefully` must a
 
 A test scans the modules the server loads for `AppApi.<name>` and the other three globals, and fails on a name the table does not list. A method upstream starts calling is then a decision at the next sync, not a silent `undefined`.
 
+**The automatic VRChat settings backup** is the one flow found that works today only through forwarding. Upstream's loop calls `tryAutoBackupVrcRegistry` every hour (`src/stores/updateLoop.js:94-98`). On the server that loop is the one that runs, and the backup reads the registry and VRChat's `config.json` from the attached desktop (`src/stores/vrcx.js:657-705`), then stores the backup in the shared settings. With a fixed answer the server would take no backup. It would still move the shared last-backup date (`vrcx.js:773-789`), so the desktop would not take one either.
+
+- The fork's existing early return in `tryAutoBackupVrcRegistry`, today `if (WEB)`, becomes `if (!LINUX && !WINDOWS)`. That covers the browser and the server, which set neither shell flag.
+- The desktop's loop calls it every hour (§8). The backup is taken on the PC that has the registry and stored in the shared settings, as today.
+
 ## 8. Outputs
 
-- The desktop's one-second loop gains `updateDiscord()` every three seconds, as upstream's own loop has it (`src/stores/updateLoop.js:107-112`). It reads the desktop's game-log location; the API location stays upstream's fallback when there is none (`src/stores/settings/discordPresence.js:133-147`). Discord presence needs the desktop client running, as it does today: the presence goes to the Discord app on the same PC.
+- The desktop's one-second loop gains `tryAutoBackupVrcRegistry()` every hour, as upstream's own loop has it (`src/stores/updateLoop.js:94-98`). See §7.
+- It also gains `updateDiscord()` every three seconds, as upstream's own loop has it (`src/stores/updateLoop.js:107-112`). It reads the desktop's game-log location; the API location stays upstream's fallback when there is none (`src/stores/settings/discordPresence.js:133-147`). Discord presence needs the desktop client running, as it does today: the presence goes to the Discord app on the same PC.
 - The server defines an inert `window.electron`, so the throw in [01](01-problems.md) §5 cannot happen. This ships in phase 0.
 - `/api/agent`, `server/src/agent.js`, the forwarding in `server/src/globals.js` and the agent socket in `src-electron/main.js` are removed. The replay goes with them.
 
@@ -238,6 +252,7 @@ A later feature that needs the server to ask a desktop for something, such as la
 - **Last session length after a restart.** The server does not run the game-started flow when it restores a session at boot, so the "last session" figure for that session is measured from the restart.
 - **One game per device.** Lines from two VRChat processes on one PC are assumed not to interleave.
 - **A new desktop's older play.** A desktop the server has never seen replays its last 24 hours (§2). Play on it before that is not recovered.
+- **Servers for different accounts.** VRChat's log does not say which account played. If a desktop's switcher holds servers for two accounts, the first 24-hour replay to the second server can include play from the first account (§5.6).
 
 ## 12. What is deleted
 

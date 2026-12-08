@@ -134,6 +134,7 @@ The chosen design has the desktop and the server both run upstream's game-log fl
 | Pressing Refresh no longer adds feed rows or raises a burst of alerts. | 3 |
 | Settings that drive automatic behaviour (auto-accept, Auto Change Status, YouTube lookup, game-log options) take effect at once. Today they need a server restart. | 3 |
 | Auto-accept and auto-decline are sent once. | 3 |
+| The temporary auto-accept list is answered by the server, so it keeps working while the app that turned it on is closed. How long it lasts is decision D4. | 3 |
 | Auto Change Status works, and its "Status automatically changed" toast appears in clients. Neither happens today. | 4 |
 | Overlay, XSOverlay and OVR Toolkit alerts are no longer doubled under "Always", "Outside VR" or "Game Closed". | 4 |
 | Game-log rows survive a server restart, a network drop or a desktop restart during play. | 4 |
