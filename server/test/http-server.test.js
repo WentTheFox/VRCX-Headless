@@ -575,3 +575,34 @@ describe('/api/update-info', () => {
         expect(body).toHaveProperty('release');
     });
 });
+
+describe('stream shutdown', () => {
+    it('closes stream clients with 1012, which upstream treats as a drop and catches up after', async () => {
+        const { WebSocket } = await import('ws');
+        const dir = mkdtempSync(path.join(tmpdir(), 'vrcx-headless-http-server-shutdown-'));
+        const handle = await openDatabase({ databasePath: path.join(dir, 'VRCX.sqlite3'), create: true });
+        await handle.configRepository.init();
+        const secret = generateTotpSecret();
+        await setServerTotp(handle, secret);
+        const { server, closeSockets } = await createHttpServer(handle);
+        await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+        const origin = `http://127.0.0.1:${server.address().port}`;
+        try {
+            const login = await post(origin, '/api/login', { code: generateTotpCode(secret) });
+            const socket = new WebSocket(`${origin.replace('http', 'ws')}/api/stream/`, {
+                headers: { Authorization: `Bearer ${login.body.token}` }
+            });
+            await new Promise((resolve, reject) => {
+                socket.once('open', resolve);
+                socket.once('error', reject);
+            });
+            const closed = new Promise((resolve) => socket.once('close', (code) => resolve(code)));
+            closeSockets();
+            expect(await closed).toBe(1012);
+        } finally {
+            await new Promise((resolve) => server.close(resolve));
+            handle.close();
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+});

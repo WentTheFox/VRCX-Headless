@@ -607,7 +607,12 @@ export async function createHttpServer(handle, options = {}) {
             if (force) {
                 client.terminate();
             } else {
-                client.close(1001, 'Server shutting down');
+                // 1012 (Service Restart), not 1001: upstream's
+                // `src/services/websocket.js` reads 1000/1001 as a clean close
+                // and then skips its catch-up refresh on reconnect, so a
+                // client kept the friend state it had before the server went
+                // away and missed whatever changed meanwhile.
+                client.close(1012, 'Server restarting');
             }
         }
     };
