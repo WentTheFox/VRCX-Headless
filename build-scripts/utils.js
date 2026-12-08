@@ -23,12 +23,8 @@ function getForkVersion() {
         return tagMatch[1];
     }
     const rootDir = path.join(__dirname, '..');
-    const vrcxVersion = fs
-        .readFileSync(path.join(rootDir, 'Version'), 'utf8')
-        .trim();
-    const forkVersion = fs
-        .readFileSync(path.join(rootDir, 'server', 'VERSION'), 'utf8')
-        .trim();
+    const vrcxVersion = fs.readFileSync(path.join(rootDir, 'Version'), 'utf8').trim();
+    const forkVersion = fs.readFileSync(path.join(rootDir, 'server', 'VERSION'), 'utf8').trim();
     return `${vrcxVersion.replaceAll('.', '')}.${forkVersion}`;
 }
 

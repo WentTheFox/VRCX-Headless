@@ -111,6 +111,7 @@ These seven rules are what keep upstream merges cheap. Breaking one does not fai
 5. **Additive, not subtractive.** Add a `PLATFORM=web` branch beside the existing `WINDOWS`/`LINUX` branches; do not restructure them.
 6. **Every unavoidable `src/` edit gets an entry in §5**, with enough anchor context to re-find it after upstream reformats the file.
 7. **Keep the conflict surface with upstream as small as possible, in every change.** Treat it as a goal of the change itself, not a side concern. New additions are fine: new files and modules in fork paths, new tests, a new alias, a new TypeScript module of our own. Rewriting an upstream file wholesale is not, even when the behaviour stays the same: converting it to another language (for example `.js` to `.ts`), reformatting it, renaming or moving it, or restructuring it. Each such rewrite turns every later upstream edit to that file into a conflict. If upstream converts or restructures a file itself, take it through the sync.
+   **Formatters never touch upstream code**, even when upstream shipped it unformatted or its own format check is red. `.prettierignore` keeps oxfmt (`pnpm run format`, `format:check`, editors) off every upstream path; `node scripts/check-upstream-format.mjs` holds only the fork's lines inside those files to upstream's rules; for C# use `node scripts/dotnet-format.mjs`, never a bare `dotnet format`, which reformats the whole solution. Both checks run in `.github/workflows/fork-format.yaml`. Upstream's non-blocking `format_c_sharp` job will report upstream's own files: leave them. When a fork change has to wrap upstream code in a new block, prefer a shape that keeps upstream's lines where they are (an early return, or the logic moved into a new fork module behind one call) over re-indenting them.
 
 ---
 
@@ -308,6 +309,8 @@ pnpm install --frozen-lockfile
 pnpm run test:server      # the split's own guarantees
 pnpm test                 # upstream's suite must not regress
 pnpm run lint && pnpm run format:check
+node scripts/check-upstream-format.mjs   # the fork's lines in upstream files
+node scripts/dotnet-format.mjs --check   # the fork's C# files
 dotnet test tests/dotnet/VRCX.Tests   # the fork's native helpers (Windows-only tests skip off Windows)
 node --import ./server/register-hooks.mjs server/src/cli.js info
 ```

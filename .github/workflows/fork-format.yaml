@@ -1,0 +1,44 @@
+name: Fork formatting
+
+# Formatting checks that respect AGENTS.md §2, invariant 7: the fork formats its
+# own code and never upstream's. `pnpm run format:check` (ci.yaml's format_js
+# job) covers the fork's own paths, since .prettierignore excludes upstream's.
+# This workflow covers the rest: the fork's lines inside upstream-owned files,
+# files the fork added inside upstream folders, and the fork's C# files.
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    name: Fork code in upstream paths (oxfmt, dotnet format)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          # The checks compare with the merge base of HEAD and upstream.
+          fetch-depth: 0
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: ./.github/actions/install-deps
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Fetch upstream
+        run: git fetch --no-tags https://github.com/vrcx-team/VRCX.git master
+      - name: Fork lines in upstream files (oxfmt)
+        run: node scripts/check-upstream-format.mjs --upstream=FETCH_HEAD
+      - name: Fork-added C# files (dotnet format)
+        run: node scripts/dotnet-format.mjs --check --upstream=FETCH_HEAD
