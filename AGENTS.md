@@ -102,7 +102,7 @@ For host-OS checks use `src/shared/utils/hostOs.js` (`isHostWindows()`/`isHostLi
 
 ## 2. Invariants
 
-These six rules are what keep upstream merges cheap. Breaking one does not fail a test — it fails the *next* merge, expensively.
+These seven rules are what keep upstream merges cheap. Breaking one does not fail a test — it fails the *next* merge, expensively.
 
 1. **Never edit a call site to accomplish the split.** Do not touch the 206 `database.*`, ~540 `configRepository.*`, or 115 `AppApi.*` call sites. Replace what sits *behind* them.
 2. **Prefer aliasing over editing.** Server-side substitutions go in `server/aliases.js`; client-side ones in the Vite alias map under `PLATFORM=web`. An alias survives an upstream refactor of the module that imports it; an edit does not.
@@ -110,6 +110,7 @@ These six rules are what keep upstream merges cheap. Breaking one does not fail 
 4. **Keep public signatures byte-identical.** `configRepository.getString(key, default)`, the `database` method names, the `window.SQLite` contract — if these drift, every upstream PR touching settings or the DB conflicts.
 5. **Additive, not subtractive.** Add a `PLATFORM=web` branch beside the existing `WINDOWS`/`LINUX` branches; do not restructure them.
 6. **Every unavoidable `src/` edit gets an entry in §5**, with enough anchor context to re-find it after upstream reformats the file.
+7. **Keep the conflict surface with upstream as small as possible, in every change.** Treat it as a goal of the change itself, not a side concern. New additions are fine: new files and modules in fork paths, new tests, a new alias, a new TypeScript module of our own. Rewriting an upstream file wholesale is not, even when the behaviour stays the same: converting it to another language (for example `.js` to `.ts`), reformatting it, renaming or moving it, or restructuring it. Each such rewrite turns every later upstream edit to that file into a conflict. If upstream converts or restructures a file itself, take it through the sync.
 
 ---
 
