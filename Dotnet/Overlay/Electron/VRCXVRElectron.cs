@@ -106,9 +106,9 @@ namespace VRCX
 
             if (!OperatingSystem.IsWindows())
             {
-                GLContextX11.Cleanup();
-                GLContextWayland.Cleanup();
-            }
+            GLContextX11.Cleanup();
+            GLContextWayland.Cleanup();
+        }
         }
 
         public override void Restart()
@@ -292,119 +292,119 @@ namespace VRCX
 
                 try
                 {
-                    if (_active)
+                if (_active)
+                {
+                    var system = OpenVR.System;
+                    if (system == null)
                     {
-                        var system = OpenVR.System;
+                        if (DateTime.UtcNow.CompareTo(nextInit) <= 0)
+                        {
+                            continue;
+                        }
+
+                        var _err = EVRInitError.None;
+                        system = OpenVR.Init(ref _err, EVRApplicationType.VRApplication_Background);
+                        nextInit = DateTime.UtcNow.AddSeconds(5);
                         if (system == null)
                         {
-                            if (DateTime.UtcNow.CompareTo(nextInit) <= 0)
-                            {
-                                continue;
-                            }
-
-                            var _err = EVRInitError.None;
-                            system = OpenVR.Init(ref _err, EVRApplicationType.VRApplication_Background);
-                            nextInit = DateTime.UtcNow.AddSeconds(5);
-                            if (system == null)
-                            {
-                                continue;
-                            }
-
-                            active = true;
-                            SetupTextures();
-                            _isOverlayStarted = true;
+                            continue;
                         }
 
-                        while (system.PollNextEvent(ref e, (uint)Marshal.SizeOf(e)))
+                        active = true;
+                        SetupTextures();
+                        _isOverlayStarted = true;
+                    }
+
+                    while (system.PollNextEvent(ref e, (uint)Marshal.SizeOf(e)))
+                    {
+                        var type = (EVREventType)e.eventType;
+                        if (type == EVREventType.VREvent_Quit)
                         {
-                            var type = (EVREventType)e.eventType;
-                            if (type == EVREventType.VREvent_Quit)
-                            {
-                                _isOverlayStarted = false;
-                                active = false;
-                                IsHmdAfk = false;
-                                OpenVR.Shutdown();
-                                nextInit = DateTime.UtcNow.AddSeconds(10);
-                                system = null;
+                            _isOverlayStarted = false;
+                            active = false;
+                            IsHmdAfk = false;
+                            OpenVR.Shutdown();
+                            nextInit = DateTime.UtcNow.AddSeconds(10);
+                            system = null;
 
-                                _wristOverlayHandle = 0;
-                                _hmdOverlayHandle = 0;
-                                break;
-                            }
-                        }
-
-                        if (system != null)
-                        {
-                            if (DateTime.UtcNow.CompareTo(nextDeviceUpdate) >= 0)
-                            {
-                                overlayIndex = OpenVR.k_unTrackedDeviceIndexInvalid;
-                                UpdateDevices(system, ref overlayIndex);
-                                if (overlayIndex != OpenVR.k_unTrackedDeviceIndexInvalid)
-                                {
-                                    _nextOverlayUpdate = DateTime.UtcNow.AddSeconds(10);
-                                }
-
-                                nextDeviceUpdate = DateTime.UtcNow.AddSeconds(0.1);
-                            }
-
-                            var overlay = OpenVR.Overlay;
-                            if (overlay != null)
-                            {
-                                var dashboardVisible = overlay.IsDashboardVisible();
-                                //var err = ProcessDashboard(overlay, ref dashboardHandle, dashboardVisible);
-                                //if (err != EVROverlayError.None &&
-                                //    dashboardHandle != 0)
-                                //{
-                                //    overlay.DestroyOverlay(dashboardHandle);
-                                //    dashboardHandle = 0;
-                                //    logger.Error(err);
-                                //}
-
-                                if (_wristOverlayActive)
-                                {
-                                    var err = ProcessOverlay1(overlay, ref _wristOverlayHandle, ref overlayVisible1,
-                                        dashboardVisible, overlayIndex);
-                                    if (err != EVROverlayError.None &&
-                                        _wristOverlayHandle != 0)
-                                    {
-                                        overlay.DestroyOverlay(_wristOverlayHandle);
-                                        _wristOverlayHandle = 0;
-                                        logger.Error(err);
-                                    }
-                                }
-
-                                if (_hmdOverlayActive)
-                                {
-                                    var err = ProcessOverlay2(overlay, ref _hmdOverlayHandle, ref overlayVisible2,
-                                        dashboardVisible);
-                                    if (err != EVROverlayError.None &&
-                                        _hmdOverlayHandle != 0)
-                                    {
-                                        overlay.DestroyOverlay(_hmdOverlayHandle);
-                                        _hmdOverlayHandle = 0;
-                                        logger.Error(err);
-                                    }
-                                }
-                            }
+                            _wristOverlayHandle = 0;
+                            _hmdOverlayHandle = 0;
+                            break;
                         }
                     }
-                    else if (active)
+
+                    if (system != null)
                     {
-                        active = false;
-                        _isOverlayStarted = false;
-                        IsHmdAfk = false;
-                        OpenVR.Shutdown();
-                        _deviceListLock.EnterWriteLock();
-                        try
+                        if (DateTime.UtcNow.CompareTo(nextDeviceUpdate) >= 0)
                         {
-                            _deviceList.Clear();
+                            overlayIndex = OpenVR.k_unTrackedDeviceIndexInvalid;
+                            UpdateDevices(system, ref overlayIndex);
+                            if (overlayIndex != OpenVR.k_unTrackedDeviceIndexInvalid)
+                            {
+                                _nextOverlayUpdate = DateTime.UtcNow.AddSeconds(10);
+                            }
+
+                            nextDeviceUpdate = DateTime.UtcNow.AddSeconds(0.1);
                         }
-                        finally
+
+                        var overlay = OpenVR.Overlay;
+                        if (overlay != null)
                         {
-                            _deviceListLock.ExitWriteLock();
+                            var dashboardVisible = overlay.IsDashboardVisible();
+                            //var err = ProcessDashboard(overlay, ref dashboardHandle, dashboardVisible);
+                            //if (err != EVROverlayError.None &&
+                            //    dashboardHandle != 0)
+                            //{
+                            //    overlay.DestroyOverlay(dashboardHandle);
+                            //    dashboardHandle = 0;
+                            //    logger.Error(err);
+                            //}
+
+                            if (_wristOverlayActive)
+                            {
+                                var err = ProcessOverlay1(overlay, ref _wristOverlayHandle, ref overlayVisible1,
+                                    dashboardVisible, overlayIndex);
+                                if (err != EVROverlayError.None &&
+                                    _wristOverlayHandle != 0)
+                                {
+                                    overlay.DestroyOverlay(_wristOverlayHandle);
+                                    _wristOverlayHandle = 0;
+                                    logger.Error(err);
+                                }
+                            }
+
+                            if (_hmdOverlayActive)
+                            {
+                                var err = ProcessOverlay2(overlay, ref _hmdOverlayHandle, ref overlayVisible2,
+                                    dashboardVisible);
+                                if (err != EVROverlayError.None &&
+                                    _hmdOverlayHandle != 0)
+                                {
+                                    overlay.DestroyOverlay(_hmdOverlayHandle);
+                                    _hmdOverlayHandle = 0;
+                                    logger.Error(err);
+                                }
+                            }
                         }
                     }
                 }
+                else if (active)
+                {
+                    active = false;
+                    _isOverlayStarted = false;
+                    IsHmdAfk = false;
+                    OpenVR.Shutdown();
+                    _deviceListLock.EnterWriteLock();
+                    try
+                    {
+                        _deviceList.Clear();
+                    }
+                    finally
+                    {
+                        _deviceListLock.ExitWriteLock();
+                    }
+                }
+            }
                 catch (Exception ex)
                 {
                     // a background thread: an unhandled exception here would take the whole app down
@@ -743,10 +743,10 @@ namespace VRCX
 
                     if (!OperatingSystem.IsWindows()) // Windows frames arrive in-process (FrameMailbox)
                     {
-                        _overlayMMF = MemoryMappedFile.CreateFromFile(OVERLAY_SHM_PATH, FileMode.Open, null, SHARED_FRAME_SIZE + 1);
-                        _overlayAccessor = _overlayMMF.CreateViewAccessor();
-                    }
+                    _overlayMMF = MemoryMappedFile.CreateFromFile(OVERLAY_SHM_PATH, FileMode.Open, null, SHARED_FRAME_SIZE + 1);
+                    _overlayAccessor = _overlayMMF.CreateViewAccessor();
                 }
+            }
             }
 
             if (overlayIndex != OpenVR.k_unTrackedDeviceIndexInvalid)
@@ -906,10 +906,10 @@ namespace VRCX
 
                     if (!OperatingSystem.IsWindows()) // Windows frames arrive in-process (FrameMailbox)
                     {
-                        _overlayMMF = MemoryMappedFile.CreateFromFile(OVERLAY_SHM_PATH, FileMode.Open, null, SHARED_FRAME_SIZE + 1);
-                        _overlayAccessor = _overlayMMF.CreateViewAccessor();
-                    }
+                    _overlayMMF = MemoryMappedFile.CreateFromFile(OVERLAY_SHM_PATH, FileMode.Open, null, SHARED_FRAME_SIZE + 1);
+                    _overlayAccessor = _overlayMMF.CreateViewAccessor();
                 }
+            }
             }
 
             if (!dashboardVisible)

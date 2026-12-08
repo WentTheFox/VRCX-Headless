@@ -14,9 +14,7 @@
                             <ToggleGroupItem
                                 value="sessions"
                                 class="px-2"
-                                :class="
-                                    sessionsViewMode === 'sessions' && 'bg-accent text-accent-foreground dark:bg-accent'
-                                "
+                                :class="sessionsViewMode === 'sessions' && 'bg-accent text-accent-foreground dark:bg-accent'"
                                 :ariaLabel="t('view.game_log.sessions.switch_to_sessions')">
                                 <Logs class="size-4" />
                             </ToggleGroupItem>
@@ -25,9 +23,7 @@
                             <ToggleGroupItem
                                 value="table"
                                 class="px-2"
-                                :class="
-                                    sessionsViewMode === 'table' && 'bg-accent text-accent-foreground dark:bg-accent'
-                                "
+                                :class="sessionsViewMode === 'table' && 'bg-accent text-accent-foreground dark:bg-accent'"
                                 :ariaLabel="t('view.game_log.sessions.switch_to_table')">
                                 <Table2 class="size-4" />
                             </ToggleGroupItem>
@@ -59,10 +55,7 @@
                                     <ToggleGroupItem
                                         value="sessions"
                                         class="px-2"
-                                        :class="
-                                            sessionsViewMode === 'sessions' &&
-                                            'bg-accent text-accent-foreground dark:bg-accent'
-                                        "
+                                        :class="sessionsViewMode === 'sessions' && 'bg-accent text-accent-foreground dark:bg-accent'"
                                         :ariaLabel="t('view.game_log.sessions.switch_to_sessions')">
                                         <Logs class="size-4" />
                                     </ToggleGroupItem>
@@ -71,10 +64,7 @@
                                     <ToggleGroupItem
                                         value="table"
                                         class="px-2"
-                                        :class="
-                                            sessionsViewMode === 'table' &&
-                                            'bg-accent text-accent-foreground dark:bg-accent'
-                                        "
+                                        :class="sessionsViewMode === 'table' && 'bg-accent text-accent-foreground dark:bg-accent'"
                                         :ariaLabel="t('view.game_log.sessions.switch_to_table')">
                                         <Table2 class="size-4" />
                                     </ToggleGroupItem>

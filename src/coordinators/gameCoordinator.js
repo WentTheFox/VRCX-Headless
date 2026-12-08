@@ -17,6 +17,7 @@ import { useUpdateLoopStore } from '../stores/updateLoop';
 import { useUserStore } from '../stores/user';
 import { useVrStore } from '../stores/vr';
 import { useWorldStore } from '../stores/world';
+import { waitForGracefulClose } from '../shared/utils/waitForGracefulClose'; // fork
 
 import configRepository from '../services/config';
 
@@ -163,53 +164,27 @@ export function runCheckIfGameCrashedFlow() {
         return;
     }
     const { location } = locationStore.lastLocation;
-    if (!isRealInstance(location)) {
-        return;
-    }
-    // VRChat writes its graceful-quit log line ("OnApplicationQuit"/
-    // "HandleApplicationQuit") right as the process exits, but LogWatcher's
-    // native thread only rescans the log file for it once a second, on its
-    // own independent timer (Dotnet/LogWatcher.cs's ThreadLoop). Reading
-    // VrcClosedGracefully() immediately raced that poll almost every time --
-    // found live (2026-09-14): a confirmed clean, in-game exit still read as
-    // a crash and relaunched VRChat, because the flag hadn't flipped true
-    // yet. A single 2s delay (2026-09-14's own fix) turned out to still lose
-    // the race often enough to reproduce live again (2026-09-16) on the
-    // exact same build -- rather than guess at a longer fixed delay, poll
-    // repeatedly for up to 10s so a slow disk flush/poll cycle can't cause a
-    // false crash regardless of how long it actually takes.
-    const maxAttempts = 10;
-    /**
-     * @param {number} attempt Current poll attempt, 0-indexed.
-     */
-    function pollVrcClosedGracefully(attempt) {
-        AppApi.VrcClosedGracefully().then((result) => {
-            if (result) {
-                return;
-            }
-            if (attempt < maxAttempts - 1) {
-                setTimeout(() => pollVrcClosedGracefully(attempt + 1), 1000);
-                return;
-            }
-            // check if relaunched less than 2mins ago (prevent crash loop)
-            if (
-                gameStore.state.lastCrashedTime &&
-                new Date().getTime() - gameStore.state.lastCrashedTime.getTime() < 120_000
-            ) {
-                console.log('VRChat was recently crashed, not relaunching');
-                return;
-            }
-            gameStore.setLastCrashedTime(new Date());
-            // wait a bit for SteamVR to potentially close before deciding to relaunch
-            let restartDelay = 8000;
-            if (gameStore.isGameNoVR) {
-                // wait for game to close before relaunching
-                restartDelay = 2000;
-            }
-            setTimeout(() => runRestartCrashedGameFlow(location), restartDelay);
-        });
-    }
-    pollVrcClosedGracefully(0);
+    waitForGracefulClose().then((result) => {
+        if (result || !isRealInstance(location)) {
+            return;
+        }
+        // check if relaunched less than 2mins ago (prevent crash loop)
+        if (
+            gameStore.state.lastCrashedTime &&
+            new Date().getTime() - gameStore.state.lastCrashedTime.getTime() < 120_000
+        ) {
+            console.log('VRChat was recently crashed, not relaunching');
+            return;
+        }
+        gameStore.setLastCrashedTime(new Date());
+        // wait a bit for SteamVR to potentially close before deciding to relaunch
+        let restartDelay = 8000;
+        if (gameStore.isGameNoVR) {
+            // wait for game to close before relaunching
+            restartDelay = 2000;
+        }
+        setTimeout(() => runRestartCrashedGameFlow(location), restartDelay);
+    });
 }
 
 /**
