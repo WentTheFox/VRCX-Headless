@@ -333,6 +333,19 @@ export function installVrcxStoragePolyfill() {
 }
 
 /**
+ * Native methods whose last call is resent to a newly attached desktop agent,
+ * keyed by the polyfill's class name. Each sets state that upstream only
+ * re-sends when it changes, and sending it twice is harmless. Anything that
+ * returns data, consumes something on the device or raises an alert must not
+ * be listed.
+ * @type {Record<string, Set<string>>}
+ */
+export const REPLAYED_AGENT_METHODS = {
+    Discord: new Set(['SetAssets', 'SetActive']),
+    AppApi: new Set(['SetVR'])
+};
+
+/**
  * Shared `Proxy` factory behind `AppApi`/`LogWatcher`/`Discord`/
  * `AssetBundleManager` below. Each backs a C# object bound over CEF/Electron
  * IPC by `src/plugins/interopApi.js` (the client's only injection point) —
@@ -366,11 +379,15 @@ function createAgentAwarePolyfill(
     agentClassName = className
 ) {
     const cache = new Map();
-    // Last args successfully forwarded per method — replayed to a freshly
-    // attached agent (see agent.js's `'attach'` doc comment) so a real
-    // reconnect doesn't get silently skipped by an upstream store's own
-    // "only if changed" guard, which has no idea the native object behind
-    // the agent is now a completely different instance.
+    // Last args forwarded per method, replayed to a freshly attached agent
+    // (see agent.js's `'attach'` doc comment) so a real reconnect doesn't get
+    // silently skipped by an upstream store's own "only if changed" guard,
+    // which has no idea the native object behind the agent is now a
+    // completely different instance. Only for the setters in
+    // `REPLAYED_AGENT_METHODS`: replaying every method used to resend one-shot
+    // calls too, such as the last overlay alert, or `GetLaunchCommand`, which
+    // returns and clears a launch link waiting on the device.
+    const replayed = REPLAYED_AGENT_METHODS[className] ?? new Set();
     const lastArgs = new Map();
     desktopAgent.on('attach', () => {
         for (const [prop, args] of lastArgs) {
@@ -396,7 +413,9 @@ function createAgentAwarePolyfill(
                 if (!fn) {
                     fn = async (...args) => {
                         if (desktopAgent.isConnected()) {
-                            lastArgs.set(prop, args);
+                            if (replayed.has(prop)) {
+                                lastArgs.set(prop, args);
+                            }
                             return desktopAgent.call(
                                 agentClassName,
                                 prop,

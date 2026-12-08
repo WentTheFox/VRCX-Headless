@@ -25,9 +25,10 @@
  * agent, even though SetAssets kept arriving every tick — the native side's
  * RichPresence client never got created because its `_active` flag was
  * never flipped. `createAgentAwarePolyfill` (`server/src/globals.js`)
- * listens for `'attach'` and replays each method's last-forwarded args to
- * the new agent, bypassing the stale upstream guard entirely rather than
- * trying to reach into a store closure we don't own.
+ * listens for `'attach'` and replays the last-forwarded args of each listed
+ * state setter (`REPLAYED_AGENT_METHODS`) to the new agent, bypassing the
+ * stale upstream guard entirely rather than trying to reach into a store
+ * closure we don't own.
  */
 import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';

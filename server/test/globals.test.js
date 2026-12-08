@@ -105,6 +105,23 @@ describe('agent-aware globals', () => {
         expect(call).not.toHaveBeenCalled();
     });
 
+    it('replays only listed state setters to a newly attached agent', async () => {
+        desktopAgent.removeAllListeners('attach');
+        vi.spyOn(desktopAgent, 'isConnected').mockReturnValue(true);
+        const call = vi.spyOn(desktopAgent, 'call').mockResolvedValue(undefined);
+        installDiscordPolyfill();
+        installAppApiPolyfill();
+
+        await globalThis.Discord.SetActive(true);
+        await globalThis.AppApi.GetLaunchCommand();
+        await globalThis.AppApi.ExecuteVrOverlayFunction('alert', '{}');
+        call.mockClear();
+        desktopAgent.emit('attach');
+
+        expect(call.mock.calls).toEqual([['Discord', 'SetActive', [true]]]);
+        desktopAgent.removeAllListeners('attach');
+    });
+
     it('propagates a rejected agent call rather than swallowing it', async () => {
         vi.spyOn(desktopAgent, 'isConnected').mockReturnValue(true);
         vi.spyOn(desktopAgent, 'call').mockRejectedValue(
