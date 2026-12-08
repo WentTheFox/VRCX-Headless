@@ -1,10 +1,11 @@
-name: Fork formatting
+name: Fork lint and formatting
 
-# Formatting checks that respect AGENTS.md §2, invariant 7: the fork formats its
-# own code and never upstream's. `pnpm run format:check` (ci.yaml's format_js
-# job) covers the fork's own paths, since .prettierignore excludes upstream's.
-# This workflow covers the rest: the fork's lines inside upstream-owned files,
-# files the fork added inside upstream folders, and the fork's C# files.
+# The blocking lint, and formatting checks that respect AGENTS.md §2,
+# invariant 7: the fork formats its own code and never upstream's.
+# `pnpm run format:check` (ci.yaml's format_js job) covers the fork's own
+# paths, since .prettierignore excludes upstream's. The format job covers the
+# rest: the fork's lines inside upstream-owned files, files the fork added
+# inside upstream folders, and the fork's C# files.
 on:
   pull_request:
     branches:
@@ -18,6 +19,24 @@ permissions:
   contents: read
 
 jobs:
+  lint:
+    # ci.yaml's lint_js job is upstream's, kept unchanged: its oxlint action
+    # runs oxlint through npx without the repo's dependencies, so it cannot
+    # load oxlint.config.mts (which imports the oxlint package) and fails on
+    # every run, hence its continue-on-error. This runs the installed oxlint.
+    name: Lint (oxlint, blocking)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: ./.github/actions/install-deps
+      - run: pnpm run lint
+
   format:
     name: Fork code in upstream paths (oxfmt, dotnet format)
     runs-on: ubuntu-latest

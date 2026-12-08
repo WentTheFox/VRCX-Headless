@@ -16,7 +16,7 @@
  * this in place of `AppApi.VrcClosedGracefully()`, so upstream's function is
  * otherwise unchanged (AGENTS.md §2, invariant 7).
  *
- * @param {{ attempts?: number, intervalMs?: number }} [options]
+ * @param {{ attempts?: number; intervalMs?: number }} [options]
  * @returns {Promise<boolean>}
  */
 export function waitForGracefulClose({ attempts = 10, intervalMs = 1000 } = {}) {

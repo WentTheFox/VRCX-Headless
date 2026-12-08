@@ -166,8 +166,13 @@ async function check(status, path) {
 }
 
 try {
-    const queue = git(['diff', '--name-status', '--no-renames', base, '--'])
+    // Untracked files too: a new file is checked before it is committed, not
+    // first in CI.
+    const untracked = git(['ls-files', '--others', '--exclude-standard'])
         .split('\n')
+        .filter(Boolean)
+        .map((path) => `A\t${path}`);
+    const queue = [...git(['diff', '--name-status', '--no-renames', base, '--']).split('\n'), ...untracked]
         .filter(Boolean)
         .map((line) => line.split('\t'))
         .filter(([status, path]) => {
