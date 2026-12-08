@@ -49,7 +49,7 @@
         "start-electron": "electron . --hot-reload"
     },
     "dependencies": {
-        "@vue/runtime-core": "^3.5.40",
+        "@vue/runtime-core": "^3.5.46",
         "hazardous": "^0.3.0",
         "node-api-dotnet": "^0.9.31",
         "qrcode-generator": "^2.0.4",

@@ -8,7 +8,10 @@
 # that would otherwise be uploaded to the daemon on every build.
 .git
 .github
-node_modules
+# Every level: server/ is a pnpm workspace package, so a checkout that ran
+# pnpm install has a server/node_modules of symlinks into the root store,
+# which `COPY server ./server` would otherwise carry into the image.
+**/node_modules
 build
 coverage
 

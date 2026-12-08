@@ -17,7 +17,7 @@
     },
     "dependencies": {
         "@tanstack/vue-query": "^5.101.4",
-        "@vue/runtime-core": "^3.5.40",
+        "@vue/runtime-core": "^3.5.46",
         "dayjs": "^1.11.23",
         "pinia": "^4.1.0",
         "tough-cookie": "^6.0.1",
@@ -27,6 +27,6 @@
         "ws": "^8.21.2"
     },
     "engines": {
-        "node": ">=22.5.0"
+        "node": ">=24.15.0"
     }
 }

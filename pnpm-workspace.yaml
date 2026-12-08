@@ -1,6 +1,12 @@
-# pnpm config lives here (not .npmrc) since pnpm 10+ consolidated it — this
-# repo is not an actual multi-package workspace, `packages:` is deliberately
-# omitted.
+# pnpm config lives here (not .npmrc) since pnpm 10+ consolidated it.
+#
+# `server` is a workspace package so pnpm-lock.yaml pins its dependencies
+# too: the server image installs them from this lockfile
+# (`--frozen-lockfile --filter ./server`, see server/Dockerfile), the same
+# versions CI tests with. Before, the image resolved server/package.json
+# afresh on every build.
+packages:
+    - server
 
 # minimumReleaseAge: supply-chain hardening. A compromised maintainer
 # account publishing a malicious version is typically caught and unpublished

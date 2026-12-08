@@ -14,8 +14,9 @@
 # Dependencies come from server/package.json rather than the root manifest: the
 # root keeps everything in devDependencies, so `pnpm install --prod` there
 # installs nothing while a plain `pnpm install` would drag in electron and
-# vite. See server/scripts/check-deps.js for the drift guard that keeps the
-# two in step.
+# vite. Their versions come from the root pnpm-lock.yaml (server is a
+# workspace package). See server/scripts/check-deps.js for the drift guard
+# that keeps the two manifests' ranges in step.
 
 # ---- dependencies -----------------------------------------------------------
 FROM node:24-alpine AS deps
@@ -23,15 +24,22 @@ FROM node:24-alpine AS deps
 RUN corepack enable && corepack prepare pnpm@11.22.0 --activate
 
 WORKDIR /app
-COPY server/package.json ./package.json
-# pnpm-workspace.yaml, not just package.json — this is a standalone install
-# (server/package.json has no lockfile of its own, always resolved fresh),
-# so the minimumReleaseAge supply-chain policy only applies here if the
-# config that defines it is actually present in this build context.
-COPY pnpm-workspace.yaml ./pnpm-workspace.yaml
-# No lockfile for this manifest, and every dependency is pure JS, so there is
-# nothing to compile and nothing arch-specific about this layer.
-RUN pnpm install --prod --no-frozen-lockfile
+# `server` is a workspace package (pnpm-workspace.yaml), so the root lockfile
+# pins its dependencies: this installs exactly the versions CI tested,
+# instead of resolving server/package.json afresh on every build. pnpm also
+# installs the root's own few runtime dependencies (it always includes the
+# workspace root), and vue-router's optional build-tool peers, which the
+# lockfile records because the root has them. Not stripped: the image then
+# holds what the tests ran against.
+#
+# node-linker=hoisted gives a plain, npm-style node_modules at /app, which is
+# where `src/**`'s bare imports resolve to. Nothing may be nested under
+# server/node_modules (two versions of one package): the runtime stage copies
+# /app/node_modules only, so the check below fails the build instead.
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY server/package.json ./server/package.json
+RUN pnpm install --prod --frozen-lockfile --filter ./server --config.node-linker=hoisted \
+    && test ! -e server/node_modules
 
 # ---- web client ---------------------------------------------------------------
 #
