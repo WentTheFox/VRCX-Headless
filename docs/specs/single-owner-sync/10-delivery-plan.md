@@ -184,7 +184,7 @@ Each gets or extends a patch-inventory row.
 | `src/stores/currentInstance.js` (fork-added) | A flag for which process publishes. |
 | `src/shared/utils/tempAutoAccept.js` (fork-added) | Aliased on clients to a shim backed by the server. |
 
-No upstream call site is edited. No new server alias is expected. The workspace package and `shared/` touch no upstream file: the workspace is declared in `pnpm-workspace.yaml`, which the fork added when it moved to pnpm, and the root `package.json` is not changed.
+No upstream call site is edited. No new server alias is expected. The workspace package and `shared/` touch no upstream file: the workspace is declared in `pnpm-workspace.yaml`, which the fork added when it moved to pnpm. The fork's tools, scripts, configs and CI jobs go in fork-owned files ([08](08-structure-and-tooling.md) §7), so the root `package.json`, `.github/workflows/ci.yaml` and upstream's lint, format, type and test configs are not changed.
 
 ### 6.2 An upstream sync after this plan
 
@@ -201,7 +201,7 @@ No upstream call site is edited. No new server alias is expected. The workspace 
 | Relayed toasts | a reworded toast for an automatic action | its pattern ([05](05-commit-gate.md) §7) |
 | Friend-log types | a new friend-log entry type | its rule ([appendix A](appendix-a-database-methods.md) §2) |
 | Upstream functions, or the type check | a changed signature of a function the fork calls | the fork module that calls it ([08](08-structure-and-tooling.md) §3) |
-| Loaded modules | a new import into the server's module graph | an alias or a declared package |
+| Loaded modules | a new import into the server's module graph, or a dependency bump | an alias or a declared package; or the same version in `server/package.json`, as today ([08](08-structure-and-tooling.md) §7.1) |
 
 3. The boot test starts the server against a scratch database in CI, which replaces the manual boot in AGENTS.md §6.2.
 
@@ -237,7 +237,7 @@ Five were taken on 8 December 2026. The rest have a recommendation and are open.
 | D1 | Should the server process game-log lines itself, or should the desktop keep writing rows through a retry queue? | The server processes them. Only this way can every row be rebuilt from the log after a failure, and the server gets the game state it needs ([02](02-model.md) §7). | decided |
 | D5 | After a gap of more than a minute, should a client catch up quietly or replay alerts for what it missed? | Catch up quietly. The Feed and Game Log show everything. | decided |
 | D6 | TypeScript for new fork modules? | Yes, erasable syntax only. Fork paths only, so no merge surface; and where upstream declares types, the check turns a changed upstream signature into a failure at the next sync. | decided |
-| D7 | Make `server` a workspace package and add `shared/`? | Yes. Neither touches an upstream-owned file (§6.1). | decided |
+| D7 | Make `server` a workspace package and add `shared/`? | Yes, if spike SP5 shows one copy of each shared package ([08](08-structure-and-tooling.md) §7.1). Neither touches an upstream-owned file (§6.1). | decided |
 | D10 | Build the database worker first? | Yes, as phase 1 (§1). | decided |
 | D2 | Should alerts be tied to committed rows as well? | No. Revisit with the figure from R7. | open |
 | D3 | Build the read worker? | Only on the measurement in [07](07-database-worker.md) §6. | open |

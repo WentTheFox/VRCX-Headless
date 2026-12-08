@@ -58,7 +58,7 @@ Client-side, the row router and the resync procedure use store actions named in 
 Two tests cover this surface:
 
 - **Contract test.** Imports each function and checks it exists with the expected number of parameters.
-- **Boot test.** Starts the server against a scratch database, records the modules it loaded, and checks the last boundary rule and that every package in that closure is declared in `server/package.json`.
+- **Boot test.** Starts the server against a scratch database, records the modules it loaded, and checks the last boundary rule. It also checks that every package in that closure is declared in `server/package.json`, at the root lockfile's version, and is loaded as one copy (§7).
 
 After an upstream sync these tests say what moved. Together with the manifest, relay-policy and type-class tests they replace six manual items in the AGENTS.md §6.2 checklist ([10](10-delivery-plan.md) §6).
 
@@ -78,22 +78,22 @@ New fork modules are TypeScript with erasable syntax only.
 
 | Area | Check | Notes | Tried in this repository |
 |---|---|---|---|
-| Format | `oxfmt --check` over fork paths | One formatting-only commit first, so later diffs are clean. | tool installed; not run on fork paths |
-| Lint | a second oxlint config for fork paths | Upstream's config and its advisory job are untouched. The fork config turns on the `correctness`, `suspicious` and `perf` categories, `import/no-cycle`, `no-restricted-imports` for §2, and the promise rules `no-floating-promises` and `no-misused-promises`, which target the dropped-promise bugs in [01](01-problems.md) §7. | oxlint 1.86.0 and oxlint-tsgolint installed; rules not run |
-| Types | `oxlint --type-aware --type-check` on fork paths, strict | *Not verified here:* it reports type errors only for the files it lints [12], so upstream's files cannot fail the fork's check, and type-aware linting is documented as stable [11]. Whether it covers JavaScript with JSDoc is spike SP1. Fallback: a `tsc` project with output filtered to fork paths. Flags follow `@tsconfig/strictest` [8]. | no |
+| Format | `oxfmt --check` over fork paths, with upstream's `oxfmt.config.mts` as it is, from a fork script | One formatting-only commit first, so later diffs are clean. Fork code is formatted like upstream's. | tool installed; not run on fork paths |
+| Lint | a fork oxlint config under `server/`, over fork paths | Upstream's config and its advisory job are untouched. The fork config turns on the `correctness`, `suspicious` and `perf` categories, `import/no-cycle`, `no-restricted-imports` for §2, and the promise rules `no-floating-promises` and `no-misused-promises`, which target the dropped-promise bugs in [01](01-problems.md) §7. | oxlint 1.86.0 and oxlint-tsgolint installed; rules not run |
+| Types | `oxlint --type-aware --type-check` on fork paths, strict | *Not verified here:* it reports type errors only for the files it lints [12], so upstream's files cannot fail the fork's check, and type-aware linting is documented as stable [11]. Whether it covers JavaScript with JSDoc is spike SP1. Fallback: a `tsc` project under `server/` with output filtered to fork paths. Flags follow `@tsconfig/strictest` [8]. | no |
 | Boundaries | dependency-cruiser | Works on JavaScript, TypeScript and Vue without ESLint [19]. Encodes §2. Report-only for a week, then blocking. | no |
 | Dead code | knip | Unused files, exports and dependencies, and packages used but not declared [22]. Report-only for a week, then blocking. | no |
 | Schemas | Zod 4 API | `zod` 3.25.76 is installed and exposes `zod/v4` with JSON Schema export. `zod` is added to `server/package.json`. | yes |
-| Tests | Vitest projects: `protocol`, `server`, `client-shims`, `integration` | Coverage thresholds: 90% lines and branches for `shared/protocol`; 80% for the gate, ingest, sync, device and db folders [44]. | Vitest 5.0.5 installed |
+| Tests | Vitest projects in `server/vitest.config.js`: `protocol`, `server`, `client-shims`, `integration`. The root `vitest.config.js` stays upstream's suite. | Coverage thresholds: 90% lines and branches for `shared/protocol`; 80% for the gate, ingest, sync, device and db folders [44]. | Vitest 5.0.5 installed |
 | Property tests | fast-check | See [09](09-tests.md) §4. | no |
 | End to end | Playwright against the web bundle | Five tests. *Not verified here:* Playwright's Electron support is experimental [47], so the desktop is covered below the UI. | no |
-| Container | the image installs from the lockfile | `server` becomes a workspace package, declared in `pnpm-workspace.yaml`. That file and the lockfile are the fork's own (upstream uses npm); the root `package.json` is not changed. The exact install command is settled by spike SP5, which boots the built image. `check-deps.js` goes away. | no |
+| Container | the image installs from the lockfile | `server` becomes a workspace package, declared in `pnpm-workspace.yaml`. That file and the lockfile are the fork's own (upstream uses npm); the root `package.json` is not changed. The exact install command is settled by spike SP5, which boots the built image. `check-deps.js`'s job moves into the loaded-modules test (§7). | no |
 | Workflows | actionlint and zizmor | Static checks for the workflow files [54][55]. | no |
 | Supply chain | dependency review on pull requests; `pnpm audit` weekly | The 14-day `minimumReleaseAge` stays. | no |
 | Hooks | lefthook pre-commit: format and lint staged files | Optional for contributors. CI is the gate. | no |
 | Decisions | MADR records in `docs/decisions/` [57] | One per decision in [10](10-delivery-plan.md) §8. | no |
 
-Nothing in this table is installed by writing this document. Each is a development dependency added in phase 0, with the user's agreement.
+Nothing in this table is installed by writing this document. Each is a development dependency added to `server/package.json` in phase 0 (§7), with the user's agreement.
 
 ## 6. What was checked locally
 
@@ -107,7 +107,29 @@ Nothing in this table is installed by writing this document. Each is a developme
 | Vitest | 5.0.5 |
 | Electron | 45.1.0 |
 
-## 7. Engine and package housekeeping
+## 7. Where the fork's tooling lives
+
+An upstream sync merges upstream's root files, and AGENTS.md §6.1 says to take upstream's dependency block and CI jobs wholesale. A fork entry in those files would conflict at every sync, or be lost when the merge takes upstream's side. So nothing in this plan goes there.
+
+| Fork addition | Goes in | Not in |
+|---|---|---|
+| Tool packages: the oxlint plugin, dependency-cruiser, knip, fast-check, Playwright, lefthook, `zod` | `server/package.json`, which already holds the fork's tests | the root `package.json` |
+| Scripts for the fork's checks | `server/package.json`, run with `pnpm --filter` | the root `package.json`'s `scripts` |
+| Lint, type-check, boundary and test configs | under `server/` | the root `oxlint.config.mts`, `oxfmt.config.mts`, `tsconfig*.json` and `vitest.config.js`, which are upstream's |
+| CI jobs | a fork-owned workflow; `server-docker.yaml` runs the server tests today | `.github/workflows/ci.yaml` |
+| The lefthook hook | installed by hand with `pnpm exec lefthook install` | a root `prepare` script |
+
+### 7.1 One copy of each shared package
+
+The server loads upstream's stores and the fork's modules in one process. Both must get the same copy of `vue`, `pinia` and the other packages upstream's code imports. Two copies mean two Pinia instances, and the stores stop seeing each other.
+
+Today `server/scripts/check-deps.js` keeps the versions in `server/package.json` equal to the root's, in `server-docker.yaml`. With `server` as a workspace package, equal versions may not be enough. *Not verified here:* pnpm can install the same version twice when its peer dependencies resolve differently in the two packages.
+
+- The loaded-modules test takes over `check-deps.js`'s job and adds one: every package the server loads is declared in `server/package.json` at the root lockfile's version, and resolves to one directory on disk.
+- Spike SP5 checks this in a developer install and in the built image. If one copy cannot be guaranteed, `server` stays a standalone package as today, and a lockfile comparison step is added to the image build instead.
+- An upstream dependency bump needs the same bump in `server/package.json`, as it does today. The test names the package.
+
+### 7.2 Engines and packages
 
 - One Node range for the repository: the root's `>=24.15.0`. `server/package.json` says `>=22.5.0` today.
 - `zod` and any other package the server's closure loads are declared in `server/package.json`. The boot test enforces it.
