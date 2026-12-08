@@ -29,7 +29,7 @@ A conflicting file with no row here should have no fork edit: take upstream's ve
 | [`upstream-test-fixes.md`](patch-inventory/upstream-test-fixes.md) | Upstream test and format fixes | 6 |
 | [`split-seams.md`](patch-inventory/split-seams.md) | Client/server split seams | 16 |
 | [`branding-and-versioning.md`](patch-inventory/branding-and-versioning.md) | Fork branding and version display | 4 |
-| [`updater.md`](patch-inventory/updater.md) | Fork updater and self-update | 7 |
+| [`updater.md`](patch-inventory/updater.md) | Fork updater and self-update | 8 |
 | [`windows-native-dotnet.md`](patch-inventory/windows-native-dotnet.md) | Windows native support in the Electron client (`Dotnet/**`) | 8 |
 | [`startup-and-host-os.md`](patch-inventory/startup-and-host-os.md) | Startup, SteamVR launch and host-OS gating | 12 |
 | [`notifications.md`](patch-inventory/notifications.md) | Notifications, tray dots and auto-accept | 7 |
@@ -95,7 +95,7 @@ A conflicting file with no row here should have no fork edit: take upstream's ve
 | `overlayDispatch.test.js` | [notifications](patch-inventory/notifications.md) |
 | `OverlayFrameSinkElectron.cs` | [windows-native-dotnet](patch-inventory/windows-native-dotnet.md) |
 | `oxlint.config.mts` | [build-packaging-ci](patch-inventory/build-packaging-ci.md) |
-| `package.json` | [build-packaging-ci](patch-inventory/build-packaging-ci.md), [upstream-test-fixes](patch-inventory/upstream-test-fixes.md) |
+| `package.json` | [build-packaging-ci](patch-inventory/build-packaging-ci.md), [upstream-test-fixes](patch-inventory/upstream-test-fixes.md), [updater](patch-inventory/updater.md) |
 | `pnpm-workspace.yaml` | [build-packaging-ci](patch-inventory/build-packaging-ci.md) |
 | `README.md` | [build-packaging-ci](patch-inventory/build-packaging-ci.md) |
 | `server/package.json` | [build-packaging-ci](patch-inventory/build-packaging-ci.md) |
@@ -165,6 +165,7 @@ A conflicting file with no row here should have no fork edit: take upstream's ve
 | `src/shared/utils/zoom.js` | [other-features](patch-inventory/other-features.md) |
 | `src/shared/utils/__tests__/zoom.test.js` | [other-features](patch-inventory/other-features.md) |
 | `src/stores/__tests__/activity.test.js` | [activity](patch-inventory/activity.md) |
+| `src/stores/__tests__/vrcxUpdater.test.js` | [updater](patch-inventory/updater.md) |
 | `src/stores/activity.js` | [activity](patch-inventory/activity.md), [split-seams](patch-inventory/split-seams.md) |
 | `src/stores/currentInstance.js` | [current-instance](patch-inventory/current-instance.md) |
 | `src/stores/friend.js` | [friends-and-users](patch-inventory/friends-and-users.md) |

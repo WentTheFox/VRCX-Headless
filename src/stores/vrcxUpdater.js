@@ -18,6 +18,9 @@ const emptyWhatsNewDialog = () => ({
     items: []
 });
 
+// Fork (VRCX-Headless): see shouldAnnounceCurrentVersion.
+const forkAnnouncesChangelog = true;
+
 export const useVRCXUpdaterStore = defineStore('VRCXUpdater', () => {
     const { t } = useI18n();
 
@@ -481,6 +484,15 @@ export const useVRCXUpdaterStore = defineStore('VRCXUpdater', () => {
     }
 
     async function shouldAnnounceCurrentVersion() {
+        // Fork (VRCX-Headless): every fork client announces its changes through
+        // ChangelogDialog.vue (fork and upstream releases, seen per account).
+        // Upstream's check compares VRCX_lastVRCXVersion, which the web
+        // ("VRCX 2026.11.14") and desktop ("VRCX 20261114.16.0") clients write in
+        // different formats to the same shared setting, so it announced again
+        // after every switch between them. The caller's `else` still records it.
+        if (forkAnnouncesChangelog) {
+            return false;
+        }
         if (branch.value !== 'Stable' || !isRecognizedStableReleaseVersion()) {
             return false;
         }

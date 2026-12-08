@@ -86,8 +86,8 @@ COPY client-web ./client-web
 COPY client-desktop ./client-desktop
 COPY server ./server
 COPY Version ./Version
-# ChangelogDialog.vue imports this with `?raw`; .dockerignore re-includes it.
-COPY CHANGELOG.md ./CHANGELOG.md
+# ChangelogDialog.vue imports these with `?raw`; .dockerignore re-includes them.
+COPY CHANGELOG.md UPSTREAM_CHANGELOG.md ./
 # Three onboarding/nav components (src/components/onboarding/*.vue,
 # src/components/nav-menu/NavMenu.vue) import the VRCX logo from the
 # repo-root images/ directory via a relative `../../../images/VRCX.png` —

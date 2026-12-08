@@ -302,3 +302,23 @@ describe('useVRCXUpdaterStore.checkForForkUpdate', () => {
         globalThis.LINUX = true;
     });
 });
+
+// Fork (VRCX-Headless): ChangelogDialog.vue owns the start-up announcement.
+describe('useVRCXUpdaterStore start-up announcement', () => {
+    test('a changed version is only recorded, never announced by the store', async () => {
+        mocks.configRepository.getString.mockImplementation((key, defaultValue) =>
+            Promise.resolve(key === 'VRCX_lastVRCXVersion' ? 'VRCX 2026.09.16' : (defaultValue ?? ''))
+        );
+        mocks.configRepository.setString.mockResolvedValue(undefined);
+        globalThis.LINUX = false;
+        globalThis.AppApi = { GetVersion: vi.fn().mockResolvedValue('VRCX Headless 2026.11.14') };
+
+        setActivePinia(createPinia());
+        const store = useVRCXUpdaterStore();
+        await flushPromises();
+
+        expect(store.changeLogDialog.visible).toBe(false);
+        expect(store.whatsNewDialog.visible).toBeFalsy();
+        expect(mocks.configRepository.setString).toHaveBeenCalledWith('VRCX_lastVRCXVersion', 'VRCX 2026.11.14');
+    });
+});

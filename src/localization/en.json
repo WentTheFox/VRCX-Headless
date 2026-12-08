@@ -3095,7 +3095,11 @@
             "description": "Consider donating to support future development of VRCX",
             "close": "Close",
             "donate": "Donate",
-            "github": "GitHub"
+            "github": "GitHub",
+            "since_last_open": "Changes since you last opened VRCX Headless:",
+            "show_all": "Show full changelog",
+            "source_fork": "VRCX Headless",
+            "source_upstream": "VRCX"
         },
         "open_source": {
             "header": "Open Source Software Notice",

@@ -64,7 +64,7 @@ Everything here is on top of upstream VRCX, which keeps working as before. This 
 - DeepL as a third bio translation provider.
 - **Activity counts whole sessions**: the Activity heatmap and the overlap with a friend no longer stop counting a session after 8 hours when its end was seen (sessions whose end had to be guessed still count at most 8 hours).
 - **Avatar performance breakdown**: a Performance tab in the avatar dialog lists every ranked stat (triangles, texture memory, PhysBones, meshes, …) per platform with its rank and the limit for the next-better rank, and highlights the stats that set the avatar's overall rating.
-- **Built-in changelog**: the Change Log dialog shows this fork's own `CHANGELOG.md` — one section per release, split into changes that need a server redeploy and client-only ones, each entry a merged PR with its author — instead of upstream's release notes, which are not this fork's.
+- **Built-in changelog**: the Change Log dialog shows this fork's own `CHANGELOG.md` (one section per release, split into changes that need a server redeploy and client-only ones, each entry a merged PR with its author) together with upstream VRCX's release notes for the version the fork is based on, in one list, newest first. When either has a release your account hasn't seen yet, the dialog opens by itself on start with just those, like upstream VRCX's own changelog.
 - **Toast history**: a Toasts tab in the Notification Center keeps every pop-up message the client has shown since it started, so a toast that disappeared before you read it can still be looked up. It is kept in memory only, so a reload or restart clears it.
 
 Everything below is upstream VRCX's own documentation and still describes the desktop app.
