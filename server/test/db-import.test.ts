@@ -202,7 +202,7 @@ describe('applyPendingImport', () => {
         expect(readdirSync(backupDirectoryFor(serverDb))).toHaveLength(1);
     });
 
-    it('still applies the import when no backup can leave out the request record', async () => {
+    it('still backs up and applies the import when the request record cannot be emptied', async () => {
         makeDatabase(serverDb, { VRCX_databaseVersion: '18', lastUserLoggedIn: 'usr_server' });
         const db = new DatabaseSync(serverDb);
         db.exec('CREATE TABLE rpc_request (id TEXT PRIMARY KEY, reply TEXT)');
@@ -216,7 +216,9 @@ describe('applyPendingImport', () => {
 
         expect(await applyPendingImport(serverDb)).toBe(true);
         expect(readConfig(serverDb, 'lastUserLoggedIn')).toBe('usr_desktop');
-        expect(readdirSync(backupDirectoryFor(serverDb))).toEqual([]);
+        expect(readdirSync(backupDirectoryFor(serverDb)).filter((file) => file.endsWith('.sqlite3.gz'))).toHaveLength(
+            1
+        );
     });
 
     it("carries the server's revoked sessions into the imported database", async () => {

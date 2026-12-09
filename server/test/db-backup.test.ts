@@ -112,26 +112,21 @@ describe('backupDatabaseBeforeStartup', () => {
         }
     });
 
-    it('writes no backup when the request record cannot be emptied in the copy', async () => {
+    it('falls back to a raw copy when the request record cannot be emptied in the snapshot', async () => {
         const source = createWalDatabase();
         try {
             source.exec('CREATE TABLE rpc_request (id TEXT PRIMARY KEY, reply TEXT)');
             source.exec("INSERT INTO rpc_request VALUES ('one', 'a stored reply')");
             source.exec("CREATE TRIGGER keep BEFORE DELETE ON rpc_request BEGIN SELECT RAISE(ABORT, 'kept'); END");
-            expect(await backupDatabaseBeforeStartup(databasePath)).toBeNull();
-            // Neither the snapshot, its work file, nor a raw copy in its place.
-            expect(readdirSync(backupDirectoryFor(databasePath))).toEqual([]);
+            const backup = await backupDatabaseBeforeStartup(databasePath);
+            expect(backup).not.toBeNull();
+            // The raw copy (and its WAL sidecar), never the snapshot or its work file.
+            const files = readdirSync(backupDirectoryFor(databasePath));
+            expect(files).toContain(path.basename(backup));
+            expect(files.every((file) => file.endsWith('.gz'))).toBe(true);
         } finally {
             source.close();
         }
-    });
-
-    it('writes no raw copy of an unreadable database whose bytes name the request record', async () => {
-        // Straddles the scanner's first read (1 MiB plus the name's length), so a split name must still be found.
-        const filler = Buffer.alloc(1024 * 1024 + 6, 'z');
-        writeFileSync(databasePath, Buffer.concat([filler, Buffer.from('rpc_request reply')]));
-        expect(await backupDatabaseBeforeStartup(databasePath)).toBeNull();
-        expect(readdirSync(backupDirectoryFor(databasePath))).toEqual([]);
     });
 
     it('compresses a text-heavy database to a small fraction of its size', async () => {

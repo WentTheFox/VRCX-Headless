@@ -369,7 +369,6 @@ export async function applyPendingImport(databasePath: string, { keep = 1 }: { k
         }
         // An import replaces everything, so the backup is not optional even
         // when startup backups are switched off.
-        // Null when no copy could be made without the request record; the import still goes ahead.
         backedUp = (await backupDatabaseBeforeStartup(databasePath, { keep: Math.max(1, keep) })) !== null;
     }
 

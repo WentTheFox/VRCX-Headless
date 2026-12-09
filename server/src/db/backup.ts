@@ -18,7 +18,12 @@
  * cannot open or read the source at all (a corrupt database, or one another
  * process is mid-write), the snapshot fails and this falls back to a raw file
  * copy - including the `-wal` sidecar - which is still better as forensic
- * evidence than no backup. `serve` takes the database write lock before
+ * evidence than no backup. A snapshot has its request record (`rpc_request`)
+ * emptied; a raw copy cannot, so it may hold the replies of the last 24 hours
+ * of client requests. Credentials are never among them (do-not-store replies
+ * are recorded without a body), but the copy should be treated like the
+ * database itself. A snapshot whose record cannot be emptied is discarded
+ * for a raw copy too, rather than leaving no backup. `serve` takes the database write lock before
  * calling this, so no other `serve`/`pipeline` can be writing to it during
  * the copy.
  *
@@ -40,15 +45,12 @@
  */
 
 import {
-    closeSync,
     copyFileSync,
     createReadStream,
     createWriteStream,
     existsSync,
     mkdirSync,
-    openSync,
     readdirSync,
-    readSync,
     renameSync,
     rmSync,
     statSync
@@ -81,7 +83,7 @@ const BACKUP_MAIN = /^VRCX-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.sqlite3\.
 /** Raw-copy fallback sidecar for a `-wal` that could not be snapshotted. */
 const BACKUP_WAL = /^VRCX-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.sqlite3-wal\.gz$/;
 /** Interrupted `VACUUM INTO` target, stashed WAL, or gzip output, cleaned on the next run. */
-const BACKUP_INTERMEDIATE = /^VRCX-.*\.(work|work-wal|part)$/;
+const BACKUP_INTERMEDIATE = /^VRCX-.*\.(work|work-wal|work-shm|stash-wal|part)$/;
 
 /**
  * `--db-backups=N` on `serve`, else `VRCX_DB_BACKUPS`, else
@@ -137,20 +139,15 @@ export async function backupDatabaseBeforeStartup(
     // Stash the WAL before SQLite touches the database: opening a corrupt
     // database can make SQLite discard a WAL it considers mismatched, which
     // would lose the one sidecar the raw-copy fallback needs.
-    const walStash = `${destination}.work-wal`;
+    // Not `.work-wal`: that is the snapshot's own WAL name, which SQLite deletes when it closes the snapshot.
+    const walStash = `${destination}.stash-wal`;
     const hasStashedWal = stashWal(databasePath, walStash);
 
     const snapshotPath = `${destination}.work`;
     const snapshot = writeSqliteSnapshot(databasePath, snapshotPath);
-    if (snapshot === 'notEmptied' || (snapshot === 'failed' && mayHoldRequestReplies(databasePath, walStash))) {
-        // No backup rather than one holding clients' stored replies, which a restore would answer repeats from.
+    if (snapshot === 'notEmptied') {
+        // Its stored replies must not stay in a snapshot; the raw copy below is the fallback, as for a failed one.
         rmSync(snapshotPath, { force: true });
-        rmSync(walStash, { force: true });
-        log.warn(
-            `No startup backup of ${databasePath} was written: its request record (rpc_request) could not be ` +
-                'left out of the copy.'
-        );
-        return null;
     }
     if (snapshot === 'written') {
         const snapshotBytes = statSync(snapshotPath).size;
@@ -173,7 +170,8 @@ export async function backupDatabaseBeforeStartup(
         }
         log.warn(
             `Wrote a raw gzip copy of ${databasePath} to ${destination}, because a consistent ` +
-                'SQLite snapshot was not possible. The copy may be missing recent WAL data.'
+                'SQLite snapshot was not possible. The copy may be missing recent WAL data, and may hold ' +
+                "the last day's request record (rpc_request): treat it like the database itself."
         );
     }
 
@@ -208,7 +206,7 @@ async function gzipFile(source: string, destination: string): Promise<void> {
  * @returns `written`; `failed` when SQLite could not snapshot the database
  *   (nothing is left at `destination`); `notEmptied` when the snapshot was
  *   written but its request record could not be emptied (it is still there,
- *   for the caller to delete)
+ *   for the caller to delete before falling back to a raw copy)
  */
 function writeSqliteSnapshot(databasePath: string, destination: string): 'written' | 'failed' | 'notEmptied' {
     let sqlite: SQLiteShim | undefined;
@@ -241,43 +239,6 @@ function writeSqliteSnapshot(databasePath: string, destination: string): 'writte
         return 'notEmptied';
     }
     return 'written';
-}
-
-/** The table's name as its schema row stores it; found in the raw bytes when SQLite cannot read the file. */
-const REQUEST_TABLE_NAME = Buffer.from('rpc_request');
-
-/**
- * Whether a raw copy of the database could carry the request record: it can
- * be emptied only in a SQLite snapshot, so a file or WAL whose bytes name the
- * table at all is treated as holding replies.
- */
-function mayHoldRequestReplies(databasePath: string, walStash: string): boolean {
-    return [databasePath, walStash].some((file) => existsSync(file) && fileContains(file, REQUEST_TABLE_NAME));
-}
-
-function fileContains(file: string, needle: Buffer): boolean {
-    const chunk = Buffer.alloc(1024 * 1024 + needle.length);
-    const fd = openSync(file, 'r');
-    try {
-        let carried = 0;
-        let position = 0;
-        for (;;) {
-            const read = readSync(fd, chunk, carried, chunk.length - carried, position);
-            if (read === 0) {
-                return false;
-            }
-            position += read;
-            const filled = carried + read;
-            if (chunk.subarray(0, filled).includes(needle)) {
-                return true;
-            }
-            // Keep the tail, so a name split across two reads is still found.
-            carried = Math.min(needle.length - 1, filled);
-            chunk.copy(chunk, 0, filled - carried, filled);
-        }
-    } finally {
-        closeSync(fd);
-    }
 }
 
 /**
