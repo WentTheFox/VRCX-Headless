@@ -103,9 +103,9 @@ function isAppApi(node: Node | null | undefined): boolean {
 const FUNCTION_TYPES = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression']);
 
 /**
- * `AppApi.<name>` member reads in one module: through `window.` and the like,
- * string keys, and an alias (`const api = AppApi`) within the function that
- * declares it. A computed key (`AppApi[method]`) names no method and is skipped.
+ * `AppApi.<name>` member reads in one module: through `window.` and the like, string keys, and an alias (`const api =
+ * AppApi`) within the function that declares it, until a parameter or local of the same name hides it. A computed key
+ * (`AppApi[method]`) names no method and is skipped.
  */
 export function appApiMembers(code: string): string[] {
     let program: Node;
@@ -118,8 +118,7 @@ export function appApiMembers(code: string): string[] {
     const walk = (node: Node, aliases: Set<string>) => {
         let scoped = aliases;
         if (FUNCTION_TYPES.has(node.type) || node.type === 'Program') {
-            scoped = new Set(aliases);
-            collectAliases(node, scoped);
+            scoped = scopeAliases(node, aliases);
         }
         if (node.type === 'MemberExpression') {
             const holder = node.object;
@@ -147,14 +146,64 @@ export function appApiMembers(code: string): string[] {
     return names;
 }
 
-/** `x = AppApi` declarators directly in this function or program, not in nested functions. */
-function collectAliases(scope: Node, into: Set<string>) {
+/** The names a binding pattern (`a`, `{ a, b: [c] }`, `d = 1`, `...e`) declares. */
+function boundNames(pattern: Node | null | undefined, into: Set<string>) {
+    if (!pattern) {
+        return;
+    }
+    switch (pattern.type) {
+        case 'Identifier':
+            into.add(pattern.name);
+            break;
+        case 'ObjectPattern':
+            pattern.properties.forEach((property: Node) =>
+                boundNames(property.type === 'RestElement' ? property.argument : property.value, into)
+            );
+            break;
+        case 'ArrayPattern':
+            pattern.elements.forEach((element: Node | null) => boundNames(element, into));
+            break;
+        case 'AssignmentPattern':
+            boundNames(pattern.left, into);
+            break;
+        case 'RestElement':
+            boundNames(pattern.argument, into);
+            break;
+    }
+}
+
+/**
+ * The aliases of `AppApi` visible in a function or program: those from
+ * outside, less any name its parameters or own declarations hide (minifiers
+ * reuse short names), plus its own `x = AppApi` declarators. A name declared
+ * both as an alias and otherwise in one function stays an alias, so the check
+ * errs towards counting a call.
+ */
+function scopeAliases(scope: Node, outer: Set<string>): Set<string> {
+    const hidden = new Set<string>();
+    const own = new Set<string>();
+    (scope.params ?? []).forEach((param: Node) => boundNames(param, hidden));
+    if (scope.type === 'FunctionExpression' && scope.id) {
+        hidden.add(scope.id.name);
+    }
     const visit = (node: Node) => {
         if (node !== scope && FUNCTION_TYPES.has(node.type)) {
+            // A nested function's name is declared here; its body is its own scope.
+            if (node.type === 'FunctionDeclaration' && node.id) {
+                hidden.add(node.id.name);
+            }
             return;
         }
-        if (node.type === 'VariableDeclarator' && node.id.type === 'Identifier' && isAppApi(node.init)) {
-            into.add(node.id.name);
+        if (node.type === 'VariableDeclarator') {
+            if (node.id.type === 'Identifier' && isAppApi(node.init)) {
+                own.add(node.id.name);
+            } else {
+                boundNames(node.id, hidden);
+            }
+        } else if (node.type === 'ClassDeclaration' && node.id) {
+            hidden.add(node.id.name);
+        } else if (node.type === 'CatchClause') {
+            boundNames(node.param, hidden);
         }
         for (const value of Object.values(node)) {
             if (Array.isArray(value)) {
@@ -165,6 +214,9 @@ function collectAliases(scope: Node, into: Set<string>) {
         }
     };
     visit(scope);
+    const visible = new Set([...outer].filter((name) => !hidden.has(name)));
+    own.forEach((name) => visible.add(name));
+    return visible;
 }
 
 /** The method names the shim's `IMPLEMENTED` object defines. */

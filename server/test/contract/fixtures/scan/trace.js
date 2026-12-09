@@ -103,6 +103,18 @@ export const trace = {
         return sql;
     },
 
+    // `.length` of an argument, which may be `{ length: 'text' }`.
+    lengthOfArgument(input) {
+        const sql = input.length;
+        return sql;
+    },
+
+    lengthOfLiteral() {
+        const parts = ['a', 'b'];
+        const sql = `LIMIT ${parts.length}`;
+        return sql;
+    },
+
     fromCall() {
         const sql = `SELECT * FROM ${tableName()}`;
         return sql;

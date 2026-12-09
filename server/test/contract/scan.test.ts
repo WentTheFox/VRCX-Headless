@@ -163,6 +163,11 @@ describe('traceValue', () => {
         expect(traceValue(sqlOf('spliced')).kind).toBe('unknown');
     });
 
+    it("traces an argument's .length to the argument, and a literal array's to a constant", () => {
+        expect(traceValue(sqlOf('lengthOfArgument'))).toMatchObject({ kind: 'parameter', name: 'input' });
+        expect(traceValue(sqlOf('lengthOfLiteral')).kind).toBe('constant');
+    });
+
     it('stops at a call and at an import', () => {
         expect(traceValue(sqlOf('fromCall')).kind).toBe('call');
         expect(traceValue(sqlOf('fromImport')).kind).toBe('unknown');

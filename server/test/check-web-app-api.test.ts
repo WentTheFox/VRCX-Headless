@@ -44,6 +44,13 @@ describe('appApiMembers', () => {
         expect(appApiMembers(code)).toEqual(['OpenLink', 'GetZoom', 'SetZoom', 'ShowDevTools']);
     });
 
+    it('stops following an alias where a parameter or local of the same name hides it', () => {
+        const code =
+            'function f(){const t=AppApi;t.OpenLink();rows.map(t=>t.name);' +
+            'function g(){let t=1;t.toFixed()}return function(){t.GetZoom()}}';
+        expect(appApiMembers(code)).toEqual(['OpenLink', 'GetZoom']);
+    });
+
     it('parses a script that is not a module', () => {
         expect(appApiMembers('with(o){AppApi.OpenLink()}')).toEqual(['OpenLink']);
     });

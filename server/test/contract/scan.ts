@@ -688,9 +688,9 @@ function traceNode(node: ts.Expression, seen: Set<ts.Node>): Trace {
         return traceIdentifier(node, seen);
     }
     if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
-        if (ts.isPropertyAccessExpression(node) && node.name.text === 'length') {
-            return CONSTANT;
-        }
+        // A field of a constant is a constant, and a field of anything else
+        // comes from it: `.length` is a number only on a real array or string,
+        // and an argument can be `{ length: 'text' }`.
         return traceNode(node.expression, seen);
     }
     if (ts.isCallExpression(node)) {
