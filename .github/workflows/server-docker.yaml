@@ -265,6 +265,33 @@ jobs:
           fi
 
           docker stop vrcx-smoke-serve >/dev/null
+
+          # One copy of each shared package in the image's install: boot
+          # serve again with the module recorder, then check its record.
+          # Two copies of vue or pinia would split the server's stores
+          # without an error. The recorder and checker ship in server/test/.
+          image=vrcx-headless-server:smoke
+          docker run --rm --entrypoint test "$image" -f server/test/harness/module-recorder.mts
+          docker run -d --rm --name vrcx-smoke-record -v vrcx-smoke-data:/data \
+              -e NODE_OPTIONS=--import=./server/test/harness/module-recorder.mts \
+              -e VRCX_MODULE_RECORD=/data/modules.jsonl "$image" serve
+          booted=false
+          for _ in $(seq 1 60); do
+              if docker logs vrcx-smoke-record 2>&1 | grep -q 'Serving on '; then
+                  booted=true
+                  break
+              fi
+              sleep 2
+          done
+          if [ "$booted" != true ]; then
+              echo "serve with the module recorder never came up" >&2
+              docker logs vrcx-smoke-record || true
+              exit 1
+          fi
+          docker stop vrcx-smoke-record >/dev/null
+          docker run --rm -v vrcx-smoke-data:/data --entrypoint node "$image" \
+              server/test/harness/one-copy.ts /data/modules.jsonl
+
           # `--rm`'s auto-removal of the stopped container (and so
           # its volume attachment) happens asynchronously just after
           # `docker stop` returns, not synchronously with it -- found
