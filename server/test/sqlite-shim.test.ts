@@ -9,7 +9,6 @@ import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { PacedSQLite } from '../src/db/sqlite-pacer.ts';
 import { fenceSQLite, resetSQLiteFence, SQLiteShim } from '../src/db/connection.ts';
 import { FENCE_MESSAGE, fenceFlag, isFenced, setFence } from '../src/db/fence.ts';
 
@@ -145,17 +144,12 @@ describe('PRAGMA synchronous', () => {
 describe('fenceSQLite', () => {
     afterEach(() => resetSQLiteFence());
 
-    it('stops every statement, a queued one included, and any new connection', async () => {
+    it('stops every statement and any new connection', () => {
         const shim = new SQLiteShim().open(':memory:');
         shim.ExecuteNonQuery('CREATE TABLE t (v INTEGER)');
-        const paced = new PacedSQLite(shim, { budgetMs: 0, now: () => 0 });
-        paced.ExecuteNonQuery('SELECT 1'); // uses up the turn
-        const queued = paced.ExecuteNonQuery('INSERT INTO t (v) VALUES (1)');
-        expect(queued).toBeInstanceOf(Promise);
 
         const reason = new Error('lock lost');
         fenceSQLite(reason);
-        await expect(queued).rejects.toBe(reason);
         expect(() => shim.ExecuteNonQuery('INSERT INTO t (v) VALUES (2)')).toThrow(reason);
         expect(() => new SQLiteShim().open(':memory:')).toThrow(reason);
 

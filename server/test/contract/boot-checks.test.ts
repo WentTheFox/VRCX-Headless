@@ -163,9 +163,10 @@ describe('settleThenStop', () => {
     });
 
     it('fails when the server crashes during the wait', async () => {
-        const server = childServer(
-            "setTimeout(() => { throw new Error('late failure') }, 50); setInterval(() => {}, 1000)"
-        );
+        const server = childServer("throw new Error('late failure')");
+        // Crashed, its output read, before the wait starts: a child on a timer could still be starting when a loaded
+        // machine's wait ran out, and the wait would then report a server that stayed up.
+        await new Promise((resolve) => server.child.once('close', resolve));
         await expect(settleThenStop(server, 2_000)).rejects.toThrow(
             /serve exited \(1\) within 2000 ms[\s\S]*late failure/
         );

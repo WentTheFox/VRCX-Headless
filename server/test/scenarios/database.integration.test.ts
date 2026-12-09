@@ -11,9 +11,9 @@
  *
  * It runs on a copy of the large database (`VRCX_LARGE_DATABASE`, the
  * workflow's cached file, or one generated first), and checks the server
- * really has that file open. The limit is ten times the 50 ms the benchmark
- * job holds the server to: wide enough for a slow runner, narrow enough to
- * catch a stall (the same burst run on the event loop holds it for seconds).
+ * really has that file open. The limit is 500 ms: wide enough for a slow
+ * runner, narrow enough to catch statements running on the main thread again
+ * (the same burst run there holds the loop for seconds).
  */
 import { DatabaseSync } from 'node:sqlite';
 
