@@ -271,6 +271,7 @@ export class CookieStore {
             const value = this.serialize();
             const savedAt = this.#changes;
             try {
+                // oxlint-disable-next-line eslint/no-await-in-loop -- writes again only once the last write has landed
                 await this.#sql.ExecuteNonQuery(
                     'INSERT OR REPLACE INTO `cookies` (`key`, `value`) VALUES (@key, @value)',
                     { '@key': COOKIE_ROW_KEY, '@value': value }

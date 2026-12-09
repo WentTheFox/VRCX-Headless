@@ -298,7 +298,7 @@ function lockLossSignal(): { lost: Promise<void>; report: () => void } {
  * started again in this process could resume inside a transaction.
  */
 function writerExitSignal(): { exited: Promise<void>; report: (err: Error) => void } {
-    let report: (err: Error) => void = () => {};
+    let report: (err: Error) => void = noop;
     const exited = new Promise<void>((resolve) => {
         report = (err) => {
             log.error('The database writer stopped unexpectedly; shutting down', { message: err.message });
@@ -758,8 +758,8 @@ async function main() {
         };
         let stores: Awaited<ReturnType<typeof bootstrapSession>>['stores'] = null;
         // What keeps writing on its own, stopped before the database closes.
-        let stopSupervisor: () => void = () => {};
-        let stoppingRetries: Promise<() => void> = Promise.resolve(() => {});
+        let stopSupervisor: () => void = noop;
+        let stoppingRetries: Promise<() => void> = Promise.resolve(noop);
         // `PUT /api/import` (db/import.ts) stages a database and stops the
         // server so the next start swaps it in.
         let importWasStaged = false;

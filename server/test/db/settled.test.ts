@@ -105,7 +105,7 @@ describe.each(['worker', 'direct'] as const)('with a %s connection', (connection
         });
         const config = handle.configRepository;
         const setString = config.setString;
-        vi.spyOn(config, 'setString').mockImplementation(async function (key, value) {
+        vi.spyOn(config, 'setString').mockImplementation(function (key, value) {
             changed.value += 1;
             return setString.call(this, key, value);
         });
