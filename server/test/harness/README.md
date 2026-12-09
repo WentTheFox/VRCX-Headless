@@ -27,6 +27,23 @@ await fake.close();
 - The scripted client always sends `Origin` (the server's) and `Sec-Fetch-Site: same-origin`, as a browser does from a page the server served. A test of a foreign-origin or header-less request builds that request itself.
 - `serve` takes about 2 s to boot here against the fake, and up to two minutes on a busy CI runner; `startServer` waits up to 150 s.
 
+## The headless client
+
+`startHeadlessClient(server, { kind: 'web' | 'desktop' })` (`headless-client/`) runs upstream's store graph with a client's shims in its own Node process against the server, as a browser tab or the desktop's renderer would. It loads with `client-aliases.ts` through the same resolve hook as the server, and answers over IPC:
+
+```ts
+const client = await startHeadlessClient(server, { kind: 'web' });
+await client.waitForState('watchState.isLoggedIn', (value) => value === true);
+await client.getState('stores.user.currentUser.id');
+await client.callAction('friend', 'someAction', [args]);
+await client.getRecords(); // every dialog, toast, greeting and UI action, in order
+await client.stop();
+```
+
+- The web variant holds the session cookie, and its `fetch` and `WebSocket` send it with `Origin` and `Sec-Fetch-Site: same-origin`, as a page the server served does. A caller cannot change them.
+- The desktop variant gets a fake preload (`fake-preload.ts`): `window.vrcxDesktopAgent` in headless mode, carrying RPC and the stream with a bearer token as the main process does, and inert native objects that record their calls.
+- Dialogs are declined, and toasts, greetings and UI actions are recorded instead of shown (`stubs/`).
+
 ## The guards
 
 On a developer machine the server's defaults are the live `VRCX.sqlite3` and the internet. The launcher:

@@ -100,32 +100,46 @@ export function freePort(): Promise<number> {
 }
 
 /**
- * The child's environment: the parent's, less anything that names real data
- * or an account, plus the scratch paths and the network guard.
+ * A child's environment: the parent's, less anything that names real data or
+ * an account, with every request off loopback sent to a proxy that refuses it.
  */
-export function harnessEnv(
-    scratch: ScratchDir,
-    extra: NodeJS.ProcessEnv = {},
-    proxy: string = CLOSED_PROXY
-): NodeJS.ProcessEnv {
+export function clientEnv(extra: NodeJS.ProcessEnv = {}, proxy: string = CLOSED_PROXY): NodeJS.ProcessEnv {
     const env: NodeJS.ProcessEnv = {};
     for (const [key, value] of Object.entries(process.env)) {
         if (!SCRUBBED_ENV.test(key)) {
             env[key] = value;
         }
     }
-    Object.assign(env, {
-        VRCX_DATABASE: scratch.databasePath,
-        VRCX_DATA_DIR: scratch.dataDir,
-        VRCX_DB_BACKUPS: '0',
+    return {
+        ...env,
         VRCX_LOG_LEVEL: 'warn',
-        VRCX_WEB_BUNDLE_UPDATE: '0',
         NODE_USE_ENV_PROXY: '1',
         HTTP_PROXY: proxy,
         HTTPS_PROXY: proxy,
         NO_PROXY: '127.0.0.1,localhost',
         ...extra
-    });
+    };
+}
+
+/**
+ * The server's environment: {@link clientEnv} plus the scratch paths, no
+ * startup backups and no web bundle check.
+ */
+export function harnessEnv(
+    scratch: ScratchDir,
+    extra: NodeJS.ProcessEnv = {},
+    proxy: string = CLOSED_PROXY
+): NodeJS.ProcessEnv {
+    const env = clientEnv(
+        {
+            VRCX_DATABASE: scratch.databasePath,
+            VRCX_DATA_DIR: scratch.dataDir,
+            VRCX_DB_BACKUPS: '0',
+            VRCX_WEB_BUNDLE_UPDATE: '0',
+            ...extra
+        },
+        proxy
+    );
     assertScratch(env, scratch.dir);
     return env;
 }
