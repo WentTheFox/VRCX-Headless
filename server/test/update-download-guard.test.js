@@ -150,8 +150,8 @@ describe('compareVersions', () => {
     });
 
     it("is the pre-window updater's comparison too", () => {
-        const main = readFileSync(new URL('../../src-electron/main.js', import.meta.url), 'utf8');
-        expect(main).toContain('const compareForkVersions = compareVersions;');
+        const updater = readFileSync(new URL('../../src-electron/forkUpdater.js', import.meta.url), 'utf8');
+        expect(updater).toContain('const compareForkVersions = compareVersions;');
     });
 });
 
