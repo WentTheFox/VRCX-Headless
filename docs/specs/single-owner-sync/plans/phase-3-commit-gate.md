@@ -383,7 +383,7 @@ The list moves in the same PR as the replies: moved first, every client would an
 
 ### P3-09 Config versions and stale-write refusal
 
-**Tasks:** 3.5 (versions, `{value, version}` reads, `base`, `staleBase`, equal-value writes, the publish allow-list). **Depends on:** P3-08, P3-01.
+**Tasks:** 3.5 (versions, `{value, version}` reads, `base`, `staleBase`, equal-value writes, the publish allow-list). **Depends on:** P3-08, P3-01, P3-04 (its gateway `afterCommit`, through which config messages are published).
 
 **Changes**
 
@@ -534,11 +534,12 @@ P3-01 ──> P3-02 ──> P3-03 ──┐
    └────> P3-04 ────────────┴──> P3-05 ──> P3-06 ──> P3-07
                                    └──────────────────────> P3-12
 P3-08 (from the end of phase 2) ──> P3-09 ──> P3-10 ──> P3-11
+P3-04 ──────────────────────────────┘
 everything ──> P3-13
 ```
 
 - P3-02 and P3-04 can be built in parallel after P3-01.
-- P3-08 (SP2) runs alongside P3-01 to P3-07; P3-09 needs only P3-01 and P3-08, so the settings line (P3-09 to P3-11) can proceed in parallel with P3-05 to P3-07.
+- P3-08 (SP2) runs alongside P3-01 to P3-07; P3-09 needs only P3-01, P3-04 (for `afterCommit`) and P3-08, so the settings line (P3-09 to P3-11) can proceed in parallel with P3-05 to P3-07.
 - P3-12 waits for P3-05 only; it can go before or after P3-06/07.
 
 ## Phase acceptance
