@@ -12,9 +12,10 @@
  * saved-login change is sent without its value, so clients re-read it.
  */
 
-import { checkConfigWrite, isServerOnlyKey, normalizeConfigKey } from './rpc-access.ts';
+import { checkConfigWrite, isServerOnlyKey, normalizeConfigKey, readConfigForClient } from './rpc-access.ts';
 import { decodeRpcValue } from '../../shared/protocol/codec.ts';
 
+/** The `/api/stream` frame's type; `/api/sync` carries `config` messages instead. */
 export const CONFIG_CHANGED_TYPE = 'vrcx-headless-config-changed';
 
 const WRITE_METHODS = new Set(['setString', 'setBool', 'setInt', 'setFloat', 'setObject', 'setArray', 'remove']);
@@ -76,4 +77,69 @@ export function configChangeFrame(
         }
     }
     return JSON.stringify(frame);
+}
+
+/** The read that matches each write, so a published value is what a client's own read would return. */
+const READ_FOR_WRITE: Record<string, string> = {
+    setString: 'getString',
+    setBool: 'getBool',
+    setInt: 'getInt',
+    setFloat: 'getFloat',
+    setObject: 'getObject',
+    setArray: 'getArray'
+};
+
+/** The body of a `config` message for the sync hub, before it is given its `seq`. */
+export type ConfigMessageBody = {
+    t: 'config';
+    key: string;
+    value?: unknown;
+    removed: boolean;
+    version: 0;
+    by: string | null;
+};
+
+/**
+ * The `config` message a client's successful config write publishes on
+ * `/api/sync`, or null when it publishes none. The rules are those of the
+ * stream frame above; the value is read back through the same function
+ * that answers a client's read, so it is what was stored, with what
+ * clients may not see already left out. Settings carry no version yet:
+ * `version: 0` means "apply in order".
+ *
+ * @param request A successful RPC request, as it came off the wire
+ * @param by The writer's client id, so it can skip its own write
+ */
+export async function configMessage(
+    request: { target?: unknown; method?: unknown; args?: unknown } | null | undefined,
+    by: string | null,
+    configRepository: Record<string, any>
+): Promise<ConfigMessageBody | null> {
+    if (request?.target !== 'config' || typeof request.method !== 'string' || !WRITE_METHODS.has(request.method)) {
+        return null;
+    }
+    const [key] = Array.isArray(request.args) ? decodeRpcValue(request.args) : [];
+    if (typeof key !== 'string') {
+        return null;
+    }
+    if (DERIVED_KEY_PREFIXES.some((prefix) => key.startsWith(prefix))) {
+        return null;
+    }
+    if (isServerOnlyKey(key) || checkConfigWrite(request.method, key) !== 'allow') {
+        return null;
+    }
+    const removed = request.method === 'remove';
+    const message: ConfigMessageBody = { t: 'config', key, removed, version: 0, by };
+    if (removed || normalizeConfigKey(key) === SAVED_CREDENTIALS_KEY) {
+        return message;
+    }
+    const value = await readConfigForClient(configRepository, READ_FOR_WRITE[request.method], key, null);
+    if (value === undefined || value === null) {
+        return message;
+    }
+    const serialized = JSON.stringify(value);
+    if (serialized !== undefined && Buffer.byteLength(serialized) <= MAX_INLINE_VALUE_BYTES) {
+        message.value = value;
+    }
+    return message;
 }

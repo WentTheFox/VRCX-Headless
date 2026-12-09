@@ -60,6 +60,23 @@ describe('pipeline tap', () => {
         expect(order).toEqual(['publish frame-1', 'handled frame-1']);
     });
 
+    it('relays a notification frame as it arrived while the server does not handle notifications itself', () => {
+        const { target, hub } = setUp();
+        const socket = new target.WebSocket('wss://pipeline');
+        const raw = JSON.stringify({ type: 'notification', content: '{"id":"not_1"}' });
+        socket.fire('message', { data: raw });
+        expect(hub.publish).toHaveBeenCalledWith({ t: 'vrc', raw });
+        expect(hub.publish.mock.calls.some(([message]) => message.t === 'notification')).toBe(false);
+    });
+
+    it('relays a type the policy does not list, and one that is not JSON', () => {
+        const { target, hub } = setUp();
+        const socket = new target.WebSocket('wss://pipeline');
+        socket.fire('message', { data: '{"type":"brand-new-type"}' });
+        socket.fire('message', { data: 'not json' });
+        expect(hub.publish).toHaveBeenCalledTimes(2);
+    });
+
     it('asks for a resync when a socket opens after one closed unexpectedly', () => {
         const { target, hub } = setUp();
         const first = new target.WebSocket('wss://pipeline');

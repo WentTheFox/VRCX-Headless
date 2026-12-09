@@ -54,7 +54,7 @@ import {
 } from './oidc.ts';
 import { pipelineRelay } from './pipeline-relay.ts';
 import { handlePublicApi } from './public-api.ts';
-import { configChangeFrame, normalizeClientId } from './config-sync.ts';
+import { configChangeFrame, configMessage, normalizeClientId } from './config-sync.ts';
 import { rpcReplacer } from '../../shared/protocol/codec.ts';
 import { CLOSE_CODES } from '../../shared/protocol/version.ts';
 import { dispatchRpc } from './rpc.ts';
@@ -594,6 +594,18 @@ export async function createHttpServer(
         ...options,
         originContext,
         onConfigWrite: (request, originClientId) => {
+            const hub = options.syncHub;
+            if (hub) {
+                // Every session gets it; the writer drops its own by `by`.
+                configMessage(request, originClientId ?? null, handle.configRepository).then(
+                    (message) => {
+                        if (message !== null) {
+                            hub.publish(message);
+                        }
+                    },
+                    (err) => log.warn('Settings change not published', { message: err.message })
+                );
+            }
             const frame = configChangeFrame(request);
             if (frame === null) {
                 return;
@@ -696,6 +708,8 @@ export async function createHttpServer(
     // already run.
     let lastGroupInstancesFrame = null;
     groupInstanceRelay.on('update', (payload) => {
+        // Sync clients load group instances themselves after a rebuild, so only the stream keeps a copy for newcomers.
+        options.syncHub?.publish({ t: 'observed', kind: 'groupInstances', items: [payload], by: null });
         lastGroupInstancesFrame = JSON.stringify({
             type: 'vrcx-headless-group-instances',
             content: JSON.stringify(payload)

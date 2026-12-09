@@ -13,6 +13,7 @@ A contract test compares something the fork relies on with what upstream's code 
 | Access lists           | `../rpc-client-calls.test.ts`                                                                                                                                                                                                                  |
 | Native answers         | the web client's half: `scripts/check-web-app-api.mts` on a built bundle, in CI's client bundle job. The server's half comes with the device channel's answer table.                                                                           |
 | Loaded modules         | `../boot.integration.test.ts`, on `boot-checks.ts` (unit tests in `boot-checks.test.ts`) and `../harness/one-copy.ts`: no missing module or export, no view module, declared dependencies at the lockfile's versions, one copy of each package |
+| Relay policy           | `relay-policy.test.ts`: every `handlePipeline` label on exactly one list of `shared/protocol/relay-policy.ts`                                                                                                                                  |
 | Headless client boot   | `../headless-client-boot.integration.test.ts`                                                                                                                                                                                                  |
 
 The two boot tests run in `pnpm run test:integration`; the rest in `pnpm run test:server`.
@@ -23,7 +24,7 @@ Each is added with the feature whose table it checks:
 
 - with the database manifest: **Manifest**;
 - with the row router and its table reload: **Row router**, **Router reload**;
-- with the pipeline relay: **Relay policy**, **Automatic requests**;
+- with the pipeline relay: **Automatic requests**;
 - with REST observation: **REST observation**;
 - with server-side game-log ingest: **Game-log types**, **Ingest location**;
 - with the friend-log rules: **Friend-log types**;
