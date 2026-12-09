@@ -57,7 +57,7 @@ import { handlePublicApi } from './public-api.ts';
 import { configChangeFrame, configMessage, normalizeClientId } from './config-sync.ts';
 import { rpcReplacer } from '../../shared/protocol/codec.ts';
 import { Gateway } from './db/gateway.ts';
-import { collectHealth, EventLoopDelay } from './http/health.ts';
+import { collectHealth, EventLoopDelay, healthLogFields } from './http/health.ts';
 import { RpcReliability } from './http/rpc-reliability.ts';
 import { CLOSE_CODES } from '../../shared/protocol/version.ts';
 import { runAsRpcClient } from './rpc-caller.ts';
@@ -950,6 +950,11 @@ export async function createHttpServer(
         },
         /** What `/api/health` answers. */
         health,
+        /** The figures for the once-a-minute log line; each call starts the next line's longest block afresh. */
+        healthLogFields: async () => {
+            const figures = await health();
+            return healthLogFields(figures, eventLoop.takeMaxSinceLastLog());
+        },
         useHttps
     };
 }

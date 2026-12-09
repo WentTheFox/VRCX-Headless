@@ -12,6 +12,7 @@ import { WebSocket } from 'ws';
 import { PROTOCOL } from '../../../shared/protocol/version.ts';
 import { openDatabase } from '../../src/db/database.ts';
 import { setServerTotp } from '../../src/http-auth.ts';
+import { EventLoopDelay } from '../../src/http/health.ts';
 import { createHttpServer } from '../../src/http-server.ts';
 import { createSyncHub } from '../../src/sync/hub.ts';
 import { generateTotpCode, generateTotpSecret } from '../../src/totp.ts';
@@ -135,5 +136,70 @@ describe('/api/health', () => {
         } finally {
             socket.terminate();
         }
+    });
+});
+
+describe('the event-loop figures for the log', () => {
+    /** A histogram whose maximum the test sets, in milliseconds. */
+    function fakeHistogram() {
+        const state = { maxMs: 0 };
+        const histogram = {
+            enable: () => true,
+            disable: () => true,
+            reset: () => {
+                state.maxMs = 0;
+            },
+            get count() {
+                return state.maxMs > 0 ? 1 : 0;
+            },
+            get max() {
+                return state.maxMs * 1e6;
+            },
+            percentile: () => state.maxMs * 1e6
+        };
+        return { state, histogram };
+    }
+
+    function started() {
+        const fake = fakeHistogram();
+        const loop = new EventLoopDelay({ createHistogram: () => fake.histogram });
+        loop.start();
+        return { loop, state: fake.state };
+    }
+
+    it('logs a block the minute reset cleared before the log asked', () => {
+        const { loop, state } = started();
+        state.maxMs = 250;
+        loop.reset();
+        expect(loop.figures().maxMs).toBe(0);
+        expect(loop.takeMaxSinceLastLog()).toBe(250);
+        loop.stop();
+    });
+
+    it('logs each block once, and a later, smaller one after a reset', () => {
+        const { loop, state } = started();
+        state.maxMs = 250;
+        expect(loop.takeMaxSinceLastLog()).toBe(250);
+        // Still in the histogram, but already logged.
+        loop.reset();
+        expect(loop.takeMaxSinceLastLog()).toBe(0);
+        state.maxMs = 40;
+        expect(loop.takeMaxSinceLastLog()).toBe(40);
+        loop.reset();
+        state.maxMs = 30;
+        loop.reset();
+        state.maxMs = 20;
+        expect(loop.takeMaxSinceLastLog()).toBe(30);
+        loop.stop();
+    });
+
+    it('logs a larger block that lands in the same minute after the log asked', () => {
+        const { loop, state } = started();
+        state.maxMs = 50;
+        expect(loop.takeMaxSinceLastLog()).toBe(50);
+        state.maxMs = 120;
+        loop.reset();
+        expect(loop.takeMaxSinceLastLog()).toBe(120);
+        loop.stop();
     });
 });

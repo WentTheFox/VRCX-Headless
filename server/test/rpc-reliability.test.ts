@@ -118,6 +118,22 @@ describe('the X-Vrcx-Request header', () => {
         expect(reply).toEqual({ httpStatus: 200, body: { ok: true, result: null }, ran: true });
         expect(await gateway.Execute('SELECT COUNT(*) FROM rpc_request')).toEqual([[0]]);
     });
+
+    it('counts every request in flight, with an id or without', async () => {
+        const blocked = blockedMethod('setUserMemo');
+        const id = newId();
+        const pending = [
+            send(reliability, memo('a'), undefined),
+            send(reliability, memo('b'), id),
+            send(reliability, memo('b'), id)
+        ];
+        await vi.waitFor(() => expect(blocked.calls.count).toBeGreaterThan(0));
+        // The repeat waits on its first run and is counted all the same.
+        expect(reliability.inFlight).toBe(3);
+        blocked.release();
+        await Promise.all(pending);
+        expect(reliability.inFlight).toBe(0);
+    });
 });
 
 describe('a wrapped user write', () => {

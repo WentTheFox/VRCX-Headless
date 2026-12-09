@@ -103,6 +103,8 @@ export class RpcReliability {
     readonly #now: () => number;
     /** Runs in progress, by request id. */
     readonly #inFlight = new Map<string, { digest: string; promise: Promise<Reply> }>();
+    /** Every `handle()` call not yet answered, for health. */
+    #handling = 0;
     /** Replies too large for the record, by request id. */
     readonly #large = new Map<string, { body: Reply; expiresAt: number }>();
     #pruneTimer: ReturnType<typeof setInterval> | null = null;
@@ -128,9 +130,9 @@ export class RpcReliability {
         this.#pruneTimer.unref();
     }
 
-    /** Requests running now, each once however often it was sent. */
+    /** Requests being answered now, with or without a request id; a repeat waiting on its first run counts too. */
     get inFlight(): number {
-        return this.#inFlight.size;
+        return this.#handling;
     }
 
     stop() {
@@ -160,6 +162,15 @@ export class RpcReliability {
      * @param header The `X-Vrcx-Request` header as Node gives it
      */
     async handle(request: Request, header: string | string[] | undefined, options: DispatchOptions = {}) {
+        this.#handling += 1;
+        try {
+            return await this.#handleOne(request, header, options);
+        } finally {
+            this.#handling -= 1;
+        }
+    }
+
+    async #handleOne(request: Request, header: string | string[] | undefined, options: DispatchOptions) {
         request ??= {};
         const dispatchOptions: DispatchOptions = {
             ...options,

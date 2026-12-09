@@ -18,20 +18,65 @@ const RESET_MS = 60_000;
 
 const nsToMs = (ns: number) => Math.round(ns / 1e4) / 100;
 
-/** Event-loop delay over the current minute, in milliseconds. */
+type Histogram = Pick<
+    ReturnType<typeof monitorEventLoopDelay>,
+    'enable' | 'disable' | 'reset' | 'count' | 'max' | 'percentile'
+>;
+
+/**
+ * Event-loop delay over the current minute, in milliseconds, and the longest
+ * block since the log last asked. The histogram resets on its own minute, out
+ * of step with the log, so what it held at a reset is carried over for the log.
+ */
 export class EventLoopDelay {
-    #histogram: ReturnType<typeof monitorEventLoopDelay> | null = null;
+    #histogram: Histogram | null = null;
     #resetTimer: ReturnType<typeof setInterval> | null = null;
+    #createHistogram: () => Histogram;
+    /** The longest block from histograms reset since the log last asked, in nanoseconds. */
+    #carriedMaxNs = 0;
+    /** The histogram's maximum the log has already seen; only a larger one is a new block. */
+    #loggedMaxNs = 0;
+
+    constructor({
+        createHistogram = () => monitorEventLoopDelay({ resolution: 10 })
+    }: { createHistogram?: () => Histogram } = {}) {
+        this.#createHistogram = createHistogram;
+    }
 
     /** Starts measuring; the timer does not keep the process alive. */
     start() {
         if (this.#histogram !== null) {
             return;
         }
-        this.#histogram = monitorEventLoopDelay({ resolution: 10 });
+        this.#histogram = this.#createHistogram();
         this.#histogram.enable();
-        this.#resetTimer = setInterval(() => this.#histogram?.reset(), RESET_MS);
+        this.#resetTimer = setInterval(() => this.reset(), RESET_MS);
         this.#resetTimer.unref();
+    }
+
+    /** Starts the minute afresh, keeping a block the log has not seen. Public for tests; runs every minute once started. */
+    reset() {
+        const histogram = this.#histogram;
+        if (histogram === null) {
+            return;
+        }
+        const max = histogram.count > 0 ? histogram.max : 0;
+        if (max > this.#loggedMaxNs) {
+            this.#carriedMaxNs = Math.max(this.#carriedMaxNs, max);
+        }
+        this.#loggedMaxNs = 0;
+        histogram.reset();
+    }
+
+    /** The longest block since the last call, in milliseconds, for the once-a-minute log. */
+    takeMaxSinceLastLog(): number {
+        const histogram = this.#histogram;
+        const current = histogram !== null && histogram.count > 0 ? histogram.max : 0;
+        const fresh = current > this.#loggedMaxNs ? current : 0;
+        const max = Math.max(this.#carriedMaxNs, fresh);
+        this.#carriedMaxNs = 0;
+        this.#loggedMaxNs = Math.max(this.#loggedMaxNs, current);
+        return nsToMs(max);
     }
 
     stop() {
@@ -139,11 +184,15 @@ export async function collectHealth(deps: HealthDeps) {
     };
 }
 
-/** The once-a-minute log line's figures: the counts, not the per-client list. */
-export function healthLogFields(health: Health) {
+/**
+ * The once-a-minute log line's figures: the counts, not the per-client list.
+ *
+ * @param loopMaxSinceLastLogMs The longest block since the previous line, so a stall between lines is never missed
+ */
+export function healthLogFields(health: Health, loopMaxSinceLastLogMs: number) {
     return {
         loopP99Ms: health.eventLoop.p99Ms,
-        loopMaxMs: health.eventLoop.maxMs,
+        loopMaxMs: loopMaxSinceLastLogMs,
         syncClients: health.sync.clients.length,
         seq: health.sync.replay.lastSeq,
         replayBytes: health.sync.replay.bytes,
