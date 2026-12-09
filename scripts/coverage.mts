@@ -80,6 +80,8 @@ const suites = [
         // Vitest's command line cannot carry a glob key reliably.
         folderFloors: [
             { folder: 'server/src/db/', lines: 80, branches: 80 },
+            // The sync hub: every client's view of the server goes through it.
+            { folder: 'server/src/sync/', lines: 80, branches: 80 },
             // The wire contract: both clients and the server depend on every line of it.
             { folder: 'shared/protocol/', lines: 90, branches: 90 }
         ]

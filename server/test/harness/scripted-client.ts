@@ -31,6 +31,27 @@ export type ClientStream = {
     close: () => Promise<void>;
 };
 
+export type SyncConnection = {
+    /** Every frame received, parsed, in order. */
+    frames: any[];
+    socket: WebSocket;
+    /** The close code and reason, once the socket has closed. */
+    closed: Promise<{ code: number; reason: string }>;
+    waitForFrame: (predicate: (frame: any) => boolean, timeoutMs?: number) => Promise<any>;
+    /** Closes the socket by itself once `n` more frames have arrived, as a dropped connection would. */
+    dropAfter: (n: number) => void;
+    /** Stops reading from the socket, so the server's send buffer fills. */
+    stopReading: () => void;
+    resumeReading: () => void;
+    /** Whether a heartbeat has arrived. */
+    hbSeen: () => boolean;
+    /** The `seq` of every replicated message received, in order. */
+    seqs: () => number[];
+    close: () => Promise<void>;
+};
+
+export type SyncConnectOptions = { protocol?: number; client?: string; epoch?: string; after?: number };
+
 export type ScriptedClient = {
     origin: string;
     clientId: string;
@@ -51,8 +72,11 @@ export type ScriptedClient = {
         options?: { dropReply?: boolean }
     ) => Promise<{ status: number; body: any } | null>;
     stream: () => Promise<ClientStream>;
-    /** Throws until the server has a resumable sync channel, so a scenario that needs it fails as expected. */
-    resume: () => never;
+    /**
+     * Opens `/api/sync`. Rejects with the HTTP status when the upgrade is
+     * refused (`Sync upgrade refused: 503`).
+     */
+    connectSync: (options?: SyncConnectOptions) => Promise<SyncConnection>;
     close: () => Promise<void>;
 };
 
@@ -144,6 +168,7 @@ export async function connect(
     }
     const cookie = session;
     const streams = new Set<ClientStream>();
+    const syncs = new Set<SyncConnection>();
 
     const request = async (method: string, path: string, body?: unknown) =>
         send(new URL(path, origin), method, {
@@ -221,11 +246,75 @@ export async function connect(
             streams.add(handle);
             return handle;
         },
-        resume() {
-            throw new Error('Not implemented: the server has no resumable sync channel yet');
+        async connectSync({ protocol = 1, client = clientId, epoch, after } = {}) {
+            const url = new URL('/api/sync', origin);
+            url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+            url.searchParams.set('protocol', String(protocol));
+            url.searchParams.set('client', client);
+            if (epoch !== undefined) url.searchParams.set('epoch', epoch);
+            if (after !== undefined) url.searchParams.set('after', String(after));
+            const socket = new WebSocket(url, { headers: sameOriginHeaders(origin, cookie) });
+            const frames: any[] = [];
+            let dropIn: number | null = null;
+            const closed = new Promise<{ code: number; reason: string }>((resolve) => {
+                socket.once('close', (code, reason) => resolve({ code, reason: reason.toString() }));
+            });
+            socket.on('message', (data) => {
+                frames.push(parseFrame(data));
+                if (dropIn !== null && --dropIn <= 0) {
+                    dropIn = null;
+                    socket.terminate();
+                }
+            });
+            await new Promise<void>((resolve, reject) => {
+                socket.once('open', () => resolve());
+                socket.once('unexpected-response', (_req, res) =>
+                    reject(new Error(`Sync upgrade refused: ${res.statusCode}`))
+                );
+                socket.once('error', reject);
+            });
+            const handle: SyncConnection = {
+                frames,
+                socket,
+                closed,
+                async waitForFrame(predicate, timeoutMs = 10_000) {
+                    let found: unknown;
+                    await waitFor(() => {
+                        found = frames.find(predicate);
+                        return found !== undefined;
+                    }, timeoutMs);
+                    return found;
+                },
+                dropAfter(n) {
+                    dropIn = n;
+                },
+                stopReading() {
+                    (socket as any)._socket?.pause();
+                },
+                resumeReading() {
+                    (socket as any)._socket?.resume();
+                },
+                hbSeen: () => frames.some((frame) => frame?.t === 'hb'),
+                seqs: () =>
+                    frames
+                        .filter((frame) => typeof frame?.seq === 'number' && frame.t !== 'hb' && frame.t !== 'hello')
+                        .map((frame) => frame.seq),
+                close: () =>
+                    new Promise<void>((resolve) => {
+                        syncs.delete(handle);
+                        if (socket.readyState === WebSocket.CLOSED) {
+                            resolve();
+                            return;
+                        }
+                        socket.once('close', () => resolve());
+                        socket.close();
+                    })
+            };
+            syncs.add(handle);
+            return handle;
         },
         async close() {
-            await Promise.all([...streams].map((stream) => stream.close()));
+            await Promise.all([...streams, ...syncs].map((stream) => stream.close()));
         }
     };
 }

@@ -26,7 +26,7 @@ Upstream declines UI PRs (`.github/CONTRIBUTING.md`), so **everything we diverge
                     │  • VRChat REST  (undici + tough-cookie)   │
                     │  • VRChat pipeline WebSocket              │
                     │  • updateLoop daemon + bg coordinators    │
-                    │  • HTTP RPC + WS fan-out, TOTP/OIDC auth  │
+                    │  • HTTP RPC + sync hub (/api/sync), auth  │
                     └──────────────────────────────────────────┘
                         ▲  client channel        ▲  agent channel
                         │  (RPC + state stream)  │  (logs up, commands down)
@@ -100,6 +100,7 @@ This is headless mode. The Electron client also has a **local mode** (`VRCX_Desk
 | `shared/**` | ours | Code the server and both clients load: the wire contract in `shared/protocol` (message schemas, the RPC codec, the RPC method lists the server enforces, the protocol version). Imports nothing from `vrcx/` or `server/`; `shared/protocol` imports only `zod/v4`. The resolve hook loads it as ESM. |
 | `client-web/**` | ours | Browser-client shims. |
 | `client-desktop/**` | ours | Desktop-agent shims + server-connection gate. Build: `client-desktop/README.md`. |
+| `server/src/sync/**` | ours | The sync hub behind `/api/sync`: sequence numbers, the replay buffer, per-connection flow control, the upgrade's checks and the tap on the server's VRChat pipeline. |
 | `server/src/db/**` | ours | The only fork code that opens a SQLite connection (`node:sqlite`, enforced by lint outside tests): the `window.SQLite` shim, the writer worker and its gateway, `openDatabase`/`migrate`, the start-up backup, the database import and the SQLite version floor. |
 | `tests/fixtures/` | ours | Synthetic or anonymised recordings, such as VRChat logs for the LogWatcher test (`scripts/anonymise-vrchat-log.mts` makes them). Never real ids or names: `scripts/check-fixtures.mts` guards them in CI and the pre-commit hook. |
 | `server/src/upstream/` | ours | Typed facades (`.d.ts`) of the upstream functions the fork calls, each tagged with its module and export. `server/test/contract/upstream-functions.test.ts` checks each exists. |
@@ -295,7 +296,7 @@ These break the split *without* a patch conflict. Check every one. Run them in `
 - [ ] **New `speechSynthesis`/`window.crypto` use** in modules the server imports.
 - [ ] **Upstream restyled the "current instance" card?** `git diff $OLD -- src/components/dialogs/UserDialog/UserDialogInfoTab.vue src/components/InstanceUserList.vue src/components/InstanceInfo.vue src/components/InstanceActionBar.vue`. Port card changes into `overlay/src/components/InstanceCard.vue` (shared by the profile tab and the Current Instance page); `instanceCardDrift.test.js` fails if a sync re-inlines it. Without this, a restyle silently skips the page.
 - [ ] **New `LINUX`/`isLinux` checks?** `git diff $OLD -G'\bLINUX\b' -- src/`. Decide "Electron shell" (fine) or "host OS" (needs `hostOs.js`, §1).
-- [ ] **`handlePipeline` gained event types?** Forward them on the client stream.
+- [ ] **`handlePipeline` gained event types?** The relay-policy test (`server/test/contract/relay-policy.test.ts`) names the new type; decide raw or derived in `shared/protocol/relay-policy.ts`.
 - [ ] **Game-log processing changed?** `git diff $OLD -- src/coordinators/gameLogCoordinator.js src/services/database/gameLog.js`. If so, re-run the game-log replay (`server/scripts/gamelog-replay.ts`, [`docs/decisions/0010-server-game-log-replay.md`](docs/decisions/0010-server-game-log-replay.md)) on a copy of a desktop's database: the server must still write the rows the desktop does.
 - [ ] **`Dotnet/WebApi.cs` changed?** The cookie format, `data:` prefix, headers and `-1` sentinel are mirrored in `server/src/shims/webapi.ts` and `server/src/cookies.ts`.
 - [ ] **Aliased module gained exports, or non-erasable TypeScript?** Unit tests can't see either; a shim missing a new export kills the server at import time while every test passes. `pnpm run test:integration test/boot.integration` boots `serve` and fails on a missing module or export (`server/test/boot.integration.test.ts`). `pnpm run test:integration` also boots the headless client (`server/test/harness/client-aliases.ts`, whose stubs need the new exports too).

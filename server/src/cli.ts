@@ -40,15 +40,22 @@ import { resolveDatabasePath } from './paths.ts';
 import { ask, askHidden } from './prompt.ts';
 import { warnPrimaryPasswordStored } from './rpc-access.ts';
 import {
+    accountReady,
     loginWithCredentials,
     logoutSession,
+    restoreNow,
     restoreSession,
     scheduleSessionRestoreRetries,
     startUpdateLoopOnce,
     superviseSession,
     waitForPipelineConnected,
+    whenAccountInitialised,
     wsState
 } from './session.ts';
+import { onClientSignedIn } from './shims/webapi.ts';
+import { createSyncHub } from './sync/hub.ts';
+import { installPipelineTap } from './sync/pipeline-tap.ts';
+import { parseMajorMinor } from '../../shared/protocol/version.ts';
 import { fenceSQLite } from './db/connection.ts';
 import { FENCE_MESSAGE, fenceFlag } from './db/fence.ts';
 import { generateTotpSecret, totpProvisioningUri, verifyTotpCode } from './totp.ts';
@@ -784,28 +791,43 @@ async function main() {
 
         let server: import('node:http').Server;
         let streamClientCount: () => number;
+        let syncClientCount: () => number;
         let closeSockets: (force?: boolean) => void;
         let beginShutdown: () => void;
         let useHttps: boolean;
 
+        const serverVersion = parseMajorMinor(buildServerVersion(readForkVersion(), readVersion())) ?? '0.0';
+        const syncHub = createSyncHub({ serverVersion });
+        // Wraps the User-Agent polyfill's constructor, before anything opens the pipeline.
+        installPipelineTap(syncHub);
+        void whenAccountInitialised();
+        // A client that signs the server's cookie jar in is not left waiting for the restore loop's next try.
+        onClientSignedIn(() => {
+            void restoreNow();
+        });
+
         try {
-            ({ server, streamClientCount, closeSockets, beginShutdown, useHttps } = await createHttpServer(handle, {
-                tls,
-                trustProxy,
-                publicOrigin,
-                oidc,
-                apiEnabled: isApiEnabled(),
-                ready,
-                onImportStaged: markImportStaged,
-                getCurrentUser: () => stores?.user.currentUser,
-                getCachedUser: (id) => stores?.user.cachedUsers.get(id),
-                fetchUser: (id) =>
-                    stores?.user.currentUser?.id
-                        ? userRequest.getUser({ userId: id }).then((args) => args.ref)
-                        : Promise.resolve(null),
-                getFriends: () => (stores ? [...stores.friend.friends.values()] : []),
-                getNote: (id) => stores?.user.state.notes.get(id)
-            }));
+            ({ server, streamClientCount, syncClientCount, closeSockets, beginShutdown, useHttps } =
+                await createHttpServer(handle, {
+                    tls,
+                    syncHub,
+                    accountReady,
+                    serverVersion,
+                    trustProxy,
+                    publicOrigin,
+                    oidc,
+                    apiEnabled: isApiEnabled(),
+                    ready,
+                    onImportStaged: markImportStaged,
+                    getCurrentUser: () => stores?.user.currentUser,
+                    getCachedUser: (id) => stores?.user.cachedUsers.get(id),
+                    fetchUser: (id) =>
+                        stores?.user.currentUser?.id
+                            ? userRequest.getUser({ userId: id }).then((args) => args.ref)
+                            : Promise.resolve(null),
+                    getFriends: () => (stores ? [...stores.friend.friends.values()] : []),
+                    getNote: (id) => stores?.user.state.notes.get(id)
+                }));
             assertUpdateRepoEnv();
             const host = process.env.VRCX_SERVER_HOST || '0.0.0.0';
             // 0 asks for any free port, so only an unset, blank or unreadable value means the default.
@@ -865,7 +887,9 @@ async function main() {
             // never armed, and the boot retry loop is skipped when the login
             // itself succeeded, so nothing ever retried. Watching from the start
             // sees the false -> true -> false transitions.
-            stopSupervisor = superviseSession(stores, handle);
+            stopSupervisor = superviseSession(stores, handle, {
+                onReSignIn: () => syncHub.onResyncNeeded('pipeline')
+            });
 
             const user = await restoreSession(stores).catch(() => null);
             if (user?.id) {
@@ -939,7 +963,7 @@ async function main() {
         console.log(
             importWasStaged
                 ? '\nA database import is staged; stopping to apply it (a supervisor must restart this process).'
-                : `\nShutting down (${streamClientCount()} stream client(s) connected).`
+                : `\nShutting down (${syncClientCount()} sync client(s), ${streamClientCount()} stream client(s) connected).`
         );
         // `close()` only resolves once every connection has ended, and browser
         // tabs hold WebSocket and keep-alive connections open indefinitely, so

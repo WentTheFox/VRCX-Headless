@@ -117,6 +117,10 @@ Options: `--db=PATH`, `--user=ID`, `--create`, `--force`, `--apply`, `--json`, `
 
 `serve` starts without a VRChat login (with a warning): `/api/rpc` works, but `/api/stream` has no pipeline events until you log in.
 
+Clients receive the server's events on `/api/sync` (a WebSocket, signed in like `/api/rpc`): VRChat's pipeline frames and settings changes, numbered so a client that reconnects within a minute is sent what it missed. `/api/sync` refuses clients with 503 until the server has signed in to VRChat and loaded the friends list. `/api/stream`, the older stream, remains until the clients move to `/api/sync`.
+
+Clients receive the server's events on `/api/sync` (a WebSocket, signed in like `/api/rpc`): VRChat's pipeline frames and settings changes, numbered so a client that reconnects within a minute is sent what it missed. `/api/sync` refuses clients with 503 until the server has signed in to VRChat and loaded the friends list. `/api/stream`, the older stream, remains until the clients move to `/api/sync`.
+
 `serve` serves the web client at `/` (same-origin, no CORS): the updater-installed bundle if there is one, else `build/html-web` (from `pnpm run prod-web`, always present in the image). Without either it is API-only.
 
 Desktop client: [`client-desktop/README.md`](../client-desktop/README.md).

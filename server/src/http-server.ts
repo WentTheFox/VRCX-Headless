@@ -54,10 +54,13 @@ import {
 } from './oidc.ts';
 import { pipelineRelay } from './pipeline-relay.ts';
 import { handlePublicApi } from './public-api.ts';
-import { configChangeFrame, normalizeClientId } from './config-sync.ts';
+import { configChangeFrame, configMessage, normalizeClientId } from './config-sync.ts';
 import { rpcReplacer } from '../../shared/protocol/codec.ts';
 import { RpcReliability } from './http/rpc-reliability.ts';
+import { CLOSE_CODES } from '../../shared/protocol/version.ts';
 import { runAsRpcClient } from './rpc-caller.ts';
+import type { SyncHub } from './sync/hub.ts';
+import { handleSyncUpgrade, SYNC_PATH } from './sync/upgrade.ts';
 import { checkForUpdateSafe } from './update-check.ts';
 import { getUpdateInfo } from './update-release.ts';
 import { checkForWebBundleUpdate, getWebClientRoots, readServedWebBundle } from './web-bundle.ts';
@@ -77,6 +80,14 @@ export const SESSION_ENDED_CLOSE_CODE = 4005;
 
 /** How often sockets are checked for a session that has expired. */
 const SESSION_EXPIRY_SWEEP_MS = 60 * 1000;
+
+/** The session a sync connection's socket belongs to now (a refresh moves it). */
+function jtiOf(session: { socket: unknown }): string | undefined {
+    return (session.socket as { sessionJti?: string }).sessionJti;
+}
+
+/** The largest frame a sync client may send the server; it sends none of its own. */
+const SYNC_MAX_PAYLOAD_BYTES = 1024;
 
 const MAX_BODY_BYTES = 1024 * 1024; // 1 MiB: every route but a signed-in /api/rpc
 /**
@@ -543,6 +554,12 @@ export interface HttpServerOptions {
     onImportStaged?: () => void;
     onConfigWrite?: (request: any, originClientId: any) => void;
     ready?: Promise<void>;
+    /** The sync hub `/api/sync` connects clients to; without one the route is refused like an unknown path. */
+    syncHub?: SyncHub;
+    /** Whether the server's account is initialised, so sync clients may connect; true when not given. */
+    accountReady?: () => boolean;
+    /** The server's MAJOR.MINOR, told to a client speaking another protocol. */
+    serverVersion?: string;
     oidc?: any;
     [key: string]: any;
 }
@@ -592,6 +609,18 @@ export async function createHttpServer(
         originContext,
         reliability,
         onConfigWrite: (request, originClientId) => {
+            const hub = options.syncHub;
+            if (hub) {
+                // Every session gets it; the writer drops its own by `by`.
+                configMessage(request, originClientId ?? null, handle.configRepository).then(
+                    (message) => {
+                        if (message !== null) {
+                            hub.publish(message);
+                        }
+                    },
+                    (err) => log.warn('Settings change not published', { message: err.message })
+                );
+            }
             const frame = configChangeFrame(request);
             if (frame === null) {
                 return;
@@ -685,6 +714,8 @@ export async function createHttpServer(
     server.requestTimeout = IMPORT_REQUEST_TIMEOUT_MS;
 
     const wss = new WebSocketServer({ noServer: true });
+    // Sync clients only receive; nothing they may send (pongs, a close) comes near this, so a larger frame is an error.
+    const syncWss = new WebSocketServer({ noServer: true, maxPayload: SYNC_MAX_PAYLOAD_BYTES });
     const streamClients: Set<import('ws').WebSocket> = new Set();
 
     pipelineRelay.on('frame', (data) => {
@@ -710,6 +741,8 @@ export async function createHttpServer(
     // already run.
     let lastGroupInstancesFrame = null;
     groupInstanceRelay.on('update', (payload) => {
+        // Sync clients load group instances themselves after a rebuild, so only the stream keeps a copy for newcomers.
+        options.syncHub?.publish({ t: 'observed', kind: 'groupInstances', items: [payload], by: null });
         lastGroupInstancesFrame = JSON.stringify({
             type: 'vrcx-headless-group-instances',
             content: JSON.stringify(payload)
@@ -762,6 +795,17 @@ export async function createHttpServer(
         // client-web/bootstrap.ts override can't avoid adding, since it
         // only controls websocketDomain, not the concatenation. So the
         // real request path is '/api/stream/', not '/api/stream'.
+        if (url.pathname === SYNC_PATH && options.syncHub) {
+            await handleSyncUpgrade(req, socket, head, {
+                handle,
+                wss: syncWss,
+                hub: options.syncHub,
+                originContext: originContext(req),
+                accountReady: options.accountReady ?? (() => true),
+                serverVersion: options.serverVersion ?? '0.0'
+            });
+            return;
+        }
         const isStream = url.pathname === '/api/stream' || url.pathname === '/api/stream/';
         const isAgent = url.pathname === '/api/agent';
         if (!isStream && !isAgent) {
@@ -793,6 +837,11 @@ export async function createHttpServer(
                 return;
             }
             ws.clientId = normalizeClientId(url.searchParams.get('client'));
+            // Unheard, a protocol error from a client would end the server.
+            ws.on('error', (err) => {
+                log.warn('Stream client socket error; dropping it', { message: err.message });
+                ws.terminate();
+            });
             streamClients.add(ws);
             ws.on('close', () => streamClients.delete(ws));
             if (lastGroupInstancesFrame !== null) {
@@ -818,9 +867,10 @@ export async function createHttpServer(
     };
     const stopRevokedListener = onSessionRevoked((jti) => {
         closeSessionSockets((client) => client.sessionJti === jti);
+        options.syncHub?.closeWhere((session) => jtiOf(session) === jti, SESSION_ENDED_CLOSE_CODE, 'Session ended');
     });
     const stopReplacedListener = onSessionReplaced((oldJti, next) => {
-        for (const client of wss.clients) {
+        for (const client of [...wss.clients, ...syncWss.clients]) {
             if (client.sessionJti === oldJti) {
                 client.sessionJti = next.jti;
                 client.sessionExp = next.exp;
@@ -832,6 +882,14 @@ export async function createHttpServer(
     const expirySweep = setInterval(() => {
         const now = Date.now();
         closeSessionSockets((client) => typeof client.sessionExp === 'number' && client.sessionExp <= now);
+        options.syncHub?.closeWhere(
+            (session) => {
+                const exp = (session.socket as any).sessionExp;
+                return typeof exp === 'number' && exp <= now;
+            },
+            SESSION_ENDED_CLOSE_CODE,
+            'Session ended'
+        );
     }, SESSION_EXPIRY_SWEEP_MS);
     expirySweep.unref();
 
@@ -839,6 +897,14 @@ export async function createHttpServer(
         clearInterval(expirySweep);
         stopRevokedListener();
         stopReplacedListener();
+        if (force) {
+            for (const client of syncWss.clients) {
+                client.terminate();
+            }
+        } else {
+            // A sync client reconnects with back-off and resumes or rebuilds; 4003 says why it was closed.
+            options.syncHub?.closeAll(CLOSE_CODES.shuttingDown, 'Server shutting down');
+        }
         for (const client of wss.clients) {
             if (force) {
                 client.terminate();
@@ -856,6 +922,7 @@ export async function createHttpServer(
     return {
         server,
         streamClientCount: () => streamClients.size,
+        syncClientCount: () => options.syncHub?.stats().sessions ?? 0,
         closeSockets,
         /** From now on `/api/rpc` answers `notStarted`; called before the sockets close. */
         beginShutdown: () => {
