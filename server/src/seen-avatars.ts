@@ -20,6 +20,7 @@
  */
 import sqliteService from '../../vrcx/src/services/sqlite.js';
 import { extractFileId } from '../../vrcx/src/shared/utils/fileUtils.js';
+import { ShutdownError } from './db/gateway.ts';
 import { runAsSeparateCaller } from './db/scopes.ts';
 import { log } from './log.ts';
 
@@ -112,11 +113,11 @@ async function readMeta(key) {
  * holds more than one batch in memory. Safe to run while new events arrive:
  * upserts are idempotent and order-independent.
  *
- * Every SQLite call here is synchronous (`node:sqlite`), and `await`ing one
- * only yields to other promises, not to timers or sockets. So one batch is one
- * uninterrupted stretch of the event loop, and it has to stay short: each
- * batch is a single read, a single write statement and the cursor update, then
- * a real yield.
+ * On the long-running server its statements run off the main thread, on the
+ * writer worker, but the rows are still mapped here, and with a direct
+ * connection (the short commands) every call is synchronous. So each batch is
+ * a single read, a single write statement and the cursor update, then a real
+ * yield.
  *
  * Found live (2026-12-05): this used to write one row per statement, 5000 feed
  * rows per batch. Each statement is its own commit and WAL sync, so on a
@@ -203,6 +204,19 @@ export async function backfill(userPrefix: string) {
 }
 
 /**
+ * A backfill cut short by shutdown resumes from its cursor at the next start,
+ * so that is not worth a warning, as with the other work shutdown refuses.
+ */
+function logBackfillFailure(table: string, err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (err instanceof ShutdownError) {
+        log.debug(`${table} backfill stopped by shutdown: ${message}`);
+        return;
+    }
+    log.warn(`${table} backfill failed: ${message}`);
+}
+
+/**
  * @param database The real `database` facade
  */
 export function installSeenAvatars(database: Record<string, Function>, dbVars: { userPrefix: string }) {
@@ -214,9 +228,7 @@ export function installSeenAvatars(database: Record<string, Function>, dbVars: {
         const prefix = dbVars.userPrefix;
         // Background, not awaited: a large feed must not delay login. A caller
         // of its own, so its statements are not counted as the login call's.
-        runAsSeparateCaller(() => backfill(prefix)).catch((err) =>
-            log.warn(`seen_avatars backfill failed: ${err.message}`)
-        );
+        runAsSeparateCaller(() => backfill(prefix)).catch((err) => logBackfillFailure('seen_avatars', err));
         return result;
     };
 

@@ -21,11 +21,9 @@
  *    dialog to raise.
  */
 import type { DatabaseSync } from 'node:sqlite';
-import { setImmediate } from 'node:timers';
 
 import { normaliseArgs, openConnection, runStatement, type SQLiteArgs } from './driver.ts';
 import { FENCE_MESSAGE, isFenced, resetFence, setFence } from './fence.ts';
-import { PacedSQLite } from './sqlite-pacer.ts';
 
 export { coerceParameter, normaliseArgs } from './driver.ts';
 
@@ -33,8 +31,8 @@ export { coerceParameter, normaliseArgs } from './driver.ts';
 let fence: Error | null = null;
 
 /**
- * Stops every statement on every connection from here on, the paced queue's
- * and the writer worker's included: each throws `reason`. For a process that
+ * Stops every statement on every connection from here on, the writer
+ * worker's included: each throws `reason`. For a process that
  * has lost the write lock (`lock.ts`), which must not write alongside the new
  * holder, not even what it still has queued. An open transaction is never
  * committed.
@@ -148,45 +146,15 @@ export class SQLiteShim {
 
 export const sqliteShim = new SQLiteShim();
 
-/** The pacer `window.SQLite` points at */
-let pacedSQLite: PacedSQLite | null = null;
-
 /**
  * Publish the shim as `window.SQLite`, which is where `src/services/sqlite.js`
  * looks for it. Must be called before importing any module that touches the DB.
  *
- * Published behind a {@link PacedSQLite}, so upstream loops of database calls
- * are time-sliced instead of holding the event loop; see `sqlite-pacer.ts`.
- * The shim itself is returned for server code that needs synchronous calls.
+ * Statements run synchronously, where they are made: only the short commands
+ * and tests use this connection. The long-running commands use the writer
+ * worker instead (`gateway.ts`).
  */
 export function installSQLiteGlobal(instance: SQLiteShim = sqliteShim) {
-    pacedSQLite = new PacedSQLite(instance);
-    globalThis.SQLite = pacedSQLite;
+    globalThis.SQLite = instance;
     return instance;
-}
-
-/**
- * Writes everything still queued behind the time-slicer before the connection
- * closes, and lets the callers waiting on those statements run: the time-slicer
- * only resumes on a timer, and shutdown has none left. Anything those callers
- * queue is written on the next pass.
- *
- * Called on the way out of `serve`, `pipeline` and `login` in `cli.ts`; a
- * queued write would otherwise be lost with the process. Bounded, so a
- * background writer like the update loop cannot hold shutdown open.
- */
-export async function flushPacedSQLite(): Promise<void> {
-    if (pacedSQLite === null) {
-        return;
-    }
-    for (let pass = 0; pass < 100; pass += 1) {
-        pacedSQLite.flush();
-        // The yield runs the promise continuations of the flushed statements,
-        // which is where any follow-up write is issued.
-        // oxlint-disable-next-line eslint/no-await-in-loop -- each pass must see the writes the last one issued
-        await new Promise((resolve) => setImmediate(resolve));
-        if (pacedSQLite.pending === 0) {
-            return;
-        }
-    }
 }

@@ -12,7 +12,7 @@ import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Gateway, ShutdownError, STALLED_MESSAGE } from '../../src/db/gateway.ts';
-import { runAsSeparateCaller, runInLane, scopeDatabaseCalls } from '../../src/db/scopes.ts';
+import { runAsSeparateCaller, runInLane, Scope, scopeDatabaseCalls } from '../../src/db/scopes.ts';
 import { startWriterWorker, type WriterClient } from '../../src/db/writer-client.ts';
 
 /** About 85 ms per million rows on a desktop CPU; this one runs well past the test's stall limit. */
@@ -159,7 +159,7 @@ describe('transaction ownership', () => {
     it('lets every caller into a transaction whose owner is not known', async () => {
         await asCaller(() => gateway.ExecuteNonQuery('SAVEPOINT s1'));
         expect(gateway.inTransaction).toBe(true);
-        // Joins it, as with the time-slicer, instead of waiting.
+        // Joins it instead of waiting: nobody is known to own it.
         expect(await asCaller(() => insert('inside'))).toBe(1);
         await asCaller(() => gateway.ExecuteNonQuery('ROLLBACK TO s1'));
         await asCaller(() => gateway.ExecuteNonQuery('RELEASE s1'));
@@ -236,6 +236,24 @@ describe('stalled transactions', () => {
             await other;
             expect(await values()).toEqual(['other']);
             expect(errors).toHaveBeenCalledWith(expect.stringMatching(/Rolled it back/));
+        } finally {
+            errors.mockRestore();
+        }
+    });
+
+    it("fails a call's own transaction with the stall's error, and never sends its COMMIT", async () => {
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+            await open({ stallMs: 150 });
+            let other: Promise<number>;
+            const outcome = gateway.runInTransaction(new Scope('interactive'), async () => {
+                await insert('owner');
+                other = asCaller(() => insert('other'));
+                await new Promise((resolve) => setTimeout(resolve, 400));
+            });
+            await expect(outcome).rejects.toThrow(STALLED_MESSAGE);
+            await other;
+            expect(await values()).toEqual(['other']);
         } finally {
             errors.mockRestore();
         }

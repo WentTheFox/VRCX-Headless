@@ -1,7 +1,7 @@
 /**
  * The long-running commands open the database on the writer worker. Upstream's
  * facade runs unchanged through it, and closing the handle writes everything
- * still queued first: nothing replaces the time-slicer's flush on the way out.
+ * still queued first, so nothing is lost on the way out.
  */
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

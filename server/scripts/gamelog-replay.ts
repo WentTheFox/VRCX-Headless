@@ -142,7 +142,6 @@ async function main() {
     process.env.VRCX_DATABASE = replayPath;
 
     const { migrate, openDatabase } = await import('../src/db/database.ts');
-    const { flushPacedSQLite } = await import('../src/db/connection.ts');
     const { buildUserAgent, readVersion } = await import('../src/globals.ts');
     const { installWebApi } = await import('../src/webapi-init.ts');
     const { mountHeadlessApp } = await import('../src/app.ts');
@@ -215,7 +214,6 @@ async function main() {
 
     // Some of upstream's writes are not awaited (a location row's time, a group name); let them land.
     await new Promise((resolve) => setTimeout(resolve, 2000));
-    await flushPacedSQLite();
     await handle.close();
     await fake.close();
 

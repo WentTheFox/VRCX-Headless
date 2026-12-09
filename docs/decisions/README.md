@@ -7,15 +7,21 @@ One record per architectural decision, in the short form of [MADR 4](https://adr
 - **When:** an open decision of the spec gets its record when the owner takes it, in the same change that records the answer in the spec. A record is not rewritten to change the decision: a new record supersedes it.
 - **Links:** each record links the spec section that states the decision and its reasons; the record gives the outcome and its consequences, not the full argument.
 
-| Record                                                  | Decision                                                 | Status                |
-| ------------------------------------------------------- | -------------------------------------------------------- | --------------------- |
-| [0001](0001-server-processes-game-log-lines.md)         | The server processes game-log lines itself               | accepted              |
-| [0002](0002-catch-up-quietly.md)                        | A client away for more than a minute catches up quietly  | accepted              |
-| [0003](0003-typescript-for-fork-modules.md)             | TypeScript for new fork modules                          | overtaken by 3aaee292 |
-| [0004](0004-workspace-package-and-shared-folder.md)     | `server` is a workspace package; a `shared/` folder      | accepted              |
-| [0005](0005-old-print-clean-up-on-the-server.md)        | The old-print clean-up runs on the server only           | accepted              |
-| [0006](0006-database-worker-first.md)                   | The database worker is built first                       | accepted              |
-| [0007](0007-commit-the-spec-folder.md)                  | When the spec folder is committed                        | accepted              |
-| [0008](0008-keep-the-chosen-plan.md)                    | The chosen plan is kept over the smaller one             | accepted              |
-| [0013](0013-bound-parameters-for-database-rpc.md)       | Bound parameters for the `db` target's value sites       | accepted              |
-| [0014](0014-rpc-route-findings-are-defence-in-depth.md) | The reviewed RPC routes are low severity, fixed in order | accepted              |
+| Record                                                  | Decision                                                  | Status                |
+| ------------------------------------------------------- | --------------------------------------------------------- | --------------------- |
+| [0001](0001-server-processes-game-log-lines.md)         | The server processes game-log lines itself                | accepted              |
+| [0002](0002-catch-up-quietly.md)                        | A client away for more than a minute catches up quietly   | accepted              |
+| [0003](0003-typescript-for-fork-modules.md)             | TypeScript for new fork modules                           | overtaken by 3aaee292 |
+| [0004](0004-workspace-package-and-shared-folder.md)     | `server` is a workspace package; a `shared/` folder       | accepted              |
+| [0005](0005-old-print-clean-up-on-the-server.md)        | The old-print clean-up runs on the server only            | accepted              |
+| [0006](0006-database-worker-first.md)                   | The database worker is built first                        | accepted              |
+| [0007](0007-commit-the-spec-folder.md)                  | When the spec folder is committed                         | accepted              |
+| [0008](0008-keep-the-chosen-plan.md)                    | The chosen plan is kept over the smaller one              | accepted              |
+| [0009](0009-one-copy-of-shared-packages.md)             | One copy of each shared package                           | proposed              |
+| [0010](0010-server-game-log-replay.md)                  | The server writes game-log rows from the desktop's lines  | proposed              |
+| [0011](0011-device-cursor-as-log-position.md)           | The desktop reader's cursor is a position in the log file | proposed              |
+| [0012](0012-desktop-outbox-storage.md)                  | The desktop outbox lives in IndexedDB                     | proposed              |
+| [0013](0013-bound-parameters-for-database-rpc.md)       | Bound parameters for the `db` target's value sites        | accepted              |
+| [0014](0014-rpc-route-findings-are-defence-in-depth.md) | The reviewed RPC routes are low severity, fixed in order  | accepted              |
+| [0015](0015-upstream-transactions-as-savepoints.md)     | Upstream transactions run as savepoints in one user write | proposed              |
+| [0016](0016-resync-keeps-desktop-instance-state.md)     | The resync keeps a running game's instance state          | proposed              |

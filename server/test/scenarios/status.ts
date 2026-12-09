@@ -43,7 +43,7 @@ export const SCENARIOS = {
     S10: expected('device-ingest'),
     S11: expected('sync-channel'),
     S12: expected('sync-channel'),
-    // Passes today: the time-slicer in front of `window.SQLite` covers it.
+    // Passes: statements run on the writer worker, off the main thread.
     S13: { waitsFor: 'database-worker', state: 'passing', largeDatabase: true },
     S14: expected('commit-gate'),
     S15: expected('commit-gate'),

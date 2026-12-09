@@ -49,7 +49,7 @@ import {
     waitForPipelineConnected,
     wsState
 } from './session.ts';
-import { fenceSQLite, flushPacedSQLite } from './db/connection.ts';
+import { fenceSQLite } from './db/connection.ts';
 import { FENCE_MESSAGE, fenceFlag } from './db/fence.ts';
 import { generateTotpSecret, totpProvisioningUri, verifyTotpCode } from './totp.ts';
 import { checkForUpdate } from './update-check.ts';
@@ -575,7 +575,6 @@ async function main() {
             console.log(`endpoint : ${AppDebug.endpointDomain}`);
             return 0;
         } finally {
-            await flushPacedSQLite();
             await handle.close();
         }
     }
@@ -588,7 +587,6 @@ async function main() {
             console.log('Logged out; saved credentials kept.');
             return 0;
         } finally {
-            await flushPacedSQLite();
             await handle.close();
         }
     }
@@ -809,12 +807,16 @@ async function main() {
             }));
             assertUpdateRepoEnv();
             const host = process.env.VRCX_SERVER_HOST || '0.0.0.0';
-            const port = Number(process.env.VRCX_SERVER_PORT) || 9000;
+            // 0 asks for any free port, so only an unset, blank or unreadable value means the default.
+            const configuredPort = Number(process.env.VRCX_SERVER_PORT?.trim() || Number.NaN);
+            const requestedPort = Number.isNaN(configuredPort) ? 9000 : configuredPort;
 
             await new Promise<void>((resolve, reject) => {
                 server.once('error', reject);
-                server.listen(port, host, () => resolve());
+                server.listen(requestedPort, host, () => resolve());
             });
+            const address = server.address();
+            const port = typeof address === 'object' && address !== null ? address.port : requestedPort;
             console.log(
                 `Listening on ${useHttps ? 'https' : 'http'}://${host}:${port}; requests wait for the database.`
             );
