@@ -111,6 +111,8 @@ Spec: 0.15. Depends on: nothing.
 
 Spec: 0.7 (first half). Depends on: nothing.
 
+**As built (9 December 2026), where it departs from the list below:** oxlint 1.86 does not accept `categories` inside an override, so the categories are set at the top level, which lints only fork code (`vrcx/` and `overlay/` are ignored there and use upstream's config). `typescript/no-base-to-string` is a warning: the fork turns untyped input into strings with `String()` on purpose. `vitest/valid-expect` allows two arguments (Vitest's message), and `promise/always-return` ignores the last callback of a chain.
+
 Measured on this tree with the installed oxlint 1.86.0 over `server client-web client-desktop scripts`: the `correctness` category raises 295 findings and `suspicious` 419, but 174 and 178 of them are two type-aware rules that report once per file "requires `strictNullChecks`" (`typescript/no-useless-default-assignment`, `typescript/no-unnecessary-boolean-literal-compare`), which the loose project cannot satisfy. The promise rules raise 4 `no-floating-promises` and 12 `no-misused-promises`. The work is split in two PRs so each stays reviewable.
 
 **Changes**
@@ -137,6 +139,8 @@ Measured on this tree with the installed oxlint 1.86.0 over `server client-web c
 ### P0T-05 Fork lint rules, part 2: suspicious, perf, cycles and boundaries
 
 Spec: 0.7 (second half). Depends on: P0T-04.
+
+**As built (9 December 2026), where it departs from the list below:** `typescript/no-unnecessary-type-conversion` is off, not fixed: without `strictNullChecks` a value typed string or boolean can still be null or undefined, so removing `String()` or `Boolean()` would change behaviour. Test files (`server/test/**`) turn off `eslint/no-await-in-loop` and `unicorn/consistent-function-scoping` wholesale: tests step through cases in order on shared state, and keep each helper beside the cases that use it. In source, each sequential await carries a disable comment with its reason, and the functions were moved to module scope.
 
 **Changes**
 
