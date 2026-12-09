@@ -15,9 +15,10 @@ namespace VRCX.Tests
     /// <summary>
     /// Upstream's LogWatcher against log files in a scratch directory. The device channel reads the game log through
     /// it, so these pin what it emits for recorded plays and how it behaves around Reset() and live lines.
-    /// LogWatcher takes its directory from the static Program stub; xunit runs the tests of one class one at a time,
-    /// and no other class calls Init().
+    /// LogWatcher takes its directory from the static Program stub; xunit runs the tests of one collection one at a
+    /// time, and every class that calls Init() is in this one.
     /// </summary>
+    [Collection("LogWatcher")]
     public sealed class LogWatcherTests : IDisposable
     {
         // Before every fixture, so SetDateTill lets all of their lines through.
