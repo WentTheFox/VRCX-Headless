@@ -13,7 +13,6 @@
  */
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 
 import {
     diffTable,
@@ -25,6 +24,7 @@ import {
     type Row
 } from './gamelog-replay-diff.ts';
 import { copyDatabase } from './gamelog-replay-copy.ts';
+import { openConnection } from '../src/db/driver.ts';
 
 const REPOSITORY = path.resolve(import.meta.dirname, '../..');
 
@@ -68,7 +68,7 @@ function isInside(child: string, parent: string): boolean {
 }
 
 function readRows(databasePath: string, table: string, from: string, to: string) {
-    const db = new DatabaseSync(databasePath, { readOnly: true });
+    const db = openConnection(databasePath, { readOnly: true });
     try {
         const exists = db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(table);
         if (!exists) return [];
@@ -127,7 +127,7 @@ async function main() {
     copyDatabase(source, referencePath);
     copyDatabase(source, replayPath);
 
-    const scratch = new DatabaseSync(replayPath);
+    const scratch = openConnection(replayPath);
     for (const table of Object.keys(GAMELOG_TABLES)) {
         const exists = scratch.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(table);
         if (exists) {
@@ -141,8 +141,8 @@ async function main() {
     refuseOffLoopbackFetch();
     process.env.VRCX_DATABASE = replayPath;
 
-    const { migrate, openDatabase } = await import('../src/db.ts');
-    const { flushPacedSQLite } = await import('../src/shims/sqlite.ts');
+    const { migrate, openDatabase } = await import('../src/db/database.ts');
+    const { flushPacedSQLite } = await import('../src/db/connection.ts');
     const { buildUserAgent, readVersion } = await import('../src/globals.ts');
     const { installWebApi } = await import('../src/webapi-init.ts');
     const { mountHeadlessApp } = await import('../src/app.ts');
@@ -216,7 +216,7 @@ async function main() {
     // Some of upstream's writes are not awaited (a location row's time, a group name); let them land.
     await new Promise((resolve) => setTimeout(resolve, 2000));
     await flushPacedSQLite();
-    handle.close();
+    await handle.close();
     await fake.close();
 
     const facts = { closeTimes, locationLines, closedLocations, closeWindowMs: CLOSE_WINDOW_MS };
