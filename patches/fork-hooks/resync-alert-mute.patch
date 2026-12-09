@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Raise no alerts while a client rebuilds its state after a sync gap
+
+A client that has missed part of the server's sync stream rebuilds its
+friends, favourites and feeds in place. That rebuild replays state the
+client only now catches up on, and upstream's notification store treats
+the derived entries as new: on a test resync, friends who had come online
+during the gap raised one XSOverlay and OVR Toolkit alert each, as if they
+had just logged in. Alarms, window flashes, speech and toasts for old
+events are noise at best, and in VR they are intrusive.
+
+While the fork's resync flag (overlay src/shared/utils/resyncState.js) is
+set, playNoty and playNotyAlarm return before doing anything; with it
+clear they behave as upstream's. The headless server never sets the flag.
+Both functions are closures inside the store's setup and are called
+directly from it, so no alias or overlay module can reach them: the early
+return has to sit in their bodies. A contract test checks that every alert
+sink in the notification store is reached only through these two.
+
+Patch-Topic: fork-hooks
+Patch-Name: resync-alert-mute
+---
+ src/stores/notification/index.js | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/src/stores/notification/index.js b/src/stores/notification/index.js
+index 6f46548232fd1c78e3feae0369d0e730136f2f9b..e459879dcc7b84529efa415d7c36eef6e30c3e1a 100644
+--- a/src/stores/notification/index.js
++++ b/src/stores/notification/index.js
+@@ -30,6 +30,7 @@ import { database, dbVars } from '../../services/database';
+ import { getNotificationCategory, getNotificationTs } from '../../shared/utils/notificationCategory';
+ import { isTempAutoAcceptSender } from '../../shared/utils/tempAutoAccept';
+ import { useGameLogNotifications } from './gameLogNotifications'; // fork
++import { isResyncing } from '../../shared/utils/resyncState'; // fork
+ import { AppDebug } from '../../services/appConfig';
+ import { createOverlayDispatch } from './overlayDispatch';
+ import { flashWindow } from '../../shared/utils/base/ui';
+@@ -865,6 +866,9 @@ export const useNotificationStore = defineStore('Notification', () => {
+      * @param {object} noty
+      */
+     function playNotyAlarm(noty) {
++        if (isResyncing()) {
++            return;
++        }
+         if (!watchState.isFriendsLoaded) {
+             return;
+         }
+@@ -884,6 +888,9 @@ export const useNotificationStore = defineStore('Notification', () => {
+      * @param noty
+      */
+     function playNoty(noty) {
++        if (isResyncing()) {
++            return;
++        }
+         if (userStore.currentUser.status === 'busy' || !watchState.isFriendsLoaded) {
+             return;
+         }
