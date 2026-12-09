@@ -6,10 +6,11 @@ Subject: Raise no alerts while a client rebuilds its state after a sync gap
 A client that has missed part of the server's sync stream rebuilds its
 friends, favourites and feeds in place. That rebuild replays state the
 client only now catches up on, and upstream's notification store treats
-the derived entries as new: on a test resync, friends who had come online
-during the gap raised one XSOverlay and OVR Toolkit alert each, as if they
-had just logged in. Alarms, window flashes, speech and toasts for old
-events are noise at best, and in VR they are intrusive.
+the derived entries as new. The resync spike's record (decision record
+0016) found it: friends who had come online during a gap raised one
+XSOverlay and OVR Toolkit alert each, as if they had just logged in.
+Alarms, window flashes, speech and toasts for old events are noise at
+best, and in VR they are intrusive.
 
 While the fork's resync flag (overlay src/shared/utils/resyncState.js) is
 set, playNoty and playNotyAlarm return before doing anything; with it
@@ -17,7 +18,7 @@ clear they behave as upstream's. The headless server never sets the flag.
 Both functions are closures inside the store's setup and are called
 directly from it, so no alias or overlay module can reach them: the early
 return has to sit in their bodies. A contract test checks that every alert
-sink in the notification store is reached only through these two.
+sink in the app is reached only through these two.
 
 Patch-Topic: fork-hooks
 Patch-Name: resync-alert-mute
