@@ -27,6 +27,7 @@
  * Server-owned and additive, like `seen_avatars`.
  */
 import sqliteService from '../../vrcx/src/services/sqlite.js';
+import { runAsSeparateCaller } from './db/scopes.ts';
 import { ensureTable, isValidId } from './entity-cache.ts';
 import { log } from './log.ts';
 
@@ -396,8 +397,9 @@ export function installEntityCacheBackfill(database: Record<string, Function>, d
     const originalInit = database.initUserTables.bind(database);
     database.initUserTables = async function entityCacheBackfillInit(userId) {
         const result = await originalInit(userId);
-        // Background, not awaited: a large history must not delay login.
-        backfillEntityCache(dbVars.userPrefix).catch((err) =>
+        // Background, not awaited: a large history must not delay login. A
+        // caller of its own, so its statements are not counted as the login call's.
+        runAsSeparateCaller(() => backfillEntityCache(dbVars.userPrefix)).catch((err) =>
             log.warn(`entity_cache backfill failed: ${err instanceof Error ? err.message : String(err)}`)
         );
         return result;

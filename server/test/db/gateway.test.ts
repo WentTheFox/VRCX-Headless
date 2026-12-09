@@ -1,0 +1,282 @@
+/**
+ * The gateway in front of the writer worker, on a real worker and a temp
+ * file: who owns a transaction, what waits for it, when a silent owner is
+ * rolled back, and which statement goes next.
+ */
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { Gateway, ShutdownError, STALLED_MESSAGE } from '../../src/db/gateway.ts';
+import { runAsSeparateCaller, runInLane, scopeDatabaseCalls } from '../../src/db/scopes.ts';
+import { startWriterWorker, type WriterClient } from '../../src/db/writer-client.ts';
+
+/** About 85 ms per million rows on a desktop CPU; this one runs well past the test's stall limit. */
+const SLOW_SQL =
+    'WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 8000000) SELECT count(*) FROM c';
+
+let dir: string;
+let writer: WriterClient;
+let gateway: Gateway;
+
+async function open(options: ConstructorParameters<typeof Gateway>[1] = {}) {
+    writer = await startWriterWorker(path.join(dir, 'VRCX.sqlite3'), {
+        fence: new Int32Array(new SharedArrayBuffer(4))
+    });
+    gateway = new Gateway(writer, { monitor: false, ...options });
+    await gateway.exec('CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)');
+}
+
+/** Runs `fn` as a caller of its own. */
+const asCaller = <T>(fn: () => T): T => runAsSeparateCaller(fn);
+
+const insert = (v: string) => gateway.ExecuteNonQuery('INSERT INTO t (v) VALUES (@v)', { '@v': v });
+
+async function values(): Promise<string[]> {
+    return (await gateway.Execute('SELECT v FROM t ORDER BY id')).map((row) => row[0]);
+}
+
+/** Whether `promise` has settled by the time the event loop has turned a few times. */
+async function settledSoon(promise: Promise<unknown>, ms = 50): Promise<boolean> {
+    let settled = false;
+    promise.then(
+        () => (settled = true),
+        () => (settled = true)
+    );
+    await new Promise((resolve) => setTimeout(resolve, ms));
+    return settled;
+}
+
+beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), 'vrcx-gateway-'));
+});
+
+afterEach(async () => {
+    await gateway?.close().catch(() => {});
+    gateway = undefined;
+    rmSync(dir, { recursive: true, force: true });
+});
+
+describe('the window.SQLite contract', () => {
+    beforeEach(() => open());
+
+    it('resolves with what the in-process shim returns', async () => {
+        expect(await gateway.ExecuteInsert('INSERT INTO t (v) VALUES (@v)', new Map([['@v', 'a']]))).toBe(1);
+        expect(await gateway.ExecuteNonQuery("UPDATE t SET v = 'b'")).toBe(1);
+        expect(await gateway.Execute('SELECT id, v FROM t')).toEqual([[1, 'b']]);
+        expect(await gateway.ExecuteJson('SELECT id, v FROM t')).toBe('[[1,"b"]]');
+    });
+
+    it("rejects with the driver's own error text", async () => {
+        await expect(gateway.Execute('SELECT * FROM nope')).rejects.toThrow(/^no such table: nope$/);
+    });
+
+    it('refuses a value it cannot bind at once', async () => {
+        await expect(gateway.Execute('SELECT @v', { '@v': { a: 1 } })).rejects.toThrow(TypeError);
+    });
+});
+
+describe('transaction ownership', () => {
+    beforeEach(() => open());
+
+    it("holds a second caller's statement until the open transaction closes, and keeps it out of it", async () => {
+        let other: Promise<number>;
+        await asCaller(async () => {
+            await gateway.ExecuteNonQuery('BEGIN');
+            await insert('owner');
+            other = asCaller(() => insert('other'));
+            expect(await settledSoon(other)).toBe(false);
+            await gateway.ExecuteNonQuery('ROLLBACK');
+        });
+        await other;
+        expect(await values()).toEqual(['other']);
+    });
+
+    it("makes a second caller's BEGIN wait rather than fail", async () => {
+        let second: Promise<void>;
+        await asCaller(async () => {
+            await gateway.ExecuteNonQuery('BEGIN');
+            second = asCaller(async () => {
+                await gateway.ExecuteNonQuery('BEGIN');
+                await insert('second');
+                await gateway.ExecuteNonQuery('COMMIT');
+            });
+            await insert('first');
+            expect(await settledSoon(second)).toBe(false);
+            await gateway.ExecuteNonQuery('COMMIT');
+        });
+        await second;
+        expect(await values()).toEqual(['first', 'second']);
+    });
+
+    it("fails the owner's own second BEGIN as SQLite does", async () => {
+        await asCaller(async () => {
+            await gateway.ExecuteNonQuery('BEGIN');
+            await expect(gateway.ExecuteNonQuery('BEGIN')).rejects.toThrow(
+                'cannot start a transaction within a transaction'
+            );
+            await gateway.ExecuteNonQuery('COMMIT');
+        });
+        expect(gateway.inTransaction).toBe(false);
+    });
+
+    it('lets every caller into a transaction whose owner is not known', async () => {
+        await asCaller(() => gateway.ExecuteNonQuery('SAVEPOINT s1'));
+        expect(gateway.inTransaction).toBe(true);
+        // Joins it, as with the time-slicer, instead of waiting.
+        expect(await asCaller(() => insert('inside'))).toBe(1);
+        await asCaller(() => gateway.ExecuteNonQuery('ROLLBACK TO s1'));
+        await asCaller(() => gateway.ExecuteNonQuery('RELEASE s1'));
+        expect(await values()).toEqual([]);
+    });
+
+    it('runs a statement that arrives while a BEGIN waits for the ones in flight after the transaction', async () => {
+        const slow = asCaller(() => gateway.Execute(SLOW_SQL));
+        let late: Promise<number>;
+        const owner = asCaller(async () => {
+            const begun = gateway.ExecuteNonQuery('BEGIN');
+            // Arrives after the BEGIN, while the slow statement is still in flight.
+            late = asCaller(() => insert('late'));
+            await begun;
+            await insert('owner');
+            await gateway.ExecuteNonQuery('ROLLBACK');
+        });
+        await Promise.all([slow, owner, late]);
+        expect(await values()).toEqual(['late']);
+    });
+
+    it('treats a statement from a call that has already returned as a separate caller', async () => {
+        let lateBegin: Promise<number>;
+        const facade = {
+            async leaveSomethingBehind() {
+                // Outlives the call: by the time it runs, the call's scope is closed.
+                lateBegin = new Promise((resolve, reject) =>
+                    setTimeout(() => gateway.ExecuteNonQuery('BEGIN').then(resolve, reject), 10)
+                );
+            }
+        };
+        scopeDatabaseCalls(facade);
+        await facade.leaveSomethingBehind();
+        await lateBegin;
+        // No known owner: another caller is let in at once rather than held.
+        expect(await asCaller(() => insert('joined'))).toBe(1);
+        await gateway.ExecuteNonQuery('COMMIT');
+        expect(await values()).toEqual(['joined']);
+    });
+});
+
+describe('stalled transactions', () => {
+    it('does not roll back an owner whose statement is still running', async () => {
+        await open({ stallMs: 150 });
+        let other: Promise<number>;
+        await asCaller(async () => {
+            await gateway.ExecuteNonQuery('BEGIN');
+            other = asCaller(() => insert('other'));
+            // Longer than the stall limit, while another caller waits.
+            await gateway.Execute(SLOW_SQL);
+            await insert('owner');
+            await gateway.ExecuteNonQuery('COMMIT');
+        });
+        await other;
+        expect(await values()).toEqual(['owner', 'other']);
+    });
+
+    it('rolls back an owner silent after a reply while others wait, and fails its COMMIT', async () => {
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+            await open({ stallMs: 150 });
+            let other: Promise<number>;
+            await asCaller(async () => {
+                await gateway.ExecuteNonQuery('BEGIN');
+                await insert('owner');
+                other = asCaller(() => insert('other'));
+                await new Promise((resolve) => setTimeout(resolve, 400));
+                await expect(gateway.ExecuteNonQuery('COMMIT')).rejects.toThrow(STALLED_MESSAGE);
+                // Its own ROLLBACK is a no-op.
+                expect(await gateway.ExecuteNonQuery('ROLLBACK')).toBe(0);
+            });
+            await other;
+            expect(await values()).toEqual(['other']);
+            expect(errors).toHaveBeenCalledWith(expect.stringMatching(/Rolled it back/));
+        } finally {
+            errors.mockRestore();
+        }
+    });
+
+    it('leaves a silent owner alone while nobody waits', async () => {
+        await open({ stallMs: 50 });
+        await asCaller(async () => {
+            await gateway.ExecuteNonQuery('BEGIN');
+            await insert('owner');
+            await new Promise((resolve) => setTimeout(resolve, 150));
+            await gateway.ExecuteNonQuery('COMMIT');
+        });
+        expect(await values()).toEqual(['owner']);
+    });
+});
+
+describe('priority and flow', () => {
+    it('posts an interactive statement before the background ones still held', async () => {
+        await open();
+        const background = Array.from({ length: 100 }, (_, i) => asCaller(() => insert(`b${i}`)));
+        const interactive = runAsSeparateCaller(() => insert('interactive'), { lane: 'interactive' });
+        await Promise.all([...background, interactive]);
+        const order = await values();
+        // At most the statements already in flight, and the one posted with it, ran first.
+        expect(order.indexOf('interactive')).toBeLessThanOrEqual(5);
+        expect(order.filter((v) => v.startsWith('b'))).toEqual(Array.from({ length: 100 }, (_, i) => `b${i}`));
+    });
+
+    it('keeps the order statements of one scope were issued in, whatever their lane', async () => {
+        await open();
+        const noise = Array.from({ length: 20 }, (_, i) => asCaller(() => insert(`n${i}`)));
+        const own = asCaller(() => {
+            const first = Array.from({ length: 10 }, (_, i) => insert(`s${i}`));
+            const last = runInLane('interactive', () => insert('s-last'));
+            return Promise.all([...first, last]);
+        });
+        await Promise.all([...noise, own]);
+        const order = await values();
+        const mine = order.filter((v) => v.startsWith('s'));
+        expect(mine).toEqual([...Array.from({ length: 10 }, (_, i) => `s${i}`), 's-last']);
+    });
+
+    it('keeps at most maxInFlight statements posted to the worker', async () => {
+        await open({ maxInFlight: 2 });
+        let posted = 0;
+        let most = 0;
+        const post = writer.post.bind(writer);
+        writer.post = (call) => {
+            posted += 1;
+            most = Math.max(most, posted);
+            return post(call).finally(() => {
+                posted -= 1;
+            });
+        };
+        await Promise.all(Array.from({ length: 30 }, (_, i) => asCaller(() => insert(`v${i}`))));
+        expect(most).toBe(2);
+        expect(gateway.stats()).toMatchObject({ queueDepth: 0, inFlight: 0 });
+        expect(gateway.stats().lanes.background.statements).toBeGreaterThanOrEqual(30);
+    });
+
+    it('refuses new statements after stopAccepting, and close waits for those held', async () => {
+        await open();
+        const held = Array.from({ length: 20 }, (_, i) => asCaller(() => insert(`h${i}`)));
+        gateway.stopAccepting();
+        await expect(insert('refused')).rejects.toBeInstanceOf(ShutdownError);
+        await gateway.close();
+        await Promise.all(held);
+        gateway = undefined;
+    });
+
+    it('fails what is in flight when the worker goes away', async () => {
+        await open();
+        const pending = asCaller(() => gateway.Execute(SLOW_SQL));
+        await writer.close(0);
+        await expect(pending).rejects.toThrow(/terminated|closed/);
+        await expect(insert('after')).rejects.toThrow(/closed/);
+        gateway = undefined;
+    });
+});

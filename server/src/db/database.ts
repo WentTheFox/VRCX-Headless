@@ -14,8 +14,10 @@ import { installSeenAvatars } from '../seen-avatars.ts';
 import { repoRoot } from '../globals.ts';
 import { log } from '../log.ts';
 import { resolveDatabasePath } from '../paths.ts';
-import { scopeDatabaseCalls } from './sqlite-pacer.ts';
 import { installSQLiteGlobal, SQLiteShim } from './connection.ts';
+import { Gateway } from './gateway.ts';
+import { scopeDatabaseCalls } from './scopes.ts';
+import { startWriterWorker } from './writer-client.ts';
 
 /**
  * Target schema version, as hardcoded in `updateDatabaseVersion()` in
@@ -40,17 +42,37 @@ export function readTargetDatabaseVersion(): number {
     return fallback;
 }
 
+/** The `window.SQLite` contract; every method may return its value or a promise of it. */
+export type SQLiteContract = {
+    Execute(sql: string, args?: Record<string, unknown> | Map<string, unknown> | null): any[][] | Promise<any[][]>;
+    ExecuteJson(sql: string, args?: Record<string, unknown> | Map<string, unknown> | null): string | Promise<string>;
+    ExecuteNonQuery(
+        sql: string,
+        args?: Record<string, unknown> | Map<string, unknown> | null
+    ): number | Promise<number>;
+    ExecuteInsert(sql: string, args?: Record<string, unknown> | Map<string, unknown> | null): number | Promise<number>;
+};
+
 export type DatabaseHandle = {
     databasePath: string;
-    sqlite: SQLiteShim;
+    /** The in-process connection, for synchronous calls; null when the writer worker owns the connection */
+    sqlite: SQLiteShim | null;
+    /** What `window.SQLite` points at, in either mode: `await handle.sql.Execute(...)` */
+    sql: SQLiteContract;
     database: Record<string, Function>;
     dbVars: { userId: string; userPrefix: string; maxTableSize: number; searchTableSize: number };
     configRepository: any;
-    close: () => void;
+    /** With a direct connection, closes it at once; with the worker, once what is queued has run */
+    close: () => Promise<void>;
 };
 
+/**
+ * @param [options] `connection`: `'direct'` (the default) opens the file on
+ *   this thread, behind the time-slicer; `'worker'` starts the writer worker
+ *   and installs a gateway to it as `window.SQLite`.
+ */
 export async function openDatabase(
-    options: { readOnly?: boolean; create?: boolean; databasePath?: string } = {}
+    options: { readOnly?: boolean; create?: boolean; databasePath?: string; connection?: 'direct' | 'worker' } = {}
 ): Promise<DatabaseHandle> {
     const resolved = resolveDatabasePath();
     const databasePath = options.databasePath ? path.resolve(options.databasePath) : resolved.databasePath;
@@ -66,10 +88,26 @@ export async function openDatabase(
         log.info(`Creating a new database at ${databasePath}`);
     }
 
-    const sqlite = new SQLiteShim().open(databasePath, {
-        readOnly: options.readOnly === true
-    });
-    installSQLiteGlobal(sqlite);
+    let sqlite: SQLiteShim | null = null;
+    let close: () => Promise<void>;
+    if (options.connection === 'worker') {
+        const writer = await startWriterWorker(databasePath, { readOnly: options.readOnly === true });
+        const gateway = new Gateway(writer);
+        globalThis.SQLite = gateway;
+        close = () => gateway.close();
+    } else {
+        const shim = new SQLiteShim().open(databasePath, {
+            readOnly: options.readOnly === true
+        });
+        sqlite = shim;
+        installSQLiteGlobal(shim);
+        close = () => {
+            // At once, so a caller that does not await it is closed all the same.
+            shim.close();
+            return Promise.resolve();
+        };
+    }
+    const sql: SQLiteContract = globalThis.SQLite;
 
     // Imported *after* `window.SQLite` exists. These are the real upstream
     // modules; the alias map in server/aliases.ts swaps out their browser-only
@@ -90,10 +128,11 @@ export async function openDatabase(
     return {
         databasePath,
         sqlite,
+        sql,
         database,
         dbVars,
         configRepository,
-        close: () => sqlite.close()
+        close
     };
 }
 

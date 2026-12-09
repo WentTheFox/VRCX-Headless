@@ -696,10 +696,11 @@ async function main() {
         const handle: import('./db/database.ts').DatabaseHandle = {
             databasePath,
             sqlite: null as any,
+            sql: null as any,
             database: null as any,
             dbVars: null as any,
             configRepository: null as any,
-            close: () => {}
+            close: () => Promise.resolve()
         };
         let stores: Awaited<ReturnType<typeof bootstrapSession>>['stores'] | null = null;
         // `PUT /api/import` (db/import.ts) stages a database and stops the

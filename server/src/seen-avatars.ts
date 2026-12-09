@@ -20,6 +20,7 @@
  */
 import sqliteService from '../../vrcx/src/services/sqlite.js';
 import { extractFileId } from '../../vrcx/src/shared/utils/fileUtils.js';
+import { runAsSeparateCaller } from './db/scopes.ts';
 import { log } from './log.ts';
 
 /** Feed rows read, merged and written per turn of the event loop. */
@@ -207,8 +208,11 @@ export function installSeenAvatars(database: Record<string, Function>, dbVars: {
         await sqliteService.executeNonQuery(CREATE_TABLE);
         await sqliteService.executeNonQuery(CREATE_META);
         const prefix = dbVars.userPrefix;
-        // Background, not awaited: a large feed must not delay login.
-        backfill(prefix).catch((err) => log.warn(`seen_avatars backfill failed: ${err.message}`));
+        // Background, not awaited: a large feed must not delay login. A caller
+        // of its own, so its statements are not counted as the login call's.
+        runAsSeparateCaller(() => backfill(prefix)).catch((err) =>
+            log.warn(`seen_avatars backfill failed: ${err.message}`)
+        );
         return result;
     };
 

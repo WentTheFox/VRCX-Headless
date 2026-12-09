@@ -68,54 +68,26 @@
 
 // The real timer and clock, not the globals: a test that fakes timers must
 // not stop the database from answering.
-import { AsyncLocalStorage } from 'node:async_hooks';
 import { performance } from 'node:perf_hooks';
 import { clearTimeout, setImmediate, setTimeout } from 'node:timers';
 
 import { log } from '../log.ts';
+import { TRANSACTION_STALL_MS } from './gateway.ts';
+import { callScope, type Scope } from './scopes.ts';
+
+// Where the tests and older callers look for them.
+export { runAsSeparateCaller, scopeDatabaseCalls } from './scopes.ts';
 
 const realNow = performance.now.bind(performance);
 
 /** How long one turn of the event loop may spend on queued statements. */
 export const SLICE_BUDGET_MS = 50;
 
-/** How long an open transaction's owner may issue nothing, while others wait, before it is rolled back. */
-export const TRANSACTION_STALL_MS = 5000;
+// Shared with the gateway, which applies the same rule to the writer worker.
+export { TRANSACTION_STALL_MS };
 
 const BEGIN = /^\s*BEGIN\b/i;
 const ROLLBACK = /^\s*ROLLBACK\s*;?\s*$/i;
-
-/**
- * The current `database` call scope: an object per top-level facade call,
- * shared by facade calls made inside it. Undefined outside the facade.
- */
-const callScope: AsyncLocalStorage<Record<string, any> | undefined> = new AsyncLocalStorage();
-
-/**
- * Runs `fn` as a caller of its own, whatever the calling context inherited.
- * The tests use it to play several callers.
- */
-export function runAsSeparateCaller<T>(fn: () => T): T {
-    return callScope.run({}, fn);
-}
-
-/**
- * Gives every method of the `database` facade a call scope, which is what owns
- * a transaction the method begins. A call made inside another facade call
- * shares its scope. `begin`/`commit` run with none: see the module comment.
- */
-export function scopeDatabaseCalls(database: Record<string, unknown>) {
-    for (const [name, method] of Object.entries(database)) {
-        if (typeof method !== 'function') {
-            continue;
-        }
-        const unowned = name === 'begin' || name === 'commit';
-        database[name] = function scopedDatabaseCall(...args) {
-            const scope = unowned ? undefined : (callScope.getStore() ?? {});
-            return callScope.run(scope, () => method.apply(this, args));
-        };
-    }
-}
 
 export class PacedSQLite {
     #target: import('./connection.ts').SQLiteShim;
@@ -128,7 +100,7 @@ export class PacedSQLite {
         method: string;
         sql: string;
         args: unknown;
-        owner: Record<string, any> | undefined;
+        owner: Scope | undefined;
         resolve: (value: unknown) => void;
         reject: (err: unknown) => void;
     }[] = [];
@@ -136,11 +108,11 @@ export class PacedSQLite {
     /** Fires when the open transaction's owner would count as stalled */
     #stallTimer: ReturnType<typeof setTimeout> | null = null;
     /** The open transaction's owner; null when none is open or its owner is not known */
-    #txOwner: Record<string, any> | null = null;
+    #txOwner: Scope | null = null;
     /** When the open transaction's owner last ran a statement. */
     #txActiveAt = 0;
     /** Owners whose transaction was rolled back for stalling */
-    #expired: WeakSet<Record<string, any>> = new WeakSet();
+    #expired: WeakSet<Scope> = new WeakSet();
 
     constructor(
         target: import('./connection.ts').SQLiteShim,
