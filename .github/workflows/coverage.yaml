@@ -1,6 +1,6 @@
 name: Coverage
 
-# Floors on test coverage (scripts/coverage.mjs holds the numbers): overall
+# Floors on test coverage (scripts/coverage.mts holds the numbers): overall
 # coverage per suite, and a higher bar for the lines a pull request or push
 # changes. Only the fork's lines count as changed, so an upstream sync is not
 # judged on upstream's code. ci.yaml's test jobs stay as
@@ -41,7 +41,7 @@ jobs:
           # A manual run, or a push whose previous commit is gone (a force
           # push), has no base: only the overall floors apply.
           if [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-              node scripts/coverage.mjs --base="$BASE"
+              node scripts/coverage.mts --base="$BASE"
           else
-              node scripts/coverage.mjs
+              node scripts/coverage.mts
           fi

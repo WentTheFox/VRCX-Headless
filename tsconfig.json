@@ -1,0 +1,30 @@
+{
+    "compilerOptions": {
+        "target": "ESNext",
+        "module": "ESNext",
+        "moduleResolution": "bundler",
+        "lib": ["ESNext", "DOM", "DOM.Iterable"],
+        "types": ["node"],
+        "noEmit": true,
+        "allowImportingTsExtensions": true,
+        "allowJs": false,
+        "esModuleInterop": true,
+        "skipLibCheck": true,
+        "resolveJsonModule": true,
+        "verbatimModuleSyntax": true,
+        "erasableSyntaxOnly": true,
+        "forceConsistentCasingInFileNames": true,
+        "strict": false,
+        "noImplicitAny": false
+    },
+    "include": [
+        "server/globals.d.ts",
+        "server/**/*.ts",
+        "server/**/*.mts",
+        "client-web/**/*.ts",
+        "client-desktop/**/*.ts",
+        "scripts/**/*.ts",
+        "scripts/**/*.mts"
+    ],
+    "exclude": ["**/node_modules", "vrcx"]
+}

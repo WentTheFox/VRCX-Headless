@@ -24,7 +24,7 @@
 // have the client install a real, newer release of the fork's own repository
 // for its platform, which is what the updater does anyway.
 
-/** This build's own release repository; kept equal to src/shared/constants/link.js and server/src/update-release.js. */
+/** This build's own release repository; kept equal to src/shared/constants/link.js and server/src/update-release.ts. */
 const DEFAULT_UPDATE_REPO = 'WentTheFox/VRCX-Headless';
 
 const RELEASE_DOWNLOAD_URL =

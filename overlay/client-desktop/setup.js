@@ -3,12 +3,12 @@
  * `client-desktop/setup.html`'s real entry, loaded by
  * `src-electron/main.js`'s `loadServerSetup()` whenever there's no already-
  * connected, still-valid server session. Same hand-rolled-DOM approach as
- * `client-web/bootstrap.js`'s login form (no dependency on `src/**`, no
+ * `client-web/bootstrap.ts`'s login form (no dependency on `src/**`, no
  * Vite build needed beyond bundling this file itself), plus a server URL
  * step first — "always external" (decided with the user) means there's no
  * same-origin default to assume.
  *
- * Mirrors `client-web/bootstrap.js`'s TOTP flow exactly (same one-shot
+ * Mirrors `client-web/bootstrap.ts`'s TOTP flow exactly (same one-shot
  * enrollment design, same `checkTotpSetupNeeded` status-code convention),
  * just routed through `window.vrcxDesktopAgent` (main-process IPC) instead
  * of same-origin `fetch`, and with a Server URL field first since there's
@@ -377,7 +377,7 @@ async function startOidcLogin(url) {
  * First-run enrollment: a QR code for `uri`, the raw secret for manual
  * entry, and a confirm-code field proving it was actually scanned/entered
  * correctly before anything is persisted server-side. Same one-shot design
- * as `client-web/bootstrap.js`'s own setup form — once confirmed, the
+ * as `client-web/bootstrap.ts`'s own setup form — once confirmed, the
  * server refuses both TOTP routes unconditionally, so this screen never
  * comes back after the first success.
  *

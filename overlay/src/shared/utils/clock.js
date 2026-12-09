@@ -5,7 +5,7 @@
  *
  * On a live client (web or desktop), `Date.now()` is exactly correct — the
  * computation only ever runs while that client is open. The headless server
- * aliases this file (`server/aliases.js`) to a version bounded by desktop
+ * aliases this file (`server/aliases.ts`) to a version bounded by desktop
  * agent connectivity instead, since the server itself runs independently of
  * whether anyone's actual game session is still live.
  */

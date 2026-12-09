@@ -51,7 +51,7 @@ services:
     environment:
       VRCX_LOG_LEVEL: info
       # Optional: skips browser enrollment (see "TOTP setup"). Generate one from a checkout with:
-      #   node --input-type=module -e "import('./server/src/totp.js').then(({generateTotpSecret}) => console.log(generateTotpSecret()))"
+      #   node --input-type=module -e "import('./server/src/totp.ts').then(({generateTotpSecret}) => console.log(generateTotpSecret()))"
       VRCX_SERVER_TOTP_SECRET: ...
     command: serve
     restart: unless-stopped

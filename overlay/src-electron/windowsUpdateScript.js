@@ -1,5 +1,5 @@
 // Fork-only (CLAUDE.md §5). Builds the `apply-update.vbs` that `scheduleWindowsInstallAfterUpdate()` (main.js)
-// hands the install-then-relaunch chain to. Kept out of main.js so `server/test/windows-update-script.test.js`
+// hands the install-then-relaunch chain to. Kept out of main.js so `server/test/windows-update-script.test.ts`
 // can run the real script against dummy executables.
 //
 // A VBScript run by wscript.exe instead of a .bat: it has no console window at all, and it checks processes

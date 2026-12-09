@@ -51,6 +51,6 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - name: Fork lines in upstream files (oxfmt)
-        run: node scripts/check-upstream-format.mjs
+        run: node scripts/check-upstream-format.mts
       - name: The fork's C# files (dotnet format)
-        run: node scripts/dotnet-format.mjs --check
+        run: node scripts/dotnet-format.mts --check

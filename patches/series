@@ -1,4 +1,4 @@
-# Apply order of the fork's patches on top of the vrcx submodule (scripts/vrcx-patches.mjs).
+# Apply order of the fork's patches on top of the vrcx submodule (scripts/vrcx-patches.mts).
 # Written by `pnpm run vrcx:export`; to reorder, reorder the commits in vrcx/ and export.
 build-and-packaging/package-json-fork-identity.patch
 build-and-packaging/electron-builder-fork-branding.patch

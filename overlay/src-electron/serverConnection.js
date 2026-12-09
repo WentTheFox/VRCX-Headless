@@ -58,7 +58,7 @@ let agentSocket = null;
 /** @type {NodeJS.Timeout | null} */
 let agentReconnectTimer = null;
 /**
- * The relayed pipeline connection (`client-desktop/shims/pipeline-relay.js`)
+ * The relayed pipeline connection (`client-desktop/shims/pipeline-relay.ts`)
  * — unlike `agentSocket`, this isn't kept alive by main.js itself; the
  * renderer's own `websocket.js` retry loop (unmodified) drives reconnects by
  * constructing a fresh relay `WebSocket` object, which calls
@@ -71,7 +71,7 @@ let streamSocket = null;
 /**
  * Names this app instance to the server (`X-Vrcx-Client` on RPC calls,
  * `?client=` on the stream socket) so settings sync does not echo this
- * instance's own config writes back to it. See `server/src/config-sync.js`.
+ * instance's own config writes back to it. See `server/src/config-sync.ts`.
  */
 const rpcClientId = require('crypto').randomUUID();
 /**
@@ -327,7 +327,7 @@ function closeStreamSocket() {
 }
 
 /**
- * `client-desktop/shims/pipeline-relay.js`'s counterpart: opens the real
+ * `client-desktop/shims/pipeline-relay.ts`'s counterpart: opens the real
  * `/api/stream` connection here (where the server token actually lives) and
  * forwards every frame to the renderer's relayed `WebSocket` object
  * verbatim, so `src/services/websocket.js`'s unmodified `handlePipeline`
@@ -373,11 +373,11 @@ ipcMain.on('vrcx-stream-close', () => {
 
 /**
  * Rotates the stored token into a fresh one with a full new expiry
- * (`server/src/http-server.js`'s `/api/session/refresh`,
- * `server/src/http-auth.js`'s `SESSION_TTL_MS`) instead of just probing
+ * (`server/src/http-server.ts`'s `/api/session/refresh`,
+ * `server/src/http-auth.ts`'s `SESSION_TTL_MS`) instead of just probing
  * validity — every launch that still has a good token slides the "stay
  * logged in" window forward rather than counting down from the original
- * pairing. Same shape as `client-web/bootstrap.js`'s `refreshSession()`.
+ * pairing. Same shape as `client-web/bootstrap.ts`'s `refreshSession()`.
  * 401 (or any other failure) means the stored token is missing, expired,
  * or the server rejected it outright — falls through to the setup screen.
  *
@@ -717,7 +717,7 @@ async function connectToServer(url, code) {
 
 /**
  * `/api/totp/setup`'s status code doubles as "is this server already
- * enrolled?" — same convention `client-web/bootstrap.js` relies on. 200
+ * enrolled?" — same convention `client-web/bootstrap.ts` relies on. 200
  * means no (hands back a fresh secret + QR URI), 403 means yes.
  *
  * @param {string} url
@@ -1014,7 +1014,7 @@ ipcMain.handle('vrcx-rpc', async (_event, target, method, args) => {
 // #endregion
 
 /**
- * Relays `GET /api/update-check` (`server/src/update-check.js`) the same
+ * Relays `GET /api/update-check` (`server/src/update-check.ts`) the same
  * way every other server-facing call here does — the renderer can't reach
  * the server directly (CORS), so main.js does the authenticated fetch and
  * hands back the JSON.

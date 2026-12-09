@@ -2,7 +2,7 @@
 // server to ask (the desktop's local mode, `desktopMode.js`).
 //
 // With a server, `GET /api/update-info` picks the newest release under the server's own
-// MINOR (`server/src/update-release.js`), so a client never gets ahead of the server it
+// MINOR (`server/src/update-release.ts`), so a client never gets ahead of the server it
 // talks to. A local-mode install has no server to stay in step with, so it takes the
 // newest published release of this build's repository, straight from GitHub over TLS.
 

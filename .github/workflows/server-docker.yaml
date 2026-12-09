@@ -54,7 +54,7 @@ jobs:
           cache: pnpm
       - uses: ./.github/actions/install-deps
       - name: Check server/vrcx dependency drift
-        run: node server/scripts/check-deps.js
+        run: node server/scripts/check-deps.ts
       - run: pnpm run test:server
 
   # The arm64 image, built natively on an arm runner. It is built (not
@@ -155,7 +155,7 @@ jobs:
       # version is real semver with the VRCX base as the *major*
       # component — <vrcx-date-no-dots>.<minor>.<patch>, e.g.
       # 20260718.1.0 — computed here the same way
-      # server/src/globals.js's buildServerVersion() does. `fork`
+      # server/src/globals.ts's buildServerVersion() does. `fork`
       # (server/VERSION) already holds the `<minor>.<patch>` pair —
       # MINOR bumps on a change that needs this server redeployed,
       # PATCH on a client-only one that doesn't, both reset to `1.0`

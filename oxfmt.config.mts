@@ -19,7 +19,7 @@ export default defineConfig({
         lineWrappingStyle: 'balance',
         commentLineStrategy: 'keep'
     },
-    // vrcx/ is checked by scripts/check-upstream-format.mjs.
+    // vrcx/ is checked by scripts/check-upstream-format.mts.
     ignorePatterns: ['build/**', 'vrcx/**'],
     overrides: [
         {

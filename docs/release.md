@@ -6,7 +6,7 @@
 
 `server/Dockerfile` (build context: the **repo root**, with `vrcx/` prepared by `pnpm run vrcx:apply`) is published by `.github/workflows/server-docker.yaml` to `ghcr.io/<owner>/vrcx-headless-server` for `linux/amd64` and `linux/arm64`. User docs: `server/README.md`.
 
-- The image installs `server/package.json`, not `vrcx/package.json` (upstream keeps everything in `devDependencies`). Its layout (`/app/{node_modules,vrcx/src,server}`) mirrors a checkout so `vrcx/src/**`'s bare imports resolve the same way. Versions are therefore stated twice; `server/scripts/check-deps.js` checks them in CI.
+- The image installs `server/package.json`, not `vrcx/package.json` (upstream keeps everything in `devDependencies`). Its layout (`/app/{node_modules,vrcx/src,server}`) mirrors a checkout so `vrcx/src/**`'s bare imports resolve the same way. Versions are therefore stated twice; `server/scripts/check-deps.ts` checks them in CI.
 - Every dependency is pure JS (`node:sqlite` is built in), so Alpine/musl is safe and the QEMU arm64 build is cheap.
 - A discarded stage runs `pnpm run build-web` for `build/html-web`, pinned to `--platform=$BUILDPLATFORM` so it builds once, not per arch.
 - CI smoke-tests the native-arch image (`migrate --create`, `--help`, a real `serve` answering `GET /` and `/api/*`) before publishing.
@@ -18,11 +18,11 @@
 - **MINOR**: anything that needs the server redeployed (`server/**`, the shared `src/services/**` data layer, schema changes, anything the server executes or serves).
 - **PATCH**: client-only (UI, `src-electron/**`, `client-desktop/**`, `Dotnet/**`, client shims). Resets on the next MINOR. The desktop updater relies on this split (§9).
 
-The bump is **derived from the changed files** by `server/scripts/release-plan.js`, in the Release Plan workflow. Unrecognised paths count as server, since an unneeded redeploy is cheap and a client-only build against unbumped server code is not. A new upstream date in `vrcx/Version` (a `vrcx:bump` to a new release) restarts at `<new-date>.1.0`. A patch counts as the upstream paths it touches, an overlay file as its path in `vrcx/`, and any other pin move as a server change. Docs, tests and release tooling produce no release.
+The bump is **derived from the changed files** by `server/scripts/release-plan.ts`, in the Release Plan workflow. Unrecognised paths count as server, since an unneeded redeploy is cheap and a client-only build against unbumped server code is not. A new upstream date in `vrcx/Version` (a `vrcx:bump` to a new release) restarts at `<new-date>.1.0`. A patch counts as the upstream paths it touches, an overlay file as its path in `vrcx/`, and any other pin move as a server change. Docs, tests and release tooling produce no release.
 
 Sources:
 
-- **`server/VERSION`**: the fork's `<minor>.<patch>`, written by the planner. `readForkVersion()`/`readForkMinorVersion()` in `server/src/globals.js`.
+- **`server/VERSION`**: the fork's `<minor>.<patch>`, written by the planner. `readForkVersion()`/`readForkMinorVersion()` in `server/src/globals.ts`.
 - **`vrcx/Version`** (upstream's file at the pin): upstream's date, also used for the Electron version stamp and the VRChat user agent (`readVersion()`; don't repurpose it).
 
 `buildServerVersion()` joins them. It is printed by `pnpm run server -- info` and baked into the image's `org.opencontainers.image.version` label (`server-docker.yaml` computes it the same way).
@@ -41,7 +41,7 @@ A PATCH release still gets a tag and runs both release workflows (the image is r
 
 The Release Plan workflow (`.github/workflows/release-plan.yaml`) keeps one open `release/next` PR with the next version and its changelog, updated on every push to `main`. It needs the repository setting **"Allow GitHub Actions to create and approve pull requests"** (Settings → Actions → General).
 
-1. **Review the release PR** (`gh pr list --head release/next`). Its body is exactly the GitHub release body. The rules and client-only allowlist are in `server/scripts/release-plan.js`, pinned by `server/test/release-plan.test.js`.
+1. **Review the release PR** (`gh pr list --head release/next`). Its body is exactly the GitHub release body. The rules and client-only allowlist are in `server/scripts/release-plan.ts`, pinned by `server/test/release-plan.test.ts`.
 2. **Mark it ready for review, then merge it.** It is opened as a draft so the code-owner review request (and its notifications) waits until then. `.github/workflows/release-publish.yaml` tags the merge commit and dispatches `server-docker.yaml` and `desktop-release.yaml` (a `GITHUB_TOKEN` tag push starts no workflows by itself).
 3. Watch: `gh run list --workflow=server-docker.yaml`, `gh run list --workflow=desktop-release.yaml`.
 4. If the tag was never created, fix forward: set `server/VERSION` and tag by hand (step 5). If the tag exists but the run failed before publishing, delete it (`git tag -d vX.Y.Z && git push origin :refs/tags/vX.Y.Z`), fix and re-tag; check the run log first. Once published, the release is immutable: cut a new one.

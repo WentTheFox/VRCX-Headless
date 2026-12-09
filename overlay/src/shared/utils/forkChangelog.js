@@ -1,6 +1,6 @@
 // Fork-owned (VRCX-Headless). Parses the two bundled changelogs, the fork's
-// CHANGELOG.md (written by server/scripts/release-plan.js) and
-// UPSTREAM_CHANGELOG.md (server/scripts/upstream-changelog.js), and merges them
+// CHANGELOG.md (written by server/scripts/release-plan.ts) and
+// UPSTREAM_CHANGELOG.md (server/scripts/upstream-changelog.ts), and merges them
 // into one list for ChangelogDialog.vue. Both use `## v<version> (<YYYY-MM-DD>)`
 // section headings. Pure functions, no Vite-only imports: the `?raw` imports stay
 // in the component.

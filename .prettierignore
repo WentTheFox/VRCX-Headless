@@ -5,7 +5,7 @@
 # applied). Reformatting an upstream file turns every later upstream change to
 # it into a patch conflict (AGENTS.md §2, invariant 7), and upstream does not
 # always ship its own code formatted. Fork edits there are checked line by line
-# by scripts/check-upstream-format.mjs instead.
+# by scripts/check-upstream-format.mts instead.
 /vrcx/
 
 # Upstream-owned files in .github (the rest of .github is the fork's)
@@ -13,8 +13,8 @@
 /.github/ISSUE_TEMPLATE/
 /.github/workflows/stale.yml
 
-# Generated: by server/scripts/release-plan.js, upstream-changelog.js, and
-# buildOpenApiSpec() (compared byte for byte by server/test/openapi.test.js)
+# Generated: by server/scripts/release-plan.ts, upstream-changelog.ts, and
+# buildOpenApiSpec() (compared byte for byte by server/test/openapi.test.ts)
 /CHANGELOG.md
 /UPSTREAM_CHANGELOG.md
 /docs/openapi.json

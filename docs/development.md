@@ -24,7 +24,7 @@ Work down this list and stop at the first that fits.
 | The change is…                                                                                                                 | Put it in                                                                                            | Notes                                                                        |
 | ------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
 | The headless server, the web or desktop client shims, scripts, docs, CI                                                        | the repo's own folders: `server/`, `client-web/`, `client-desktop/`, `scripts/`, `docs/`, `.github/` | Edit and commit normally.                                                    |
-| Replacing a module the server or client imports                                                                                | an alias in `server/aliases.js` or the client alias maps                                             | An alias survives upstream refactors; a patch does not.                      |
+| Replacing a module the server or client imports                                                                                | an alias in `server/aliases.ts` or the client alias maps                                             | An alias survives upstream refactors; a patch does not.                      |
 | A new file that has to live inside upstream's tree (a component, a store, a `*.fork.test.js`, a `.cs` file, an icon, a string) | `overlay/<same path as in vrcx/>`                                                                    | No patch needed. Fork strings go in `overlay/src/localization/fork/en.json`. |
 | An edit to a file upstream ships                                                                                               | a patch                                                                                              | The last resort. Prefer a one-line hook that imports an overlay module.      |
 
@@ -67,12 +67,13 @@ pnpm run dev-linux                  # the Electron desktop client in dev mode
 ```bash
 pnpm test                           # upstream's suite plus the fork's tests, in vrcx/
 pnpm run test:server                # the server suite
+pnpm run typecheck                  # tsc over the fork's TypeScript (server/, client-*, scripts/)
 pnpm run lint && pnpm run format:check
-node scripts/check-upstream-format.mjs   # the fork's lines inside vrcx/ follow upstream's formatting
-node scripts/dotnet-format.mjs --check   # the fork's C# files (never run a bare `dotnet format`)
+node scripts/check-upstream-format.mts   # the fork's lines inside vrcx/ follow upstream's formatting
+node scripts/dotnet-format.mts --check   # the fork's C# files (never run a bare `dotnet format`)
 dotnet test tests/dotnet/VRCX.Tests
 pnpm run vrcx:check                 # the pin is upstream, every patch applies, patches/ is what export writes
-node scripts/coverage.mjs --base=main    # coverage floors, and 70% of the fork lines you add
+node scripts/coverage.mts --base=main    # coverage floors, and 70% of the fork lines you add
 ```
 
 Formatters never touch upstream's code, only the fork's lines in it. Lines you add to an upstream file are held to upstream's style; the files upstream ships keep theirs.
@@ -81,7 +82,7 @@ CI runs these on every pull request. A change fails `vrcx:check` if `patches/` i
 
 ### Git hooks
 
-`pnpm install` switches on local hooks (`.githooks/`, run by `scripts/git-hooks.mjs`) that run the same checks before CI sees the change. `pre-commit` runs only the checks your staged files call for, such as `vrcx:stale`, `format:check`, `lint`, the upstream-lines format check and `vrcx:check` (a few seconds). `pre-push` repeats them, which also catches commits made with `--no-verify`, and adds the server tests when `server/` changed and the app tests when overlay, patch or client files changed (about a minute). `git commit --no-verify` or `git push --no-verify` skips them once; CI still runs everything. A fresh clone without `node_modules` or `vrcx/` gets a warning and skips them. `pnpm run hooks:install` sets `core.hooksPath` by hand. When CI gains a check, add it to the `CHECKS` list in `scripts/git-hooks.mjs`.
+`pnpm install` switches on local hooks (`.githooks/`, run by `scripts/git-hooks.mts`) that run the same checks before CI sees the change. `pre-commit` runs only the checks your staged files call for, such as `vrcx:stale`, `format:check`, `lint`, `typecheck`, the upstream-lines format check and `vrcx:check` (a few seconds). `pre-push` repeats them, which also catches commits made with `--no-verify`, and adds the server tests when `server/` changed and the app tests when overlay, patch or client files changed (about a minute). `git commit --no-verify` or `git push --no-verify` skips them once; CI still runs everything. A fresh clone without `node_modules` or `vrcx/` gets a warning and skips them. `pnpm run hooks:install` sets `core.hooksPath` by hand. When CI gains a check, add it to the `CHECKS` list in `scripts/git-hooks.mts`.
 
 ## Pull requests
 

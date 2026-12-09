@@ -68,7 +68,7 @@ For host-OS checks use `src/shared/utils/hostOs.js` (`isHostWindows()`/`isHostLi
 
 ### Who owns what
 
-This is headless mode. The Electron client also has a **local mode** (`VRCX_DesktopMode`, `src-electron/desktopMode.js`), the default for a new install, in which it is upstream's desktop app: the machine owns `VRCX.sqlite3` and the VRChat session through the native `SQLite`/`WebApi`. The client picks one at startup (the main process passes `--vrcx-mode=` to the preload, `vrcxDesktopAgent.mode`), and the status bar's "Local" entry switches a local install to headless once, sending its database to the server (`server/src/db-import.js`). Everything below the table about desktop clients talking to the server describes headless mode.
+This is headless mode. The Electron client also has a **local mode** (`VRCX_DesktopMode`, `src-electron/desktopMode.js`), the default for a new install, in which it is upstream's desktop app: the machine owns `VRCX.sqlite3` and the VRChat session through the native `SQLite`/`WebApi`. The client picks one at startup (the main process passes `--vrcx-mode=` to the preload, `vrcxDesktopAgent.mode`), and the status bar's "Local" entry switches a local install to headless once, sending its database to the server (`server/src/db-import.ts`). Everything below the table about desktop clients talking to the server describes headless mode.
 
 | Concern | Owner | Notes |
 |---|---|---|
@@ -77,10 +77,12 @@ This is headless mode. The Electron client also has a **local mode** (`VRCX_Desk
 | VRChat pipeline WebSocket | **server** | Frames re-broadcast to clients verbatim |
 | Polling daemon (`updateLoop`) | **server** | Runs once, not per client |
 | Settings (`configRepository`) | **server** | Shared across devices; small device-local allowlist |
-| Served web client bundle | **server**, installed at runtime | `server/src/web-bundle.js` pulls a newer PATCH's bundle from release assets; the image's `build/html-web` is the fallback (§9) |
+| Served web client bundle | **server**, installed at runtime | `server/src/web-bundle.ts` pulls a newer PATCH's bundle from release assets; the image's `build/html-web` is the fallback (§9) |
 | Rendering, dialogs, search, dashboards | **client** | |
 | Game log, VR overlay, Discord RPC, registry, screenshots, game launch | **desktop client** | Provided to the server over the agent channel |
 | `VRCXStorage` (`VRCX.json`) | **desktop client** | Machine-local (window geometry etc.) |
+
+**Language:** the fork's own code in `server/`, `client-web/`, `client-desktop/` and `scripts/` is TypeScript (`.ts`, `.mts` for the entry scripts that run outside a `"type": "module"` package). Node runs it by type stripping and Vite bundles it, so nothing emits JS: use only erasable syntax (no `enum`, `namespace` or parameter properties; `erasableSyntaxOnly` enforces it), `import type` for types, and write the `.ts` extension on relative imports of fork files. Imports of upstream's `.js` keep `.js`. Typing is deliberately loose (`strict` off); `pnpm run typecheck` runs `tsc -p .` over it in CI. `overlay/` stays JavaScript: its files are copied into upstream's tree, where Electron's main process and upstream's tooling expect `.js`.
 
 ### Repository layout
 
@@ -89,12 +91,12 @@ This is headless mode. The Electron client also has a **local mode** (`VRCX_Desk
 | `vrcx/` | upstream, submodule | **Upstream at the pinned commit, never committed to.** `pnpm run vrcx:apply` builds the app there: branch `fork/patched` = the pin + `patches/`, with `overlay/` copied in. Upstream paths in this guide (`src/**`, `src-electron/**`, `Dotnet/**`) are inside it. Run `vrcx:apply` after every pull; the dev, build and test scripts refuse a stale `vrcx/`. |
 | `patches/` | ours | The fork's edits to upstream files, one labelled patch per change, in topic folders (§5). The last resort: prefer an alias or an overlay file. |
 | `overlay/` | ours | Fork-owned files that must sit inside upstream's tree (modules, `*.fork.test.js`, `.cs` files, icons, the desktop setup and splash pages), at the same path. |
-| `.githooks/`, `scripts/git-hooks.mjs` | ours | Local pre-commit / pre-push hooks that run the same checks CI does (format, lint, upstream-line format, patch queue, `vrcx:stale`, then the tests on push), only the ones the staged or pushed files call for. `pnpm install` sets `core.hooksPath` to `.githooks` (`pnpm run hooks:install` does it by hand). Add a check to the `CHECKS` list there when CI gains one. |
-| `scripts/vrcx-patches.mjs` | ours | The patch queue: `vrcx:apply`, `export`, `bump`, `check`, `which`, `status` (root `package.json`). |
+| `.githooks/`, `scripts/git-hooks.mts` | ours | Local pre-commit / pre-push hooks that run the same checks CI does (format, lint, upstream-line format, patch queue, `vrcx:stale`, then the tests on push), only the ones the staged or pushed files call for. `pnpm install` sets `core.hooksPath` to `.githooks` (`pnpm run hooks:install` does it by hand). Add a check to the `CHECKS` list there when CI gains one. |
+| `scripts/vrcx-patches.mts` | ours | The patch queue: `vrcx:apply`, `export`, `bump`, `check`, `which`, `status` (root `package.json`). |
 | `server/**` | ours | The headless server. Setup: `server/README.md`. |
 | `client-web/**` | ours | Browser-client shims. |
 | `client-desktop/**` | ours | Desktop-agent shims + server-connection gate. Build: `client-desktop/README.md`. |
-| `server/src/api-keys*.js`, `public-api*.js` | ours | Opt-in read-only external API (`VRCX_API_ENABLED`); see [`docs/external-api.md`](docs/external-api.md). |
+| `server/src/api-keys*.ts`, `public-api*.ts` | ours | Opt-in read-only external API (`VRCX_API_ENABLED`); see [`docs/external-api.md`](docs/external-api.md). |
 | `.github/CODEOWNERS` | ours | Makes the `main` ruleset's code-owner review apply to everyone but the owner. |
 | `AGENTS.md` (`CLAUDE.md` imports it) | ours | This file. |
 
@@ -105,13 +107,13 @@ This is headless mode. The Electron client also has a **local mode** (`VRCX_Desk
 These keep upstream syncs cheap. Breaking one does not fail a test; it fails the *next* sync.
 
 1. **Never edit a call site to accomplish the split.** Don't touch the ~200 `database.*`, ~540 `configRepository.*` or ~115 `AppApi.*` call sites. Replace what sits *behind* them.
-2. **Prefer aliasing over editing.** Server-side substitutions go in `server/aliases.js`; client-side ones in the Vite alias map under `PLATFORM=web`. An alias survives an upstream refactor of the importing module; a patch does not. New fork files go in `overlay/` (or a fork directory), never in a patch.
+2. **Prefer aliasing over editing.** Server-side substitutions go in `server/aliases.ts`; client-side ones in the Vite alias map under `PLATFORM=web`. An alias survives an upstream refactor of the importing module; a patch does not. New fork files go in `overlay/` (or a fork directory), never in a patch.
 3. **Alias the smallest module that pulls in the unwanted dependency.** A stub that grows features is a fork in disguise.
 4. **Keep public signatures byte-identical.** `configRepository.getString(key, default)`, the `database` method names, the `window.SQLite` contract.
 5. **Additive, not subtractive.** Add a `PLATFORM=web` branch beside the `WINDOWS`/`LINUX` branches; don't restructure them.
 6. **Every unavoidable upstream-file edit is a patch (§5) whose commit message records *intent***: what the fork changes for the user or the split, why (the problem it fixes, including the symptom that revealed it), and why it can't be an alias or an overlay file. Not how the code does it, which the diff shows. One patch per meaningful change; when a later change alters what a patch is for, rewrite its message rather than adding a second patch.
 7. **Keep the conflict surface with upstream as small as possible, in every change.** New files, modules, tests and aliases in fork paths and `overlay/` are fine. Rewriting an upstream file wholesale is not, even with identical behaviour: converting it to another language, reformatting, renaming, moving or restructuring it. If upstream converts or restructures a file itself, take it through the sync.
-   - **Formatters never touch upstream code**, even code upstream shipped unformatted. The root oxfmt and oxlint configs skip `vrcx/`; `node scripts/check-upstream-format.mjs` holds only the fork's lines in `vrcx/` (what the patches add, the overlay copies) to upstream's rules; for C# use `node scripts/dotnet-format.mjs`, never a bare `dotnet format`. Both run in `.github/workflows/fork-format.yaml`. `ci.yaml`'s non-blocking `format_c_sharp` job also checks the upstream C# files a patch touches (`--touched`); a patch that leaves upstream's lines unindented inside a new block goes in that script's `UNFORMATTED_BY_DESIGN`.
+   - **Formatters never touch upstream code**, even code upstream shipped unformatted. The root oxfmt and oxlint configs skip `vrcx/`; `node scripts/check-upstream-format.mts` holds only the fork's lines in `vrcx/` (what the patches add, the overlay copies) to upstream's rules; for C# use `node scripts/dotnet-format.mts`, never a bare `dotnet format`. Both run in `.github/workflows/fork-format.yaml`. `ci.yaml`'s non-blocking `format_c_sharp` job also checks the upstream C# files a patch touches (`--touched`); a patch that leaves upstream's lines unindented inside a new block goes in that script's `UNFORMATTED_BY_DESIGN`.
    - Fork tests for an upstream module go in `overlay/<dir>/<name>.fork.test.js`, beside upstream's `<name>.test.js` once applied. Upstream's test file is patched only where a fork edit breaks one of its tests.
    - Move fork logic out of upstream files into an overlay module behind a one-line hook (`patches/fork-hooks/`). When wrapping upstream code is unavoidable, prefer a shape that keeps upstream's lines where they are (an early return) over re-indenting them.
 
@@ -123,19 +125,19 @@ Upstream paths in §3 and §4 (`src/**`, `Dotnet/**`, …) are inside `vrcx/`; `
 
 The server imports VRCX's *real* data layer. Nothing is copied or vendored.
 
-### 3.1 Module resolution (`server/hooks.mjs`)
+### 3.1 Module resolution (`server/hooks.mts`)
 
-A Node ESM `resolve` hook (registered by `server/register-hooks.mjs`) emulates Vite's resolver: it tries the exact path, then `.js`/`.mjs`/`.json`/`.ts`, then `index.*`. It applies two maps from `server/aliases.js`: `aliases` (keyed by resolved absolute path) and `packageAliases` (keyed by bare npm specifier, matched first). It forces `format: 'module'` for `vrcx/src/**` (upstream's `package.json` has no `"type": "module"`), and `module-typescript` for `.ts`, so Node 24 strips the types. That handles only *erasable* syntax: an `enum`/`namespace` in upstream `.ts` is a sync task (§6.2).
+A Node ESM `resolve` hook (registered by `server/register-hooks.mts`) emulates Vite's resolver: it tries the exact path, then `.js`/`.mjs`/`.json`/`.ts`, then `index.*`. It applies two maps from `server/aliases.ts`: `aliases` (keyed by resolved absolute path) and `packageAliases` (keyed by bare npm specifier, matched first). It forces `format: 'module'` for `vrcx/src/**` (upstream's `package.json` has no `"type": "module"`), and `module-typescript` for `.ts`, so Node 24 strips the types. That handles only *erasable* syntax: an `enum`/`namespace` in upstream `.ts` is a sync task (§6.2).
 
-Vitest never sees this hook; `server/vite-alias-plugin.js` applies the same `server/aliases.js` as a Vite plugin.
+Vitest never sees this hook; `server/vite-alias-plugin.ts` applies the same `server/aliases.ts` as a Vite plugin.
 
-### 3.2 Compile-time globals (`server/src/globals.js`)
+### 3.2 Compile-time globals (`server/src/globals.ts`)
 
 Vite's `define` (`LINUX`, `WINDOWS`, `VERSION`, `NIGHTLY`) becomes real globals under Node, both platform flags **false**, plus `window` (§3.7).
 
-### 3.3 The SQLite shim (`server/src/shims/sqlite.js`)
+### 3.3 The SQLite shim (`server/src/shims/sqlite.ts`)
 
-A behavioural port of `Dotnet/SQLite.cs` onto `node:sqlite` (`server/test/sqlite-shim.test.js`):
+A behavioural port of `Dotnet/SQLite.cs` onto `node:sqlite` (`server/test/sqlite-shim.test.ts`):
 
 | Requirement | Why | Mechanism |
 |---|---|---|
@@ -145,15 +147,15 @@ A behavioural port of `Dotnet/SQLite.cs` onto `node:sqlite` (`server/test/sqlite
 
 Parameters are coerced (`undefined`→null, `boolean`→0/1, `Date`→`toJSON()`, anything else throws). PRAGMAs mirror `SQLite.cs`: `locking_mode=NORMAL`, `busy_timeout=5000`, `journal_mode=WAL`.
 
-`window.SQLite` sits behind a time-slicer (`server/src/shims/sqlite-pacer.js`), because `node:sqlite` runs synchronously and an upstream loop of un-awaited writes would hold the event loop for seconds. Statements run at once until the current turn has used 50 ms, then queue and run in 50 ms slices. A transaction belongs to the `database` facade call that issued its `BEGIN` (an `AsyncLocalStorage` scope from `scopeDatabaseCalls`, installed in `server/src/db.js`): its owner's statements run uncut, everyone else's wait until it closes, and an owner silent for 5 s while others wait is rolled back. Server code holding `handle.sqlite` directly stays synchronous. `serve`, `pipeline` and `login` flush the queue (`flushPacedSQLite`) before closing.
+`window.SQLite` sits behind a time-slicer (`server/src/shims/sqlite-pacer.ts`), because `node:sqlite` runs synchronously and an upstream loop of un-awaited writes would hold the event loop for seconds. Statements run at once until the current turn has used 50 ms, then queue and run in 50 ms slices. A transaction belongs to the `database` facade call that issued its `BEGIN` (an `AsyncLocalStorage` scope from `scopeDatabaseCalls`, installed in `server/src/db.ts`): its owner's statements run uncut, everyone else's wait until it closes, and an owner silent for 5 s while others wait is rolled back. Server code holding `handle.sqlite` directly stays synchronous. `serve`, `pipeline` and `login` flush the queue (`flushPacedSQLite`) before closing.
 
-### 3.4 Database location (`server/src/paths.js`)
+### 3.4 Database location (`server/src/paths.ts`)
 
 `VRCX_DATABASE` → `VRCX_DatabaseLocation` in `VRCX.json` → `<appdata>/VRCX/VRCX.sqlite3`, as in the desktop app.
 
-### 3.5 The WebApi shim (`server/src/shims/webapi.js`)
+### 3.5 The WebApi shim (`server/src/shims/webapi.ts`)
 
-A behavioural port of `Dotnet/WebApi.cs` onto `fetch` (`server/test/webapi-shim.test.js`), consumed only by `src/services/webapi.js`:
+A behavioural port of `Dotnet/WebApi.cs` onto `fetch` (`server/test/webapi-shim.test.ts`), consumed only by `src/services/webapi.js`:
 
 | Requirement | Why |
 |---|---|
@@ -165,13 +167,13 @@ A behavioural port of `Dotnet/WebApi.cs` onto `fetch` (`server/test/webapi-shim.
 
 Uploads return "not supported" (no server call site needs them). Proxy: `NODE_USE_ENV_PROXY=1` + `HTTPS_PROXY`.
 
-### 3.6 Cookies (`server/src/cookies.js`)
+### 3.6 Cookies (`server/src/cookies.ts`)
 
 `tough-cookie`, persisted in **`WebApi.cs`'s exact format**: base64 JSON array of PascalCase `System.Net.Cookie` objects in one `cookies` row keyed `'default'`. The shim creates the `cookies` table itself (C# did, not the JS migrations), and forces every expiry to `DateTime.MaxValue` so sessions survive restarts.
 
 ### 3.7 Node's missing or browser-different globals
 
-All in `server/src/globals.js`:
+All in `server/src/globals.ts`:
 
 | Global | Where it bites | Handling |
 |---|---|---|
@@ -184,11 +186,11 @@ All in `server/src/globals.js`:
 | `history` | vue-router reads `history.state` once the `document` polyfill makes it think it's in a browser | polyfill (`mountHeadlessApp()` uses memory history) |
 | `WebSocket` sends no `User-Agent` | Cloudflare drops the pipeline handshake (1006, endless reconnect) | wrapper adds one |
 | `window` | aliasing it to `globalThis` would defeat SSR guards in `@tanstack/query-core`/`@vueuse/core` | `Proxy`; `window.X = Y` writes mirror onto `globalThis` |
-| 250 ms per-address connect timeout | Without IPv6, both IPv4 addresses time out: `fetch failed (ETIMEDOUT … ENETUNREACH …)`. **Synchronous work holding the event loop for 250 ms causes the same error on a healthy network**, so read it as "was the server busy?" first | `installConnectAttemptTimeout` raises it to 2.5 s (a higher `NODE_OPTIONS` value is kept). Long jobs must yield, e.g. `server/src/seen-avatars.js`'s batched backfill |
+| 250 ms per-address connect timeout | Without IPv6, both IPv4 addresses time out: `fetch failed (ETIMEDOUT … ENETUNREACH …)`. **Synchronous work holding the event loop for 250 ms causes the same error on a healthy network**, so read it as "was the server busy?" first | `installConnectAttemptTimeout` raises it to 2.5 s (a higher `NODE_OPTIONS` value is kept). Long jobs must yield, e.g. `server/src/seen-avatars.ts`'s batched backfill |
 
 ### 3.8 Schema version
 
-`server/src/db.js` **reads the target version out of `src/stores/vrcx.js`** with a regex. If it stops matching, it warns and falls back to 16: treat that warning as a sync task.
+`server/src/db.ts` **reads the target version out of `src/stores/vrcx.js`** with a regex. If it stops matching, it warns and falls back to 16: treat that warning as a sync task.
 
 ---
 
@@ -198,34 +200,34 @@ Where the split happens; inspect these on every upstream sync.
 
 | Seam | Upstream file | Server | Web client | Desktop client |
 |---|---|---|---|---|
-| SQL transport | `src/services/sqlite.js` (only `window.SQLite` caller) | `node:sqlite` via `server/src/shims/sqlite.js` | unused (DB/config are proxied) | unused |
-| DB repository | `src/services/database/index.js` (~190 methods) | unmodified; `server/src/feed-dedup.js` wraps the feed writes, `addFriendLogHistory` and `groupChange` notifications with a near-duplicate check that tells the server's write from each client's (`X-Vrcx-Client`, `server/src/rpc-caller.js`) | `Proxy` → `rpc('db', …)`, `client-web/shims/database.js` | same over IPC, `client-desktop/shims/database.js`, chosen by `database-dispatch.js` (local mode keeps upstream's module) |
-| Config KV | `src/services/config.js` | unmodified | RPC + write-through cache, `client-web/shims/config.js` | same, `client-desktop/shims/config.js`, via `config-dispatch.js` |
-| VRChat HTTP | `src/services/webapi.js` (only `window.WebApi` caller) | `fetch` + tough-cookie | proxied via the server's `webapi` RPC target, `client-web/shims/webapi-target.js` | same, `client-desktop/shims/webapi-target.js` |
-| Pipeline WS | `src/services/websocket.js` (`handlePipeline`) | unmodified, the account's only pipeline connection | `/api/stream` via an `AppDebug.websocketDomain` override (`client-web/bootstrap.js`) | `client-desktop/shims/pipeline-relay.js` swaps `window.WebSocket` for a relay; `src-electron/serverConnection.js` holds the real `/api/stream` socket (the renderer can't send its `Authorization` header). A second, direct VRChat connection would invalidate the server's session |
-| Daemon | `src/stores/updateLoop.js` | VRChat-API polling runs here only | no-op, `client-web/shims/update-loop.js` | in headless mode `client-desktop/shims/update-loop.js` (via `update-loop-dispatch.js`; local mode keeps upstream's loop) runs only the local checks upstream gates on `LINUX` (game/SteamVR running, `LogWatcher.GetLogLines`, `vrInit`) |
-| Native globals | `src/plugins/interopApi.js` | n/a | `WEB` branch calls `installWebGlobals()` (`client-web/shims/install-globals.js`) | Electron branch calls `installDesktopGlobals()` (`client-desktop/shims/install-globals.js`): in headless mode RPC `WebApi`, no `SQLite`, pipeline relay; in local mode nothing, upstream's lines stand; `AppApi` etc. stay native |
-| Native capabilities → server | `Dotnet/AppApi/**`, `LogWatcher.cs`, `Discord.cs`, `AssetBundleManager.cs` | agent-aware `Proxy` polyfills (§3.7) | n/a | `server/src/agent.js` ↔ `/api/agent` WS ↔ `interopApi.callMethod` |
+| SQL transport | `src/services/sqlite.js` (only `window.SQLite` caller) | `node:sqlite` via `server/src/shims/sqlite.ts` | unused (DB/config are proxied) | unused |
+| DB repository | `src/services/database/index.js` (~190 methods) | unmodified; `server/src/feed-dedup.ts` wraps the feed writes, `addFriendLogHistory` and `groupChange` notifications with a near-duplicate check that tells the server's write from each client's (`X-Vrcx-Client`, `server/src/rpc-caller.ts`) | `Proxy` → `rpc('db', …)`, `client-web/shims/database.ts` | same over IPC, `client-desktop/shims/database.ts`, chosen by `database-dispatch.js` (local mode keeps upstream's module) |
+| Config KV | `src/services/config.js` | unmodified | RPC + write-through cache, `client-web/shims/config.ts` | same, `client-desktop/shims/config.ts`, via `config-dispatch.js` |
+| VRChat HTTP | `src/services/webapi.js` (only `window.WebApi` caller) | `fetch` + tough-cookie | proxied via the server's `webapi` RPC target, `client-web/shims/webapi-target.ts` | same, `client-desktop/shims/webapi-target.ts` |
+| Pipeline WS | `src/services/websocket.js` (`handlePipeline`) | unmodified, the account's only pipeline connection | `/api/stream` via an `AppDebug.websocketDomain` override (`client-web/bootstrap.ts`) | `client-desktop/shims/pipeline-relay.ts` swaps `window.WebSocket` for a relay; `src-electron/serverConnection.js` holds the real `/api/stream` socket (the renderer can't send its `Authorization` header). A second, direct VRChat connection would invalidate the server's session |
+| Daemon | `src/stores/updateLoop.js` | VRChat-API polling runs here only | no-op, `client-web/shims/update-loop.ts` | in headless mode `client-desktop/shims/update-loop.ts` (via `update-loop-dispatch.js`; local mode keeps upstream's loop) runs only the local checks upstream gates on `LINUX` (game/SteamVR running, `LogWatcher.GetLogLines`, `vrInit`) |
+| Native globals | `src/plugins/interopApi.js` | n/a | `WEB` branch calls `installWebGlobals()` (`client-web/shims/install-globals.ts`) | Electron branch calls `installDesktopGlobals()` (`client-desktop/shims/install-globals.ts`): in headless mode RPC `WebApi`, no `SQLite`, pipeline relay; in local mode nothing, upstream's lines stand; `AppApi` etc. stay native |
+| Native capabilities → server | `Dotnet/AppApi/**`, `LogWatcher.cs`, `Discord.cs`, `AssetBundleManager.cs` | agent-aware `Proxy` polyfills (§3.7) | n/a | `server/src/agent.ts` ↔ `/api/agent` WS ↔ `interopApi.callMethod` |
 
-### Alias map (`server/aliases.js`)
+### Alias map (`server/aliases.ts`)
 
-The `src/stores/index.js` barrel is imported for real; these pieces of its closure can't run under Node. `server/aliases.js`'s comments are authoritative.
+The `src/stores/index.js` barrel is imported for real; these pieces of its closure can't run under Node. `server/aliases.ts`'s comments are authoritative.
 
 | Aliased module | Replaced by | Why |
 |---|---|---|
-| `src/plugins/i18n.js` | `server/src/shims/i18n.js` | Eagerly imports every locale. The shim is English-only (`en.json` + the fork's `src/localization/fork/en.json`), installed on the headless app so `useI18n()` and `i18n.global.t` translate |
-| `src/plugins/index.js` | `server/src/shims/plugins-index.js` | Re-exports raw `.vue` components and the router |
-| `src/plugins/router.js` | `server/src/shims/router.js` | Imports every view |
-| `src/stores/ui.js` | `server/src/shims/ui.js` | Dialog bookkeeping |
-| `src/stores/modal.js` | `server/src/shims/modal.js` | Dialogs resolve as declined; `otpPrompt` reads a 2FA code from stdin |
-| `src/workers/activityWorkerRunner.js` | `server/src/shims/activity-worker-runner.js` | `?worker&inline`; runs `activityEngine.js` in-process |
-| `src/stores/quickSearchWorker.js` | `server/src/shims/quick-search-worker.js` | Same; loads the real source via a `data:` URL |
-| `src/localization/index.js` | `server/src/shims/localization.js` | `import.meta.glob` |
-| `src/shared/utils/appActions.js` | `server/src/shims/app-actions.js` | UI actions (confirm, clipboard, download) |
-| `src/shared/utils/base/ui.js` | `server/src/shims/base-ui.js` | Theme/CSS DOM mutation; colour helpers reimplemented |
-| `vue-sonner` *(package)* | `server/src/shims/toast.js` | Toasts → log lines |
-| `noty` *(package)* | `server/src/shims/noty.js` | Touches `document` at load |
-| `src/shared/utils/clock.js` *(fork file)* | `server/src/shims/clock.js` | "Now" for an open self activity session is bounded by desktop-agent connectivity server-side, or a 24/7 server would count as always online |
+| `src/plugins/i18n.js` | `server/src/shims/i18n.ts` | Eagerly imports every locale. The shim is English-only (`en.json` + the fork's `src/localization/fork/en.json`), installed on the headless app so `useI18n()` and `i18n.global.t` translate |
+| `src/plugins/index.js` | `server/src/shims/plugins-index.ts` | Re-exports raw `.vue` components and the router |
+| `src/plugins/router.js` | `server/src/shims/router.ts` | Imports every view |
+| `src/stores/ui.js` | `server/src/shims/ui.ts` | Dialog bookkeeping |
+| `src/stores/modal.js` | `server/src/shims/modal.ts` | Dialogs resolve as declined; `otpPrompt` reads a 2FA code from stdin |
+| `src/workers/activityWorkerRunner.js` | `server/src/shims/activity-worker-runner.ts` | `?worker&inline`; runs `activityEngine.js` in-process |
+| `src/stores/quickSearchWorker.js` | `server/src/shims/quick-search-worker.ts` | Same; loads the real source via a `data:` URL |
+| `src/localization/index.js` | `server/src/shims/localization.ts` | `import.meta.glob` |
+| `src/shared/utils/appActions.js` | `server/src/shims/app-actions.ts` | UI actions (confirm, clipboard, download) |
+| `src/shared/utils/base/ui.js` | `server/src/shims/base-ui.ts` | Theme/CSS DOM mutation; colour helpers reimplemented |
+| `vue-sonner` *(package)* | `server/src/shims/toast.ts` | Toasts → log lines |
+| `noty` *(package)* | `server/src/shims/noty.ts` | Touches `document` at load |
+| `src/shared/utils/clock.js` *(fork file)* | `server/src/shims/clock.ts` | "Now" for an open self activity session is bounded by desktop-agent connectivity server-side, or a 24/7 server would count as always online |
 
 ### The store graph
 
@@ -269,22 +271,22 @@ These break the split *without* a patch conflict. Check every one. Run them in `
 
 - [ ] **Schema version bumped?** `grep -n 'const databaseVersion' src/stores/vrcx.js`. Read automatically, but run the new migrations against the live DB.
 - [ ] **New or renamed `database.*` methods?** `git diff $OLD -- src/services/database/`. New ones work automatically; **renames break call sites**; new DDL needs a migration run.
-- [ ] **`initUserTables` prefixing changed?** Asserted in `server/test/db.test.js`.
+- [ ] **`initUserTables` prefixing changed?** Asserted in `server/test/db.test.ts`.
 - [ ] **`configRepository` signatures changed?** Breaks the client's cached shim (invariant 4).
-- [ ] **`window.SQLite` contract changed?** `git diff $OLD -- Dotnet/SQLite.cs src/services/sqlite.js`; mirror it in `server/src/shims/sqlite.js`.
-- [ ] **Vite `define` block changed?** New globals go in `server/src/globals.js` *and* `server/vitest.config.js`.
+- [ ] **`window.SQLite` contract changed?** `git diff $OLD -- Dotnet/SQLite.cs src/services/sqlite.js`; mirror it in `server/src/shims/sqlite.ts`.
+- [ ] **Vite `define` block changed?** New globals go in `server/src/globals.ts` *and* `server/vitest.config.ts`.
 - [ ] **New imports in the data layer?** `grep -rn "^import" src/services/database/ src/services/config.js src/services/sqlite.js`: anything beyond `../sqlite.js`, `../database` and aliased modules needs a decision.
-- [ ] **New `AppApi` methods used from stores/views?** Need a `client-web/shims/app-api.js` entry, or the web client throws.
+- [ ] **New `AppApi` methods used from stores/views?** Need a `client-web/shims/app-api.ts` entry, or the web client throws.
 - [ ] **New `speechSynthesis`/`window.crypto` use** in modules the server imports.
 - [ ] **Upstream restyled the "current instance" card?** `git diff $OLD -- src/components/dialogs/UserDialog/UserDialogInfoTab.vue src/components/InstanceUserList.vue src/components/InstanceInfo.vue src/components/InstanceActionBar.vue`. Port card changes into `overlay/src/components/InstanceCard.vue` (shared by the profile tab and the Current Instance page); `instanceCardDrift.test.js` fails if a sync re-inlines it. Without this, a restyle silently skips the page.
 - [ ] **New `LINUX`/`isLinux` checks?** `git diff $OLD -G'\bLINUX\b' -- src/`. Decide "Electron shell" (fine) or "host OS" (needs `hostOs.js`, §1).
 - [ ] **`handlePipeline` gained event types?** Forward them on the client stream.
-- [ ] **`Dotnet/WebApi.cs` changed?** The cookie format, `data:` prefix, headers and `-1` sentinel are mirrored in `server/src/shims/webapi.js` and `server/src/cookies.js`.
+- [ ] **`Dotnet/WebApi.cs` changed?** The cookie format, `data:` prefix, headers and `-1` sentinel are mirrored in `server/src/shims/webapi.ts` and `server/src/cookies.ts`.
 - [ ] **Aliased module gained exports, or non-erasable TypeScript?** Unit tests can't see either. Boot the server: `VRCX_DATABASE=<tmp> pnpm run server -- migrate --create`, then `serve` until `Serving on` (up to ~2 minutes; set `VRCX_SERVER_PORT` if 9000 is reserved on Windows). A shim missing a new export kills the server at import time while every test passes.
 - [ ] **New `src/plugins/index.js`/`router.js` importers** in stores? Those aliases keep the view tree out of the server.
-- [ ] **New npm dependency in the server's closure?** Add it to `server/package.json` *and* `vrcx/package.json` (a patch); `node server/scripts/check-deps.js` catches mismatches. Then `pnpm install` and commit `pnpm-lock.yaml`.
+- [ ] **New npm dependency in the server's closure?** Add it to `server/package.json` *and* `vrcx/package.json` (a patch); `node server/scripts/check-deps.ts` catches mismatches. Then `pnpm install` and commit `pnpm-lock.yaml`.
 - [ ] **New browser global at module or store-setup scope?** Fails at import time in Node (§3.7).
-- [ ] **A `database.*` method takes or returns a `Map`/`Set`, or a call passes `undefined` before another argument?** `server/src/rpc-codec.js` tags these three (`server/test/rpc-seam-contract.test.js`). Anything else JSON loses (a `Date`, binary, class instances) needs a decision.
+- [ ] **A `database.*` method takes or returns a `Map`/`Set`, or a call passes `undefined` before another argument?** `server/src/rpc-codec.ts` tags these three (`server/test/rpc-seam-contract.test.ts`). Anything else JSON loses (a `Date`, binary, class instances) needs a decision.
 - [ ] **Regenerate `UPSTREAM_CHANGELOG.md`** with `pnpm run upstream-changelog` (set `GITHUB_TOKEN`) and commit it with the sync, or the Change Log dialog lacks the new upstream release.
 - [ ] **`Version` changed?** Nothing to do: the release planner restarts at `<new Version>.1.0` itself (§10).
 
@@ -296,11 +298,11 @@ pnpm run vrcx:check                      # the pin is upstream, every patch appl
 pnpm run test:server
 pnpm test
 pnpm run lint && pnpm run format:check
-node scripts/check-upstream-format.mjs   # the fork's lines in vrcx/
-node scripts/dotnet-format.mjs --check   # the fork's C# files
-node scripts/coverage.mjs --base=main    # overall floors, and 70% of the fork lines the change adds
+node scripts/check-upstream-format.mts   # the fork's lines in vrcx/
+node scripts/dotnet-format.mts --check   # the fork's C# files
+node scripts/coverage.mts --base=main    # overall floors, and 70% of the fork lines the change adds
 dotnet test tests/dotnet/VRCX.Tests
-node --import ./server/register-hooks.mjs server/src/cli.js info
+node --import ./server/register-hooks.mts server/src/cli.ts info
 ```
 
 Then against a **copy** of the real database (`VRCX.sqlite3` plus its `-wal`; it holds the VRChat session, so delete the copy afterwards):
@@ -351,7 +353,7 @@ Complete and in use: server, web client, desktop client as native agent, TOTP au
 
 ## 9. Known limitations
 
-**[`docs/known-limitations.md`](docs/known-limitations.md)**: deliberate scope cuts, and the fork updater's design. Read it before touching `src-electron/forkUpdater.js`, `src/stores/vrcxUpdaterFork.js` or `server/src/update-release.js`.
+**[`docs/known-limitations.md`](docs/known-limitations.md)**: deliberate scope cuts, and the fork updater's design. Read it before touching `src-electron/forkUpdater.js`, `src/stores/vrcxUpdaterFork.js` or `server/src/update-release.ts`.
 
 ---
 

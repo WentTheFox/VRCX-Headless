@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('vue-sonner', () => ({ toast: { error: vi.fn() } }));
 
-const { appApiTarget } = await import('../../../../client-web/shims/app-api.js');
+const { appApiTarget } = await import('../../../../client-web/shims/app-api.ts');
 
 describe('web client AppApi.OpenLink', () => {
     beforeEach(() => {

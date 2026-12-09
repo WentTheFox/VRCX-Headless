@@ -197,7 +197,7 @@ jobs:
 
   # Publishes the same web client bundle `server/Dockerfile` bakes into the
   # image (`pnpm run prod-web`), as a release asset the *server* itself can
-  # install into a running instance (server/src/web-bundle.js). It has to be
+  # install into a running instance (server/src/web-bundle.ts). It has to be
   # built and uploaded here, before publish-release creates the release:
   # this repo has "Immutable releases" on, so nothing can be added to a
   # published release afterwards.
@@ -225,7 +225,7 @@ jobs:
       - name: Build the web client (PLATFORM=web)
         run: pnpm run prod-web
 
-      # `--format=ustar` because server/src/web-bundle.js parses the
+      # `--format=ustar` because server/src/web-bundle.ts parses the
       # archive itself (no zip dependency), and deterministic metadata
       # so an unchanged bundle produces an identical asset. The name
       # must keep the `VRCX-Headless-Web_*.tar.gz` shape the server looks
@@ -279,7 +279,7 @@ jobs:
 
       # The web client bundle (see build-web above) is a release asset
       # too, so a *running* server on this MINOR can install it without
-      # a redeploy -- server/src/web-bundle.js picks it by name.
+      # a redeploy -- server/src/web-bundle.ts picks it by name.
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           name: web-client
@@ -298,7 +298,7 @@ jobs:
         run: |
           set -euo pipefail
           tag="${GITHUB_REF_NAME}"
-          node server/scripts/release-plan.js --notes "$tag" > changelog.md || true
+          node server/scripts/release-plan.ts --notes "$tag" > changelog.md || true
           if [ -s changelog.md ]; then
               echo "Using the CHANGELOG.md section for $tag."
           else
@@ -391,7 +391,7 @@ jobs:
               echo
               echo "Desktop client (Electron) build for $tag. Self-signed installers for Windows (x64/arm64), unsigned images for Linux (x64/arm64) -- see CLAUDE.md's \"Desktop client OS support\" table for what's actually verified per platform. Windows builds require a system-wide .NET 10 runtime install."
               echo
-              echo "The browser client is also attached as \`VRCX-Headless-Web_*.tar.gz\`. A running server on the same MINOR.PATCH base installs a newer PATCH's bundle automatically -- no restart or redeploy (see \`server/src/web-bundle.js\`)."
+              echo "The browser client is also attached as \`VRCX-Headless-Web_*.tar.gz\`. A running server on the same MINOR.PATCH base installs a newer PATCH's bundle automatically -- no restart or redeploy (see \`server/src/web-bundle.ts\`)."
           } > release-notes.md
           gh release create "$tag" \
               --title "$tag" \

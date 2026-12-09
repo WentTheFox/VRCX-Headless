@@ -1,7 +1,7 @@
 /**
  * Header rewrite behind the in-app "Manage API keys" dialog.
  *
- * The server's key-management page (`server/src/api-keys-page.js`) refuses to
+ * The server's key-management page (`server/src/api-keys-page.ts`) refuses to
  * be framed by anything but its own origin. The desktop app's page is
  * `file://`, a different origin, so `main.js` lifts that restriction for
  * exactly one request shape: the page URL, as a sub-frame, on the server the

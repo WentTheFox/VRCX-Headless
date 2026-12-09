@@ -8,16 +8,16 @@
 #
 # Layout inside the image mirrors a dev checkout — /app/{node_modules,vrcx/src,
 # server} — so Node resolves `vrcx/src/**`'s bare imports upward into /app/node_modules
-# exactly as it does locally, and server/hooks.mjs derives repoRoot from its own
+# exactly as it does locally, and server/hooks.mts derives repoRoot from its own
 # location without any special casing. /app/build/html-web is the one addition
 # to that layout — the built browser client (see the "web client" stage below),
-# served by server/src/http-server.js at `/`.
+# served by server/src/http-server.ts at `/`.
 #
 # Dependencies come from server/package.json rather than vrcx/package.json:
 # upstream keeps everything in devDependencies, so `pnpm install --prod` there
 # installs nothing while a plain `pnpm install` would drag in electron and
 # vite. Their versions come from the root pnpm-lock.yaml (server is a
-# workspace package). See server/scripts/check-deps.js for the drift guard
+# workspace package). See server/scripts/check-deps.ts for the drift guard
 # that keeps the two manifests' ranges in step.
 
 # ---- dependencies -----------------------------------------------------------
@@ -87,8 +87,8 @@ COPY vrcx/package.json ./vrcx/package.json
 ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1
 RUN pnpm install --frozen-lockfile
 # vrcx/src/vite.config.js's PLATFORM=web branch still unconditionally imports
-# client-desktop/aliases.js and server/vite-alias-plugin.js (→
-# server/aliases.js) at module scope, even though neither's content is used
+# client-desktop/aliases.ts and server/vite-alias-plugin.ts (→
+# server/aliases.ts) at module scope, even though neither's content is used
 # for this platform — so all four of these need to be present, not just
 # client-web/ and vrcx/src/. It also unconditionally reads vrcx/Version (for
 # the compile-time VERSION define, real for every platform, not just
@@ -119,7 +119,7 @@ RUN pnpm run build-web
 # ---- runtime ----------------------------------------------------------------
 FROM node:24-alpine AS runtime
 
-# CI computes this the same way server/src/globals.js's buildServerVersion()
+# CI computes this the same way server/src/globals.ts's buildServerVersion()
 # does (VRCX date, dots stripped, as the semver major) and passes it as a
 # single --build-arg — see .github/workflows/server-docker.yaml and
 # CLAUDE.md's "Server/Docker versioning". The default only applies to a
@@ -143,7 +143,7 @@ COPY vrcx/Version ./vrcx/Version
 COPY --from=webclient /app/build/html-web ./build/html-web
 
 # The database lives on a volume so it survives image upgrades. VRCX_DATA_DIR
-# is resolved by server/src/paths.js the same way the desktop app resolves its
+# is resolved by server/src/paths.ts the same way the desktop app resolves its
 # app data directory.
 ENV VRCX_DATA_DIR=/data
 ENV NODE_ENV=production
@@ -155,5 +155,5 @@ RUN mkdir -p /data && chown -R node:node /data /app
 VOLUME /data
 USER node
 
-ENTRYPOINT ["node", "--disable-warning=ExperimentalWarning", "--import", "./server/register-hooks.mjs", "server/src/cli.js"]
+ENTRYPOINT ["node", "--disable-warning=ExperimentalWarning", "--import", "./server/register-hooks.mts", "server/src/cli.ts"]
 CMD ["info"]

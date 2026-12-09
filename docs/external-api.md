@@ -2,8 +2,8 @@
 
 Persistent, scope-limited API keys let external tools (a stream overlay, a bot,
 a personal site) read from the headless server's local cache. Code:
-`server/src/api-keys.js` (keys), `server/src/public-api-routes.js` (route table + OpenAPI generation), `server/src/public-api.js` (dispatch and the
-public-only listener), tests in `server/test/api-keys.test.js`.
+`server/src/api-keys.ts` (keys), `server/src/public-api-routes.ts` (route table + OpenAPI generation), `server/src/public-api.ts` (dispatch and the
+public-only listener), tests in `server/test/api-keys.test.ts`.
 
 This feature is **off by default** and lives entirely under `server/`, so it
 adds no upstream-merge surface.
@@ -47,14 +47,14 @@ otherwise terminate TLS in a reverse proxy.
 
 ## OpenAPI spec
 
-The routes are a single table in `server/src/public-api-routes.js` (path,
+The routes are a single table in `server/src/public-api-routes.ts` (path,
 scope, parameters, response schema, handler); the server dispatches from it and
 the spec is generated from it, so they cannot describe different things.
 
 - Live: `GET /api/v1/openapi.json` (no key needed; it describes the API but
   exposes no data, and exists only when the API is enabled).
 - Committed: [`docs/openapi.json`](openapi.json). Regenerate with
-  `pnpm run openapi` after changing a route; `server/test/openapi.test.js`
+  `pnpm run openapi` after changing a route; `server/test/openapi.test.ts`
   fails if the committed file is stale, and also checks scopes, `$ref`s and
   that every path is routable.
 
@@ -66,7 +66,7 @@ the spec is generated from it, so they cannot describe different things.
 - `friends:read`: `GET /api/v1/friends`
 - `notes:read`: adds `note` to user and friend entries; unlocks no route on its own
 
-New endpoint = add its scope to `SCOPES` in `server/src/api-keys.js` if it needs a new one, add a route entry in `public-api-routes.js`, then `pnpm run openapi`.
+New endpoint = add its scope to `SCOPES` in `server/src/api-keys.ts` if it needs a new one, add a route entry in `public-api-routes.js`, then `pnpm run openapi`.
 
 ## Endpoints
 
@@ -175,7 +175,7 @@ Your friend list from the server's in-memory friend store; VRChat is never queri
 
 `/me`, `/users` and `/friends` entries carry `discordId`: the user's Discord user id, or `null`. VRChat only
 returns it for users who linked Discord and allow it to be shown, so many users stay `null`. The server records
-every id it sees in any VRChat response (`server/src/discord-ids.js`) into a server-owned `discord_ids` table
+every id it sees in any VRChat response (`server/src/discord-ids.ts`) into a server-owned `discord_ids` table
 (`user_id`, `discord_id`, `first_seen`, `last_seen`; global, additive, ignored by the desktop app), so the id
 survives restarts and is returned even for users no longer in the cache. A user who later unlinks Discord keeps
 their last known id. Nothing extra is fetched from VRChat.
@@ -200,7 +200,7 @@ when the cache holds none of them (and an id missing from the cache has no data 
 ### One form, embedded everywhere
 
 There is exactly one implementation of the key form: the self-contained page the
-server serves at **`/admin/api-keys`** (`server/src/api-keys-page.js`). The apps
+server serves at **`/admin/api-keys`** (`server/src/api-keys-page.ts`). The apps
 embed it in an iframe instead of reimplementing it, so it always matches the
 server version it manages and there is no second copy to keep in sync.
 
@@ -214,7 +214,7 @@ server version it manages and there is no second copy to keep in sync.
   process), so the framed page runs in **bridge mode** (`?bridge=1`): it sends
   its three operations (`list`/`create`/`revoke`) to its parent with
   `postMessage`, and the app forwards them over its existing authenticated RPC
-  channel (the `apikeys` target in `server/src/rpc.js`). The dialog
+  channel (the `apikeys` target in `server/src/rpc.ts`). The dialog
   (`src/components/HeadlessApiKeysDialog.vue`) only serves messages from its
   own iframe, from the server's origin, for those three methods, and replies to
   that origin only. The page never sees the session token.

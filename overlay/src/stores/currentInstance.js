@@ -5,7 +5,7 @@
 // in the desktop client's memory and `runLastLocationResetFlow` wipes it when
 // the game closes. So the desktop client mirrors it into one shared config key
 // (`VRCX_currentInstanceSnapshot`). The server persists it and relays the write
-// to every other client (`server/src/config-sync.js`), which is how a web
+// to every other client (`server/src/config-sync.ts`), which is how a web
 // client sees the live list and how the last instance survives going offline.
 //
 // Event-driven, no polling: a Vue `watch` on the live state publishes (debounced),

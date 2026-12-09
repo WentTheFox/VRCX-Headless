@@ -1,6 +1,6 @@
 // Fork-owned (no upstream counterpart). Lets `queryRequest.ts`'s `user`
 // resource answer from the server's persistent user cache
-// (`server/src/user-cache.js`) instead of spending a VRChat API call.
+// (`server/src/user-cache.ts`) instead of spending a VRChat API call.
 import type { Json } from '../types/vrcx';
 import { applyUser } from '../coordinators/userCoordinator';
 import { createRateLimiter } from '../shared/utils/throttle';
@@ -49,7 +49,7 @@ async function throttledGetUser(params: { userId: string }) {
  * first looked up in the server's persistent cache (a user the server has seen
  * at any point in the last `VRCX_USER_CACHE_TTL` seconds, mass fetches
  * included). `window.UserCache` is installed per platform by
- * `src/plugins/interopApi.js` (clients) and `server/src/webapi-init.js`
+ * `src/plugins/interopApi.js` (clients) and `server/src/webapi-init.ts`
  * (server); where it's absent this is exactly `getUser`.
  *
  * A user already in `cachedUsers` always goes to the API: this call is then a

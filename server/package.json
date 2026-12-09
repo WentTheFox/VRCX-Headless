@@ -5,14 +5,14 @@
     "description": "Headless VRCX server: sole owner of VRCX.sqlite3 and (from phase 2) the VRChat API connection",
     "license": "MIT",
     "bin": {
-        "vrcx-server": "./src/cli.js"
+        "vrcx-server": "./src/cli.ts"
     },
     "type": "module",
     "main": "src/index.js",
     "scripts": {
-        "start": "node --import ./register-hooks.mjs src/cli.js serve",
-        "cli": "node --import ./register-hooks.mjs src/cli.js",
-        "check-deps": "node ./scripts/check-deps.js",
+        "start": "node --import ./register-hooks.mts src/cli.ts serve",
+        "cli": "node --import ./register-hooks.mts src/cli.ts",
+        "check-deps": "node ./scripts/check-deps.ts",
         "test": "vitest run"
     },
     "dependencies": {

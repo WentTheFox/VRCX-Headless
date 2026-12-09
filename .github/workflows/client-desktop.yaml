@@ -187,4 +187,4 @@ jobs:
         # printing its result on the Ubuntu runner (desktop job), which held it for
         # its full timeout. Fail fast instead.
         timeout-minutes: 2
-        run: node scripts/check-client-bundle.js build/html-web
+        run: node scripts/check-client-bundle.ts build/html-web

@@ -8,7 +8,7 @@
 // never the cache folder beside it (several GB), so this is a sanity cap.
 export const MAX_VRC_CONFIG_BACKUP_CHARS = 256 * 1024;
 // The whole list is one config value sent through /api/rpc, whose body limit
-// is 1 MiB (server/src/http-server.js MAX_BODY_BYTES). A registry backup is
+// is 1 MiB (server/src/http-server.ts MAX_BODY_BYTES). A registry backup is
 // ~44K chars (measured: ~580 keys), ~50K once JSON-escaped on the wire, so the
 // counts below fit comfortably (13 x 44K) and the budget is the hard stop,
 // staying well under the limit even if backups grow.

@@ -92,7 +92,7 @@ function closeSplash() {
  * the mid-session interrupt. `checkForForkUpdate` stays in the renderer
  * store as a manual "Retry" action in Settings for exactly that gap.
  *
- * Talks to `GET /api/update-info` directly (`server/src/http-server.js`,
+ * Talks to `GET /api/update-info` directly (`server/src/http-server.ts`,
  * deliberately unauthenticated — see that route's own comment) rather than
  * the authenticated `/api/rpc` `update` target `client-desktop/shims/
  * update-service.js` uses, since there's no session (and, this early, not

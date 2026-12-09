@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { setFaviconDot } from '../../../../../client-web/shims/favicon.js';
+import { setFaviconDot } from '../../../../../client-web/shims/favicon.ts';
 
 const href = () => document.querySelector('link[rel~="icon"]')?.getAttribute('href');
 

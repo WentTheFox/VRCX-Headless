@@ -654,7 +654,7 @@
 
     // The in-app dialog (HeadlessApiKeysDialog.vue) talks to the server over
     // the desktop's RPC channel. This one opens the server's own standalone
-    // page (server/src/api-keys-page.js) in the system browser instead, which
+    // page (server/src/api-keys-page.ts) in the system browser instead, which
     // authenticates with a browser session cookie.
     function openApiKeysDialog() {
         open.value = false;

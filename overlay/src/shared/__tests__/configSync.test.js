@@ -1,5 +1,5 @@
 /**
- * `client-web/shims/config-sync.js` (fork-only, shared by the web and desktop
+ * `client-web/shims/config-sync.ts` (fork-only, shared by the web and desktop
  * clients): applying a setting another client changed. Lives under `src/`
  * because the root vitest config only collects tests from there.
  */
@@ -15,7 +15,7 @@ import {
     handleConfigFrame,
     registerLiveSetting,
     tapConfigFrame
-} from '../../../../client-web/shims/config-sync.js';
+} from '../../../../client-web/shims/config-sync.ts';
 
 beforeEach(() => {
     vi.useFakeTimers();

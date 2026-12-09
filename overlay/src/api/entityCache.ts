@@ -1,5 +1,5 @@
 // Fork-owned (no upstream counterpart). Backs the world/avatar cache
-// (`server/src/entity-cache.js`, the `entitycache` RPC target) from the client:
+// (`server/src/entity-cache.ts`, the `entitycache` RPC target) from the client:
 //
 //  - `getFreshEntity` is the cache-first read in `world.ts`/`avatar.ts`: a
 //    world/avatar the server saw within `VRCX_ENTITY_CACHE_FRESH_TTL` (a very
@@ -72,7 +72,7 @@ async function lookup(method: 'getFresh' | 'get', type: EntityType, id: string):
  * throws.
  *
  * `window.EntityCache` is installed per platform by `src/plugins/interopApi.js`
- * (clients) and `server/src/webapi-init.js` (server).
+ * (clients) and `server/src/webapi-init.ts` (server).
  *
  * @param type
  * @param id
