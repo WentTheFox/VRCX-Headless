@@ -16,6 +16,7 @@ import { desktopAgent } from './agent.ts';
 import { ShutdownError } from './db/gateway.ts';
 import { runInLane } from './db/scopes.ts';
 import { log } from './log.ts';
+import { NATIVE_ANSWERS, type NativeClass } from './native-answers.ts';
 import { installPipelineRelayPolyfill } from './pipeline-relay.ts';
 
 export const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -362,6 +363,37 @@ export const REPLAYED_AGENT_METHODS: Record<string, Set<string>> = {
 };
 
 /**
+ * What a native method not in `NATIVE_ANSWERS` does: under the tests it
+ * throws, so a call the scan missed fails a test; in production it is logged
+ * once per method and answers `undefined`, as every method did before the
+ * table.
+ */
+let unlistedNativeMethod: 'throw' | 'warn' = process.env.VITEST ? 'throw' : 'warn';
+const warnedUnlisted = new Set<string>();
+
+/** Sets what an unlisted native method does; for tests of the production path. */
+export function setUnlistedNativeMethod(mode: 'throw' | 'warn') {
+    unlistedNativeMethod = mode;
+    warnedUnlisted.clear();
+}
+
+function answerWithoutAgent(className: NativeClass, method: string): unknown {
+    const answer = Object.hasOwn(NATIVE_ANSWERS[className], method) ? NATIVE_ANSWERS[className][method] : undefined;
+    if (answer) {
+        return answer();
+    }
+    const name = `${className}.${method}`;
+    if (unlistedNativeMethod === 'throw') {
+        throw new Error(`native method not in the answer table: ${name}`);
+    }
+    if (!warnedUnlisted.has(name)) {
+        warnedUnlisted.add(name);
+        log.warn(`native method not in the answer table: ${name}; answering undefined`);
+    }
+    return undefined;
+}
+
+/**
  * Shared `Proxy` factory behind `AppApi`/`LogWatcher`/`Discord`/
  * `AssetBundleManager` below. Each backs a C# object bound over CEF/Electron
  * IPC by `src/plugins/interopApi.js` (the client's only injection point) —
@@ -375,9 +407,12 @@ export const REPLAYED_AGENT_METHODS: Record<string, Set<string>> = {
  * called: if a desktop agent is connected (`server/src/agent.ts` — the
  * *real* `InteropApi.callMethod` running in an Electron main process
  * elsewhere), the call forwards there and returns whatever the real native
- * object answers. With no agent connected, it falls back to exactly phase
- * 2b's original behaviour — a logged no-op — so a DB/API-only deployment
- * with no desktop client attached keeps working completely unchanged.
+ * object answers. With no agent connected, it answers from
+ * `NATIVE_ANSWERS` (`server/src/native-answers.ts`), so upstream sees what a
+ * machine without VRChat would say: `VrcClosedGracefully` is true, so the
+ * crash check never decides the game crashed. A method the table does not
+ * list throws under the tests, and outside them is logged once at `warn` and
+ * answers `undefined`.
  *
  * `overrides` are real, non-forwarded implementations that take priority
  * either way — `AppApi.GetVersion` is the one example, needed because
@@ -386,9 +421,9 @@ export const REPLAYED_AGENT_METHODS: Record<string, Set<string>> = {
  * by actually eager-instantiating every store and reading the next crash.
  */
 function createAgentAwarePolyfill(
-    className: string,
+    className: NativeClass,
     overrides: Record<string, (...args: any[]) => Promise<any>> = {},
-    agentClassName = className
+    agentClassName: string = className
 ): Record<string, any> {
     const cache = new Map();
     // Last args forwarded per method, replayed to a freshly attached agent
@@ -427,13 +462,7 @@ function createAgentAwarePolyfill(
                             }
                             return desktopAgent.call(agentClassName, prop, args);
                         }
-                        // Logged at `debug`, not `info` like
-                        // `server/src/shims/app-actions.ts`'s UI-action
-                        // suppressions — some of these (`CheckGameRunning`)
-                        // are on `updateLoop`'s poll path and would
-                        // otherwise spam the log every cycle.
-                        log.debug(`${className}.${prop} suppressed (no desktop agent connected)`, { args });
-                        return undefined;
+                        return answerWithoutAgent(className, prop);
                     };
                     cache.set(prop, fn);
                 }
@@ -448,7 +477,7 @@ function createAgentAwarePolyfill(
  * overlay, registry, game-process detection, window focus, and so on. Every
  * call site found in the store/coordinator closure is fire-and-forget
  * (grepped — nothing reads a return value beyond `GetVersion`), so a
- * generic agent-forward-or-no-op is enough; `CheckGameRunning`,
+ * generic agent forward, or the answer table without one, is enough; `CheckGameRunning`,
  * `IPCAnnounceStart`, `FlashWindow` and `PopulateImageHosts` are the ones
  * actually reached on the server's normal paths (`updateLoop.js`,
  * `auth.js`, `userCoordinator.js`) rather than only from UI event handlers
@@ -471,7 +500,7 @@ export function installAppApiPolyfill() {
     // always talks to — phase 5 has no CEF/Windows agent target.
     globalThis.AppApi = createAgentAwarePolyfill(
         'AppApi',
-        { GetVersion: async () => globalThis.VERSION },
+        { GetVersion: async () => NATIVE_ANSWERS.AppApi.GetVersion() },
         'AppApiElectron'
     );
 }

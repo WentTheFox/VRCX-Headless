@@ -1,9 +1,8 @@
 /**
  * `server/src/globals.ts`'s agent-aware `AppApi`/`LogWatcher`/`Discord`/
- * `AssetBundleManager` polyfills (phase 5) — with no desktop agent
- * connected these must behave exactly like phase 2b's original no-op
- * `AppApi` (a DB/API-only deployment shouldn't change at all), and with one
- * connected, calls must forward through `desktopAgent.call`.
+ * `AssetBundleManager` polyfills — with no desktop agent connected these
+ * answer from the native answer table, and with one connected, calls must
+ * forward through `desktopAgent.call`.
  */
 import { readFileSync } from 'node:fs';
 import net from 'node:net';
@@ -27,7 +26,8 @@ import {
     installLogWatcherPolyfill,
     installNarrowWindowPolyfill,
     installUnhandledRejectionReporting,
-    observePipelineFrames
+    observePipelineFrames,
+    setUnlistedNativeMethod
 } from '../src/globals.ts';
 
 describe('agent-aware globals', () => {
@@ -36,13 +36,47 @@ describe('agent-aware globals', () => {
         delete globalThis.LogWatcher;
         delete globalThis.Discord;
         delete globalThis.AssetBundleManager;
+        // Each install adds one; drop them so they do not pile up across tests.
+        desktopAgent.removeAllListeners('attach');
         vi.restoreAllMocks();
     });
 
-    it('no-ops without throwing when no agent is connected', async () => {
+    it('answers from the native answer table when no agent is connected', async () => {
         vi.spyOn(desktopAgent, 'isConnected').mockReturnValue(false);
+        const call = vi.spyOn(desktopAgent, 'call');
         installLogWatcherPolyfill();
-        await expect(globalThis.LogWatcher.GetLogLines()).resolves.toBeUndefined();
+        installAppApiPolyfill();
+        installDiscordPolyfill();
+
+        await expect(globalThis.LogWatcher.GetLogLines()).resolves.toEqual([]);
+        await expect(globalThis.AppApi.VrcClosedGracefully()).resolves.toBe(true);
+        await expect(globalThis.AppApi.IsGameRunning()).resolves.toBe(false);
+        await expect(globalThis.Discord.SetActive(true)).resolves.toBeUndefined();
+        expect(call).not.toHaveBeenCalled();
+    });
+
+    it('rejects a method missing from the answer table under the tests', async () => {
+        vi.spyOn(desktopAgent, 'isConnected').mockReturnValue(false);
+        installAppApiPolyfill();
+
+        await expect(globalThis.AppApi.NotARealMethod()).rejects.toThrow(
+            'native method not in the answer table: AppApi.NotARealMethod'
+        );
+    });
+
+    it('logs a method missing from the answer table once in production, and answers undefined', async () => {
+        vi.spyOn(desktopAgent, 'isConnected').mockReturnValue(false);
+        const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+        installAppApiPolyfill();
+        setUnlistedNativeMethod('warn');
+        try {
+            await expect(globalThis.AppApi.NotARealMethod()).resolves.toBeUndefined();
+            await expect(globalThis.AppApi.NotARealMethod()).resolves.toBeUndefined();
+            expect(warn).toHaveBeenCalledOnce();
+            expect(warn.mock.calls[0][0]).toContain('AppApi.NotARealMethod');
+        } finally {
+            setUnlistedNativeMethod('throw');
+        }
     });
 
     it('forwards to the agent when one is connected', async () => {
