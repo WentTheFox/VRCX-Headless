@@ -53,11 +53,13 @@ export const SCENARIOS = {
     S16: expected('commit-gate'),
     S17: expected('device-ingest'),
     S18: expected('device-ingest'),
+    // Pass: a repeat gets the stored reply, and the app's link retries with the same request id.
     S19: passing('sync-channel'),
     // Pass: a repeat after a restart is answered from the request record.
     S20: { waitsFor: 'sync-channel', state: 'passing' },
     S21: { waitsFor: 'sync-channel', state: 'passing' },
-    S22: expected('sync-channel'),
+    // Passes: a change the link could not confirm is reported, then settled once the server is back.
+    S22: passing('sync-channel'),
     S23: expected('device-ingest'),
     S24: expected('device-ingest'),
     S25: expected('device-ingest-dry-run'),

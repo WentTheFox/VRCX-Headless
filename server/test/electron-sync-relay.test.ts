@@ -62,13 +62,13 @@ cacheModule('electron', {
 cacheModule('ws', { WebSocket: FakeWs });
 
 const updateInfo = vi.fn<() => Promise<Response>>();
-const rpcFetch = vi.fn<() => Promise<Response>>();
+const rpcFetch = vi.fn<(init?: RequestInit) => Promise<Response>>();
 const realFetch = globalThis.fetch;
 
 let connection: any;
 
 beforeAll(async () => {
-    globalThis.fetch = async (url: any) => {
+    globalThis.fetch = async (url: any, init?: RequestInit) => {
         if (url.endsWith('/api/session/refresh')) {
             return Response.json({ ok: true, token: 'token-2' });
         }
@@ -76,7 +76,7 @@ beforeAll(async () => {
             return updateInfo();
         }
         if (url.endsWith('/api/rpc')) {
-            return rpcFetch();
+            return rpcFetch(init);
         }
         throw new Error(`unexpected fetch ${url}`);
     };
@@ -260,7 +260,7 @@ describe('the RPC relay', () => {
         expect(rpcFetch).toHaveBeenCalledTimes(2);
     });
 
-    it('keeps the timeout within 1 s to 2 minutes, and uses 60 s for one that is not a finite number', async () => {
+    it('keeps the timeout within 1 s to 2 minutes, uses 60 s for one that is not a finite number, and none for null', async () => {
         connection.setServerVersion(SERVER, '20261114.10.0');
         rpcFetch.mockImplementation(async () => new Response('{"ok":true}', { status: 200 }));
         const timeout = vi.spyOn(AbortSignal, 'timeout');
@@ -271,6 +271,11 @@ describe('the RPC relay', () => {
         expect(timeout.mock.calls.map(([ms]) => ms)).toEqual([
             60_000, 60_000, 120_000, 1_000, 1_000, 30_000, 60_000, 60_000
         ]);
+        // Database maintenance asks for no timeout.
+        timeout.mockClear();
+        await rpc({}, '{}', {}, { timeoutMs: null });
+        expect(timeout).not.toHaveBeenCalled();
+        expect(rpcFetch.mock.lastCall?.[0]?.signal).toBeUndefined();
         timeout.mockRestore();
     });
 
