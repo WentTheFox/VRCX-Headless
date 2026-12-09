@@ -277,6 +277,39 @@ describe('the resync', () => {
         expect(steps).toEqual(['setResyncing(true)', 'runInitFriendsListFlow', 'setResyncing(false)']);
     });
 
+    it('gives up on a sign-in that never finishes, retries, and stops waiting when the link stops', async () => {
+        const toast = vi.fn();
+        const waits: AbortSignal[] = [];
+        const { steps, transport, link } = await connected({
+            toast,
+            // A sign-in whose friends list failed with the logout branch off: never settles.
+            untilSignInSettled: (signal: AbortSignal) =>
+                new Promise<void>((_resolve, reject) => {
+                    waits.push(signal);
+                    signal.addEventListener('abort', () => reject(signal.reason));
+                })
+        });
+        transport.send({ t: 'resync', reason: 'pipeline' });
+        transport.send({ t: 'vrc', seq: 11, raw: 'held' });
+        await vi.advanceTimersByTimeAsync(RESYNC_LIMITS.signInSettleMs - 1);
+        expect(toast).not.toHaveBeenCalled();
+
+        await vi.advanceTimersByTimeAsync(1);
+        expect(waits[0].aborted).toBe(true);
+        expect(toast).toHaveBeenCalledWith('warning', RESYNC_FAILED_TOAST);
+        await vi.advanceTimersByTimeAsync(RESYNC_LIMITS.retryFirstMs * (1 + RESYNC_LIMITS.jitter));
+        expect(waits).toHaveLength(2);
+        expect(waits[1].aborted).toBe(false);
+        expect(steps).not.toContain('vrc held');
+        expect(steps).not.toContain('setResyncing(true)');
+
+        link.stop();
+        expect(waits[1].aborted).toBe(true);
+        await vi.advanceTimersByTimeAsync(RESYNC_LIMITS.signInSettleMs * 2);
+        expect(waits).toHaveLength(2);
+        expect(toast).toHaveBeenCalledOnce();
+    });
+
     it('takes no further step once the client signs out, and delivers only settings', async () => {
         let release: () => void = () => {};
         const { steps, transport, signOut } = await connected({

@@ -38,11 +38,17 @@ export class NotBuiltYet extends Error {
 export const UNSENT_SYNC_TYPES = new Set(['row', 'changed', 'notification', 'notice']);
 
 /**
- * Observations the server does not publish yet: it sends `observed`
- * messages, but only for group instances. A wait for one of these that times
- * out is a feature not built; take one out when the server starts sending it.
+ * Observations the server does not publish yet, each with how to recognise
+ * one: it sends `observed` messages, but only for group instances. A wait for
+ * one of these that times out with none of its kind received is a feature not
+ * built; take one out when the server starts sending it.
  */
-export const UNSENT_OBSERVATIONS = new Set(['user', 'groupList', 'currentUser', 'pipeline catch-up']);
+export const UNSENT_OBSERVATIONS = new Map<string, (message: SyncMessage) => boolean>([
+    ['user', (message) => message.kind === 'user'],
+    ['groupList', (message) => message.kind === 'groupList'],
+    ['currentUser', (message) => message.kind === 'currentUser'],
+    ['pipeline catch-up', (message) => message.catchUp === true]
+]);
 
 /** The sync channel's protocol number a scripted client asks for. */
 export const SYNC_PROTOCOL = 1;
@@ -348,7 +354,9 @@ export async function connect(
                     try {
                         return await handle.waitForMessage('observed', predicate, timeoutMs);
                     } catch (err) {
-                        if (UNSENT_OBSERVATIONS.has(what)) {
+                        // Only when none of the kind came at all: one that came but did not match is a real failure.
+                        const ofKind = UNSENT_OBSERVATIONS.get(what);
+                        if (ofKind && !messages.some((message) => message?.t === 'observed' && ofKind(message))) {
                             throw new NotBuiltYet(`the server does not publish \`${what}\` observations`);
                         }
                         throw err;

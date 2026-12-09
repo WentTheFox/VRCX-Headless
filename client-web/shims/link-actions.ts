@@ -67,22 +67,32 @@ const signInSettled = () => !watchState.isLoggedIn || watchState.isFriendsLoaded
 
 /**
  * Resolves once no sign-in is in progress. A resync waits for it, so it
- * never runs the friends-list flow beside the sign-in's own.
+ * never runs the friends-list flow beside the sign-in's own. Rejects, and
+ * stops watching, when `signal` aborts.
  */
-export function untilSignInSettled(): Promise<void> {
+export function untilSignInSettled(signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) {
+        return Promise.reject(signal.reason);
+    }
     if (signInSettled()) {
         return Promise.resolve();
     }
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
+        const onAbort = () => {
+            stop();
+            reject(signal.reason);
+        };
         const stop = watch(
             () => signInSettled(),
             (done) => {
                 if (done) {
                     stop();
+                    signal?.removeEventListener('abort', onAbort);
                     resolve();
                 }
             }
         );
+        signal?.addEventListener('abort', onAbort, { once: true });
     });
 }
 

@@ -31,6 +31,8 @@ export const RESYNC_LIMITS = {
     holdMs: 60_000,
     /** The size of the hub's own buffer. */
     holdBytes: 16 * 1024 * 1024,
+    /** A sign-in still loading after this long is treated as a failed run, and retried. */
+    signInSettleMs: 120_000,
     retryFirstMs: 2_000,
     retryMaxMs: 60_000,
     /** Each retry delay is moved by up to this fraction either way. */
@@ -79,6 +81,8 @@ export function createResync({
     let failures = 0;
     /** Bumped by `stop`, so a run still in flight afterwards changes nothing. */
     let generation = 0;
+    /** Stops a run's wait for a sign-in, on `stop` or when the wait times out. */
+    let signInWait: AbortController | null = null;
     /** Where the last run started; a second trigger for the same gap runs nothing. */
     let startedAt: { epoch: string | null; seq: number } | null = null;
 
@@ -154,7 +158,7 @@ export function createResync({
         }
         try {
             // Before the mute: a sign-in still loading shows its own errors as upstream's does.
-            await actions.untilSignInSettled();
+            await untilSignInSettled();
             if (mine !== generation) {
                 return;
             }
@@ -196,6 +200,28 @@ export function createResync({
         } finally {
             if (mine === generation) {
                 running = false;
+            }
+        }
+    }
+
+    /**
+     * The action's wait for a sign-in, given up after `signInSettleMs`: a
+     * sign-in that never finishes (its friends list failed, with the logout
+     * branch off) goes to the retry path instead of holding messages forever.
+     */
+    async function untilSignInSettled(): Promise<void> {
+        const controller = new AbortController();
+        signInWait = controller;
+        const timer = timers.setTimeout(
+            () => controller.abort(new Error('The sign-in in progress did not finish')),
+            RESYNC_LIMITS.signInSettleMs
+        );
+        try {
+            await actions.untilSignInSettled(controller.signal);
+        } finally {
+            timers.clearTimeout(timer);
+            if (signInWait === controller) {
+                signInWait = null;
             }
         }
     }
@@ -279,6 +305,8 @@ export function createResync({
     /** Abandons a resync: the link has stopped. */
     function stop() {
         generation += 1;
+        signInWait?.abort(new Error('The sync link stopped'));
+        signInWait = null;
         if (retryTimer !== null) {
             timers.clearTimeout(retryTimer);
             retryTimer = null;

@@ -140,6 +140,7 @@ export async function collectHealth(deps: HealthDeps) {
     const now = deps.now ?? Date.now;
     const at = now();
     const hub = deps.hub?.stats() ?? null;
+    const epoch = deps.hub?.epoch ?? null;
     const gateway = deps.gateway?.() ?? null;
     const memory = process.memoryUsage();
     return {
@@ -147,6 +148,8 @@ export async function collectHealth(deps: HealthDeps) {
         serverVersion: deps.serverVersion,
         eventLoop: deps.loop.figures(),
         sync: {
+            /** The hub's epoch: a client resumes only within it. */
+            epoch,
             clients: (hub?.clients ?? []).map((client) => ({
                 clientId: client.clientId,
                 session: client.jti === null ? null : client.jti.slice(0, JTI_PREFIX_LENGTH),

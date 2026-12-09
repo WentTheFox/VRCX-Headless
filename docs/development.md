@@ -95,8 +95,9 @@ pnpm run soak -- --minutes=3 --restart-every=1 --out=soak-report.json
 It exits non-zero on a failure and writes a JSON report (`soak-report.json` by default) with one entry per check:
 
 - **no duplicate row**: per table (the feeds, friend log, notifications and game log), rows equal in every column but the id, with how many copies each has, and each table's row count. Any duplicate is a write that landed twice; an empty friend log means the check read the wrong tables, and fails too.
-- **no client stuck**: each client's link state and last `seq` against the hub's, 30 s after the last restart.
-- **server memory**: RSS after the first restart and after the last, and the growth, which must stay under 20 MB.
+- **no client stuck**: each client's link state, epoch and last `seq` against the hub's, which must be equal within 30 s of the last restart.
+- **server memory**: RSS sampled just before each restart, so from a process that has run a whole interval; the last sample must be under 20 MB above the first. Fewer than two samples fails, so a run needs at least two restarts.
+- **writes reach the server**: at least one of the browser's writes succeeded.
 
 `restarts` and `writes` (sent, and failed because the link could not confirm them) say what the run did; `error`, when present, is a failure of the run itself, such as a client that never loaded.
 

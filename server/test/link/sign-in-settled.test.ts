@@ -33,6 +33,19 @@ describe('untilSignInSettled', () => {
         expect(settled).toBe(true);
     });
 
+    it('rejects with the reason, and stops watching, when its signal aborts', async () => {
+        watchState.isLoggedIn = true;
+        const controller = new AbortController();
+        let settled = false;
+        const wait = untilSignInSettled(controller.signal).then(() => (settled = true));
+        controller.abort(new Error('gave up'));
+        await expect(wait).rejects.toThrow('gave up');
+        watchState.isFriendsLoaded = true;
+        await tick();
+        expect(settled).toBe(false);
+        await expect(untilSignInSettled(controller.signal)).rejects.toThrow('gave up');
+    });
+
     it('stops waiting when the sign-in fails and signs out', async () => {
         watchState.isLoggedIn = true;
         let settled = false;

@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       minutes:
-        description: Minutes to run
+        description: Minutes to run (at most 75, inside the job's 90-minute limit)
         type: number
         default: 60
       restart-every:
@@ -51,7 +51,13 @@ jobs:
         env:
           MINUTES: ${{ inputs.minutes || 60 }}
           RESTART_EVERY: ${{ inputs.restart-every || 5 }}
-        run: pnpm run soak -- --minutes="$MINUTES" --restart-every="$RESTART_EVERY" --out=soak-report.json
+        run: |
+          # The boot, the clients' sign-in and the checks need about a quarter of an hour on top.
+          if [ "$MINUTES" -gt 75 ]; then
+              echo "::error::minutes must be at most 75 to finish inside the job's 90-minute limit (got $MINUTES)"
+              exit 1
+          fi
+          pnpm run soak -- --minutes="$MINUTES" --restart-every="$RESTART_EVERY" --out=soak-report.json
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         if: always()
         with:
