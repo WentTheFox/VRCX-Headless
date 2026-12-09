@@ -190,7 +190,9 @@ export default defineConfig({
             files: ['server/test/**'],
             rules: {
                 'eslint/no-await-in-loop': 'off',
-                'unicorn/consistent-function-scoping': 'off'
+                'unicorn/consistent-function-scoping': 'off',
+                // scenario() registers its body as a test (server/test/scenarios/scenario.ts).
+                'vitest/no-standalone-expect': ['error', { additionalTestBlockFunctions: ['scenario'] }]
             }
         },
         {

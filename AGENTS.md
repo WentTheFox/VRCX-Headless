@@ -94,6 +94,7 @@ This is headless mode. The Electron client also has a **local mode** (`VRCX_Desk
 | `.githooks/`, `scripts/git-hooks.mts` | ours | Local pre-commit / pre-push hooks that run the same checks CI does (format, lint, upstream-line format, patch queue, `vrcx:stale`, then the tests on push), only the ones the staged or pushed files call for. `pnpm install` sets `core.hooksPath` to `.githooks` (`pnpm run hooks:install` does it by hand). Add a check to the `CHECKS` list there when CI gains one. |
 | `scripts/vrcx-patches.mts` | ours | The patch queue: `vrcx:apply`, `export`, `bump`, `check`, `which`, `status` (root `package.json`). |
 | `server/**` | ours | The headless server. Setup: `server/README.md`. |
+| `server/test/harness/` | ours | Test harness: a fake VRChat, a launcher that runs the real `serve` against a scratch database, a scripted client and a headless client. Never opens a real database or reaches the internet; see its `README.md`. |
 | `client-web/**` | ours | Browser-client shims. |
 | `client-desktop/**` | ours | Desktop-agent shims + server-connection gate. Build: `client-desktop/README.md`. |
 | `server/src/db/**` | ours | The only fork code that opens a SQLite connection (`node:sqlite`, enforced by lint outside tests): the `window.SQLite` shim, the time-slicer, `openDatabase`/`migrate`, the start-up backup, the database import and the SQLite version floor. |
@@ -132,7 +133,7 @@ The server imports VRCX's *real* data layer. Nothing is copied or vendored.
 
 ### 3.1 Module resolution (`server/hooks.mts`)
 
-A Node ESM `resolve` hook (registered by `server/register-hooks.mts`) emulates Vite's resolver: it tries the exact path, then `.js`/`.mjs`/`.json`/`.ts`, then `index.*`. It applies two maps from `server/aliases.ts`: `aliases` (keyed by resolved absolute path) and `packageAliases` (keyed by bare npm specifier, matched first). It forces `format: 'module'` for `vrcx/src/**` (upstream's `package.json` has no `"type": "module"`), and `module-typescript` for `.ts`, so Node 24 strips the types. That handles only *erasable* syntax: an `enum`/`namespace` in upstream `.ts` is a sync task (§6.2).
+A Node ESM `resolve` hook (registered by `server/register-hooks.mts`) emulates Vite's resolver: it tries the exact path, then `.js`/`.mjs`/`.json`/`.ts`, then `index.*`. It applies two maps: `aliases` (keyed by resolved absolute path) and `packageAliases` (keyed by bare npm specifier, matched first). The hook takes them from its registration data (`initialize`): the server registers `server/aliases.ts`, and the test harness's headless client its own set. It forces `format: 'module'` for `vrcx/src/**` (upstream's `package.json` has no `"type": "module"`), and `module-typescript` for `.ts`, so Node 24 strips the types. That handles only *erasable* syntax: an `enum`/`namespace` in upstream `.ts` is a sync task (§6.2).
 
 Vitest never sees this hook; `server/vite-alias-plugin.ts` applies the same `server/aliases.ts` as a Vite plugin.
 
@@ -218,6 +219,8 @@ Where the split happens; inspect these on every upstream sync.
 
 The `src/stores/index.js` barrel is imported for real; these pieces of its closure can't run under Node. `server/aliases.ts`'s comments are authoritative.
 
+The test harness's headless client runs the client's store graph under Node with a fourth set, `server/test/harness/client-aliases.ts`: this map minus the server's own semantics, plus a client build's map and recording stubs for the dialogs and toasts.
+
 | Aliased module | Replaced by | Why |
 |---|---|---|
 | `src/plugins/i18n.js` | `server/src/shims/i18n.ts` | Eagerly imports every locale. The shim is English-only (`en.json` + the fork's `src/localization/fork/en.json`), installed on the headless app so `useI18n()` and `i18n.global.t` translate |
@@ -287,7 +290,7 @@ These break the split *without* a patch conflict. Check every one. Run them in `
 - [ ] **New `LINUX`/`isLinux` checks?** `git diff $OLD -G'\bLINUX\b' -- src/`. Decide "Electron shell" (fine) or "host OS" (needs `hostOs.js`, §1).
 - [ ] **`handlePipeline` gained event types?** Forward them on the client stream.
 - [ ] **`Dotnet/WebApi.cs` changed?** The cookie format, `data:` prefix, headers and `-1` sentinel are mirrored in `server/src/shims/webapi.ts` and `server/src/cookies.ts`.
-- [ ] **Aliased module gained exports, or non-erasable TypeScript?** Unit tests can't see either. Boot the server: `VRCX_DATABASE=<tmp> pnpm run server -- migrate --create`, then `serve` until `Serving on` (up to ~2 minutes; set `VRCX_SERVER_PORT` if 9000 is reserved on Windows). A shim missing a new export kills the server at import time while every test passes.
+- [ ] **Aliased module gained exports, or non-erasable TypeScript?** Unit tests can't see either. Boot the server: `VRCX_DATABASE=<tmp> pnpm run server -- migrate --create`, then `serve` until `Serving on` (up to ~2 minutes; set `VRCX_SERVER_PORT` if 9000 is reserved on Windows). A shim missing a new export kills the server at import time while every test passes. `pnpm run test:integration` does both boots, the server's and the headless client's (`server/test/harness/client-aliases.ts`, whose stubs need the new exports too).
 - [ ] **New `src/plugins/index.js`/`router.js` importers** in stores? Those aliases keep the view tree out of the server.
 - [ ] **New npm dependency in the server's closure?** Add it to `server/package.json` *and* `vrcx/package.json` (a patch); `node server/scripts/check-deps.ts` catches mismatches. Then `pnpm install` and commit `pnpm-lock.yaml`.
 - [ ] **New browser global at module or store-setup scope?** Fails at import time in Node (§3.7).
@@ -302,6 +305,7 @@ These break the split *without* a patch conflict. Check every one. Run them in `
 pnpm install --frozen-lockfile
 pnpm run vrcx:check                      # the pin is upstream, every patch applies, patches/ is canonical
 pnpm run test:server
+pnpm run test:integration                # real `serve` against a fake VRChat (server/test/harness/)
 pnpm test
 pnpm run typecheck:upstream             # upstream's JSDoc types against server/src/upstream/
 pnpm run lint && pnpm run format:check

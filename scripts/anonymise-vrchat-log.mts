@@ -189,8 +189,7 @@ function protectedSpans(line: string, tags: Set<string>): [number, number][] {
     return spans;
 }
 
-/** Whether `start`..`end` overlaps any of `spans`. */
-function overlaps(spans: [number, number][], start: number, end: number): boolean {
+function overlaps(spans: [number, number][], start: number, end: number) {
     return spans.some(([from, to]) => start < to && end > from);
 }
 

@@ -54,10 +54,17 @@ function toDotNetCookie(cookie: import('tough-cookie').Cookie): Record<string, u
     };
 }
 
+/** A host as it appears in a URL: an IPv6 address needs brackets. */
+function urlHost(domain: string): string {
+    return domain.includes(':') && !domain.startsWith('[') ? `[${domain}]` : domain;
+}
+
 /**
  * @param entry A System.Net.Cookie-shaped object
+ * @returns What to give `setCookieSync`: a cookie, or for a host-only one a
+ *   `Set-Cookie` string, with the URL it came from
  */
-function fromDotNetCookie(entry: Record<string, any>): { cookie: Cookie; url: string } | null {
+function fromDotNetCookie(entry: Record<string, any>): { cookie: Cookie | string; url: string } | null {
     const name = entry.Name ?? entry.name;
     const value = entry.Value ?? entry.value;
     const rawDomain = entry.Domain ?? entry.domain ?? '';
@@ -69,6 +76,18 @@ function fromDotNetCookie(entry: Record<string, any>): { cookie: Cookie; url: st
     const domain = hostOnly ? rawDomain : rawDomain.slice(1);
     const path = entry.Path ?? entry.path ?? '/';
     const secure = Boolean(entry.Secure ?? entry.secure);
+    const httpOnly = Boolean(entry.HttpOnly ?? entry.httpOnly);
+    const url = `${secure ? 'https' : 'http'}://${urlHost(domain)}${path}`;
+
+    if (hostOnly) {
+        // As the server first received it: a Set-Cookie with no Domain,
+        // against its host. A Cookie object naming an IP address as its
+        // domain is refused as a public suffix, which lost every session
+        // saved against an IP-addressed endpoint on restart. No Expires: the
+        // cookie stays non-expiring, as below.
+        const attributes = [`Path=${path}`, secure ? 'Secure' : '', httpOnly ? 'HttpOnly' : ''].filter(Boolean);
+        return { cookie: [`${name}=${String(value ?? '')}`, ...attributes].join('; '), url };
+    }
 
     const cookie = new Cookie({
         key: name,
@@ -77,13 +96,13 @@ function fromDotNetCookie(entry: Record<string, any>): { cookie: Cookie; url: st
         hostOnly,
         path,
         secure,
-        httpOnly: Boolean(entry.HttpOnly ?? entry.httpOnly),
+        httpOnly,
         // Session cookies were flattened to DateTime.MaxValue on save; keep them
         // non-expiring rather than trying to round-trip an unrepresentable date.
         expires: 'Infinity'
     });
 
-    return { cookie, url: `${secure ? 'https' : 'http'}://${domain}${path}` };
+    return { cookie, url };
 }
 
 export class CookieStore {

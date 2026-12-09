@@ -27,6 +27,7 @@
         "test": "pnpm run vrcx:stale && pnpm --dir vrcx exec vitest run",
         "test:coverage": "pnpm run vrcx:stale && pnpm --dir vrcx exec vitest run --coverage",
         "test:server": "pnpm run vrcx:stale && vitest run --config server/vitest.config.ts",
+        "test:integration": "pnpm run vrcx:stale && vitest run --config server/vitest.integration.config.ts",
         "server": "node --disable-warning=ExperimentalWarning --import ./server/register-hooks.mts server/src/cli.ts",
         "openapi": "node --disable-warning=ExperimentalWarning --import ./server/register-hooks.mts server/scripts/generate-openapi.ts",
         "upstream-changelog": "node server/scripts/upstream-changelog.ts",

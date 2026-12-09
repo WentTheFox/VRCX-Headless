@@ -128,6 +128,13 @@ const PUSH_ONLY = [
         cmd: 'pnpm',
         args: ['test'],
         when: (files) => files.some((f) => /^(overlay|patches|client-web|client-desktop)\//.test(f) || f === 'vrcx')
+    },
+    {
+        name: 'integration tests (real server, fake VRChat)',
+        cmd: 'pnpm',
+        args: ['run', 'test:integration'],
+        when: (files) =>
+            files.some((f) => /^(server|shared|client-web|client-desktop|overlay|patches)\//.test(f) || f === 'vrcx')
     }
 ];
 
