@@ -257,9 +257,9 @@ export async function connect(
                     req.destroy();
                     reject(new Error(`Sync channel upgrade refused: ${res.statusCode}`));
                 });
-                // A server with no sync channel cuts the upgrade without an answer.
+                // A server with no such route cuts the upgrade without an answer.
                 socket.once('error', (err) =>
-                    reject(new Error(`Sync channel upgrade refused: ${err.message}`, { cause: err }))
+                    reject(new Error(`Sync channel upgrade cut without an answer: ${err.message}`, { cause: err }))
                 );
                 void closed.then((code) => reject(new Error(`Sync channel closed before hello: ${code}`)));
             });

@@ -127,22 +127,34 @@ describe('scenario run sets', () => {
 });
 
 describe('expected failures', () => {
-    it('count only the errors of a feature the server does not have yet', () => {
+    const cut = (code: string) =>
+        new Error('Sync channel upgrade cut without an answer: socket hang up', {
+            cause: Object.assign(new Error('socket hang up'), { code })
+        });
+
+    it('count only a route or RPC target the server does not have yet', () => {
         expect(isNotBuiltYet(new DeviceRequestError('/api/device/hello', 404, '{"ok":false}'))).toBe(true);
-        expect(isNotBuiltYet(new Error('Sync channel upgrade refused: socket hang up'))).toBe(true);
         expect(isNotBuiltYet(new Error('Sync channel upgrade refused: 404'))).toBe(true);
+        expect(isNotBuiltYet(cut('ECONNRESET'))).toBe(true);
         expect(isNotBuiltYet(new Error('RPC request.status failed: 200 Unknown RPC target: "request"'))).toBe(true);
         expect(isNotBuiltYet(new Error('GET /api/health answered 404: {"ok":false}'))).toBe(true);
     });
 
-    it('do not count anything else', () => {
-        expect(isNotBuiltYet(new DeviceRequestError('/api/device/events', 500, 'boom'))).toBe(false);
+    it('do not count a route that exists and refuses, or any other error', () => {
+        for (const status of [401, 403, 500]) {
+            expect(isNotBuiltYet(new DeviceRequestError('/api/device/events', status, 'refused'))).toBe(false);
+            expect(isNotBuiltYet(new Error(`Sync channel upgrade refused: ${status}`))).toBe(false);
+            expect(isNotBuiltYet(new Error(`GET /api/health answered ${status}: refused`))).toBe(false);
+        }
+        expect(isNotBuiltYet(cut('ECONNREFUSED'))).toBe(false);
+        expect(isNotBuiltYet(new Error('Sync channel upgrade cut without an answer: socket hang up'))).toBe(false);
         expect(isNotBuiltYet(new TypeError("Cannot read properties of undefined (reading 'id')"))).toBe(false);
         expect(isNotBuiltYet(new Error('expected 2 to be 1'))).toBe(false);
         expect(isNotBuiltYet(new Error('Condition not met within 30000 ms'))).toBe(false);
         expect(isNotBuiltYet(new Error('RPC db.addGPSToDatabase failed: 200 Unknown RPC target: "db"'))).toBe(false);
+        expect(isNotBuiltYet(new Error('RPC request.status failed: 500 Internal error'))).toBe(false);
         expect(isNotBuiltYet(new Error('Sync channel closed before hello: 1006'))).toBe(false);
-        expect(isNotBuiltYet('Sync channel upgrade refused')).toBe(false);
+        expect(isNotBuiltYet('Sync channel upgrade refused: 404')).toBe(false);
     });
 
     it('pass when the body stops at a missing feature, and fail on any other error or a pass', async () => {

@@ -41,19 +41,27 @@ export function scenarioMode(row: ScenarioRow, run: ScenarioRun): ScenarioMode {
 }
 
 /**
- * Whether `err` is how the harness reports a feature the server does not have
- * yet: a device route the server does not know, the sync channel's upgrade
- * refused, the `request` RPC target unknown, or `/api/health` not answered.
+ * Whether `err` is how the harness reports a route or RPC target the server
+ * does not have yet: a device route answered 404, the sync channel's upgrade
+ * answered 404 or cut without an answer (how the server treats an upgrade to
+ * a path it does not serve), the `request` RPC target unknown, or
+ * `/api/health` answered 404. A route that exists and refuses (401, 403, 500)
+ * is not one of these.
  */
 export function isNotBuiltYet(err: unknown): boolean {
     if (err instanceof DeviceRequestError) {
         return err.status === 404;
     }
-    const message = err instanceof Error ? err.message : '';
+    if (!(err instanceof Error)) {
+        return false;
+    }
+    const { message } = err;
+    const code = (err.cause as NodeJS.ErrnoException | undefined)?.code;
     return (
-        /^Sync channel upgrade refused\b/.test(message) ||
-        /^RPC request\.\w+ failed: \d+ Unknown RPC target: "request"/.test(message) ||
-        /^GET \/api\/health answered (?!200\b)\d+/.test(message)
+        /^Sync channel upgrade refused: 404$/.test(message) ||
+        (message.startsWith('Sync channel upgrade cut without an answer: ') && code === 'ECONNRESET') ||
+        /^RPC request\.\w+ failed: \d+ Unknown RPC target: "request"$/.test(message) ||
+        message.startsWith('GET /api/health answered 404: ')
     );
 }
 
