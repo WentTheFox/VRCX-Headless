@@ -1,23 +1,29 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
 Date: Wed, 9 Dec 2026 00:00:00 +0000
-Subject: Third-party licenses follow the per-platform build folder
+Subject: Third-party licenses list what each build ships
 
 The license generator writes into the same folder Vite built into
 (build/html-web for PLATFORM=web) and skips the .NET/NuGet scan on the web
 build, which ships none of that code. Without it the web build's license page
 was missing, and listed .NET packages a browser never runs.
 
+The Electron build skips VRCX-Cef.csproj: the fork ships only the Electron
+client and keeps upstream's CefSharp project in the tree unbuilt. When the
+fork deleted that project the scan never saw it; with upstream unmodified in
+the vrcx/ submodule, the desktop notices listed CefSharp, Silk.NET and the UWP
+toolkit, none of which the app ships.
+
 Standalone CLI script, nothing to alias.
 
 Patch-Topic: build-and-packaging
 Patch-Name: licenses-per-platform
 ---
- .../generate-third-party-licenses.js          | 35 +++++++++++++------
- 1 file changed, 25 insertions(+), 10 deletions(-)
+ .../generate-third-party-licenses.js          | 38 ++++++++++++++-----
+ 1 file changed, 28 insertions(+), 10 deletions(-)
 
 diff --git a/build-scripts/generate-third-party-licenses.js b/build-scripts/generate-third-party-licenses.js
-index a0adeb7617ce045498df18faeab5e444b1375fb5..c3f340ea07e702b7e14d238d746193ef00542340 100644
+index a0adeb7617ce045498df18faeab5e444b1375fb5..e39fc08848c1657a20e91ee23ad18c45d8d191a3 100644
 --- a/build-scripts/generate-third-party-licenses.js
 +++ b/build-scripts/generate-third-party-licenses.js
 @@ -31,8 +31,16 @@ const os = require('os');
@@ -39,7 +45,7 @@ index a0adeb7617ce045498df18faeab5e444b1375fb5..c3f340ea07e702b7e14d238d746193ef
  const outputManifestPath = path.join(outputDir, 'third-party-licenses.json');
  const outputNoticePath = path.join(outputDir, 'THIRD_PARTY_NOTICES.txt');
  const dotnetDir = path.join(rootDir, 'Dotnet');
-@@ -468,14 +476,21 @@ function main() {
+@@ -468,14 +476,24 @@ function main() {
  
      const frontendLicenseMarkdown = readFileIfExists(frontendLicensePath) || '';
      const frontendEntries = parseFrontendLicenses(frontendLicenseMarkdown);
@@ -61,6 +67,9 @@ index a0adeb7617ce045498df18faeab5e444b1375fb5..c3f340ea07e702b7e14d238d746193ef
 +        : fs
 +              .readdirSync(dotnetDir)
 +              .filter((fileName) => fileName.endsWith('.csproj'))
++              // The fork ships only the Electron client; the CefSharp one
++              // stays in the tree unbuilt, so its packages are not shipped.
++              .filter((fileName) => fileName !== 'VRCX-Cef.csproj')
 +              .map((fileName) => path.join(dotnetDir, fileName))
 +              .concat(path.join(dotnetDir, 'DBMerger', 'DBMerger.csproj'))
 +              .filter((filePath, index, filePaths) => filePaths.indexOf(filePath) === index && fs.existsSync(filePath));
