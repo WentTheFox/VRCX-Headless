@@ -14,7 +14,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WebSocketServer } from 'ws';
 
 import { desktopAgent } from '../src/agent.ts';
+import { ShutdownError } from '../src/db/gateway.ts';
 import { callScope, currentLane } from '../src/db/scopes.ts';
+import { log } from '../src/log.ts';
 import {
     CONNECT_ATTEMPT_TIMEOUT_MS,
     installAppApiPolyfill,
@@ -225,6 +227,16 @@ describe('installUnhandledRejectionReporting', () => {
                 Promise.reject().catch(() => {})
             );
         }).not.toThrow();
+    });
+
+    it('logs nothing for a statement refused because the database is shutting down', () => {
+        const error = vi.spyOn(log, 'error').mockImplementation(() => {});
+        installUnhandledRejectionReporting();
+        const handled = Promise.reject(new ShutdownError()).catch(() => {});
+        process.emit('unhandledRejection', new ShutdownError(), handled);
+        expect(error).not.toHaveBeenCalled();
+        process.emit('unhandledRejection', new Error('real'), handled);
+        expect(error).toHaveBeenCalledWith('Unhandled rejection (server continuing)', expect.any(Error));
     });
 });
 

@@ -71,13 +71,16 @@ export function normaliseArgs(args: SQLiteArgs): Record<string, BindValue> | und
     return out;
 }
 
+/** How long a connection waits for a lock held by another, as `Dotnet/SQLite.cs` does. */
+export const BUSY_TIMEOUT_MS = 5000;
+
 /** Opens a connection with the pragmas every server connection uses. */
 export function openConnection(location: string, { readOnly = false }: { readOnly?: boolean } = {}): DatabaseSync {
     const db = new DatabaseSync(location, { readOnly });
     try {
         // Mirrors the connection string in Dotnet/SQLite.cs:37.
         db.exec('PRAGMA locking_mode=NORMAL');
-        db.exec('PRAGMA busy_timeout=5000');
+        db.exec(`PRAGMA busy_timeout=${BUSY_TIMEOUT_MS}`);
         if (!readOnly) {
             db.exec('PRAGMA journal_mode=WAL');
         }

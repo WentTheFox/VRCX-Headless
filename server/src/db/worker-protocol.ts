@@ -20,10 +20,26 @@ export type StatementRequest = {
 /** SQL the server itself runs, not through the contract: a `ROLLBACK`, a checkpoint, a pragma. */
 export type ExecRequest = { id: number; kind: 'exec'; sql: string };
 
+/**
+ * `PRAGMA wal_checkpoint(mode)`. With `busyTimeoutMs`, the connection waits
+ * only that long for readers and writers in its way, so a busy database means
+ * "not this time" rather than a stalled writer; the usual timeout is restored
+ * afterwards. Replies with the pragma's row: busy (1 when it could not
+ * finish), WAL frames, frames checkpointed.
+ */
+export type CheckpointRequest = {
+    id: number;
+    kind: 'checkpoint';
+    mode: CheckpointMode;
+    busyTimeoutMs?: number;
+};
+
+export type CheckpointMode = 'PASSIVE' | 'TRUNCATE';
+
 /** Closes the connection; the worker replies once it is closed. */
 export type CloseRequest = { id: number; kind: 'close' };
 
-export type WriterRequest = StatementRequest | ExecRequest | CloseRequest;
+export type WriterRequest = StatementRequest | ExecRequest | CheckpointRequest | CloseRequest;
 
 export type WriterReply =
     | { id: number; ok: true; result: unknown; inTransaction: boolean }

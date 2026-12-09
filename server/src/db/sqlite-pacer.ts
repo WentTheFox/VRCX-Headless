@@ -73,7 +73,7 @@ import { clearTimeout, setImmediate, setTimeout } from 'node:timers';
 
 import { log } from '../log.ts';
 import { TRANSACTION_STALL_MS } from './gateway.ts';
-import { callScope, type Scope } from './scopes.ts';
+import { callScope, trackFailedStatement, trackStatement, type Scope } from './scopes.ts';
 
 // Where the tests and older callers look for them.
 export { runAsSeparateCaller, scopeDatabaseCalls } from './scopes.ts';
@@ -168,7 +168,19 @@ export class PacedSQLite {
         return this.#call('ExecuteInsert', sql, args);
     }
 
+    /** Runs or queues a statement, counted as part of the caller's scope, as the gateway counts it. */
     #call(method, sql, args) {
+        let outcome;
+        try {
+            outcome = this.#paced(method, sql, args);
+        } catch (err) {
+            trackFailedStatement(err);
+            throw err;
+        }
+        return trackStatement(outcome);
+    }
+
+    #paced(method, sql, args) {
         const owner = callScope.getStore();
         if (owner !== undefined && this.#expired.has(owner)) {
             if (typeof sql === 'string' && ROLLBACK.test(sql)) {

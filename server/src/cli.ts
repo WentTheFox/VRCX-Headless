@@ -18,7 +18,15 @@ import { clearActivityCache, resetActivityCacheIfRulesChanged } from './activity
 import { mountHeadlessApp } from './app.ts';
 import { backupDatabaseBeforeStartup, resolveBackupCount } from './db/backup.ts';
 import { applyPendingImport, hasPendingImport, ImportError, IMPORT_EXIT_CODE, stageImportFile } from './db/import.ts';
-import { migrate, openDatabase, readTargetDatabaseVersion } from './db/database.ts';
+import {
+    migrate,
+    openDatabase,
+    closeAfterFailedStart,
+    quietShutdownErrors,
+    readTargetDatabaseVersion,
+    settleWrites,
+    shutdownDatabase
+} from './db/database.ts';
 import { assertSqliteVersion } from './db/sqlite-version.ts';
 import { buildServerVersion, buildUserAgent, readForkVersion, readVersion } from './globals.ts';
 import { installGroupInstanceRelay } from './group-instance-relay.ts';
@@ -42,7 +50,7 @@ import {
     wsState
 } from './session.ts';
 import { fenceSQLite, flushPacedSQLite } from './db/connection.ts';
-import { FENCE_MESSAGE } from './db/fence.ts';
+import { FENCE_MESSAGE, fenceFlag } from './db/fence.ts';
 import { generateTotpSecret, totpProvisioningUri, verifyTotpCode } from './totp.ts';
 import { checkForUpdate } from './update-check.ts';
 import { publicOriginFromEnv } from './request-origin.ts';
@@ -52,6 +60,7 @@ import { installWebApi } from './webapi-init.ts';
 import { userRequest } from '../../vrcx/src/api';
 
 import { AppDebug } from '../../vrcx/src/services/appConfig.js';
+import { closeWebSocket } from '../../vrcx/src/services/websocket.js';
 
 const noop = () => {};
 
@@ -212,7 +221,7 @@ function parseArgs(argv: string[]) {
 async function bootstrapSession(
     handle: import('./db/database.ts').DatabaseHandle
 ): Promise<Awaited<ReturnType<typeof mountHeadlessApp>>> {
-    installWebApi(handle, { userAgent: buildUserAgent(readVersion()) });
+    await installWebApi(handle, { userAgent: buildUserAgent(readVersion()) });
     return mountHeadlessApp();
 }
 
@@ -285,8 +294,24 @@ function lockLossSignal(): { lost: Promise<void>; report: () => void } {
 }
 
 /**
+ * The writer worker's death, as a promise. It is logged here; the process
+ * then shuts down and exits non-zero, as on a lost lock, since a writer
+ * started again in this process could resume inside a transaction.
+ */
+function writerExitSignal(): { exited: Promise<void>; report: (err: Error) => void } {
+    let report: (err: Error) => void = noop;
+    const exited = new Promise<void>((resolve) => {
+        report = (err) => {
+            log.error('The database writer stopped unexpectedly; shutting down', { message: err.message });
+            resolve(undefined);
+        };
+    });
+    return { exited, report };
+}
+
+/**
  * Waits for Ctrl-C/SIGTERM, or for the write lock to be lost (`lock.ts` has
- * already logged that).
+ * already logged that), or for the database writer to die.
  *
  * @param [importStaged] Resolves once a database import is staged: a clean stop, so it is applied on
  *   restart
@@ -294,12 +319,14 @@ function lockLossSignal(): { lost: Promise<void>; report: () => void } {
  */
 function waitForShutdown(
     lockLost: Promise<void>,
+    writerExited: Promise<void>,
     importStaged: Promise<void> = new Promise(() => {})
 ): Promise<boolean> {
     return new Promise((resolve) => {
         process.on('SIGINT', () => resolve(false));
         process.on('SIGTERM', () => resolve(false));
         void lockLost.then(() => resolve(true));
+        void writerExited.then(() => resolve(true));
         void importStaged.then(() => resolve(false));
     });
 }
@@ -393,7 +420,7 @@ async function main() {
                     'stop it first (it will rebuild correctly on restart), or pass --force to reset anyway.'
             );
         }
-        const cleared = clearActivityCache(handle.sqlite);
+        const cleared = await clearActivityCache(handle.sql);
         for (const { name, cleared: count } of cleared) {
             console.log(`cleared ${String(count).padStart(9)} row(s) from ${name}`);
         }
@@ -521,12 +548,15 @@ async function main() {
     }
 
     if (command === 'login') {
-        const handle = await openDatabase({ ...openOptions, create: false });
+        // On the writer worker like the long-running commands, but without
+        // the write lock: a login beside a running `serve` is allowed.
+        const handle = await openDatabase({ ...openOptions, create: false, connection: 'worker' });
         try {
             return await runLogin(handle, flags);
         } finally {
-            // Write whatever the time-slicer still holds before the connection goes.
-            await flushPacedSQLite();
+            // Upstream saves the credentials after a read it does not await:
+            // let that land, then write whatever is still queued.
+            await settleWrites(handle);
             await handle.close();
         }
     }
@@ -545,6 +575,7 @@ async function main() {
             console.log(`endpoint : ${AppDebug.endpointDomain}`);
             return 0;
         } finally {
+            await flushPacedSQLite();
             await handle.close();
         }
     }
@@ -557,27 +588,50 @@ async function main() {
             console.log('Logged out; saved credentials kept.');
             return 0;
         } finally {
+            await flushPacedSQLite();
             await handle.close();
         }
     }
 
     if (command === 'pipeline') {
-        const handle = await openDatabase({ ...openOptions, create: false });
+        const databasePath = openOptions.databasePath
+            ? path.resolve(openOptions.databasePath)
+            : resolveDatabasePath().databasePath;
+        if (!existsSync(databasePath)) {
+            // Its usual "No VRCX database at ..." error, before the lock.
+            await openDatabase({ ...openOptions, create: false });
+        }
+        // The lock before the writer opens the file, as `serve` does.
+        await waitForForeignLock(databasePath);
         const lockLoss = lockLossSignal();
+        const writerExit = writerExitSignal();
+        acquireLock(databasePath, { onLost: lockLoss.report, fence: fenceFlag });
+        installLockReleaseOnExit(databasePath);
+        let handle: import('./db/database.ts').DatabaseHandle;
         try {
-            await waitForForeignLock(handle.databasePath);
-            acquireLock(handle.databasePath, { onLost: lockLoss.report });
+            handle = await openDatabase({
+                ...openOptions,
+                create: false,
+                connection: 'worker',
+                onWriterExit: writerExit.report
+            });
         } catch (err) {
-            await handle.close();
+            releaseLock(databasePath);
             throw err;
         }
-        installLockReleaseOnExit(handle.databasePath);
-        const { stores } = await bootstrapSession(handle);
-        const user = await restoreSession(stores);
-        if (!user?.id) {
-            throw new Error('Not logged in, or the stored session is no longer valid. Run `login`.');
+        let stores: Awaited<ReturnType<typeof bootstrapSession>>['stores'];
+        try {
+            ({ stores } = await bootstrapSession(handle));
+            const user = await restoreSession(stores);
+            if (!user?.id) {
+                throw new Error('Not logged in, or the stored session is no longer valid. Run `login`.');
+            }
+            await waitForPipelineConnected();
+        } catch (err) {
+            // As `serve` does: what is queued is written before the lock goes.
+            await closeAfterFailedStart(handle, databasePath);
+            throw err;
         }
-        await waitForPipelineConnected();
         // Real self-rescheduling daemon loop (phase 2b step 8): friend/group
         // refresh, DB optimize, etc. Started here rather than in
         // bootstrapSession/mountHeadlessApp, since one-shot commands
@@ -591,15 +645,13 @@ async function main() {
             lastMessageCount = wsState.messageCount;
             console.log(`pipeline messages received: ${wsState.messageCount}`);
         }, 1000);
-        const lostLock = await waitForShutdown(lockLoss.lost);
+        const lostLock = await waitForShutdown(lockLoss.lost, writerExit.exited);
         clearInterval(interval);
-        // Write whatever the time-slicer still holds before the connection
-        // goes, unless the lock is gone: the fence would reject it all anyway.
-        if (!lostLock) {
-            await flushPacedSQLite();
-        }
+        // Same order as `serve`: producers stop, the database drains and closes, then the lock goes.
+        closeWebSocket();
+        quietShutdownErrors();
+        await shutdownDatabase(handle, { lostLock });
         releaseLock(handle.databasePath);
-        await handle.close();
         console.log(`\nReceived ${wsState.messageCount} events (${wsState.bytesReceived} bytes)`);
         return lostLock ? 1 : 0;
     }
@@ -689,7 +741,8 @@ async function main() {
         // A lock left by a hard-killed container is waited out first.
         await waitForForeignLock(databasePath);
         const lockLoss = lockLossSignal();
-        acquireLock(databasePath, { onLost: lockLoss.report });
+        const writerExit = writerExitSignal();
+        acquireLock(databasePath, { onLost: lockLoss.report, fence: fenceFlag });
         installLockReleaseOnExit(databasePath);
 
         // Filled in by `openDatabase()` below. The HTTP listener starts
@@ -707,6 +760,9 @@ async function main() {
             close: () => Promise.resolve()
         };
         let stores: Awaited<ReturnType<typeof bootstrapSession>>['stores'] = null;
+        // What keeps writing on its own, stopped before the database closes.
+        let stopSupervisor: () => void = noop;
+        let stoppingRetries: Promise<() => void> = Promise.resolve(noop);
         // `PUT /api/import` (db/import.ts) stages a database and stops the
         // server so the next start swaps it in.
         let importWasStaged = false;
@@ -779,7 +835,16 @@ async function main() {
                 });
             }
 
-            Object.assign(handle, await openDatabase({ ...openOptions, create: false }));
+            Object.assign(
+                handle,
+                await openDatabase({
+                    ...openOptions,
+                    create: false,
+                    connection: 'worker',
+                    onWriterExit: writerExit.report,
+                    checkpoints: true
+                })
+            );
             await warnIgnoredUpdateRepo(handle.configRepository);
             await warnPrimaryPasswordStored(handle.configRepository);
             // Before the stores load: a change to how sessions are counted
@@ -797,7 +862,7 @@ async function main() {
             // never armed, and the boot retry loop is skipped when the login
             // itself succeeded, so nothing ever retried. Watching from the start
             // sees the false -> true -> false transitions.
-            superviseSession(stores, handle);
+            stopSupervisor = superviseSession(stores, handle);
 
             const user = await restoreSession(stores).catch(() => null);
             if (user?.id) {
@@ -813,10 +878,11 @@ async function main() {
                 // auto-restarting container) doesn't require a second manual
                 // restart to recover from. No-ops on its own if there was
                 // never a saved session to restore.
-                scheduleSessionRestoreRetries(stores, handle).catch((err) => {
+                stoppingRetries = scheduleSessionRestoreRetries(stores, handle).catch((err) => {
                     log.error('Failed to schedule session-restore retries', {
                         message: err.message
                     });
+                    return () => {};
                 });
             }
 
@@ -832,8 +898,7 @@ async function main() {
             });
         } catch (err) {
             markFailed(err);
-            await handle.close();
-            releaseLock(databasePath);
+            await closeAfterFailedStart(handle, databasePath);
             throw err;
         }
 
@@ -866,7 +931,7 @@ async function main() {
             );
         }
 
-        const lostLock = await waitForShutdown(lockLoss.lost, importStaged);
+        const lostLock = await waitForShutdown(lockLoss.lost, writerExit.exited, importStaged);
 
         console.log(
             importWasStaged
@@ -892,13 +957,18 @@ async function main() {
         }, 2000);
         await closed;
         clearTimeout(grace);
-        // Write whatever the time-slicer still holds before the connection
-        // goes, unless the lock is gone: the fence would reject it all anyway.
-        if (!lostLock) {
-            await flushPacedSQLite();
-        }
+        // Then whatever writes on its own: the pipeline, the session watchers
+        // (the checkpoints stop with the database). Upstream's update loop has
+        // no stop; from here its statements are refused, quietly.
+        closeWebSocket();
+        stopSupervisor();
+        (await stoppingRetries)();
+        quietShutdownErrors();
+        // Writes what is still queued, for at most a few seconds, unless the
+        // lock is gone: the fence fails it all at once. The lock goes only
+        // after the writer has closed or been terminated.
+        await shutdownDatabase(handle, { lostLock });
         releaseLock(handle.databasePath);
-        await handle.close();
         if (importWasStaged && !lostLock) {
             return IMPORT_EXIT_CODE;
         }
