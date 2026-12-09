@@ -13,7 +13,13 @@
  *   clearing it makes the stores rebuild the instance state the desktop keeps from its own log.
  *
  * A client that is not signed in only re-reads the settings: its sign-in
- * loads the rest.
+ * loads the rest. One still signing in is waited for first, so the rebuild
+ * never runs upstream's friends-list flow beside the sign-in's own; and one
+ * that signs out while the rebuild runs gets no further step.
+ *
+ * Alerts and request-error toasts are muted only while a run is active.
+ * Between a failed run and its retry the mute is off, so errors in the
+ * meantime are shown, while the held messages keep waiting for the retry.
  */
 import type { LinkActions, ResyncForm } from './actions.ts';
 
@@ -141,23 +147,30 @@ export function createResync({
     async function run() {
         const mine = generation;
         running = true;
+        again = false;
         startedAt = position();
         if (!holding) {
             beginHold();
         }
-        actions.setResyncing(true);
         try {
+            // Before the mute: a sign-in still loading shows its own errors as upstream's does.
+            await actions.untilSignInSettled();
+            if (mine !== generation) {
+                return;
+            }
+            actions.setResyncing(true);
             for (;;) {
-                again = false;
                 // oxlint-disable-next-line no-await-in-loop -- a run again starts only once the one before has finished
                 const reloadSeq = await rebuild();
                 if (mine !== generation) {
                     return;
                 }
                 if (again) {
+                    again = false;
                     startedAt = position();
                     continue;
                 }
+                // Delivered while still muted, deliberately: held messages are what the user missed, not news.
                 deliverHeld(reloadSeq);
                 break;
             }
@@ -173,7 +186,9 @@ export function createResync({
             if (failures === 1) {
                 actions.toast('warning', RESYNC_FAILED_TOAST);
             }
-            // Still holding, still muted: the retry delivers what arrived meanwhile.
+            // Unmuted while waiting, so errors meanwhile are shown; still holding, and the retry delivers what
+            // arrived meanwhile.
+            actions.setResyncing(false);
             retryTimer = timers.setTimeout(() => {
                 retryTimer = null;
                 void run();
@@ -191,8 +206,9 @@ export function createResync({
     }
 
     /**
-     * Steps 2 to 6. Returns the `seq` of the last message received when the
-     * reload started, or null for a client that is not signed in.
+     * Re-reads settings and reloads from VRChat. Returns the `seq` of the
+     * last message received when the reload started, or null for a client
+     * that is not signed in, or signs out on the way.
      */
     async function rebuild(): Promise<number | null> {
         if (!actions.isSignedIn()) {
@@ -203,29 +219,42 @@ export function createResync({
         await actions.rereadConfig();
         const form: ResyncForm = (await actions.isGameRunning()) ? 'desktop' : 'full';
         const reloadSeq = position().seq;
-        await actions.reloadCurrentUser();
-        if (form === 'full') {
-            await actions.runInitFriendsListFlow();
-            if (!actions.isFriendsLoaded()) {
-                throw new Error('The friends list did not load');
+        const steps: (() => Promise<void>)[] = [
+            () => actions.reloadCurrentUser(),
+            ...(form === 'full'
+                ? [
+                      async () => {
+                          await actions.runInitFriendsListFlow();
+                          if (actions.isSignedIn() && !actions.isFriendsLoaded()) {
+                              throw new Error('The friends list did not load');
+                          }
+                      }
+                  ]
+                : [() => actions.refreshFriends(), () => actions.runFriendsListLaterSteps()]),
+            () => actions.runLoginLoaders(form),
+            async () => {
+                if (actions.isFriendsLoaded()) {
+                    await actions.loadGroupInstances();
+                }
+            },
+            () => actions.reloadTable('feed'),
+            () => actions.reloadTable('gameLog'),
+            () => actions.initFriendLogHistoryTable(),
+            () => actions.initNotifications()
+        ];
+        for (const step of steps) {
+            // Signed out meanwhile: the next sign-in loads the rest, and a step now would sign back in.
+            if (!actions.isSignedIn()) {
+                return null;
             }
-        } else {
-            await actions.refreshFriends();
-            await actions.runFriendsListLaterSteps();
+            // oxlint-disable-next-line no-await-in-loop -- each step reads what the one before loaded
+            await step();
         }
-        await actions.runLoginLoaders(form);
-        if (actions.isFriendsLoaded()) {
-            await actions.loadGroupInstances();
-        }
-        await actions.reloadTable('feed');
-        await actions.reloadTable('gameLog');
-        await actions.initFriendLogHistoryTable();
-        await actions.initNotifications();
         return reloadSeq;
     }
 
     /**
-     * Step 7. Pipeline frames and observations at or before the reload's
+     * Pipeline frames and observations at or before the reload's
      * start describe what the reload read, and are dropped; everything else
      * is delivered in order. Signed out, only settings are delivered.
      */

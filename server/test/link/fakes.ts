@@ -79,6 +79,7 @@ export function fakeActions(overrides: Partial<LinkActions> = {}): Record<keyof 
         setPipelineConnected: vi.fn(),
         isSignedIn: vi.fn(() => false),
         onStateChange: vi.fn(),
+        untilSignInSettled: vi.fn(async () => {}),
         setResyncing: vi.fn(),
         waitForOutbox: vi.fn(async () => {}),
         rereadConfig: vi.fn(async () => {}),

@@ -4,13 +4,15 @@ Date: Wed, 9 Dec 2026 00:00:00 +0000
 Subject: No request-error toasts while a client rebuilds after a sync gap
 
 A client that has missed part of the server's sync stream rebuilds its
-state from VRChat in place, and retries with back-off when that fails. A
-spike of that rebuild showed five "500" toasts for one failed attempt, one
-per failed request, and every retry would show them again. While the fork's resync flag (overlay
-src/shared/utils/resyncState.js) is set, $throw raises the error as before
-but shows no toast; the sync link reports a failed rebuild once itself. With
-the flag clear, and always on the headless server, which never sets it,
-requests behave as upstream's.
+state from VRChat in place, and retries with back-off when that fails.
+With VRChat answering 500 during a rebuild, one failed attempt showed five
+"500" toasts at once, one per failed request, and every retry would show
+them again. While the fork's resync flag (overlay
+src/shared/utils/resyncState.js) is set, which is only while a rebuild is
+running, $throw raises the error as before but shows no toast; the sync
+link reports a failed rebuild once itself. Between retries, with the flag
+clear, and always on the headless server, which never sets it, requests
+behave as upstream's.
 
 $throw is called directly by every request in the module, so neither an
 alias nor an overlay module can reach the toast: the condition has to sit

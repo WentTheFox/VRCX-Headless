@@ -30,6 +30,8 @@ export type LinkActions = {
     isSignedIn: () => boolean;
     onStateChange: (state: LinkState) => void;
     // The resync (`resync.ts`), in the order it calls them.
+    /** Resolves once no sign-in is in progress: signed out, or signed in with the friends list loaded. */
+    untilSignInSettled: () => Promise<void>;
     /** Mutes alerts and request-error toasts while set. */
     setResyncing: (resyncing: boolean) => void;
     /** Waits for this device's outbox to reach the server; at once until devices have one. */
@@ -75,6 +77,7 @@ export function inertLinkActions(): LinkActions {
         setPipelineConnected: noop,
         isSignedIn: () => false,
         onStateChange: noop,
+        untilSignInSettled: resolved,
         setResyncing: noop,
         waitForOutbox: resolved,
         rereadConfig: resolved,

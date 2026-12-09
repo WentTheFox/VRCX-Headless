@@ -56,7 +56,10 @@ async function connected(overrides: Record<string, any> = {}) {
     await vi.advanceTimersByTimeAsync(0);
     signedIn = true;
     steps.length = 0;
-    return { steps, transport, actions, link };
+    const signOut = () => {
+        signedIn = false;
+    };
+    return { steps, transport, actions, link, signOut };
 }
 
 const config = (seq: number, key: string) => ({
@@ -141,19 +144,23 @@ describe('the resync', () => {
         expect(steps).not.toContain('observed 12');
     });
 
-    it('retries a full form whose friends list did not load, with back-off, toasting once and keeping what it held', async () => {
+    it('retries a full form whose friends list did not load, with back-off, toasting once and keeping what it held, unmuted between runs', async () => {
         let loaded = false;
         const toast = vi.fn();
         const { steps, transport } = await connected({ isFriendsLoaded: () => loaded, toast });
         transport.send({ t: 'resync', reason: 'pipeline' });
         await vi.advanceTimersByTimeAsync(0);
         expect(steps.filter((step) => step === 'runInitFriendsListFlow')).toHaveLength(1);
-        expect(steps).not.toContain('setResyncing(false)');
         expect(toast).toHaveBeenCalledWith('warning', RESYNC_FAILED_TOAST);
+        // Waiting to retry: errors are shown again, and a message that arrives is still held.
+        expect(steps.at(-1)).toBe('setResyncing(false)');
         transport.send({ t: 'vrc', seq: 11, raw: 'during' });
+        await vi.advanceTimersByTimeAsync(RESYNC_LIMITS.retryFirstMs / 2);
+        expect(steps).not.toContain('vrc during');
 
         await vi.advanceTimersByTimeAsync(RESYNC_LIMITS.retryFirstMs);
         expect(steps.filter((step) => step === 'runInitFriendsListFlow')).toHaveLength(2);
+        expect(steps.filter((step) => step === 'setResyncing(true)')).toHaveLength(2);
         expect(toast).toHaveBeenCalledOnce();
         loaded = true;
         await vi.advanceTimersByTimeAsync(RESYNC_LIMITS.retryFirstMs * 2);
@@ -233,9 +240,61 @@ describe('the resync', () => {
         transport.send(config(11, 'theme'));
         transport.send({ t: 'vrc', seq: 12, raw: 'frame' });
         transport.send(observed(13));
+        await vi.advanceTimersByTimeAsync(0);
         release();
         await vi.advanceTimersByTimeAsync(0);
         expect(steps).toEqual(['setResyncing(true)', 'rereadConfig', 'config theme', 'setResyncing(false)']);
+    });
+
+    it('waits for a sign-in in progress, so the friends-list flow never runs beside its own', async () => {
+        const steps: string[] = [];
+        const transport = new FakeTransport();
+        let settle: () => void = () => {};
+        const actions = fakeActions({
+            // Signed in, the friends list still loading, when the link first connects.
+            isSignedIn: () => true,
+            untilSignInSettled: () =>
+                new Promise<void>((resolve) => {
+                    settle = resolve;
+                }),
+            setResyncing: (on: boolean) => {
+                steps.push(`setResyncing(${on})`);
+            },
+            runInitFriendsListFlow: async () => {
+                steps.push('runInitFriendsListFlow');
+            },
+            applyVrcFrame: (raw: string) => steps.push(`vrc ${raw}`)
+        });
+        const link = createLink({ transport, actions, clientId: 'client-aaaa', log: quietLog, random: () => 0.5 });
+        await link.start();
+        transport.hello({ seq: 10 });
+        transport.send({ t: 'vrc', seq: 11, raw: 'meanwhile' });
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(steps).toEqual([]);
+
+        settle();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(steps).toEqual(['setResyncing(true)', 'runInitFriendsListFlow', 'setResyncing(false)']);
+    });
+
+    it('takes no further step once the client signs out, and delivers only settings', async () => {
+        let release: () => void = () => {};
+        const { steps, transport, signOut } = await connected({
+            reloadCurrentUser: () =>
+                new Promise<void>((resolve) => {
+                    steps.push('reloadCurrentUser');
+                    release = resolve;
+                })
+        });
+        transport.send({ t: 'resync', reason: 'pipeline' });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(steps.at(-1)).toBe('reloadCurrentUser');
+        transport.send({ t: 'vrc', seq: 11, raw: 'held' });
+        transport.send(config(12, 'theme'));
+        signOut();
+        release();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(steps.slice(-3)).toEqual(['reloadCurrentUser', 'config theme', 'setResyncing(false)']);
     });
 
     it('abandons the resync and clears the flag when the link stops', async () => {

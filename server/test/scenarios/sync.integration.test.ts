@@ -134,20 +134,15 @@ scenario('S20', "The server is killed during a client's write", async () => {
     const requestId = randomUUID();
     const [target, method, args] = userWrite('fixture S20');
 
+    // The write commits and its reply is lost; then the server is killed (a restart kills it), not stopped.
     await client.rpc(target, method, [...args], { requestId, dropReply: true });
+    await waitFor(() => writtenRows(server, 'fixture S20') === 1, 10_000);
     const restarted = await world.restart(server);
     const again = await world.client(restarted);
     await waitForSignedIn(again);
-    // Killed before or after the write committed. Done: the repeat gets the stored reply. Not saved: the id is
-    // refused from now on, and the client writes again under a new one.
-    const status = await again.requestStatus(requestId, 1_000);
-    if (status.state === 'done') {
-        await again.rpc(target, method, [...args], { requestId });
-    } else {
-        expect(status).toMatchObject({ state: 'none' });
-        await expect(again.rpc(target, method, [...args], { requestId })).rejects.toThrow(/declared not saved/);
-        await again.rpc(target, method, [...args], { requestId: randomUUID() });
-    }
+    // The record survived the kill with the row: the repeat is answered from it, and writes nothing.
+    expect(await again.requestStatus(requestId, 1_000)).toMatchObject({ state: 'done' });
+    await again.rpc(target, method, [...args], { requestId });
     expect(writtenRows(restarted, 'fixture S20')).toBe(1);
 });
 

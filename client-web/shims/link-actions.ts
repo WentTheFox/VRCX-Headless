@@ -7,6 +7,7 @@
  * loads: the link is installed before the app is, and the stores need the
  * app's Pinia.
  */
+import { watch } from 'vue';
 import { toast } from 'vue-sonner';
 
 import type { LinkActions, LinkState } from '../../shared/link/actions.ts';
@@ -61,9 +62,34 @@ export async function runFriendsListLaterSteps() {
     await seedFriendOnlineSince(friendStore);
 }
 
+/** No sign-in in progress: signed out, or signed in with the friends list loaded. */
+const signInSettled = () => !watchState.isLoggedIn || watchState.isFriendsLoaded;
+
+/**
+ * Resolves once no sign-in is in progress. A resync waits for it, so it
+ * never runs the friends-list flow beside the sign-in's own.
+ */
+export function untilSignInSettled(): Promise<void> {
+    if (signInSettled()) {
+        return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+        const stop = watch(
+            () => signInSettled(),
+            (done) => {
+                if (done) {
+                    stop();
+                    resolve();
+                }
+            }
+        );
+    });
+}
+
 /** The resync's actions (`shared/link/resync.ts`). A browser never has a game running. */
 export function buildResyncActions(): Pick<
     LinkActions,
+    | 'untilSignInSettled'
     | 'setResyncing'
     | 'waitForOutbox'
     | 'rereadConfig'
@@ -80,6 +106,7 @@ export function buildResyncActions(): Pick<
     | 'initNotifications'
 > {
     return {
+        untilSignInSettled,
         setResyncing,
         // Devices have no outbox until they write through the server.
         waitForOutbox: async () => {},
