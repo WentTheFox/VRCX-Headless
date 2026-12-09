@@ -40,6 +40,10 @@ All of it happens in `vrcx/`, on `fork/patched`, with ordinary git; `export` tur
 
 `vrcx:apply` refuses to discard work in `vrcx/` that `export` has not saved; `--force` overrides that.
 
+`series` is merged with `union` (`.gitattributes`), because two branches that each add a patch would otherwise conflict on the same last line: a merge keeps both sides' entries, in the base order plus each side's additions, and `vrcx:check` still confirms the result is what `export` writes. The one case it does not handle is both sides reordering the same part of the list, where the merge can repeat or drop an entry instead of conflicting; `vrcx:apply` then stops on a patch that "does not apply" and `vrcx:check` fails, so fix the list by hand.
+
+TODO (`scripts/vrcx-patches.mts`): `readSeries()` should reject a repeated entry outright, naming it, instead of leaving `git am` to report it as a patch that does not apply.
+
 The fork's English strings live in `overlay/src/localization/fork/en.json`, laid over upstream's `en.json` at load time (`fork-hooks/fork-strings-overlay`). Add new strings there, never to upstream's `en.json`.
 
 ## Topics

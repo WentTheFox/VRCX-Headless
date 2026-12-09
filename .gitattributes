@@ -50,6 +50,13 @@ Version                     text eol=lf
 *.css       text eol=lf
 *.svg       text eol=lf
 
+# merge behaviour
+# patches/series is the patch queue's apply order. In practice it is append-only,
+# and every branch that adds a patch appends to it, so keep both sides' entries
+# instead of conflicting on them. vrcx:check still enforces that the result is
+# exactly what vrcx:export writes (patches/README.md).
+patches/series              merge=union
+
 # binary files
 *.png   binary
 *.ico   binary
