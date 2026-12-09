@@ -21,9 +21,9 @@ Is the procedure safe on a session that has been running for hours, including on
 
 Provisionally chosen: "resync in place". In every run, the desktop form left the instance state exactly as it was and no client was logged out. The full form, run as a control on the same desktop, replaced the player list, so the desktop form is needed, as 04 §7 says.
 
-The outcome stays provisional until two more checks are done:
+The outcome rests on the four two-minute runs below and stays provisional. The owner has deferred two checks to the final verification pass, after the phase's work is built:
 
-1. A recorded run of at least three hours. One was still running when this record was written (180 minutes, three resyncs during the session and one at the end). The runs below lasted two minutes.
+1. A recorded session of at least three hours, using the same prototype with three resyncs during the session and one at the end. A run was started and then stopped when the checks were deferred, so it produced no result.
 2. The hand check the spike names, which needs the owner's real VRChat account: a real desktop in a real instance of eight or more players, with the prototype's resync pasted into its console.
 
 If either check fails, the fallback applies, and the resync work in phase 2 changes to reload the page.
@@ -51,7 +51,7 @@ The desktop client ran with a fake game: `IsGameRunning` returned true, and its 
 - Before each resync, two friends changed state on the fake VRChat with no frame sent, which made a real sync gap.
 - Alerts were turned on for every friend going online or offline, so that a resync's derived entries would reach the alert sinks. The alerts were recorded, not muted, so that the record shows what the mute hook must cover.
 
-### Results (two-minute sessions, four runs; the 3-hour run is pending)
+### Results (four two-minute sessions; the three-hour run is deferred)
 
 | Check                                                                                                                         | Result                                                                                                                                                                                                                                                                                                                                                                                      |
 | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
