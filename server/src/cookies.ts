@@ -96,6 +96,8 @@ export class CookieStore {
      * flag if nothing changed after it took its copy.
      */
     #changes = 0;
+    /** The latest save; the next one starts after it. Never rejects. */
+    #saving: Promise<void> = Promise.resolve();
 
     /** @param sql `handle.sql`: the writer worker's gateway, or the in-process connection */
     async attach(sql: import('./db/database.ts').SQLiteContract) {
@@ -232,23 +234,35 @@ export class CookieStore {
     /**
      * Persists the jar if anything changed. Mirrors WebApi.cs:213. A failed
      * write leaves the jar dirty, so the next save tries again.
+     *
+     * Saves run one after another: the database may run two writes out of
+     * the order they were issued in (an older one in the background lane
+     * after a newer interactive one), and the older copy of the jar must
+     * never land last. A save that finds the jar changed while it wrote
+     * writes again.
      */
-    async save(): Promise<void> {
-        if (!this.#sql || !this.#dirty) {
-            return;
-        }
-        const value = this.serialize();
-        const savedAt = this.#changes;
-        try {
-            await this.#sql.ExecuteNonQuery('INSERT OR REPLACE INTO `cookies` (`key`, `value`) VALUES (@key, @value)', {
-                '@key': COOKIE_ROW_KEY,
-                '@value': value
-            });
+    save(): Promise<void> {
+        const next = this.#saving.then(() => this.#saveUntilCurrent());
+        this.#saving = next;
+        return next;
+    }
+
+    async #saveUntilCurrent(): Promise<void> {
+        while (this.#sql && this.#dirty) {
+            const value = this.serialize();
+            const savedAt = this.#changes;
+            try {
+                await this.#sql.ExecuteNonQuery(
+                    'INSERT OR REPLACE INTO `cookies` (`key`, `value`) VALUES (@key, @value)',
+                    { '@key': COOKIE_ROW_KEY, '@value': value }
+                );
+            } catch (err) {
+                log.error(`Failed to save cookies: ${err.message}`);
+                return;
+            }
             if (this.#changes === savedAt) {
                 this.#dirty = false;
             }
-        } catch (err) {
-            log.error(`Failed to save cookies: ${err.message}`);
         }
     }
 }
