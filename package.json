@@ -36,7 +36,7 @@
         "format:check": "oxfmt --check",
         "typecheck:js": "pnpm --dir vrcx run typecheck:js",
         "hooks:install": "node scripts/git-hooks.mjs install",
-        "prepare": "node scripts/git-hooks.mjs install"
+        "prepare": "node -e \"const f='scripts/git-hooks.mjs';if(require('fs').existsSync(f))require('child_process').spawnSync(process.execPath,[f,'install'],{stdio:'inherit'})\""
     },
     "engines": {
         "node": ">=24.15.0",
