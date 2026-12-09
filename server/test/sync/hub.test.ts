@@ -138,8 +138,10 @@ describe('sync hub', () => {
         h.onResyncNeeded('pipeline');
         h.publish({ t: 'vrc', raw: '3' });
         expect(h.resumePlan('epoch-1', 1)).toEqual({ kind: 'resync' });
-        expect(h.resumePlan('epoch-1', 2).kind).toBe('resume');
+        // Its last message was the one just before the resync: it may not have seen the resync.
+        expect(h.resumePlan('epoch-1', 2)).toEqual({ kind: 'resync' });
         expect(h.resumePlan('epoch-1', 3).kind).toBe('resume');
+        expect(hub().resumePlan('epoch-1', 0).kind).toBe('resume');
     });
 
     it('closes the sessions a predicate picks, at once', () => {
