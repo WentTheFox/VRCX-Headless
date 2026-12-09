@@ -265,7 +265,7 @@ export function createScriptedDevice(options: ScriptedDeviceOptions): ScriptedDe
         // The outbox decides, unless it was lost with the stream kept; then the server's nextN does.
         const n = Math.max(nextN, highestN + 1, lastN + 1);
         highestN = n;
-        const numbered = { ...event, n } as DeviceEvent;
+        const numbered: DeviceEvent = { ...event, n };
         outbox.push(numbered);
         return numbered;
     }

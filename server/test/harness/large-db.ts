@@ -114,7 +114,12 @@ function random(seed: number): Random {
     };
 }
 
-/** `count` rows a day, each at a random time of that day, in time order: ids rise with `created_at`, as in a real file. */
+/**
+ * About `perDay` rows a day, each at a random time of that day, in time order: ids rise with `created_at`, as in a
+ * real file.
+ *
+ * @yields Each row's `created_at`
+ */
 function* daily(rng: Random, days: number, perDay: number): Generator<string> {
     const start = END - days * DAY_MS;
     for (let day = 0; day < days; day++) {

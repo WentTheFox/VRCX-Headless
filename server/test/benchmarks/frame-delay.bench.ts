@@ -53,7 +53,7 @@ function percentile(sorted: number[], p: number): number {
 }
 
 function summarise(delays: number[]) {
-    const sorted = [...delays].sort((a, b) => a - b);
+    const sorted = delays.toSorted((a, b) => a - b);
     const round = (value: number) => Number(value.toFixed(1));
     return {
         count: sorted.length,
@@ -120,9 +120,10 @@ try {
             nextRead += READ_INTERVAL_MS;
             const started = performance.now();
             reads.push(
-                client.rpc('db', 'getGpsTableSize').then(() => {
+                (async () => {
+                    await client.rpc('db', 'getGpsTableSize');
                     readTimes.push(performance.now() - started);
-                })
+                })()
             );
         }
         await idle(FRAME_INTERVAL_MS);
