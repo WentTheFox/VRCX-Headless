@@ -6,8 +6,8 @@
 # Which scenarios run (server/test/scenarios/scenario.ts):
 #   pr       the scenarios that pass and need no large database (pull requests, pushes)
 #   nightly  the expected failures and the large-database scenarios (the schedule)
-#   all      both: a pull request labelled `scenarios:all` (each phase's
-#            acceptance), or a manual run that asks for it
+#   all      both: a pull request labelled `scenarios:all` (the one that completes a
+#            feature and turns its scenarios to passing), or a manual run that asks for it
 #
 # Locally: `pnpm run test:integration`, with VRCX_SCENARIO_RUN=all for everything.
 #
@@ -30,6 +30,9 @@ on:
       - 'patches/**'
       - 'overlay/**'
       - 'tests/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - '.github/actions/**'
       - '.github/workflows/integration.yaml'
   push:
     branches:
@@ -44,6 +47,9 @@ on:
       - 'patches/**'
       - 'overlay/**'
       - 'tests/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - '.github/actions/**'
       - '.github/workflows/integration.yaml'
   schedule:
     - cron: '30 2 * * *'
@@ -58,13 +64,21 @@ on:
 permissions:
   contents: read
 
+# Adding any label other than `scenarios:all` starts a run that does nothing
+# (see the jobs' `if`); its own group keeps it from cancelling the real one.
 concurrency:
-  group: integration-${{ github.event.pull_request.number || github.ref }}
+  group: >-
+    integration-${{ github.event.pull_request.number || github.ref }}${{
+      github.event.action == 'labeled' && github.event.label.name != 'scenarios:all'
+      && format('-label-{0}', github.run_id) || ''
+    }}
   cancel-in-progress: true
 
 jobs:
   scenarios:
     name: Scenarios (shard ${{ matrix.shard }}/3)
+    # A label re-runs the suite only when it asks for every scenario.
+    if: github.event.action != 'labeled' || github.event.label.name == 'scenarios:all'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -103,7 +117,7 @@ jobs:
   report:
     name: Scenario report
     needs: scenarios
-    if: always()
+    if: always() && (github.event.action != 'labeled' || github.event.label.name == 'scenarios:all')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
