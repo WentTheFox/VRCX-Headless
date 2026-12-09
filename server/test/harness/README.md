@@ -51,15 +51,19 @@ await client.stop();
 
 ```ts
 const device = createScriptedDevice({ server, lines: fixtureLines('output_log_2026-02-14_19-58-02') });
-await device.start(); // hello, the lines after the server's cursor as replayed lines, then the `initial` state event
+await device.start(); // hello, the lines after the server's cursor (less any already forwarded) as replayed lines, then the `initial` state event
 await device.flush(); // batches of at most 500 until the outbox is empty, or the server answers `wait` or `restart`
 
 device.queueState({ gameRunning: false }); // a game-state change, with the device's time
 await device.sendBatch({ dropReply: true }); // the server does the work; the reply is lost
 await device.resend(); // the same batch again, which the server reads as an overlap
 
-const again = device.restart(); // a restart of the desktop client: same device, stream, outbox and session
-const kept = device.newStream(); // after `restart: true`: a new stream; the state events it carries over are returned
+const again = device.restart(); // a restart of the desktop client: same device, stream, outbox, session and newest forwarded line
+await again.start(); // replays only lines newer than those already in the outbox
+
+device.queueCrashRelaunch(line); // the synthetic `event` line of a relaunched crashed game
+const carried = device.newStream(); // after `restart: true`: a new stream; returns the state events and crash-relaunch lines it carries
+await device.start({ carried }); // replayed lines, then the carried events (a state event inside the replay is dropped), then `initial`
 ```
 
 - Input lines are LogWatcher's own output: `fixtureLines(name)` reads a fixture's `.expected.json` (`tests/fixtures/vrchat-logs/`), and `readLogDump(file)` reads the output of `tests/dotnet/LogDump` for any log directory.

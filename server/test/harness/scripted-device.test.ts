@@ -24,6 +24,7 @@ const totpSecret = generateTotpSecret();
 let streams: Map<string, Stream>;
 let seen: { path: string; authorization?: string; body: any }[];
 let refuseAll = false;
+let stuckAcks = false;
 
 function reply(res: http.ServerResponse, status: number, body: unknown) {
     res.writeHead(status, { 'Content-Type': 'application/json' });
@@ -43,6 +44,10 @@ function handle(path: string, body: any, res: http.ServerResponse) {
         const stream = streams.get(batch.stream);
         if (!stream || batch.first > stream.lastN + 1) {
             reply(res, 200, { restart: true });
+            return;
+        }
+        if (stuckAcks) {
+            reply(res, 200, { acked: stream.lastN });
             return;
         }
         if (batch.events.some((event, i) => event.n !== batch.first + i)) {
@@ -98,6 +103,7 @@ beforeEach(() => {
     streams = new Map();
     seen = [];
     refuseAll = false;
+    stuckAcks = false;
 });
 
 const line = (second: number): string[] => [
@@ -178,24 +184,79 @@ describe('scripted device', () => {
         expect(seen.filter((entry) => entry.path === '/api/login')).toHaveLength(1);
     });
 
-    it('starts a new stream after a restart reply, keeping only the state events', async () => {
-        const device = createScriptedDevice({ server: { origin, totpSecret } });
+    it('replays nothing it already forwarded when it starts again after a restart', async () => {
+        const lines = [line(20), line(30), line(40)];
+        const device = createScriptedDevice({ server: { origin, totpSecret }, lines, batchSize: 2 });
+        await device.start();
+        expect(await device.sendBatch()).toEqual({ acked: 2 });
+
+        // VRChat wrote one more line while the desktop was closed.
+        const restarted = device.restart({ lines: [...lines, line(50)] });
+        await restarted.start();
+        const logs = restarted.outbox.filter((event) => event.kind === 'log');
+        expect(logs.map((event) => event.item[1])).toEqual(['2026-02-14T19:58:40', '2026-02-14T19:58:50']);
+        expect(restarted.outbox.map((event) => event.n)).toEqual([3, 4, 5, 6]);
+        expect(await restarted.flush()).toEqual([{ acked: 4 }, { acked: 6 }]);
+        const sent = streams.get(device.streamId).events.filter((event) => event.kind === 'log');
+        expect(sent.map((event) => event.item[1])).toEqual([20, 30, 40, 50].map((second) => line(second)[1]));
+    });
+
+    it('starts a new stream after a restart reply, in the order the reader builds it', async () => {
+        const lines = [line(20), line(30), line(40)];
+        const device = createScriptedDevice({ server: { origin, totpSecret }, lines });
         await device.hello({ initial: false });
-        device.queueLines([line(1)]);
-        device.queueState({ gameRunning: true, at: '2026-02-14T19:58:05.000Z' });
+        device.queueLines([line(5)]);
+        device.queueCrashRelaunch(line(10));
+        // Inside the span the replay will cover, and after it.
+        device.queueState({ gameRunning: true, at: '2026-02-14T19:58:25.000Z' });
+        device.queueState({ gameRunning: false, at: '2026-02-14T19:58:50.000Z' });
         // A batch that leaves a gap after what the server has.
         expect(await device.sendBatch({ first: 5 })).toEqual({ restart: true });
 
         const oldStream = device.streamId;
-        const kept = device.newStream();
+        const carried = device.newStream();
         expect(device.streamId).not.toBe(oldStream);
-        expect(kept).toEqual([
-            { kind: 'state', at: '2026-02-14T19:58:05.000Z', initial: false, gameRunning: true, steamVRRunning: false }
+        expect(device.outbox).toEqual([]);
+        expect(carried.map((event) => event.kind)).toEqual(['log', 'state', 'state']);
+
+        await device.start({ carried });
+        const label = (event: DeviceEvent) => {
+            if (event.kind === 'state') {
+                return event.initial ? 'initial state' : `state at ${event.at.slice(17, 19)}`;
+            }
+            return `${event.kind === 'log' && event.replay ? 'replayed' : 'live'} line at ${event.item[1].slice(17)}`;
+        };
+        // The replayed lines, then the carried events (less the state inside the replay), then the initial state.
+        expect(device.outbox.map(label)).toEqual([
+            'replayed line at 20',
+            'replayed line at 30',
+            'replayed line at 40',
+            'live line at 10',
+            'state at 50',
+            'initial state'
         ]);
+        expect(device.outbox.map((event) => event.n)).toEqual([1, 2, 3, 4, 5, 6]);
+        // The crash-relaunch line goes as a live line, not a replayed one.
+        expect(device.outbox[3]).toMatchObject({ kind: 'log', replay: false, item: line(10) });
+        expect(device.outbox[3]).not.toHaveProperty('crashRelaunch');
+        expect(await device.flush()).toEqual([{ acked: 6 }]);
+    });
+
+    it('carries a crash-relaunch line into a later stream across a restart of the client', async () => {
+        const device = createScriptedDevice({ server: { origin, totpSecret } });
         await device.hello({ initial: false });
-        device.queueEvents(kept);
-        expect(device.outbox.map((event) => event.n)).toEqual([1]);
-        expect(await device.flush()).toEqual([{ acked: 1 }]);
+        device.queueCrashRelaunch(line(10));
+        const restarted = device.restart();
+        expect(restarted.newStream()).toEqual([{ kind: 'log', replay: false, item: line(10), crashRelaunch: true }]);
+    });
+
+    it('fails fast when an acknowledgement does not move on', async () => {
+        const device = createScriptedDevice({ server: { origin, totpSecret } });
+        await device.hello({ initial: false });
+        device.queueLines([line(1)]);
+        stuckAcks = true;
+        await expect(device.flush()).rejects.toThrow(/does not move on from 0/);
+        expect(seen.filter((entry) => entry.path === '/api/device/events')).toHaveLength(1);
     });
 
     it('sends an empty batch as the keep-alive, and the seat actions', async () => {

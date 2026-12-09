@@ -57,6 +57,12 @@ export type UnnumberedEvent =
     | Omit<DeviceNotificationEvent, 'n'>
     | Omit<DeviceStateEvent, 'n'>;
 
+/**
+ * What the reader carries into a new stream: the events it cannot read again from the log. They are `state` events
+ * and the synthetic crash-relaunch `event` lines.
+ */
+export type CarriedEvent = Omit<DeviceStateEvent, 'n'> | (Omit<DeviceLogEvent, 'n'> & { crashRelaunch: true });
+
 export type GameState = { gameRunning: boolean; steamVRRunning: boolean };
 
 export type DeviceRequest = { route: string; body: unknown; status: number | null; reply: unknown };
@@ -71,6 +77,10 @@ export type RememberedDevice = {
     lastN: number;
     nextN: number;
     state: GameState;
+    /** The time of the newest log line forwarded to the outbox, in ms; a replay starts after it. */
+    newestLine: number;
+    /** The numbers of the crash-relaunch lines in the outbox. */
+    crashRelaunch: number[];
 };
 
 export type ScriptedDeviceOptions = {
@@ -107,15 +117,25 @@ export type ScriptedDevice = {
     /** Sends `hello`. On success, appends a `state` event marked `initial` unless told not to. */
     hello: (options?: { initial?: boolean }) => Promise<DeviceHelloReply>;
     /**
-     * A start: `hello`, then the input lines after the server's cursor as replayed lines, then the `initial`
-     * state event, in the reader's order.
+     * A start, in the reader's order: `hello`; the input lines after the server's cursor as replayed lines, less any
+     * at or before the newest line already forwarded (after a restart, those are still in the outbox); then, on a new
+     * stream, the carried events; then the `initial` state event.
+     *
+     * Of the carried events, a `state` event at or before the newest replayed line is dropped: the replay already
+     * covers that span, and a stop stamped inside it would close a session the replay had moved past. Crash-relaunch
+     * lines are always kept.
      */
-    start: () => Promise<DeviceHelloReply>;
+    start: (options?: { carried?: CarriedEvent[] }) => Promise<DeviceHelloReply>;
     queueLines: (lines: DeviceLine[], options?: { replay?: boolean }) => DeviceEvent[];
     queueNotifications: (lines: DeviceLine[]) => DeviceEvent[];
     /** A game-state change: updates the device's state and queues a `state` event. */
     queueState: (state: Partial<GameState> & { at?: string; initial?: boolean }) => DeviceStateEvent;
     queueEvents: (events: UnnumberedEvent[]) => DeviceEvent[];
+    /**
+     * The synthetic `event` line the desktop writes when it relaunches a crashed game. It cannot be read again from
+     * the log, so a new stream carries it.
+     */
+    queueCrashRelaunch: (item: DeviceLine) => DeviceEvent;
     /**
      * Sends the next batch from the outbox, starting after `lastN`. With `dropReply`, the connection is cut once the
      * request is written: the server does the work and the device never hears back, as on a lost reply.
@@ -127,15 +147,18 @@ export type ScriptedDevice = {
     resend: (options?: { dropReply?: boolean }) => Promise<DeviceBatchReply | null>;
     /** An empty batch, the idle keep-alive. */
     keepAlive: () => Promise<DeviceBatchReply>;
-    /** Sends batches until the outbox is empty, or the server answers `wait` or `restart`. */
+    /**
+     * Sends batches until the outbox is empty, or the server answers `wait` or `restart`. Throws if an
+     * acknowledgement does not move `lastN` on, rather than sending the same batch again and again.
+     */
     flush: (options?: { maxRequests?: number }) => Promise<DeviceBatchReply[]>;
     /**
-     * Starts a new stream after an overflow or a `restart`: a new stream id, numbering from 1, and an empty outbox.
+     * Starts a new stream after an overflow or a `restart`: a new stream id, numbering from 1, an empty outbox, and a
+     * replay from the server's cursor.
      *
-     * @returns The non-replayable events (state events) the reader carries into the new stream, for the scenario to
-     *   queue again in the order it is testing
+     * @returns The events the reader carries into the new stream, in outbox order; pass them to `start({ carried })`
      */
-    newStream: () => UnnumberedEvent[];
+    newStream: () => CarriedEvent[];
     /** What a restart of the desktop client keeps. */
     remember: () => RememberedDevice;
     /** A new instance, as after a restart of the desktop client: the same device, stream and outbox. */
@@ -213,6 +236,8 @@ export function createScriptedDevice(options: ScriptedDeviceOptions): ScriptedDe
     let highestN = remembered?.highestN ?? 0;
     let lastN = remembered?.lastN ?? 0;
     let nextN = remembered?.nextN ?? 1;
+    let newestLine = remembered?.newestLine ?? Number.NEGATIVE_INFINITY;
+    let crashRelaunch = new Set<number>(remembered?.crashRelaunch ?? []);
     let state: GameState = { ...(remembered?.state ?? options.state ?? { gameRunning: false, steamVRRunning: false }) };
     let token = options.token ?? null;
     let lastHello: DeviceHelloReply | null = null;
@@ -277,6 +302,19 @@ export function createScriptedDevice(options: ScriptedDeviceOptions): ScriptedDe
         return number({ kind: 'state', at: at ?? new Date().toISOString(), initial, ...state }) as DeviceStateEvent;
     }
 
+    function queueLines(items: DeviceLine[], { replay = false }: { replay?: boolean } = {}) {
+        for (const item of items) {
+            newestLine = Math.max(newestLine, lineTime(item));
+        }
+        return queueEvents(items.map((item) => ({ kind: 'log', replay, item })));
+    }
+
+    function queueCrashRelaunch(item: DeviceLine) {
+        const event = number({ kind: 'log', replay: false, item });
+        crashRelaunch.add(event.n);
+        return event;
+    }
+
     function acknowledge(reply: DeviceBatchReply | null) {
         if (reply && 'acked' in reply) {
             lastN = Math.max(lastN, reply.acked);
@@ -338,19 +376,26 @@ export function createScriptedDevice(options: ScriptedDeviceOptions): ScriptedDe
             }
             return reply;
         },
-        async start() {
+        async start({ carried = [] } = {}) {
             const reply = await device.hello({ initial: false });
-            // LogWatcher is started a second before the cursor and skips lines at or before that time.
-            const from = Date.parse(reply.cursor) - 1000;
-            device.queueLines(
-                lines.filter((line) => lineTime(line) > from),
-                { replay: true }
-            );
+            // LogWatcher is started a second before the cursor and skips lines at or before that time; the reader then
+            // drops what it has already forwarded.
+            const from = Math.max(Date.parse(reply.cursor) - 1000, newestLine);
+            const replayed = lines.filter((line) => lineTime(line) > from);
+            queueLines(replayed, { replay: true });
+            const replayEnd = Math.max(Number.NEGATIVE_INFINITY, ...replayed.map(lineTime));
+            for (const event of carried) {
+                if ('crashRelaunch' in event) {
+                    queueCrashRelaunch(event.item);
+                } else if (Date.parse(event.at) > replayEnd) {
+                    number(event);
+                }
+            }
             queueState({ initial: true });
             return reply;
         },
-        queueLines: (items, { replay = false } = {}) =>
-            queueEvents(items.map((item) => ({ kind: 'log', replay, item }))),
+        queueLines,
+        queueCrashRelaunch,
         queueNotifications: (items) => queueEvents(items.map((item) => ({ kind: 'notification-log', item }))),
         queueState,
         queueEvents,
@@ -367,19 +412,31 @@ export function createScriptedDevice(options: ScriptedDeviceOptions): ScriptedDe
         async flush({ maxRequests = 1000 } = {}) {
             const replies: DeviceBatchReply[] = [];
             for (let i = 0; i < maxRequests && outbox.some((event) => event.n > lastN); i++) {
+                const before = lastN;
                 const reply = await sendBatch();
                 replies.push(reply);
                 if ('restart' in reply || reply.wait) {
                     break;
                 }
+                if (lastN <= before) {
+                    throw new Error(`The server acknowledged ${reply.acked}, which does not move on from ${before}`);
+                }
             }
             return replies;
         },
         newStream() {
-            const kept = outbox
-                .filter((event): event is DeviceStateEvent => event.kind === 'state')
-                .map(({ n: _n, ...event }) => event as UnnumberedEvent);
+            const kept: CarriedEvent[] = [];
+            for (const { n, ...event } of outbox) {
+                if (event.kind === 'state') {
+                    kept.push(event);
+                } else if (event.kind === 'log' && crashRelaunch.has(n)) {
+                    kept.push({ ...event, crashRelaunch: true });
+                }
+            }
             streamId = randomUUID();
+            crashRelaunch = new Set();
+            // The new stream replays from the server's cursor, not from what the old one forwarded.
+            newestLine = Number.NEGATIVE_INFINITY;
             outbox = [];
             highestN = 0;
             lastN = 0;
@@ -394,7 +451,9 @@ export function createScriptedDevice(options: ScriptedDeviceOptions): ScriptedDe
             highestN,
             lastN,
             nextN,
-            state: { ...state }
+            state: { ...state },
+            newestLine,
+            crashRelaunch: [...crashRelaunch]
         }),
         restart: (overrides = {}) =>
             createScriptedDevice({
