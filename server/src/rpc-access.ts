@@ -13,6 +13,8 @@
  *   redacted and written by merging (`saved-credentials.ts`).
  */
 import * as access from '../../shared/protocol/access.ts';
+import { SETTINGS_KEYS_BY_KEY, type SettingsValueType } from '../../shared/protocol/settings-keys.ts';
+import { storedFormOf } from './config-stored-form.ts';
 import { log } from './log.ts';
 import { findStoredLogin, redactSavedCredentials } from './saved-credentials.ts';
 import { isClientUpdateRepoAllowed, REPO_CONFIG_KEY } from './update-release.ts';
@@ -290,10 +292,34 @@ function parsedJson(value: string): unknown {
     }
 }
 
+const NUMBER = /^\s*-?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?\s*$/i;
+
+/**
+ * Whether a stored string reads as `type`. Judged from the string, not the
+ * setter: several numbers are written with `setString`, and
+ * `setNotificationOpacity` writes a fraction with `setInt` to a key read with
+ * `getFloat`.
+ */
+function storedHasType(stored: string, type: SettingsValueType): boolean {
+    switch (type) {
+        case 'boolean':
+            return stored === 'true' || stored === 'false';
+        // `getInt` takes the leading digits, so a fraction reads as an integer too.
+        case 'integer':
+        case 'number':
+            return NUMBER.test(stored);
+        case 'json':
+            return parsedJson(stored) !== undefined;
+        default:
+            return true;
+    }
+}
+
 /**
  * Why a client's config write may not store `value`, or null when it may: a
  * JSON value, as an object or as a string holding one, may not name
- * `__proto__`, `constructor` or `prototype` at any depth.
+ * `__proto__`, `constructor` or `prototype` at any depth, and a settings key
+ * must store a value of its row's type.
  *
  * @param method A setter from {@link CONFIG_SETTERS}, or `remove`
  */
@@ -303,7 +329,15 @@ export function checkConfigValue(method: string, key: unknown, value: unknown): 
     }
     const document = typeof value === 'string' ? parsedJson(value) : value;
     const found = prototypeKeyIn(document);
-    return found === null ? null : `Config value for ${String(key)} may not hold the property ${found}`;
+    if (found !== null) {
+        return `Config value for ${String(key)} may not hold the property ${found}`;
+    }
+    const row = SETTINGS_KEYS_BY_KEY.get(normalizeConfigKey(key));
+    const stored = row === undefined ? null : storedFormOf(method, value);
+    if (row !== undefined && stored !== null && !storedHasType(stored, row.type)) {
+        return `Config value for ${row.key} must be ${row.type === 'integer' ? 'an' : 'a'} ${row.type}`;
+    }
+    return null;
 }
 
 /** The error a client gets for a refused write. */

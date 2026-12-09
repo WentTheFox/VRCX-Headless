@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { installCommitGate, type GatePublish } from '../commit/gate.ts';
+import { applyCommittedSetting } from '../commit/settings-apply.ts';
 import type { ConfigMessageBody } from '../config-sync.ts';
 import { loadDiscordIds } from '../discord-ids.ts';
 import { installEntityCacheBackfill } from '../entity-cache-backfill.ts';
@@ -166,7 +167,11 @@ export async function openDatabase(
     let configVersions: ConfigVersionReader | undefined;
     if (options.readOnly !== true) {
         await createConfigVersionTable(sql);
-        configVersions = installConfigVersions(configRepository, { sql, publish: options.publish });
+        configVersions = installConfigVersions(configRepository, {
+            sql,
+            publish: options.publish,
+            apply: applyCommittedSetting
+        });
     }
     installFeedDedup(database, dbVars);
     // After the dedup wrapper, so a collapsed duplicate event still upserts once.

@@ -447,4 +447,29 @@ describe('config versions over RPC', () => {
         expect(reply.error).toMatch(/may not hold the property (__proto__|constructor|prototype)/);
         expect(await handle.configRepository.getString('VRCX_proto')).toBeNull();
     });
+
+    // Judged from the stored string: numbers are written with setString too.
+    it.each([
+        ['setString', 'VRCX_navPanelWidth', 'wide'],
+        ['setBool', 'VRCX_navPanelWidth', true],
+        ['setString', 'VRCX_hideNicknames', 'yes'],
+        ['setInt', 'VRCX_profileBackgroundOpacity', Number.NaN],
+        ['setString', 'VRCX_sidebarSortMethods', '[not json']
+    ])('refuses %s of %s with a value of the wrong type, storing nothing', async (method, key, value) => {
+        const reply = await call(method, [key, value]);
+        expect(reply.ok).toBe(false);
+        expect(reply.error).toMatch(/must be an? (integer|boolean|number|json)/);
+        expect(await handle.configRepository.getString(key)).toBeNull();
+    });
+
+    it.each([
+        ['setString', 'VRCX_clearVRCXCacheFrequency', '7200'],
+        ['setInt', 'VRCX_notificationOpacity', 0.5],
+        ['setBool', 'VRCX_hideNicknames', false],
+        ['setString', 'VRCX_desktopToast', 'Always'],
+        ['setString', 'VRCX_overlayHand', '1'],
+        ['setString', 'VRCX_notASetting', 'anything']
+    ])('accepts %s of %s with a value its getter reads', async (method, key, value) => {
+        expect((await call(method, [key, value])).ok).toBe(true);
+    });
 });

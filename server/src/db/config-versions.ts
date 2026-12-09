@@ -16,7 +16,10 @@
  * - The `config` message (`config-sync.ts`) leaves only once that transaction has committed, and never for one that
  *   rolled back.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 import { changedBy } from '../commit/gate.ts';
+import { CONFIG_SETTER_METHODS, storedFormOf } from '../config-stored-form.ts';
 import { configMessage, type CommittedConfigWrite, type ConfigMessageBody } from '../config-sync.ts';
 import { log } from '../log.ts';
 import { SETTINGS_KEYS_BY_KEY } from '../../../shared/protocol/settings-keys.ts';
@@ -32,31 +35,7 @@ export async function createConfigVersionTable(sql: SQLiteContract): Promise<voi
     await sql.ExecuteNonQuery(CREATE_TABLE);
 }
 
-/** The string each setter stores, as `src/services/config.js` converts it. */
-const STORED_FORM: Readonly<Record<string, (value: unknown) => string>> = {
-    setString: (value) => String(value),
-    setBool: (value) => (value ? 'true' : 'false'),
-    setInt: (value) => String(value),
-    setFloat: (value) => String(value),
-    setObject: (value) => String(JSON.stringify(value)),
-    setArray: (value) => String(JSON.stringify(value))
-};
-
-export const CONFIG_SETTER_METHODS: readonly string[] = Object.keys(STORED_FORM);
-
-/** Whether `method` is a `configRepository` write: a setter or `remove`. */
-export function isConfigWrite(method: unknown): boolean {
-    return method === 'remove' || (typeof method === 'string' && Object.hasOwn(STORED_FORM, method));
-}
-
-/**
- * The string a write leaves stored, or null for a `remove`.
- *
- * @param method A setter, or `remove`
- */
-export function storedFormOf(method: string, value: unknown): string | null {
-    return method === 'remove' ? null : STORED_FORM[method](value);
-}
+export { CONFIG_SETTER_METHODS, isConfigWrite, storedFormOf } from '../config-stored-form.ts';
 
 /** Reads a key's version and stored string. */
 export type ConfigVersionReader = {
@@ -83,6 +62,12 @@ export function configVersionReader(sql: SQLiteContract): ConfigVersionReader {
         }
     };
 }
+
+/**
+ * Where a request collects the settings applies its committed writes started,
+ * so its reply can wait for them: the setting is applied in the same request.
+ */
+export const pendingSettingsApplies = new AsyncLocalStorage<Promise<unknown>[]>();
 
 /** Raises a key's version and returns the new one. */
 async function raiseVersion(sql: SQLiteContract, key: string): Promise<number> {
@@ -139,9 +124,11 @@ export function installConfigVersions(
             fromClient: caller !== SERVER_CALLER
         };
         const message = publish === undefined ? null : await configMessage(write, configRepository);
+        const pending = pendingSettingsApplies.getStore();
         afterCommit(() => {
+            // Applied before it is announced, and never from the server's own writes, which its stores made.
             if (write.fromClient && apply !== undefined) {
-                void Promise.resolve()
+                const applied = Promise.resolve()
                     .then(() => apply(write))
                     .catch((err) =>
                         log.warn('A setting was stored but not applied on the server', {
@@ -149,6 +136,7 @@ export function installConfigVersions(
                             message: err instanceof Error ? err.message : String(err)
                         })
                     );
+                pending?.push(applied);
             }
             if (message !== null) {
                 publish(message);

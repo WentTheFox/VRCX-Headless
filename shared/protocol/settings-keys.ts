@@ -8,9 +8,11 @@
  * one) parses the stored value with the row's rule and assigns the row's
  * fields. A key not in this table changes no store field anywhere.
  *
- * This is a draft built from upstream's initialisers; nothing reads it yet.
- * The record `docs/decisions/0017-settings-key-table.md` says which rows the
- * trial run applied, and what the final table still has to settle.
+ * Built from upstream's initialisers (record
+ * `docs/decisions/0017-settings-key-table.md`). The server applies a client's
+ * committed write with it (`server/src/commit/settings-apply.ts`), and the
+ * assignment itself is `shared/settings/apply.ts`.
+ * `server/test/contract/settings-table.test.ts` checks it against upstream.
  */
 
 /** Pinia ids as `createGlobalStores()` names them, plus the stores outside it. */
@@ -76,7 +78,7 @@ type Extra = Partial<Pick<SettingsKeyRow, 'apply' | 'effect' | 'wholeValue' | 'r
 const withRule = (parse: SettingsParse, rule?: string): SettingsParse => (rule ? { ...parse, rule } : parse);
 
 const bool = (value: boolean): SettingsParse => ({ getter: 'getBool', default: value });
-const int = (value: number, rule?: string) => withRule({ getter: 'getInt', default: value }, rule);
+const int = (value: number | string, rule?: string) => withRule({ getter: 'getInt', default: value }, rule);
 const float = (value: number): SettingsParse => ({ getter: 'getFloat', default: value });
 const str = (value: string | null, rule?: string) => withRule({ getter: 'getString', default: value }, rule);
 const json = (value: string, rule?: string) => withRule({ getter: 'getString', default: value, json: true }, rule);
@@ -401,7 +403,7 @@ export const SETTINGS_KEYS: readonly SettingsKeyRow[] = [
         'VRCX_avatarRemoteDatabaseProviderList',
         ['avatarRemoteDatabaseProviderList', 'avatarRemoteDatabaseProvider'],
         json(
-            '\'[ "https://api.avtrdb.com/v3/avatar/search/vrcx" ]\'',
+            '[ "https://api.avtrdb.com/v3/avatar/search/vrcx" ]',
             'old provider URLs replaced; the provider is the first entry'
         ),
         { apply: 'avatarProviders', wholeValue: true }
@@ -411,10 +413,18 @@ export const SETTINGS_KEYS: readonly SettingsKeyRow[] = [
     row('vrcx', 'VRCX_clearVRCXCacheFrequency', 'clearVRCXCacheFrequency', int(172800), {
         effect: 'updateLoopStore.setNextClearVRCXCacheCheck(value / 2)'
     }),
-    row('vrcx', 'VRCX_maxTableSize_v2', 'maxTableSize', int(500), { effect: 'database.setMaxTableSize' }),
-    row('vrcx', 'VRCX_searchLimit', 'searchLimit', int(50000, 'clamped to SEARCH_LIMIT_MIN..SEARCH_LIMIT_MAX'), {
-        effect: 'database.setSearchTableSize'
+    row('vrcx', 'VRCX_maxTableSize_v2', 'maxTableSize', int('DEFAULT_MAX_TABLE_SIZE'), {
+        effect: 'database.setMaxTableSize'
     }),
+    row(
+        'vrcx',
+        'VRCX_searchLimit',
+        'searchLimit',
+        int('DEFAULT_SEARCH_LIMIT', 'clamped to SEARCH_LIMIT_MIN..SEARCH_LIMIT_MAX'),
+        {
+            effect: 'database.setSearchTableSize'
+        }
+    ),
     row(
         'vrcxUpdater',
         'VRCX_autoUpdateVRCX',

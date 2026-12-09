@@ -61,7 +61,13 @@ import { checkDbArguments, limitDbArguments, refuseDbMethod, resolveInitUserTabl
 import { isSavedCredentialsJson, mergeSavedCredentials } from './saved-credentials.ts';
 import { getUpdateInfo } from './update-release.ts';
 import { getStoredUser } from './user-cache.ts';
-import { checkBase, isConfigWrite, StaleBaseError, type ConfigVersionReader } from './db/config-versions.ts';
+import {
+    checkBase,
+    isConfigWrite,
+    pendingSettingsApplies,
+    StaleBaseError,
+    type ConfigVersionReader
+} from './db/config-versions.ts';
 import { Gateway } from './db/gateway.ts';
 import { runInScope, Scope, settled } from './db/scopes.ts';
 import { isWrappedUserWrite } from './db/user-writes.ts';
@@ -269,18 +275,25 @@ export async function dispatchRpc(
                 }
                 return { version: await versions.getVersion(key) };
             };
+            // The reply waits for the server to apply the setting it stored.
+            const applies: Promise<unknown>[] = [];
+            const appliedAfter = async <T>(run: () => Promise<T>): Promise<T> => {
+                const result = await pendingSettingsApplies.run(applies, run);
+                await Promise.all(applies);
+                return result;
+            };
             if (handle.sql instanceof Gateway) {
                 // The value, its version and the request's record are stored together or not at all.
                 const gateway = handle.sql;
                 const record = options.recordInTransaction;
                 const beforeCommit =
                     record === undefined ? undefined : (result: unknown) => record({ ok: true, result });
-                return settle((scope) => gateway.runInTransaction(scope, write, { beforeCommit }), {
+                return settle((scope) => appliedAfter(() => gateway.runInTransaction(scope, write, { beforeCommit })), {
                     waitForStatements: true,
                     committed: true
                 });
             }
-            return settle(write, { waitForStatements: true });
+            return settle(() => appliedAfter(write), { waitForStatements: true });
         }
     }
     if (target === 'webapi' && method === 'Execute') {
