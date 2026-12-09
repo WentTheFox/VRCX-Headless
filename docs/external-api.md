@@ -10,11 +10,9 @@ adds no upstream-merge surface.
 
 ## Enabling
 
-| Variable               | Effect                                                                                                                                                        |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `VRCX_API_ENABLED=1`   | Turns the feature on (`1`/`true`/`yes`/`on`). Without it, `/api/v1/*` and `/api/keys` return 404 like any unknown path, and the public listener never starts. |
-| `VRCX_PUBLIC_API_PORT` | Opens a second listener serving **only** `/api/v1/*` (needs `VRCX_API_ENABLED`; if set without it, a warning is logged and the API stays off).                |
-| `VRCX_PUBLIC_API_HOST` | Bind address for that listener, default `0.0.0.0`.                                                                                                            |
+- `VRCX_API_ENABLED=1`: turns the feature on (`1`/`true`/`yes`/`on`). Without it, `/api/v1/*` and `/api/keys` return 404 like any unknown path, and the public listener never starts.
+- `VRCX_PUBLIC_API_PORT`: opens a second listener serving **only** `/api/v1/*` (needs `VRCX_API_ENABLED`; set alone, a warning is logged and the API stays off).
+- `VRCX_PUBLIC_API_HOST`: bind address for that listener, default `0.0.0.0`.
 
 The public listener reuses the main listener's TLS cert/key when configured;
 otherwise terminate TLS in a reverse proxy.
@@ -62,13 +60,11 @@ the spec is generated from it, so they cannot describe different things.
 
 ## Scopes
 
-| Scope           | Unlocks                                                                                         |
-| --------------- | ----------------------------------------------------------------------------------------------- |
-| `profile:read`  | `GET /api/v1/me`                                                                                |
-| `playtime:read` | `GET /api/v1/time-together`, `POST /api/v1/time-together`, `GET /api/v1/time-together/{userId}` |
-| `users:read`    | `GET /api/v1/users?ids=`, `POST /api/v1/users`, `GET /api/v1/users/{userId}`                    |
-| `friends:read`  | `GET /api/v1/friends`                                                                           |
-| `notes:read`    | Adds `note` to user and friend entries; unlocks no route on its own                             |
+- `profile:read`: `GET /api/v1/me`
+- `playtime:read`: `GET /api/v1/time-together`, `POST /api/v1/time-together`, `GET /api/v1/time-together/{userId}`
+- `users:read`: `GET /api/v1/users?ids=`, `POST /api/v1/users`, `GET /api/v1/users/{userId}`
+- `friends:read`: `GET /api/v1/friends`
+- `notes:read`: adds `note` to user and friend entries; unlocks no route on its own
 
 New endpoint = add its scope to `SCOPES` in `server/src/api-keys.js` if it needs a new one, add a route entry in `public-api-routes.js`, then `pnpm run openapi`.
 
@@ -238,7 +234,7 @@ web client needs. The desktop app's `file://` page is a different origin, so
 exactly one request shape: that URL, as a sub-frame, on the server the app is
 connected to. The server never allows `file://` or carries an allowed-origins
 list. The directive is _removed_, not set to `*`, because CSP's `*` never
-matches `file:` (found live in Electron). A hostile page framing it gets
+matches `file:`. A hostile page framing it gets
 nothing: standalone auth is `SameSite=Strict`, so there is no cookie in that
 context, and the page only talks to its parent.
 
@@ -256,13 +252,11 @@ context, and the page only talks to its parent.
 status dot and the server's host in the status bar, and a popover with the
 server list and the API keys section. Only the backend differs:
 
-|               | Desktop (Electron)                                                                           | Web client                                                                                            |
-| ------------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Active server | the paired server, via the main process                                                      | the page's own origin                                                                                 |
-| Other servers | paired and stored by the main process, with TOTP pairing, a default (★) and a custom CA cert | links remembered in this browser only (`localStorage` key `vrcx_headless_servers`), added by URL      |
-| Choosing one  | confirm, then the app restarts against it                                                    | confirm, then a **full-page navigation** to that server; its own web client does its own sign-in      |
-| Reachability  | pushed by the main process                                                                   | a check on load and when the popover opens, plus the browser's `online`/`offline` events (no polling) |
-| API keys      | **Manage API keys** (in-app dialog) and **Open in browser**                                  | **Manage API keys**                                                                                   |
+- **Active server:** desktop, the paired server (via the main process); web, the page's own origin.
+- **Other servers:** desktop, paired and stored by the main process, with TOTP pairing, a default (★) and a custom CA cert; web, links remembered in this browser only (`localStorage` key `vrcx_headless_servers`), added by URL.
+- **Choosing one:** desktop, confirm and the app restarts against it; web, confirm and a **full-page navigation** to that server, whose web client signs in on its own.
+- **Reachability:** desktop, pushed by the main process; web, checked on load and when the popover opens, plus the browser's `online`/`offline` events (no polling).
+- **API keys:** desktop, **Manage API keys** (in-app dialog) and **Open in browser**; web, **Manage API keys**.
 
 The status bar's right-click menu has the same "Headless" visibility toggle on
 both. The remembered links are per browser and never sent to any server.
