@@ -43,7 +43,7 @@ export function createStreamReconnector({
 
     function arm() {
         stop();
-        timer = schedule(attempt, delay);
+        timer = schedule(() => void attempt(), delay);
         delay = Math.min(delay * 2, MAX_DELAY_MS);
     }
 

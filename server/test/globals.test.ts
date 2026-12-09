@@ -251,6 +251,7 @@ describe('the pipeline socket runs its message handler in the interactive lane',
         const handler = vi.fn(function (event) {
             return { lane: currentLane(), scope: callScope.getStore(), data: event.data, self: this };
         });
+        // oxlint-disable-next-line unicorn/prefer-add-event-listener -- upstream assigns onmessage, and the wrapper hooks that setter
         socket.onmessage = handler;
         expect(socket.onmessage).toBe(handler);
         await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
@@ -259,6 +260,7 @@ describe('the pipeline socket runs its message handler in the interactive lane',
         expect(seen.self).toBe(socket);
         expect(timings).toHaveLength(1);
         expect(timings[0].startedAt).toBeGreaterThanOrEqual(timings[0].arrivedAt);
+        // oxlint-disable-next-line unicorn/prefer-add-event-listener -- the setter must also clear the handler
         socket.onmessage = null;
         expect(socket.onmessage).toBeNull();
         socket.close();

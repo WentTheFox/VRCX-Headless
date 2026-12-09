@@ -187,7 +187,9 @@ describe('transaction ownership', () => {
             async leaveSomethingBehind() {
                 // Outlives the call: by the time it runs, the call's scope is closed.
                 lateBegin = new Promise((resolve, reject) =>
-                    setTimeout(() => gateway.ExecuteNonQuery('BEGIN').then(resolve, reject), 10)
+                    setTimeout(() => {
+                        gateway.ExecuteNonQuery('BEGIN').then(resolve, reject);
+                    }, 10)
                 );
             }
         };
@@ -337,9 +339,11 @@ describe('priority and flow', () => {
 
     it('fails what is in flight when the worker goes away', async () => {
         await open();
-        const pending = expect(asCaller(() => gateway.Execute(SLOW_SQL))).rejects.toThrow(/terminated/);
+        const pending = asCaller(() => gateway.Execute(SLOW_SQL));
+        // Handled now: it rejects while the close below is still awaited.
+        pending.catch(() => {});
         await writer.close(0);
-        await pending;
+        await expect(pending).rejects.toThrow(/terminated/);
         await expect(insert('after')).rejects.toThrow(/writer is gone/);
         gateway = undefined;
     });

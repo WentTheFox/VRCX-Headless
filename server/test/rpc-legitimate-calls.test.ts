@@ -43,9 +43,9 @@ describe('legitimate client calls', () => {
         };
     });
 
-    afterAll(() => {
+    afterAll(async () => {
         delete globalThis.WebApi;
-        handle?.close();
+        await handle?.close();
         rmSync(dir, { recursive: true, force: true });
     });
 

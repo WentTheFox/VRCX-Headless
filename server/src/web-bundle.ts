@@ -613,7 +613,7 @@ export function checkForWebBundleUpdate({
     if (!manual && !isWebBundleAutoUpdateEnabled()) {
         return Promise.resolve({ updated: false, reason: 'disabled' });
     }
-    if (inFlight) {
+    if (inFlight !== null) {
         return inFlight;
     }
     inFlight = checkForWebBundleUpdateInner({ force }).finally(() => {

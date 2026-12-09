@@ -97,7 +97,11 @@ This is headless mode. The Electron client also has a **local mode** (`VRCX_Desk
 | `client-web/**` | ours | Browser-client shims. |
 | `client-desktop/**` | ours | Desktop-agent shims + server-connection gate. Build: `client-desktop/README.md`. |
 | `server/src/db/**` | ours | The only fork code that opens a SQLite connection (`node:sqlite`, enforced by lint outside tests): the `window.SQLite` shim, the time-slicer, `openDatabase`/`migrate`, the start-up backup, the database import and the SQLite version floor. |
+| `tests/fixtures/` | ours | Synthetic or anonymised recordings, such as VRChat logs for the LogWatcher test (`scripts/anonymise-vrchat-log.mts` makes them). Never real ids or names: `scripts/check-fixtures.mts` guards them in CI and the pre-commit hook. |
+| `server/src/upstream/` | ours | Typed facades (`.d.ts`) of the upstream functions the fork calls, each tagged with its module and export. `server/test/contract/upstream-functions.test.ts` checks each exists. |
+| `tsconfig.upstream-contract.json` | ours | The facade check (`pnpm run typecheck:upstream`): types upstream's JavaScript from its JSDoc, with `@/` mapped, and checks it against the facades. A separate project, because the root one types every upstream export as `any`. |
 | `server/src/api-keys*.ts`, `public-api*.ts` | ours | Opt-in read-only external API (`VRCX_API_ENABLED`); see [`docs/external-api.md`](docs/external-api.md). |
+| `docs/decisions/` | ours | One MADR record per architectural decision, starting with the single-owner sync spec's; an open decision gets its record when taken. |
 | `.github/CODEOWNERS` | ours | Makes the `main` ruleset's code-owner review apply to everyone but the owner. |
 | `AGENTS.md` (`CLAUDE.md` imports it) | ours | This file. |
 
@@ -277,7 +281,7 @@ These break the split *without* a patch conflict. Check every one. Run them in `
 - [ ] **`window.SQLite` contract changed?** `git diff $OLD -- Dotnet/SQLite.cs src/services/sqlite.js`; mirror it in `server/src/db/connection.ts`.
 - [ ] **Vite `define` block changed?** New globals go in `server/src/globals.ts` *and* `server/vitest.config.ts`.
 - [ ] **New imports in the data layer?** `grep -rn "^import" src/services/database/ src/services/config.js src/services/sqlite.js`: anything beyond `../sqlite.js`, `../database` and aliased modules needs a decision.
-- [ ] **New `AppApi` methods used from stores/views?** Need a `client-web/shims/app-api.ts` entry, or the web client throws.
+- [ ] **New `AppApi` methods used from stores/views?** For the web client, `node scripts/check-web-app-api.mts build/html-web` (CI's client bundle job) names each one the bundle calls that `client-web/shims/app-api.ts` neither answers nor lists as refused: answer it there, or add it to the script's refused list. The server's side stays a manual check.
 - [ ] **New `speechSynthesis`/`window.crypto` use** in modules the server imports.
 - [ ] **Upstream restyled the "current instance" card?** `git diff $OLD -- src/components/dialogs/UserDialog/UserDialogInfoTab.vue src/components/InstanceUserList.vue src/components/InstanceInfo.vue src/components/InstanceActionBar.vue`. Port card changes into `overlay/src/components/InstanceCard.vue` (shared by the profile tab and the Current Instance page); `instanceCardDrift.test.js` fails if a sync re-inlines it. Without this, a restyle silently skips the page.
 - [ ] **New `LINUX`/`isLinux` checks?** `git diff $OLD -G'\bLINUX\b' -- src/`. Decide "Electron shell" (fine) or "host OS" (needs `hostOs.js`, §1).
@@ -299,6 +303,7 @@ pnpm install --frozen-lockfile
 pnpm run vrcx:check                      # the pin is upstream, every patch applies, patches/ is canonical
 pnpm run test:server
 pnpm test
+pnpm run typecheck:upstream             # upstream's JSDoc types against server/src/upstream/
 pnpm run lint && pnpm run format:check
 node scripts/check-upstream-format.mts   # the fork's lines in vrcx/
 node scripts/dotnet-format.mts --check   # the fork's C# files

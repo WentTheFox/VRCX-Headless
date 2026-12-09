@@ -1,0 +1,27 @@
+{
+    "compilerOptions": {
+        "target": "ESNext",
+        "module": "ESNext",
+        "moduleResolution": "bundler",
+        "lib": ["ESNext", "DOM", "DOM.Iterable"],
+        "types": ["node"],
+        "noEmit": true,
+        "allowImportingTsExtensions": true,
+        "allowJs": true,
+        "checkJs": false,
+        "esModuleInterop": true,
+        "skipLibCheck": true,
+        "resolveJsonModule": true,
+        "verbatimModuleSyntax": true,
+        "erasableSyntaxOnly": true,
+        "forceConsistentCasingInFileNames": true,
+        "strict": false,
+        "strictFunctionTypes": true,
+        "noImplicitAny": false,
+        "paths": {
+            "@/*": ["./vrcx/src/*"]
+        }
+    },
+    "files": ["server/test/contract/upstream-facades.check.ts"],
+    "include": ["server/globals.d.ts", "server/src/upstream/**/*.d.ts", "vrcx/src/types/**/*.d.ts"]
+}

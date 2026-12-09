@@ -89,7 +89,7 @@ describe("a client's webapi.Execute through serve's WebApi", () => {
 
     afterAll(async () => {
         delete globalThis.WebApi;
-        handle?.close();
+        await handle?.close();
         rmSync(dir, { recursive: true, force: true });
         await new Promise((resolve) => api.close(resolve));
     });
@@ -131,7 +131,7 @@ describe("a client's webapi.Execute through serve's WebApi", () => {
             expect(spy).toHaveBeenCalledWith(options, ...extra);
         } finally {
             globalThis.WebApi = saved;
-            scratch.close();
+            await scratch.close();
         }
     });
 });

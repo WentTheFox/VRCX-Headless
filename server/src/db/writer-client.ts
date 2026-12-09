@@ -145,6 +145,7 @@ export async function startWriterWorker(databasePath: string, options: WriterOpt
         }
         return new Promise((resolve, reject) => {
             pending.set(request.id, { resolve, reject });
+            // oxlint-disable-next-line unicorn/require-post-message-target-origin -- worker_threads, not window: the second argument is a transfer list
             worker.postMessage(request);
         });
     };

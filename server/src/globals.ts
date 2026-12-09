@@ -193,9 +193,11 @@ export function installWebSocketUserAgentPolyfill() {
         set onmessage(handler: ((event: MessageEvent) => unknown) | null) {
             this.#onmessage = typeof handler === 'function' ? handler : null;
             if (typeof handler !== 'function') {
+                // oxlint-disable-next-line unicorn/prefer-add-event-listener -- clears the handler the setter installed
                 super.onmessage = null;
                 return;
             }
+            // oxlint-disable-next-line unicorn/prefer-add-event-listener -- upstream assigns onmessage; this setter is what wraps it
             super.onmessage = (event: MessageEvent) => {
                 const startedAt = performance.now();
                 pipelineFrameObserver?.({ arrivedAt: event.timeStamp, startedAt });
@@ -204,7 +206,7 @@ export function installWebSocketUserAgentPolyfill() {
         }
     }
     (UserAgentWebSocket as any).__vrcxUserAgentPatched = true;
-    globalThis.WebSocket = UserAgentWebSocket as any;
+    globalThis.WebSocket = UserAgentWebSocket;
 }
 
 /**
@@ -430,6 +432,7 @@ function createAgentAwarePolyfill(
                         // are on `updateLoop`'s poll path and would
                         // otherwise spam the log every cycle.
                         log.debug(`${className}.${prop} suppressed (no desktop agent connected)`, { args });
+                        return undefined;
                     };
                     cache.set(prop, fn);
                 }

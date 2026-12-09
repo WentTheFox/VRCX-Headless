@@ -16,13 +16,16 @@ let writer: Writer;
 try {
     writer = openWriter(workerData as WriterWorkerData);
 } catch (err) {
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- worker_threads, not window: the second argument is a transfer list
     parentPort.postMessage({ kind: 'open-failed', ...errorFields(err) } satisfies WriterReady);
     process.exit(1);
 }
 
 // One request at a time, in the order they arrive: the main thread decides the order.
 parentPort.on('message', (request: WriterRequest) => {
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- worker_threads, not window: the second argument is a transfer list
     parentPort.postMessage(writer.handle(request));
 });
 
+// oxlint-disable-next-line unicorn/require-post-message-target-origin -- worker_threads, not window: the second argument is a transfer list
 parentPort.postMessage({ kind: 'ready' } satisfies WriterReady);

@@ -123,6 +123,8 @@ export async function mountHeadlessApp() {
         routes: [{ path: '/:pathMatch(.*)*', component: {} }]
     });
 
+    // The stores' type is `any` in this loose project; undefined says they are set later.
+    // oxlint-disable-next-line typescript/no-redundant-type-constituents
     let stores: ReturnType<typeof createGlobalStores> | undefined;
     const { createApp } = createRenderer({
         ...inertNodeOps,
