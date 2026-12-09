@@ -1,0 +1,34 @@
+# Contract tests
+
+A contract test compares something the fork relies on with what upstream's code does now. Upstream drift then fails a test at the next sync, rather than a user's server. The full list, with what each compares, is in the spec's [contract tests](../../../docs/specs/single-owner-sync/09-tests.md) section.
+
+**Every one fails closed.** A scan that finds nothing fails, and so does one that cannot find the file, function or `case` labels it reads. Each helper in `scan.ts` that returns a list is used through `expectFound`, and each check in `boot-checks.ts` throws on an empty input. Scans of upstream source use a parser (`typescript` here, `acorn` for a built bundle), not regular expressions.
+
+## In place
+
+| Contract               | Test                                                                                                                                                                                                                                           |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Upstream functions     | `upstream-functions.test.ts`, with the facade check `pnpm run typecheck:upstream` (`upstream-facades.check.ts`)                                                                                                                                |
+| Database interpolation | `../db-interpolation-contract.test.ts`, on `db-interpolation-scan.ts`                                                                                                                                                                          |
+| Access lists           | `../rpc-client-calls.test.ts`                                                                                                                                                                                                                  |
+| Native answers         | the web client's half: `scripts/check-web-app-api.mts` on a built bundle, in CI's client bundle job. The server's half comes with the device channel's answer table.                                                                           |
+| Loaded modules         | `../boot.integration.test.ts`, on `boot-checks.ts` (unit tests in `boot-checks.test.ts`) and `../harness/one-copy.ts`: no missing module or export, no view module, declared dependencies at the lockfile's versions, one copy of each package |
+| Headless client boot   | `../headless-client-boot.integration.test.ts`                                                                                                                                                                                                  |
+
+The two boot tests run in `pnpm run test:integration`; the rest in `pnpm run test:server`.
+
+## Still to come
+
+Each is added with the feature whose table it checks:
+
+- with the database manifest: **Manifest**;
+- with the row router and its table reload: **Row router**, **Router reload**;
+- with the pipeline relay: **Relay policy**, **Automatic requests**;
+- with REST observation: **REST observation**;
+- with server-side game-log ingest: **Game-log types**, **Ingest location**;
+- with the friend-log rules: **Friend-log types**;
+- with the resync: **Login loaders**, **Alert sinks**;
+- with shared settings: **Settings table**, **Settings watchers**, **Config keys**;
+- with the temporary auto-accept list: **Auto-accept shim**;
+- with relayed toasts: **Relayed toasts**;
+- with the device channel's answer table: the server's half of **Native answers**.

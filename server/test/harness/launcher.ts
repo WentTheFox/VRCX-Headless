@@ -183,9 +183,18 @@ export type Template = { scratch: ScratchDir; fake: FakeVRChat };
  * A database migrated and logged in to the fake's account, with the saved
  * credentials and cookie jar pointing at the fake. Made once per test run;
  * each server starts from a copy.
+ *
+ * @param [options] `database`: start from a copy of this file instead of an empty one
  */
-export async function prepareTemplateDatabase(fake: FakeVRChat): Promise<Template> {
+export async function prepareTemplateDatabase(
+    fake: FakeVRChat,
+    { database }: { database?: string } = {}
+): Promise<Template> {
     const scratch = makeScratchDir('vrcx-harness-template-');
+    if (database) {
+        // A copy of an existing file, such as the large database; the migration below then finds nothing to do.
+        cpSync(database, scratch.databasePath);
+    }
     const env = harnessEnv(scratch, { VRCHAT_PASSWORD: fake.account.password }, fake.origin);
     const steps = [
         ['migrate', '--create'],
@@ -324,6 +333,28 @@ async function startServerIn(
         kill,
         stop: () => kill(process.platform === 'win32' ? 'SIGKILL' : 'SIGTERM')
     };
+}
+
+/**
+ * Waits until a server started with `LOOP_MONITOR` has gone a whole `quietMs` with no event-loop block of
+ * `thresholdMs` or more, so a measurement that follows is not mixed with boot's own work.
+ */
+export async function waitForQuietLoop(
+    server: ServerUnderTest,
+    { quietMs = 1_000, thresholdMs = 20, timeoutMs = 120_000 } = {}
+): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+        const mark = server.logs().length;
+        await new Promise((resolve) => setTimeout(resolve, quietMs));
+        const longest = longestLoopBlock(server.logs().slice(mark));
+        if (longest !== null && longest < thresholdMs) {
+            return;
+        }
+        if (Date.now() > deadline) {
+            throw new Error(`The server's event loop was not quiet for ${quietMs} ms within ${timeoutMs} ms`);
+        }
+    }
 }
 
 /** The preload that reports event-loop blocks; pass it in `startServer`'s `preloads`. */
