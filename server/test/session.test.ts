@@ -164,14 +164,16 @@ describe('scheduleSessionRestoreRetries', () => {
         stop();
     });
 
-    it('logs a retry whose config write fails instead of leaving the rejection unhandled', async () => {
-        const failingHandle = {
-            configRepository: { setString: vi.fn().mockRejectedValue(new Error('disk I/O error')) }
-        } as unknown as typeof handle;
+    it('logs a retry whose config write fails and tries again', async () => {
+        const setString = vi.fn().mockRejectedValueOnce(new Error('disk I/O error')).mockResolvedValue(undefined);
+        const failingHandle = { configRepository: { setString } } as unknown as typeof handle;
+        const restoreSessionFn = vi.fn().mockResolvedValue({ id: 'usr_resume' });
+        const stores = fakeStores();
         const errorLog = vi.spyOn(log, 'error').mockImplementation(() => {});
-        const stop = await scheduleSessionRestoreRetries(fakeStores(), failingHandle, {
-            restoreSessionFn: vi.fn(),
-            retryDelaysMs: [1_000],
+        const stop = await scheduleSessionRestoreRetries(stores, failingHandle, {
+            restoreSessionFn,
+            waitForPipelineConnectedFn: vi.fn().mockResolvedValue(undefined),
+            retryDelaysMs: [1_000, 2_000],
             resumeUserId: 'usr_resume'
         });
 
@@ -180,6 +182,12 @@ describe('scheduleSessionRestoreRetries', () => {
             'VRChat session restore retry failed',
             expect.objectContaining({ message: 'disk I/O error' })
         );
+        expect(restoreSessionFn).not.toHaveBeenCalled();
+
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(setString).toHaveBeenCalledTimes(2);
+        expect(restoreSessionFn).toHaveBeenCalledTimes(1);
+        expect(stores.updateLoop.updateLoop).toHaveBeenCalledTimes(1);
         errorLog.mockRestore();
         stop();
     });

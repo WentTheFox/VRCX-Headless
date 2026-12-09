@@ -234,11 +234,15 @@ export async function scheduleSessionRestoreRetries(
         schedule(delay);
     }
 
-    // A config write can still throw; log it rather than leave an unhandled rejection.
+    // A config write can still throw: log it and keep retrying, rather than
+    // leave an unhandled rejection and a loop that has stopped for good.
     function schedule(delay: number) {
         timer = setTimeout(() => {
             tick().catch((err) => {
                 log.error('VRChat session restore retry failed', { attempt, message: err.message });
+                if (!stopped) {
+                    schedule(retryDelaysMs[attempt] ?? steadyStateMs);
+                }
             });
         }, delay);
     }
