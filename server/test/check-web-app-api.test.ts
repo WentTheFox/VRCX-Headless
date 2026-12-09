@@ -51,6 +51,24 @@ describe('appApiMembers', () => {
         expect(appApiMembers(code)).toEqual(['OpenLink', 'GetZoom']);
     });
 
+    it('hides an alias only inside the block that redeclares it', () => {
+        expect(appApiMembers('const t=AppApi;function f(){try{}catch(t){t.InCatch()}t.AfterCatch()}')).toEqual([
+            'AfterCatch'
+        ]);
+        expect(
+            appApiMembers('const t=AppApi;function f(){if(x){let t=1;t.InLet()}{const t=2;t.InConst()}t.AfterBlocks()}')
+        ).toEqual(['AfterBlocks']);
+        expect(appApiMembers('const t=AppApi;for(let t=0;t<2;t++){t.InLoop()}t.AfterLoop()')).toEqual(['AfterLoop']);
+        expect(appApiMembers('const t=AppApi;for(const t of rows){t.InForOf()}t.AfterForOf()')).toEqual(['AfterForOf']);
+    });
+
+    it('hides an alias in the whole function for var and function declarations', () => {
+        expect(appApiMembers('const t=AppApi;function f(){if(x){var t=1}t.HiddenByVar()}t.Outside()')).toEqual([
+            'Outside'
+        ]);
+        expect(appApiMembers('const t=AppApi;function f(){t.HiddenByFunction();{function t(){}}}')).toEqual([]);
+    });
+
     it('parses a script that is not a module', () => {
         expect(appApiMembers('with(o){AppApi.OpenLink()}')).toEqual(['OpenLink']);
     });

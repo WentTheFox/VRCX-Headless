@@ -118,7 +118,10 @@ export function appApiMembers(code: string): string[] {
     const walk = (node: Node, aliases: Set<string>) => {
         let scoped = aliases;
         if (FUNCTION_TYPES.has(node.type) || node.type === 'Program') {
-            scoped = scopeAliases(node, aliases);
+            scoped = functionAliases(node, scoped);
+        }
+        if (BLOCK_TYPES.has(node.type)) {
+            scoped = blockAliases(node, scoped);
         }
         if (node.type === 'MemberExpression') {
             const holder = node.object;
@@ -172,14 +175,29 @@ function boundNames(pattern: Node | null | undefined, into: Set<string>) {
     }
 }
 
+/** Outer aliases less the names hidden here, plus the aliases declared here. */
+function applyScope(outer: Set<string>, hidden: Set<string>, own: Set<string>): Set<string> {
+    const visible = new Set([...outer].filter((name) => !hidden.has(name)));
+    own.forEach((name) => visible.add(name));
+    return visible;
+}
+
+/** One declarator: an `x = AppApi` alias, or names it hides. */
+function declare(declarator: Node, hidden: Set<string>, own: Set<string>) {
+    if (declarator.id.type === 'Identifier' && isAppApi(declarator.init)) {
+        own.add(declarator.id.name);
+    } else {
+        boundNames(declarator.id, hidden);
+    }
+}
+
 /**
- * The aliases of `AppApi` visible in a function or program: those from
- * outside, less any name its parameters or own declarations hide (minifiers
- * reuse short names), plus its own `x = AppApi` declarators. A name declared
- * both as an alias and otherwise in one function stays an alias, so the check
- * errs towards counting a call.
+ * Function scope: parameters, a function expression's own name, and the
+ * `var` and function declarations anywhere in its body outside nested
+ * functions. `let`, `const`, classes and catch parameters belong to their
+ * block (`blockAliases`).
  */
-function scopeAliases(scope: Node, outer: Set<string>): Set<string> {
+function functionAliases(scope: Node, outer: Set<string>): Set<string> {
     const hidden = new Set<string>();
     const own = new Set<string>();
     (scope.params ?? []).forEach((param: Node) => boundNames(param, hidden));
@@ -188,22 +206,13 @@ function scopeAliases(scope: Node, outer: Set<string>): Set<string> {
     }
     const visit = (node: Node) => {
         if (node !== scope && FUNCTION_TYPES.has(node.type)) {
-            // A nested function's name is declared here; its body is its own scope.
             if (node.type === 'FunctionDeclaration' && node.id) {
                 hidden.add(node.id.name);
             }
             return;
         }
-        if (node.type === 'VariableDeclarator') {
-            if (node.id.type === 'Identifier' && isAppApi(node.init)) {
-                own.add(node.id.name);
-            } else {
-                boundNames(node.id, hidden);
-            }
-        } else if (node.type === 'ClassDeclaration' && node.id) {
-            hidden.add(node.id.name);
-        } else if (node.type === 'CatchClause') {
-            boundNames(node.param, hidden);
+        if (node.type === 'VariableDeclaration' && node.kind === 'var') {
+            node.declarations.forEach((declarator: Node) => declare(declarator, hidden, own));
         }
         for (const value of Object.values(node)) {
             if (Array.isArray(value)) {
@@ -214,9 +223,51 @@ function scopeAliases(scope: Node, outer: Set<string>): Set<string> {
         }
     };
     visit(scope);
-    const visible = new Set([...outer].filter((name) => !hidden.has(name)));
-    own.forEach((name) => visible.add(name));
-    return visible;
+    return applyScope(outer, hidden, own);
+}
+
+const BLOCK_TYPES = new Set([
+    'Program',
+    'BlockStatement',
+    'StaticBlock',
+    'SwitchStatement',
+    'CatchClause',
+    'ForStatement',
+    'ForInStatement',
+    'ForOfStatement'
+]);
+
+/** Block scope: the `let`, `const` and class declarations directly in a block, a loop head or a catch parameter. */
+function blockAliases(block: Node, outer: Set<string>): Set<string> {
+    const hidden = new Set<string>();
+    const own = new Set<string>();
+    const declareStatement = (statement: Node | null | undefined) => {
+        if (statement?.type === 'VariableDeclaration' && statement.kind !== 'var') {
+            statement.declarations.forEach((declarator: Node) => declare(declarator, hidden, own));
+        } else if (statement?.type === 'ClassDeclaration' && statement.id) {
+            hidden.add(statement.id.name);
+        }
+    };
+    switch (block.type) {
+        case 'CatchClause':
+            boundNames(block.param, hidden);
+            break;
+        case 'ForStatement':
+            declareStatement(block.init);
+            break;
+        case 'ForInStatement':
+        case 'ForOfStatement':
+            declareStatement(block.left);
+            break;
+        case 'SwitchStatement':
+            block.cases.forEach((clause: Node) => clause.consequent.forEach(declareStatement));
+            break;
+        default:
+            block.body.forEach((statement: Node) =>
+                declareStatement(statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement)
+            );
+    }
+    return applyScope(outer, hidden, own);
 }
 
 /** The method names the shim's `IMPLEMENTED` object defines. */
