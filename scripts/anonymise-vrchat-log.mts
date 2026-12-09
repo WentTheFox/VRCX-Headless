@@ -71,15 +71,22 @@ export const LEGACY_ID_PLACES: RegExp[] = [
     new RegExp(`(user id:)(${LEGACY})(\\b)`, 'g')
 ];
 
-/** A user folder in a Windows, Wine or Unix path; group 2 is the folder name. */
+/**
+ * A user folder in a Windows, Wine or Unix path; group 2 is the folder name, spaces included, up to the next
+ * separator, quote or the end of the line.
+ */
+const FOLDER_NAME = `([^\\\\/'"\\r\\n]+?)(?=[\\\\/'"]|$)`;
 export const USER_FOLDERS: RegExp[] = [
-    /([A-Za-z]:\\+Users\\+)([^\\/\s'"]+)/gi,
-    /((?:[A-Za-z]:)?[\\/]+home[\\/]+)([^\\/\s'"]+)/gi,
-    /(\/Users\/)([^/\s'"]+)/g
+    new RegExp(`([A-Za-z]:\\\\+Users\\\\+)${FOLDER_NAME}`, 'gi'),
+    new RegExp(`((?:[A-Za-z]:)?[\\\\/]+home[\\\\/]+)${FOLDER_NAME}`, 'gi'),
+    new RegExp(`(\\/Users\\/)${FOLDER_NAME}`, 'g')
 ];
 
 export const ID = /\b(usr|wrld|avtr|grp|file|inv|not|prnt)_[0-9A-Za-z-]+/g;
-const URL_PATTERN = /\b([a-z][a-z0-9+.-]*:\/\/)([^\s/'"<>(){}?#,]+)[^\s'"<>]*/gi;
+// Any `user:password@` before the host is dropped with the path.
+const URL_PATTERN = /\b([a-z][a-z0-9+.-]*:\/\/)(?:[^\s/'"<>@]*@)?([^\s/'"<>(){}?#,@]+)[^\s'"<>]*/gi;
+/** Credentials left in a URL. */
+export const URL_USERINFO = /\b[a-z][a-z0-9+.-]*:\/\/[^\s/'"<>@]+@/gi;
 const NONCE = /~nonce\([^)]*\)/g;
 const IPV4 = /\b(?:\d{1,3}\.){3}\d{1,3}\b/g;
 // Eight groups, or a `::` form. A clock time has three groups and no `::`, so it never matches.
@@ -266,28 +273,47 @@ export function anonymiseLog(text: string, options: AnonymiseOptions = {}): stri
         ? new RegExp(`(?<![\\p{L}\\p{N}_])(?:${escaped.join('|')})(?![\\p{L}\\p{N}_])`, 'gu')
         : null;
 
+    const overlaps = (spans: [number, number][], start: number, end: number) =>
+        spans.some(([from, to]) => start < to && end > from);
+
     const anonymiseLine = (line: string) => {
-        let out = line;
+        // Every in-place name is found in the line as it stands, then all are written at once, so a fake written
+        // for one name ("Player 001") is never read again as another player's real name.
+        const edits: { start: number; end: number; text: string }[] = [];
         for (const { pattern, kinds } of NAMED) {
-            const match = pattern.exec(out);
-            if (!match) {
-                continue;
-            }
-            // Right to left, so the earlier group's indices stay valid.
-            for (let group = kinds.length; group >= 1; group--) {
-                const span = match.indices[group];
-                if (span) {
-                    out = out.slice(0, span[0]) + nameOf(kinds[group - 1], match[group]) + out.slice(span[1]);
+            const match = pattern.exec(line);
+            kinds.forEach((kind, group) => {
+                const span = match?.indices[group + 1];
+                if (
+                    span &&
+                    !overlaps(
+                        edits.map((edit) => [edit.start, edit.end]),
+                        span[0],
+                        span[1]
+                    )
+                ) {
+                    edits.push({ start: span[0], end: span[1], text: nameOf(kind, match[group + 1]) });
                 }
-            }
+            });
         }
+        edits.sort((a, b) => a.start - b.start);
+        let out = '';
+        let from = 0;
+        const written: [number, number][] = [];
+        for (const edit of edits) {
+            out += line.slice(from, edit.start);
+            written.push([out.length, out.length + edit.text.length]);
+            out += edit.text;
+            from = edit.end;
+        }
+        out += line.slice(from);
         if (!anywhere) {
             return out;
         }
-        // A name replaced in place above is already fake, and fakes are never in `everywhere`.
-        const spans = protectedSpans(out, tags);
+        // One pass, and never over a name written above.
+        const spans = [...protectedSpans(out, tags), ...written];
         return out.replace(anywhere, (name, offset: number) =>
-            spans.some(([start, end]) => offset < end && offset + name.length > start) ? name : everywhere.get(name)
+            overlaps(spans, offset, offset + name.length) ? name : everywhere.get(name)
         );
     };
 

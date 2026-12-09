@@ -2,9 +2,10 @@
 /**
  * Fails if a file under tests/fixtures/ looks like it holds a real person's data: an id the anonymiser did not make
  * (`usr_`, `wrld_` and the other prefixed ids, or an old 10-character user id), a player name other than `Player NNN`
- * where a line names a player (joins and leaves, sign-in, avatar switches and the rest the anonymiser knows), or a
- * user folder in a path other than `user`. Recorded logs go through scripts/anonymise-vrchat-log.mts first; this
- * catches one that skipped it, or a hand edit. It checks with the anonymiser's own patterns.
+ * where a line names a player (joins and leaves, sign-in, avatar switches and the rest the anonymiser knows), or a user
+ * folder in a path other than `user`, or credentials in a URL. Recorded logs go through
+ * scripts/anonymise-vrchat-log.mts first; this catches one that skipped it, or a hand edit. It checks with the
+ * anonymiser's own patterns.
  *
  * Usage: `node scripts/check-fixtures.mts [dir]` (default tests/fixtures)
  */
@@ -19,6 +20,7 @@ import {
     ID,
     LEGACY_ID_PLACES,
     NAMED,
+    URL_USERINFO,
     USER_FOLDERS
 } from './anonymise-vrchat-log.mts';
 
@@ -50,6 +52,9 @@ export function findProblems(text: string): string[] {
                     problems.push(`${at} display name "${name}" is not of the form "Player NNN"`);
                 }
             });
+        }
+        for (const [credentials] of line.matchAll(URL_USERINFO)) {
+            problems.push(`${at} credentials in a URL (${credentials})`);
         }
         for (const folder of USER_FOLDERS) {
             for (const match of line.matchAll(folder)) {

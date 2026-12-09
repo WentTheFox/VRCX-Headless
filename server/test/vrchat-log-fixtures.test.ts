@@ -150,6 +150,32 @@ describe('anonymise-vrchat-log', () => {
         expect(findProblems(anonymised)).toEqual([]);
     });
 
+    it('drops credentials from URLs and whole user folders with spaces in their names', () => {
+        const raw = [
+            line('20:00:00', "[Video Playback] Attempting to resolve URL 'https://alice:secret@example.com/video'"),
+            line('20:00:01', '[VRC Camera] Took screenshot to: C:\\Users\\Alice Smith\\Pictures\\VRChat\\a.png'),
+            line('20:00:02', 'Loading Z:\\home\\alice smith\\x and /home/alice smith/.steam and /Users/Alice Smith')
+        ].join('\n');
+        const out = anonymiseLog(raw, { key: KEY }).split('\n');
+        expect(out[0]).toBe(line('20:00:00', "[Video Playback] Attempting to resolve URL 'https://example.com/'"));
+        expect(out[1]).toContain('C:\\Users\\user\\Pictures');
+        expect(out[2]).toBe(line('20:00:02', 'Loading Z:\\home\\user\\x and /home/user/.steam and /Users/user'));
+        expect(out.join('\n')).not.toMatch(/alice|Alice|Smith|smith|secret/);
+        expect(findProblems(out.join('\n'))).toEqual([]);
+    });
+
+    it('never merges two players when a real name looks like a fake one', () => {
+        const raw = [
+            line('20:00:00', `[Behaviour] OnPlayerJoined Alice (${REAL_ID})`),
+            line('20:00:01', `[Behaviour] OnPlayerJoined Player 001 (${OTHER_ID})`),
+            line('20:00:02', '[UdonBehaviour] Alice waves at Player 001')
+        ].join('\n');
+        const out = anonymiseLog(raw, { key: KEY }).split('\n');
+        expect(out[0]).toMatch(/OnPlayerJoined Player 001 \(usr_/);
+        expect(out[1]).toMatch(/OnPlayerJoined Player 002 \(usr_/);
+        expect(out[2]).toBe(line('20:00:02', '[UdonBehaviour] Player 001 waves at Player 002'));
+    });
+
     it('uses a new key each run, so fakes cannot be matched across files', () => {
         const id = /usr_00000000-0000-4000-8000-[0-9a-f]{12}/;
         expect(anonymiseLog(RAW).match(id)[0]).not.toBe(anonymiseLog(RAW).match(id)[0]);
@@ -199,7 +225,8 @@ describe('the anonymiser and fixture check on disk', () => {
                     line('20:00:00', 'User Authenticated: Night Owl (8JoV9XEdpo)'),
                     line('20:00:01', '[Behaviour] Switching Night Owl to avatar Avatar 001'),
                     line('20:00:02', '[Behaviour] Initialized PlayerAPI "Night Owl" is local'),
-                    line('20:00:03', 'Saved C:\\Users\\Tea\\a.png')
+                    line('20:00:03', 'Saved C:\\Users\\Tea\\a.png'),
+                    line('20:00:04', 'Saved C:\\Users\\user Smith\\a.png from https://bob:pw@example.com/')
                 ].join('\n')
             )
         ).toEqual([
@@ -207,7 +234,9 @@ describe('the anonymiser and fixture check on disk', () => {
             'line 1: display name "Night Owl" is not of the form "Player NNN"',
             'line 2: display name "Night Owl" is not of the form "Player NNN"',
             'line 3: display name "Night Owl" is not of the form "Player NNN"',
-            'line 4: user folder "Tea" in a path'
+            'line 4: user folder "Tea" in a path',
+            'line 5: credentials in a URL (https://bob:pw@)',
+            'line 5: user folder "user Smith" in a path'
         ]);
         expect(findProblems(line('20:00:00', '[Behaviour] OnPlayerLeft Night Owl'))).toEqual([
             'line 1: display name "Night Owl" is not of the form "Player NNN"'
