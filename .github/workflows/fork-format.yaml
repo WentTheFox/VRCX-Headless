@@ -21,7 +21,8 @@ permissions:
 jobs:
   lint:
     # Fork code with the root config, then vrcx/ with upstream's (patched) one.
-    name: Lint (oxlint, blocking)
+    # The main ruleset requires this name (it was ci.yaml's lint job).
+    name: Lint JS (Oxlint)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
