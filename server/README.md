@@ -177,7 +177,7 @@ Sessions from either flow are the same signed tokens as TOTP ones. Routes: `GET 
 - `VRCX_SERVER_TLS_CERT`, `VRCX_SERVER_TLS_KEY`: PEM files, instead of `--tls-cert`/`--tls-key`
 - `VRCX_OIDC_ISSUER`, `VRCX_OIDC_CLIENT_ID`, `VRCX_OIDC_REDIRECT_BASE`: turn on provider sign-in, which replaces the code login (all three, or none), see "Signing in with an identity provider"
 - `VRCX_OIDC_GROUP`, `VRCX_OIDC_NAME`: provider group allowed in (default: anyone the provider client allows); label on the sign-in button
-- `HTTPS_PROXY`: honoured with `NODE_USE_ENV_PROXY=1` (set in the image)
+- `HTTPS_PROXY` (or `HTTP_PROXY`, with `NO_PROXY`): honoured with `NODE_USE_ENV_PROXY=1` (set in the image)
 
 ---
 
@@ -247,6 +247,7 @@ The server's data is **replaced**, not merged. `VRCX_IMPORT_MAX_BYTES` caps an u
 - **`serve`'s auth is TOTP**: a sniffed code is useless after its 30-second window, which matters because the common deployment is plain HTTP on a home network.
 - **No TLS by default, so the session cookie has no `Secure` flag.** For TLS, put a reverse proxy in front or use `--tls-cert`/`--tls-key` (`VRCX_SERVER_TLS_CERT`/`_KEY`), which also makes the cookie `Secure`. `HttpOnly`/`SameSite=Strict` stop XSS/CSRF, not eavesdropping, so don't expose plain-HTTP `serve` beyond a network you trust. Over plain HTTP, desktop clients install updates only from `WentTheFox/VRCX-Headless`; a custom update repo needs https or loopback.
 - **Sessions are signed tokens with a 180-day expiry** that survive a `serve` restart. Clients refresh them on every launch, so opening the app at least every 180 days keeps you logged in. Treat a leaked token like a leaked TOTP code.
-- **`/api/rpc` exposes the full `database`/`configRepository` surface**: the authenticated session is the boundary, not per-method filtering.
+- **`/api/rpc` allows only the methods clients use** (`server/src/rpc-access.ts`): `webapi` offers `Execute` alone, and the server answers VRChat's pipeline token request itself and refuses any other client request that reaches that route (a redirect to it, another method, a variant spelling of its path), so its VRChat session token is not handed to a client. The server's own secrets and caches in `configRepository` (TOTP and session secrets, API keys, the activity cache's rule version, the seen-avatar backfill cursor) read as missing and cannot be written. Client writes to `VRCX_databaseVersion` and `enablePrimaryPassword` are answered ok and dropped (primary password reads as off), and logged once per key. The `database` facade is open apart from transactions and migrations.
+- **A client's `Execute` fetches only `http` and `https` URLs**, checked on every redirect hop. Where it may connect is not restricted: every signed-in client is the owner, and a local translation model or a LAN avatar provider has to be reachable. If the server sits on a network its clients should not reach through it, restrict its outbound traffic there (a firewall, or a proxy with its own rules).
 - **Database values a client can reach are bound parameters**, and the table prefix comes only from a user id the server confirms (its signed-in user, or the one its own VRChat session answers for).
 - The container runs as the non-root `node` user and writes only to `/data`.

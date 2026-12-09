@@ -15,6 +15,17 @@
  */
 import { rpcCall } from './rpc-client.ts';
 
+/**
+ * Keys whose stored value the server may not take from a write (it ignores
+ * writes to them), compared lowercased as the server stores keys. They are never cached, so a read
+ * after a write returns what the server kept.
+ */
+const UNCACHED_KEYS = new Set(['vrcx_databaseversion', 'enableprimarypassword']);
+
+function isUncached(key: unknown): boolean {
+    return UNCACHED_KEYS.has(String(key).toLowerCase());
+}
+
 class ClientConfigRepository {
     // Found live: a naive single-value-per-key cache is wrong whenever the
     // same key is read with two different `defaultValue`s (real case —
@@ -47,7 +58,7 @@ class ClientConfigRepository {
      */
     applyRemote(key: string, removed: boolean, hasValue: boolean, value: any) {
         this.#variants.delete(key);
-        if (removed || !hasValue) {
+        if (removed || !hasValue || isUncached(key)) {
             this.#written.delete(key);
             return;
         }
@@ -109,6 +120,7 @@ class ClientConfigRepository {
     }
 
     async #get(method: string, key: string, defaultValue: any) {
+        if (isUncached(key)) return rpcCall('config', method, [key, defaultValue]);
         if (this.#written.has(key)) return this.#written.get(key);
         const variant = `${method}:${JSON.stringify(defaultValue)}`;
         let variants = this.#variants.get(key);
@@ -123,12 +135,25 @@ class ClientConfigRepository {
     }
 
     async #set(method: string, key: string, value: any) {
+        if (isUncached(key)) {
+            this.#variants.delete(key);
+            this.#written.delete(key);
+            await rpcCall('config', method, [key, value]);
+            return;
+        }
         this.#written.set(key, value);
         // Stale defaulted misses under the old value are no longer valid —
         // the key definitely exists now, so #get's #written check above
         // takes over regardless of what default a future call asks for.
         this.#variants.delete(key);
-        await rpcCall('config', method, [key, value]);
+        try {
+            await rpcCall('config', method, [key, value]);
+        } catch (err) {
+            // A refused write (a key only the server may set) must not stay
+            // cached as if it had been stored: the next read asks the server.
+            this.#written.delete(key);
+            throw err;
+        }
     }
 }
 

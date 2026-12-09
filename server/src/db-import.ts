@@ -29,13 +29,14 @@ import { pipeline } from 'node:stream/promises';
 import { backupDatabaseBeforeStartup } from './db-backup.ts';
 import { readTargetDatabaseVersion } from './db.ts';
 import { log } from './log.ts';
+import { SERVER_SECRET_CONFIG_KEYS } from './rpc-access.ts';
 import { SQLiteShim } from './shims/sqlite.ts';
 
 /** Exit code after a staged import: non-zero so `on-failure` supervisors restart too (EX_TEMPFAIL). */
 export const IMPORT_EXIT_CODE = 75;
 
-/** Config keys that belong to the server, not to the data being imported. */
-export const SERVER_OWNED_CONFIG_KEYS = ['VRCX_ServerTotpSecret', 'VRCX_ServerSessionSecret', 'VRCX_ServerApiKeys'];
+/** Config keys that belong to the server, not to the data being imported: its secrets. */
+export const SERVER_OWNED_CONFIG_KEYS = SERVER_SECRET_CONFIG_KEYS;
 
 /** Default upload cap: a heavily used VRCX database is a few hundred MB. */
 export const DEFAULT_IMPORT_MAX_BYTES = 4 * 1024 * 1024 * 1024;
@@ -230,7 +231,7 @@ export function stageImportFile(file: string, databasePath: string): { bytes: nu
     }
 }
 
-function readConfigKeys(file: string, keys: string[]): Map<string, string> {
+function readConfigKeys(file: string, keys: readonly string[]): Map<string, string> {
     const found = new Map();
     const sqlite = new SQLiteShim();
     try {

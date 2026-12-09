@@ -6,11 +6,12 @@
  * call and the `?client=` query on its stream socket; both carry the same
  * per-instance id the client generated, so the writer is skipped.
  *
- * Only writes that went through `/api/rpc` are relayed. The device-local keys
- * never reach the server (see the client config shims), and the server's own
- * writes are not settings changes.
+ * Only writes that went through `/api/rpc` are relayed; the server's own
+ * writes are not settings changes. A frame never carries what a client could
+ * not read: server-only keys and writes the server ignored send none.
  */
 
+import { checkConfigWrite, isServerOnlyKey } from './rpc-access.ts';
 import { decodeRpcValue } from './rpc-codec.ts';
 
 export const CONFIG_CHANGED_TYPE = 'vrcx-headless-config-changed';
@@ -54,6 +55,9 @@ export function configChangeFrame(
         return null;
     }
     if (DERIVED_KEY_PREFIXES.some((prefix) => key.startsWith(prefix))) {
+        return null;
+    }
+    if (isServerOnlyKey(key) || checkConfigWrite(request.method, key) !== 'allow') {
         return null;
     }
     const frame: { type: string; key: string; method: string; value?: unknown } = {

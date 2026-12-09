@@ -1,44 +1,46 @@
 /**
- * The generic `/api/rpc` dispatcher (phase 3). `database.*`
- * (`src/services/database/index.js`) and `configRepository.*`
- * (`src/services/config.js`) are both flat method-bag objects — ~190 and 12
- * methods respectively, per CLAUDE.md's seam table — which is exactly what
- * makes one generic dispatcher possible instead of per-method wiring.
+ * The generic `/api/rpc` dispatcher. Upstream's `database` facade
+ * (`src/services/database/index.js`) and `configRepository`
+ * (`src/services/config.js`) are flat method bags, which is what makes one
+ * generic dispatcher possible instead of per-method wiring. Beside them sit
+ * `webapi` (the server's `globalThis.WebApi`, so clients reach VRChat with the
+ * server's cookie jar and never talk to `api.vrchat.cloud` themselves),
+ * `update` (the server-driven desktop updater), the user and entity caches,
+ * and `apikeys` when the external API is enabled.
  *
  * The authenticated session (`server/src/http-auth.ts`) decides who may call
- * at all. On top of that, the `db` target refuses the facade methods only the
- * server may run (transactions, migrations), clamps row limits, checks the
- * arguments of the methods whose values reach SQL and runs `initUserTables`
- * only for a user id the server confirms (`server/src/rpc-db-policy.ts`). The
- * value sites themselves are bound parameters
- * (`patches/security/parameterise-user-queries.patch`). `target`/`method` are still validated defensively — a bad
- * request should reach a `{ ok: false }` response, not a crash, and
- * `constructor`/other non-function properties are rejected the same way an
- * unknown method name is.
+ * at all. What a caller may then ask is decided here, for RPC calls only; the
+ * server's own code calls the same objects directly:
  *
- * Return shape mirrors `server/src/shims/webapi.ts`'s `{ Item1, Item2 }`
- * tuple in spirit — one error contract, not "sometimes throws, sometimes
- * rejects, sometimes returns null" — so a client-side RPC proxy only has to
- * handle it once.
+ * - Every target has a method allow-list (`server/src/rpc-access.ts`). Anything else, `Object.prototype` names included,
+ *   gets `Unknown RPC method`, as a misspelt name does. `webapi` offers `Execute` only: the client shims answer the
+ *   cookie methods themselves.
+ * - `webapi.Execute` of upstream's pipeline token request (`GET <endpoint>/auth`) is answered here and never forwarded,
+ *   and a request that reaches that route any other way (a redirect, another method) is refused, so the server's VRChat
+ *   session token does not reach clients (`buildExecutePolicy`).
+ * - `config` reads go through one read function and writes through one check (`rpc-access.ts`): server-only keys read as
+ *   the caller's default and cannot be written; the schema version and primary-password flag ignore writes.
+ * - `db` refuses the facade methods only the server runs, clamps row limits, checks the arguments of the methods whose
+ *   values reach SQL and runs `initUserTables` only for a user id the server confirms (`server/src/rpc-db-policy.ts`).
+ *   The value sites themselves are bound parameters (`patches/security/parameterise-user-queries.patch`).
  *
- * Phase 4 adds a third target, `webapi`, mapping to the already-installed
- * `globalThis.WebApi` (`server/src/webapi-init.ts`) rather than anything on
- * `handle` — it's a single global instance, not per-database state. This is
- * how the web client's `Execute`/`GetCookies`/etc. calls (proxied from
- * `src/services/webapi.js`, unmodified, via a `window.WebApi` shim installed
- * client-side) actually reach VRChat: the browser never talks to
- * `api.vrchat.cloud` directly, only to this dispatcher, which runs with the
- * server's real cookie jar.
- *
- * A fourth target, `update`, backs the server-driven desktop updater
- * (`server/src/update-release.ts`) — a single `getUpdateInfo()` method
- * returning this server's own fork version plus whichever GitHub release
- * matches it, so a connected desktop client can update itself to stay in
- * lockstep with the server it's talking to.
+ * Every reply is `{ ok, result }` or `{ ok: false, error }`, one error
+ * contract, so a client-side RPC proxy only has to handle it once.
  */
 import { createApiKey, listApiKeys, revokeApiKey, SCOPES } from './api-keys.ts';
 import { getFreshEntity, getStoredEntity } from './entity-cache.ts';
 import { log } from './log.ts';
+import {
+    buildExecutePolicy,
+    checkConfigWrite,
+    CONFIG_GETTERS,
+    configWriteRefusal,
+    isLocalAuthRequest,
+    isMethodAllowed,
+    LOCAL_AUTH_REPLY,
+    noteIgnoredConfigWrite,
+    readConfigForClient
+} from './rpc-access.ts';
 import { decodeRpcValue } from './rpc-codec.ts';
 import { checkDbArguments, limitDbArguments, refuseDbMethod, resolveInitUserTables } from './rpc-db-policy.ts';
 import { getUpdateInfo } from './update-release.ts';
@@ -155,13 +157,9 @@ export async function dispatchRpc(
         return { ok: false, error: `RPC target not available: ${target}` };
     }
     const fn = targetObject[method];
-    // `method in Object.prototype` catches `constructor`, `__proto__`,
-    // `hasOwnProperty`, `toString`, etc. in one check — every real method on
-    // `database`/`configRepository` is a call site's own name, never one of
-    // these, so there is nothing legitimate this rejects. `typeof fn ===
-    // 'function'` alone isn't enough: `typeof Object === 'function'` is
-    // true, so a bare typeof check lets `constructor` straight through.
-    if (method in Object.prototype || typeof fn !== 'function') {
+    // The allow-list first: `typeof fn === 'function'` alone would let
+    // `constructor` through (`typeof Object === 'function'`).
+    if (!isMethodAllowed(target, method) || typeof fn !== 'function') {
         return {
             ok: false,
             error: `Unknown RPC method: ${target}.${method}`
@@ -175,6 +173,31 @@ export async function dispatchRpc(
     }
     // Undo the client's Map/Set/undefined tags (`rpc-codec.ts`).
     const decodedArgs = Array.isArray(args) ? decodeRpcValue(args) : [];
+    if (target === 'config') {
+        const key = decodedArgs[0];
+        const decision = checkConfigWrite(method, key);
+        if (decision === 'refuse') {
+            return { ok: false, error: configWriteRefusal(key) };
+        }
+        if (decision === 'ignore') {
+            noteIgnoredConfigWrite(method, key);
+            return { ok: true, result: null };
+        }
+        if (CONFIG_GETTERS.includes(method)) {
+            return settle(() => readConfigForClient(targetObject, method, key, decodedArgs[1]));
+        }
+    }
+    if (target === 'webapi' && method === 'Execute') {
+        // Imported here so loading the dispatcher doesn't pull in upstream's
+        // app config (and its `shared/utils` closure).
+        const { AppDebug } = await import('../../vrcx/src/services/appConfig.js');
+        if (isLocalAuthRequest(decodedArgs[0], AppDebug.endpointDomain)) {
+            return { ok: true, result: LOCAL_AUTH_REPLY };
+        }
+        return settle(() =>
+            fn.call(targetObject, decodedArgs[0], buildExecutePolicy({ endpointDomain: AppDebug.endpointDomain }))
+        );
+    }
     if (target === 'db') {
         const refusal = checkDbArguments(method, decodedArgs);
         if (refusal) {
@@ -197,9 +220,13 @@ export async function dispatchRpc(
         }
     }
     const callArgs = target === 'db' ? limitDbArguments(method, decodedArgs) : decodedArgs;
+    return settle(() => fn.apply(targetObject, callArgs));
+}
 
+/** Runs a call and shapes its outcome as a reply. */
+async function settle(run: () => unknown): Promise<{ ok: boolean; result?: any; error?: string }> {
     try {
-        const result = await fn.apply(targetObject, callArgs);
+        const result = await run();
         return { ok: true, result: result === undefined ? null : result };
     } catch (err) {
         return {

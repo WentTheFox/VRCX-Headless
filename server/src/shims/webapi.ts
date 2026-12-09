@@ -21,6 +21,7 @@ import { recordFromResponseBody } from '../discord-ids.ts';
 import { recordFromResponse as recordEntityFromResponse } from '../entity-cache.ts';
 import { recordFromResponse as recordUserFromResponse } from '../user-cache.ts';
 import { log } from '../log.ts';
+import type { ExecutePolicy } from '../rpc-access.ts';
 
 /** Matches Dotnet/WebApi.cs:86. */
 const MAX_REDIRECTS = 20;
@@ -75,7 +76,11 @@ export class WebApiShim {
         this.#userAgent = userAgent;
     }
 
-    async Execute(options: Record<string, any>): Promise<{ Item1: number; Item2: string }> {
+    /**
+     * @param rpcPolicy Given for a client's call over RPC only: it decides
+     *   where each hop may go
+     */
+    async Execute(options: Record<string, any>, rpcPolicy?: ExecutePolicy): Promise<{ Item1: number; Item2: string }> {
         try {
             const upload = UPLOAD_FLAGS.find((flag) => options?.[flag]);
             if (upload) {
@@ -85,7 +90,7 @@ export class WebApiShim {
                     Item2: `${upload} is not supported by the headless server yet`
                 };
             }
-            return this.#observe(options, await this.#send(options));
+            return this.#observe(options, await this.#send(options, rpcPolicy));
         } catch (err) {
             // Mirrors the catch-all at Dotnet/WebApi.cs:499.
             return { Item1: -1, Item2: describeFetchError(err) };
@@ -146,7 +151,7 @@ export class WebApiShim {
         return this.#userAgent;
     }
 
-    async #send(options: Record<string, any>): Promise<{ Item1: number; Item2: string }> {
+    async #send(options: Record<string, any>, rpcPolicy?: ExecutePolicy): Promise<{ Item1: number; Item2: string }> {
         const method = String(options.method ?? 'GET').toUpperCase();
         const headers = parseHeaders(options.headers);
 
@@ -183,6 +188,11 @@ export class WebApiShim {
         let redirects = 0;
 
         for (;;) {
+            // Every hop, so a redirect cannot take a client's request where its first URL may not go.
+            const refusal = rpcPolicy?.checkUrl(url);
+            if (refusal) {
+                return { Item1: -1, Item2: refusal };
+            }
             const cookieHeader = this.#cookies.headerFor(url);
             const requestHeaders = { ...outgoing };
             if (cookieHeader) {

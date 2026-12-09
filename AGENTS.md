@@ -76,7 +76,7 @@ This is headless mode. The Electron client also has a **local mode** (`VRCX_Desk
 | VRChat REST API + cookie jar | **server** | Credentials never reach a client |
 | VRChat pipeline WebSocket | **server** | Frames re-broadcast to clients verbatim |
 | Polling daemon (`updateLoop`) | **server** | Runs once, not per client |
-| Settings (`configRepository`) | **server** | Shared across devices; small device-local allowlist |
+| Settings (`configRepository`) | **server** | Shared across devices; the server's own keys are hidden from clients (`server/src/rpc-access.ts`) |
 | Served web client bundle | **server**, installed at runtime | `server/src/web-bundle.ts` pulls a newer PATCH's bundle from release assets; the image's `build/html-web` is the fallback (§9) |
 | Rendering, dialogs, search, dashboards | **client** | |
 | Game log, VR overlay, Discord RPC, registry, screenshots, game launch | **desktop client** | Provided to the server over the agent channel |
@@ -203,7 +203,7 @@ Where the split happens; inspect these on every upstream sync.
 | SQL transport | `src/services/sqlite.js` (only `window.SQLite` caller) | `node:sqlite` via `server/src/shims/sqlite.ts` | unused (DB/config are proxied) | unused |
 | DB repository | `src/services/database/index.js` (~190 methods) | unmodified; `server/src/feed-dedup.ts` wraps the feed writes, `addFriendLogHistory` and `groupChange` notifications with a near-duplicate check that tells the server's write from each client's (`X-Vrcx-Client`, `server/src/rpc-caller.ts`) | `Proxy` → `rpc('db', …)`, `client-web/shims/database.ts` | same over IPC, `client-desktop/shims/database.ts`, chosen by `database-dispatch.js` (local mode keeps upstream's module) |
 | Config KV | `src/services/config.js` | unmodified | RPC + write-through cache, `client-web/shims/config.ts` | same, `client-desktop/shims/config.ts`, via `config-dispatch.js` |
-| VRChat HTTP | `src/services/webapi.js` (only `window.WebApi` caller) | `fetch` + tough-cookie | proxied via the server's `webapi` RPC target, `client-web/shims/webapi-target.ts` | same, `client-desktop/shims/webapi-target.ts` |
+| VRChat HTTP | `src/services/webapi.js` (only `window.WebApi` caller) | `fetch` + tough-cookie | proxied via the server's `webapi` RPC target, `Execute` only, `client-web/shims/webapi-target.ts` | same, `client-desktop/shims/webapi-target.ts` |
 | Pipeline WS | `src/services/websocket.js` (`handlePipeline`) | unmodified, the account's only pipeline connection | `/api/stream` via an `AppDebug.websocketDomain` override (`client-web/bootstrap.ts`) | `client-desktop/shims/pipeline-relay.ts` swaps `window.WebSocket` for a relay; `src-electron/serverConnection.js` holds the real `/api/stream` socket (the renderer can't send its `Authorization` header). A second, direct VRChat connection would invalidate the server's session |
 | Daemon | `src/stores/updateLoop.js` | VRChat-API polling runs here only | no-op, `client-web/shims/update-loop.ts` | in headless mode `client-desktop/shims/update-loop.ts` (via `update-loop-dispatch.js`; local mode keeps upstream's loop) runs only the local checks upstream gates on `LINUX` (game/SteamVR running, `LogWatcher.GetLogLines`, `vrInit`) |
 | Native globals | `src/plugins/interopApi.js` | n/a | `WEB` branch calls `installWebGlobals()` (`client-web/shims/install-globals.ts`) | Electron branch calls `installDesktopGlobals()` (`client-desktop/shims/install-globals.ts`): in headless mode RPC `WebApi`, no `SQLite`, pipeline relay; in local mode nothing, upstream's lines stand; `AppApi` etc. stay native |
