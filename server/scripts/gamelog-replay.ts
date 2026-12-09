@@ -171,6 +171,7 @@ async function main() {
 
     const closeTimes = new Set<string>();
     const locationLines = new Set<string>();
+    const closedLocations = new Set<string>();
     const thrown: { dt: string; type: string; error: string }[] = [];
     let running = false;
     // The location argument follows upstream's two callers: the live path passes the store's last location, the
@@ -180,6 +181,8 @@ async function main() {
     const close = async (dt: string) => {
         // The session ends at this line's time, as the server will close a past session: the players still present
         // leave now, and the location row gets its time. The stop flow then finds nobody left to write.
+        const { location, date } = locationStore.lastLocation;
+        if (location && date > 0) closedLocations.add(locationKey(new Date(date).toJSON(), location));
         await runLastLocationResetFlow(dt);
         await runUpdateIsGameRunningFlow(false, false);
         closeTimes.add(dt);
@@ -219,7 +222,7 @@ async function main() {
     handle.close();
     await fake.close();
 
-    const facts = { closeTimes, locationLines, closeWindowMs: CLOSE_WINDOW_MS };
+    const facts = { closeTimes, locationLines, closedLocations, closeWindowMs: CLOSE_WINDOW_MS };
     const differences: Difference[] = [];
     for (const table of Object.keys(GAMELOG_TABLES)) {
         differences.push(

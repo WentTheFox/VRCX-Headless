@@ -19,16 +19,21 @@ export type Row = Record<string, unknown>;
 /**
  * - `equal`: the same row on both sides.
  * - `fieldDiff`: the same key, other columns differ (`columns` names them).
+ * - `locationTimeAtClose`: only `time` differs, on the location a session close timed. The desktop times it when it
+ *   notices the game has gone, the replay at the line that ended the session.
  * - `missing`: the desktop wrote it, the replay did not.
  * - `extra`: the replay wrote it, the desktop did not, and nothing explains it.
- * - `extraLeftAtClose`: a "left" row the replay wrote when it closed a past session, which the desktop never closed.
+ * - `extraLeftAtClose`: a "left" row the replay wrote when it closed a past session, which the desktop never closed: it
+ *   has no "left" row for that instance from the close to the window's end.
  * - `leftAtCloseMoved`: both closed the session, the desktop when it saw the game exit and the replay at the line that
- *   ended the session, so the same player's "left" row has two times.
+ *   ended the session, so the same player's "left" row has two times. The desktop's is never earlier than the close:
+ *   one before it came from a log line, and the replay should have written it too.
  * - `apiLocation`: a location row the desktop's API path wrote with no log line behind it, not a replay difference.
  */
 export type DifferenceClass =
     | 'equal'
     | 'fieldDiff'
+    | 'locationTimeAtClose'
     | 'missing'
     | 'extra'
     | 'extraLeftAtClose'
@@ -38,6 +43,7 @@ export type DifferenceClass =
 export const DIFFERENCE_CLASSES: DifferenceClass[] = [
     'equal',
     'fieldDiff',
+    'locationTimeAtClose',
     'missing',
     'extra',
     'extraLeftAtClose',
@@ -59,6 +65,8 @@ export type ReplayFacts = {
     closeTimes: Set<string>;
     /** The `location` lines replayed, as `locationKey(dt, location)`. */
     locationLines: Set<string>;
+    /** The location rows a session close set the time of, as `locationKey(created_at, location)`. */
+    closedLocations: Set<string>;
     /** How far from the replay's close a desktop's "left" row for the same player may lie. */
     closeWindowMs: number;
 };
@@ -96,16 +104,35 @@ export function diffTable(table: string, reference: Row[], replay: Row[], facts:
         }
         replayByKey.delete(key);
         const columns = differingColumns(row, other);
-        differences.push(
-            columns.length === 0
-                ? { table, class: 'equal', key }
-                : { table, class: 'fieldDiff', key, reference: row, replay: other, columns }
-        );
+        if (columns.length === 0) {
+            differences.push({ table, class: 'equal', key });
+            continue;
+        }
+        const timedAtClose =
+            table === 'gamelog_location' &&
+            columns.length === 1 &&
+            columns[0] === 'time' &&
+            facts.closedLocations.has(locationKey(row.created_at, row.location));
+        differences.push({
+            table,
+            class: timedAtClose ? 'locationTimeAtClose' : 'fieldDiff',
+            key,
+            reference: row,
+            replay: other,
+            columns
+        });
     }
 
     const closeRows = [...replayByKey.values()].filter(
         (row) => table === 'gamelog_join_leave' && isLeft(row) && facts.closeTimes.has(String(row.created_at))
     );
+    const afterClose = (row: Row, close: Row) => {
+        const gap = Date.parse(String(row.created_at)) - Date.parse(String(close.created_at));
+        return gap >= 0 && gap <= facts.closeWindowMs;
+    };
+    // The desktop closed this session too if it wrote any "left" row for the instance from the close on.
+    const desktopClosed = (close: Row) =>
+        reference.some((row) => isLeft(row) && row.location === close.location && afterClose(row, close));
 
     for (const row of referenceOnly) {
         const key = rowKey(table, row);
@@ -114,12 +141,9 @@ export function diffTable(table: string, reference: Row[], replay: Row[], facts:
             continue;
         }
         if (table === 'gamelog_join_leave' && isLeft(row)) {
-            const at = Date.parse(String(row.created_at));
             const pair = closeRows.find(
                 (other) =>
-                    other.display_name === row.display_name &&
-                    other.location === row.location &&
-                    Math.abs(Date.parse(String(other.created_at)) - at) <= facts.closeWindowMs
+                    other.display_name === row.display_name && other.location === row.location && afterClose(row, other)
             );
             if (pair) {
                 closeRows.splice(closeRows.indexOf(pair), 1);
@@ -134,7 +158,7 @@ export function diffTable(table: string, reference: Row[], replay: Row[], facts:
     for (const [key, row] of replayByKey) {
         differences.push({
             table,
-            class: closeRows.includes(row) ? 'extraLeftAtClose' : 'extra',
+            class: closeRows.includes(row) && !desktopClosed(row) ? 'extraLeftAtClose' : 'extra',
             key,
             replay: row
         });

@@ -24,8 +24,8 @@ Not taken yet: **provisional pass**. The replay tool is built and runs end to en
 
 Expected differences, each explained, so none of them fails the spike by itself:
 
-- **Session ends.** When the game exits with no line that closes the instance first, the desktop writes the last "left" rows, and the last location's time, when it notices the process has gone; the replay writes them at the line that ended the session (the `vrc-quit` line, or a crashed file's last line). The rows are the same players with a few seconds to minutes between them: `leftAtCloseMoved` for the "left" rows, `fieldDiff` on `time` for the location. After a crash the gap is the time between VRChat's last line and the crash.
-- **Past sessions the desktop never closed** (it was not running when the game exited): the replay writes the "left" rows the desktop never did, `extraLeftAtClose`. These are the extra rows the spec expects.
+- **Session ends.** When the game exits with no line that closes the instance first, the desktop writes the last "left" rows, and the last location's time, when it notices the process has gone; the replay writes them at the line that ended the session (the `vrc-quit` line, or a crashed file's last line). The rows are the same players with a few seconds to minutes between them: `leftAtCloseMoved` for the "left" rows, `locationTimeAtClose` for the location's `time`. A desktop row is paired only if it is at or after the replay's close and within five minutes of it: one before the close came from a log line, so it stays `missing` and the replay's row `extra`, and a dropped `player-left` line cannot hide. After a crash the gap is the time between VRChat's last line and the crash.
+- **Past sessions the desktop never closed** (it was not running when the game exited): the replay writes the "left" rows the desktop never did, `extraLeftAtClose`. These are the extra rows the spec expects. A close row is called that only when the desktop wrote no "left" row for that instance from the close to the window's end; if the desktop closed the session too, a close row it has no match for (someone who had already left, say) is `extra`.
 - **World joins from the API path** (the desktop writes a location row from a VRChat event while the owner plays elsewhere) have no log line behind them: `apiLocation`.
 - **Offline lookups.** The replay runs against a fake VRChat that knows no one, so it cannot fill what the desktop looked up: a group instance's `group_name`, and the `user_id` of a player whose log line names no id (the desktop finds them in its friend cache). `fieldDiff` on those columns. The real server is signed in and has both caches, so on the owner's run these should be checked row by row, not explained away.
 - **Settings.** Resource-load rows are written only with "log resource loads" on, and video titles depend on the YouTube setting. The replay reads the settings from the copied database, so these follow the owner's settings; a difference means the setting changed during the recorded span.
@@ -47,7 +47,7 @@ Expected differences, each explained, so none of them fails the spike by itself:
 4. For each line from LogDump (`tests/dotnet/LogDump`), in order: at a log file's first line, the game-running flow with `true`; device-only types skipped (`vrc-quit` only closes the session); `parseRawGameLog`, then `addGameLogEntry(line, location)`, with `location` following upstream's two callers (the store's last location while a session runs, as the live path does; otherwise the last `location` line, as the start-up replay does). After a `vrc-quit` line or a file's last line, the session closes: `runLastLocationResetFlow(<that line's time>)`, then the game-running flow with `false`.
 5. Waits for upstream's un-awaited writes, flushes the SQLite time-slicer, and compares each table by its unique key (`server/scripts/gamelog-replay-diff.ts`, tested in `server/test/gamelog-replay-diff.test.ts`). Writes `report.json` (every difference) and `summary.md` (counts per table and class).
 
-Two departures from the plan. The session closes after the line that ends it rather than before, because a closing line such as a final `player-left` would otherwise be processed with no session and write nothing. And it closes with `runLastLocationResetFlow` at the line's time before the game-running flow, because that flow stamps its "left" rows with the wall clock (`runLastLocationResetFlow()` with no date): the spec's server closes past sessions at the line's time too ([06 §5.7](../specs/single-owner-sync/06-device-channel.md)). One class was added to the plan's: `leftAtCloseMoved`, a desktop's "left" row paired with the replay's for the same player and instance within the window, so a moved close time is not counted as one `missing` and one `extra`.
+Two departures from the plan. The session closes after the line that ends it rather than before, because a closing line such as a final `player-left` would otherwise be processed with no session and write nothing. And it closes with `runLastLocationResetFlow` at the line's time before the game-running flow, because that flow stamps its "left" rows with the wall clock (`runLastLocationResetFlow()` with no date): the spec's server closes past sessions at the line's time too ([06 §5.7](../specs/single-owner-sync/06-device-channel.md)). Two classes were added to the plan's: `leftAtCloseMoved`, a desktop's "left" row paired with the replay's for the same player and instance, at or after the close and within the window, so a moved close time is not counted as one `missing` and one `extra`; and `locationTimeAtClose`, a location row whose only difference is `time` and whose time a session close set, so a moved close is not mixed up with a wrong time mid-session.
 
 ### Runs on this machine
 
@@ -57,17 +57,17 @@ The three synthetic fixtures in `tests/fixtures/vrchat-logs/`, through LogDump: 
 
 **Run B, a dry run of the comparison.** The reference was built from run A's rows with what a live desktop writes differently by upstream's rules: it noticed the clean exit without a closing line 4 s after the quit line and the crash 108 s after the last line, knew the id-less player as a friend, and knew the group's name; plus one API world join from play on another device. `summary.md`:
 
-| Table                 | equal | fieldDiff | missing | extra | extraLeftAtClose | leftAtCloseMoved | apiLocation |
-| --------------------- | ----: | --------: | ------: | ----: | ---------------: | ---------------: | ----------: |
-| gamelog_location      |     3 |         3 |       0 |     0 |                0 |                0 |           1 |
-| gamelog_join_leave    |    24 |         1 |       0 |     0 |                0 |                3 |           0 |
-| gamelog_portal_spawn  |     1 |         0 |       0 |     0 |                0 |                0 |           0 |
-| gamelog_video_play    |     1 |         0 |       0 |     0 |                0 |                0 |           0 |
-| gamelog_resource_load |     0 |         0 |       0 |     0 |                0 |                0 |           0 |
-| gamelog_event         |     1 |         0 |       0 |     0 |                0 |                0 |           0 |
-| gamelog_external      |     0 |         0 |       0 |     0 |                0 |                0 |           0 |
+| Table                 | equal | fieldDiff | locationTimeAtClose | missing | extra | extraLeftAtClose | leftAtCloseMoved | apiLocation |
+| --------------------- | ----: | --------: | ------------------: | ------: | ----: | ---------------: | ---------------: | ----------: |
+| gamelog_location      |     3 |         1 |                   2 |       0 |     0 |                0 |                0 |           1 |
+| gamelog_join_leave    |    24 |         1 |                   0 |       0 |     0 |                0 |                3 |           0 |
+| gamelog_portal_spawn  |     1 |         0 |                   0 |       0 |     0 |                0 |                0 |           0 |
+| gamelog_video_play    |     1 |         0 |                   0 |       0 |     0 |                0 |                0 |           0 |
+| gamelog_resource_load |     0 |         0 |                   0 |       0 |     0 |                0 |                0 |           0 |
+| gamelog_event         |     1 |         0 |                   0 |       0 |     0 |                0 |                0 |           0 |
+| gamelog_external      |     0 |         0 |                   0 |       0 |     0 |                0 |                0 |           0 |
 
-Columns behind the `fieldDiff` rows: `gamelog_location` `time` 2 (the two session ends), `group_name` 1; `gamelog_join_leave` `user_id` 1. Every difference falls in an explained class, and the first session's quit, which VRChat follows with a closing `location-destination` line, gives equal rows on both sides.
+Columns behind the `fieldDiff` rows: `gamelog_location` `group_name` 1; `gamelog_join_leave` `user_id` 1. Every difference falls in an explained class, and the first session's quit, which VRChat follows with a closing `location-destination` line, gives equal rows on both sides.
 
 This shows the tool classifies what it should. It does not show that a real desktop wrote these rows: run B's reference is derived, not recorded.
 

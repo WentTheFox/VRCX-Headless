@@ -16,6 +16,7 @@ function facts(overrides: Partial<ReplayFacts> = {}): ReplayFacts {
     return {
         closeTimes: new Set(['2026-02-14T21:44:17.000Z']),
         locationLines: new Set([locationKey('2026-02-14T19:58:24.000Z', WORLD)]),
+        closedLocations: new Set([locationKey('2026-02-14T21:30:09.000Z', WORLD)]),
         closeWindowMs: 5 * 60 * 1000,
         ...overrides
     };
@@ -82,10 +83,60 @@ describe('game-log replay comparison', () => {
         ];
         const replay = [joinLeave('2026-02-14T21:44:17.000Z', 'OnPlayerLeft', 'Player 006')];
 
+        // The desktop closed the session too (its row for Player 007), so the replay's row is not explained.
         expect(classes(diffTable('gamelog_join_leave', reference, replay, facts()))).toEqual([
-            'extraLeftAtClose',
+            'extra',
             'missing',
             'missing'
+        ]);
+    });
+
+    it('does not pair a desktop "left" row from before the close: the server dropped a player-left line', () => {
+        const reference = [
+            joinLeave('2026-02-14T21:42:17.000Z', 'OnPlayerLeft', 'Player 005', 700000),
+            joinLeave('2026-02-14T21:44:21.000Z', 'OnPlayerLeft', 'Player 006', 846000)
+        ];
+        // The server ignored Player 005's line, so it still had them at the close.
+        const replay = [
+            joinLeave('2026-02-14T21:44:17.000Z', 'OnPlayerLeft', 'Player 005', 820000),
+            joinLeave('2026-02-14T21:44:17.000Z', 'OnPlayerLeft', 'Player 006', 842000)
+        ];
+
+        const differences = diffTable('gamelog_join_leave', reference, replay, facts());
+
+        expect(classes(differences)).toEqual(['extra', 'leftAtCloseMoved', 'missing']);
+        expect(differences.find((difference) => difference.class === 'extra').replay.display_name).toBe('Player 005');
+    });
+
+    it('calls a close row for someone who already left extra when the desktop closed the session too', () => {
+        const reference = [
+            joinLeave('2026-02-14T21:30:00.000Z', 'OnPlayerLeft', 'Player 005', 600000),
+            joinLeave('2026-02-14T21:44:21.000Z', 'OnPlayerLeft', 'Player 006', 846000)
+        ];
+        const replay = [
+            reference[0],
+            joinLeave('2026-02-14T21:44:17.000Z', 'OnPlayerLeft', 'Player 005', 1420000),
+            joinLeave('2026-02-14T21:44:17.000Z', 'OnPlayerLeft', 'Player 006', 842000)
+        ];
+
+        expect(classes(diffTable('gamelog_join_leave', reference, replay, facts()))).toEqual([
+            'equal',
+            'extra',
+            'leftAtCloseMoved'
+        ]);
+    });
+
+    it('tells a session-end location time apart from any other time difference', () => {
+        const closed = location('2026-02-14T21:30:09.000Z', WORLD, 848000);
+        const midSession = location('2026-02-14T19:58:24.000Z', WORLD, 2509000);
+        const replay = [
+            { ...closed, time: 844000 },
+            { ...midSession, time: 2400000 }
+        ];
+
+        expect(classes(diffTable('gamelog_location', [closed, midSession], replay, facts()))).toEqual([
+            'fieldDiff',
+            'locationTimeAtClose'
         ]);
     });
 
@@ -107,7 +158,7 @@ describe('game-log replay comparison', () => {
 
         expect(summary.gamelog_location.fieldDiff).toBe(1);
         expect(summary.gamelog_event.equal).toBe(0);
-        expect(markdown).toContain('| gamelog_location | 0 | 1 | 0 | 0 | 0 | 0 | 0 |');
+        expect(markdown).toContain('| gamelog_location | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |');
         expect(markdown).toContain('- gamelog_location: time: 1');
         expect(markdown).not.toContain(WORLD);
     });
