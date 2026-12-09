@@ -1,10 +1,12 @@
 # Phase 0a: security fixes to today's code
 
-**Scope.** The phase-0 items that change the server's behaviour to close holes in today's code: bound parameters for the database values a client can reach, the table-prefix rule and the RPC type checks of the `db` target, the client-set update repository, RPC access control (allow-lists, server-only keys, one config read path, the saved-password placeholder, the `Execute` address policy, the local `/auth` answer, relay filtering), the VRChat-host rule for the caches and the Discord-id table, request hardening (Origin and content type, a bearer-only `/api/import` and `/api/session/refresh`, persistent revocations, sockets closed with their session), the web-bundle MINOR match and an explicit `synchronous=FULL`. None of it changes the wire format. Each item stands on its own and does not depend on the database worker or the sync channel. The design is in [13-access-control.md](../13-access-control.md); the task rows are in [10 §2, phase 0](../10-delivery-plan.md).
+**Scope.** The phase-0 items that change the server's behaviour to close holes in today's code: bound parameters for the database values a client can reach, the table-prefix rule and the RPC type checks of the `db` target, the client-set update repository, RPC access control (allow-lists, server-only keys, one config read path, the saved-password placeholder, the local `/auth` answer, relay filtering; the `Execute` address policy was built and then dropped, decision 0a-R5), the VRChat-host rule for the caches and the Discord-id table, request hardening (Origin and content type, a bearer-only `/api/import` and `/api/session/refresh`, persistent revocations, sockets closed with their session), the web-bundle MINOR match and an explicit `synchronous=FULL`. None of it changes the wire format. Each item stands on its own and does not depend on the database worker or the sync channel. The design is in [13-access-control.md](../13-access-control.md); the task rows are in [10 §2, phase 0](../10-delivery-plan.md).
 
 **Severity: low, as defence in depth** ([13 §1.3](../13-access-control.md), decision D15 in [10 §8](../10-delivery-plan.md)). Every caller of `/api/rpc` is signed in and is the account's owner; the session cookie is `SameSite=Strict` (`server/src/http-server.ts:304`); Vue escapes rendered text and nothing in `vrcx/src` or `overlay/src` uses `v-html`; local mode has no RPC. These holes matter only if something already runs script in a client (a compromised dependency, a hostile bundle). So nothing here is shipped ahead of other phase-0 work: the PRs are ordered by what depends on them ("Order and parallelism" below), not by urgency.
 
-**Spec tasks covered:** 0.1a, 0.1b, 0.1c, 0.2, 0.3, 0.4, 0.6 ([10 §2](../10-delivery-plan.md)). Scenarios S36, S37, S42, S43, S44 ([09 §2](../09-tests.md)). Decisions taken on 9 December 2026: D14 (bound parameters), D15 (severity), 0a-R1 (`getAvatarHistory` covered) and 0a-R2 (which ids `initUserTables` accepts). Open: 0a-R3 (before P0S-06) and 0a-R4 (before P0S-04).
+**Spec tasks covered:** 0.1a, 0.1b, 0.1c, 0.2, 0.3, 0.4, 0.6 ([10 §2](../10-delivery-plan.md)). Scenarios S36, S37, S42, S43, S44 ([09 §2](../09-tests.md)). Decisions taken on 9 December 2026: D14 (bound parameters), D15 (severity), 0a-R1 (`getAvatarHistory` covered) and 0a-R2 (which ids `initUserTables` accepts); while this plan was built, the same day, 0a-R4 (as recommended), 0a-R5 (the address policy dropped, which makes 0a-R3 moot) and 0a-R6 to 0a-R10 ([10 §8](../10-delivery-plan.md)). None is open.
+
+**Status (9 December 2026): implemented** on branch `feat/server-access-hardening`, P0S-01 to P0S-11 with P0T-01 (af3cd377) ahead of them. P0S-06 was built and then dropped. Each pull request below has a **Status** line naming its commits and where the code departed from the plan; the plan text under it is kept as written, so references stay stable, and the spec ([13](../13-access-control.md)) describes what was built.
 
 **Prerequisites:** P0T-01, the release planner (0.14), merges first: [10 §2](../10-delivery-plan.md) orders phase 0 "0.14 first, then the rest in the order the phase 0 plans give". Nothing else. The scenario versions of S36, S37, S42, S43 and S44 need the server harness (the 0.11a harness PR in phase-0b) and the client and device harnesses (the 0.11b and 0.11c PRs in phase-0b). Until those land, every case here is a unit or integration test in `server/test` (Vitest, `pnpm run test:server`), or, for the upstream patch, an overlay `*.fork.test.js` (`pnpm test`). When 0.11c adds the scenario files, these five go in as ordinary tests, not expected failures ([09 §1](../09-tests.md)).
 
@@ -18,6 +20,7 @@
 
 ### P0S-01 `db` target: bound-parameters patch, table-prefix rule, RPC type checks and the scan
 
+- **Status: implemented** in 0b0b0875 (the patch, all five sites), 1293dd5f (table-prefix rule, type checks, scan) and f7f5186a (scan and prefix rule tightened). Departures (decision 0a-R10): `USER_ID_RE` also accepts VRChat's legacy 10-character ids (`^(?:usr_[0-9a-f-]{36}|[0-9A-Za-z]{10})$`); a skipped `initUserTables` is logged, and `fetchJarUserId` gives up after 10 seconds; the scan has no `bound-value` entries keyed on an argument, since such an entry would also cover a later unbound use of it, and instead skips a `const` template whose every read is a bound parameter's value (with a fixture, `bound-search.js`, that proves an unbound use still fails); its header says it sees template literals only.
 - **Spec:** 0.1a, all four parts ([13 §1.1, §4.4](../13-access-control.md); [10 §6.1](../10-delivery-plan.md) for the patch; [appendix A §8](../appendix-a-database-methods.md)). Decisions D14, 0a-R1, 0a-R2. Scenario S42.
 - **Depends on:** nothing in this plan. The scan of part 4 was a separate PR (P0S-03) in the first draft of this plan; it is folded in here because its rule, "no method argument reaches SQL text except the table prefix", only passes once the patch has bound the value sites, and a patch without the scan would not stop the next sync from adding a new site.
 
@@ -113,6 +116,7 @@
 
 ### P0S-02 Update repository fixed by the operator
 
+- **Status: implemented** in cc7d73cb, then 0ca17a91, 937ba874, c1dfaf77 and 444be1b3 for Settings. Departures (decision 0a-R9): the plan's error toast alone left Check Now broken on a default server, which always wrote the field first and was refused. The desktop client now asks for the update information when the store loads (and again before a write if that failed), shows the server's repository while locked, never writes while locked, and writes only a repository that differs from the one in effect. Settings' watcher refreshes the field when the lock arrives; that line is in `patches/updater/fork-update-settings.patch` (fork-added lines), replacing a store-side trick of 937ba874 that could race. The test mounts the real System tab (`SystemTab.fork.test.js`) instead of a hand-copied watcher.
 - **Spec:** 0.1b, [13 §4.6](../13-access-control.md). Scenario S44.
 - **Depends on:** nothing. P0S-04 builds on it.
 
@@ -182,8 +186,9 @@ The database-interpolation scan was a PR of its own in the first draft of this p
 
 ### P0S-04 RPC access: method allow-lists, server-only and read-only keys, one read function, the local `/auth` answer
 
+- **Status: implemented** in facb2fd8 and 71c77df5. Decision 0a-R4 was taken as recommended. Departure: the local `/auth` answer checked only the first URL and compared the path as written, so 71c77df5 checks every hop of a client's `Execute`, refuses (rather than follows) a hop or a non-`GET` that reaches the route, and compares paths after decoding, resolving dot segments, folding case and dropping repeated and trailing slashes ([13 §4.1](../13-access-control.md)).
 - **Spec:** 0.1c, first part ([13 §4.1](../13-access-control.md) methods and `/auth`, §4.2 keys, §4.3, §4.4 other targets). Scenario S36, apart from `savedCredentials`.
-- **Depends on:** P0S-02 (absorbs its key check). Decision 0a-R4 (open) is taken before it; this PR follows the recommendation ([13 §4.2](../13-access-control.md)).
+- **Depends on:** P0S-02 (absorbs its key check). Decision 0a-R4, taken as recommended on 9 December 2026 ([13 §4.2](../13-access-control.md)).
 
 **Changes**
 
@@ -260,6 +265,7 @@ The database-interpolation scan was a PR of its own in the first draft of this p
 
 ### P0S-05 Saved credentials: redaction, placeholder login, merge on write
 
+- **Status: implemented** in 26a078d4, revised by 54a37ab5, and settled by 7c95a588 (decision 0a-R6). Departures: the placeholder stands for every stored password, the primary password on or off, since an empty one sent upstream's `relogin` down the cookie path, whose 401 deleted the saved login and its ciphertext; with the primary password on, substitution answers "No saved password for this account on the server". The merge keeps a stored password only while the entry's username and endpoint origin are unchanged, and prefers an id-keyed entry over a legacy name-keyed one. A typed-password login and a saved-account click to another account go without the jar's `auth` cookie, which makes account switching work, and a client's `Cookie` header is dropped (`findStoredPassword` became `findStoredLogin`, returning the entry's user id for that check). Stricter designs were built in between and removed by 7c95a588: pinning a login's websocket (54a37ab5), allowing an endpoint, websocket or account change only with a freshly typed password (efd9b99d), and checking that password against a login the client had just made (94d7a6fe, d856d0e2, with `VRCX_ALLOW_CLIENT_CUSTOM_ENDPOINT`). Each turned up a new hole, and every client is the owner, so a signed-in client may now change which account or endpoint the saved logins use. The headless primary-password test (`primaryPasswordHeadless.fork.test.js`) and upstream auth-store flows (`auth.fork.test.js`) stay.
 - **Spec:** 0.1c, second part ([13 §4.1](../13-access-control.md) placeholder, §4.2 `savedCredentials`, `enablePrimaryPassword`). Scenario S43, and S36's `savedCredentials` part.
 - **Depends on:** P0S-04.
 
@@ -337,8 +343,9 @@ The database-interpolation scan was a PR of its own in the first draft of this p
 
 ### P0S-06 `Execute` address policy, checked at connect time
 
+- **Status: dropped** (decision 0a-R5). Built in cab1220b, extended in 44914909 (Alibaba and GCP IPv6 metadata, NAT64 and 6to4) and c86f2704 (NAT64 read in its /96 form only), then removed in 131e41d3: `server/src/address-policy.ts`, the undici dispatcher and proxy pre-check, `undici` in `server/package.json`, and `VRCX_RPC_BLOCK_PRIVATE` and `VRCX_RPC_ALLOWED_PRIVATE_HOSTS`. It was likely to cause problems with proxies and unusual networks for little benefit, since every caller is the signed-in owner, and 0a-R3 is moot. What stays, in `buildExecutePolicy` (`server/src/rpc-access.ts`): `http:` and `https:` only, checked on every hop; the token route refused on every hop (P0S-04); the substituted `Authorization` dropped off-origin (P0S-05). Client requests use the global `fetch`. Nothing below is in the code.
 - **Spec:** 0.1c, third part ([13 §4.1](../13-access-control.md) URL policy, §7 undici). Part of S36.
-- **Depends on:** P0S-05 (extends the policy object `Execute` takes). Decision 0a-R3 (open) is taken before it; this PR follows the recommendation ([13 §4.1](../13-access-control.md) "Behind a proxy").
+- **Depends on:** P0S-05 (extends the policy object `Execute` takes). Decision 0a-R3, moot since 0a-R5.
 
 **Changes**
 
@@ -393,6 +400,7 @@ The database-interpolation scan was a PR of its own in the first draft of this p
 
 ### P0S-07 VRChat-host rule for the caches and the Discord-id table
 
+- **Status: implemented** in 31eaa6ef, with dce5e39d pinning that `vrchatApiOrigin` follows the `AppDebug` upstream's auth store sets. As planned.
 - **Spec:** 0.2, [13 §4.5](../13-access-control.md).
 - **Depends on:** nothing logically. It edits `shims/webapi.ts` like P0S-05 and P0S-06, so merge it after P0S-06, or before P0S-05 and rebase them.
 
@@ -432,6 +440,7 @@ The database-interpolation scan was a PR of its own in the first draft of this p
 
 ### P0S-08 `PRAGMA synchronous=FULL`, set explicitly
 
+- **Status: implemented** in 899cf2d1. As planned.
 - **Spec:** 0.3, [07 §5](../07-database-worker.md).
 - **Depends on:** nothing. Can merge at any time.
 
@@ -453,6 +462,7 @@ The database-interpolation scan was a PR of its own in the first draft of this p
 
 ### P0S-09 Request hardening: Origin and content type; bearer-only `/api/import` and `/api/session/refresh`
 
+- **Status: implemented** in 6709ba5c, then cb9f33cb and b0f87a07 (decision 0a-R7). Departure: `Sec-Fetch-Site` is authoritative when present (`same-origin` passes, anything else is refused, whatever `Origin` says), and `Origin` against `expectedOrigin` is only the fallback. As planned, a TLS-terminating proxy that keeps `Host` without `--trust-proxy` (Caddy's default) and `pnpm run dev-web` refused every browser request. Browsers send the header only to HTTPS and `localhost` origins, so `VRCX_PUBLIC_ORIGIN` matters only for plain-HTTP access through a proxy that rewrites `Host`; R7 shrinks to that case.
 - **Spec:** 0.4, first part ([13 §4.7](../13-access-control.md): "Origin and content type", the bearer-only `PUT /api/import` and the bearer-only `/api/session/refresh`). Scenario S37, apart from revocation.
 - **Depends on:** nothing in this plan.
 
@@ -512,6 +522,7 @@ The database-interpolation scan was a PR of its own in the first draft of this p
 
 ### P0S-10 Revocations survive a restart; sockets close with their session and follow a refresh
 
+- **Status: implemented** in 7566eb56, 5b526b34, 444be1b3 and 81d4b034. Departures (decision 0a-R8): for 30 seconds after a refresh, refreshing the old token again returns the same new token, so tabs refreshing together keep one session; a logout with the old token in that window ends the new one too. Revocation and its listeners run before the database write is awaited, and a second revocation of the same token does nothing, so a logout and a refresh racing cannot leave sockets open. Revocations load before the server accepts any request. The import carries them in one transaction and keeps its original error if the rollback fails.
 - **Spec:** 0.4, second part ([13 §4.7](../13-access-control.md) from "Sockets end with their session", [07 §7](../07-database-worker.md) `revoked_session`). Scenario S37, revocation part.
 - **Depends on:** P0S-09 (same files; independent logic).
 
@@ -562,6 +573,7 @@ The database-interpolation scan was a PR of its own in the first draft of this p
 
 ### P0S-11 Web bundle: serve only an installed bundle of the server's MINOR
 
+- **Status: implemented** in a8e48c4b. Addition: 0123b9c2 makes `/api/update-info`'s `webClient` name the installed bundle only while it is the one served, and null when the image's own is.
 - **Spec:** 0.6.
 - **Depends on:** nothing. Can merge at any time.
 
@@ -620,10 +632,10 @@ The order is by dependency, not urgency: the items are rated low ([13 §1.3](../
 | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | S42 passes                                                                                   | P0S-01 (patch, prefix rule, type checks, integration test, fail-closed scan); scenario version with phase-0b 0.11a/0.11c |
 | S44 passes                                                                                   | P0S-02; scenario version with phase-0b 0.11a/0.11c                                                                       |
-| S36 passes                                                                                   | P0S-04 (allow-lists, one read function, relay), P0S-05 (`savedCredentials`), P0S-06 (address policy)                     |
+| S36 passes                                                                                   | P0S-04 (allow-lists, one read function, relay, the token route), P0S-05 (`savedCredentials`)                             |
 | S43 passes                                                                                   | P0S-05 (server side); the client flows with phase-0b 0.11b/0.11c                                                         |
 | S37 passes                                                                                   | P0S-09 (Origin, content type, bearer-only import and refresh), P0S-10 (`revoked_session`, 4005, refresh re-tags)         |
-| Every legitimate call in [13 §3](../13-access-control.md) passes                             | P0S-04 `rpc-legitimate-calls.test.ts` and `rpc-client-calls.test.ts`, extended by P0S-05 and P0S-06                      |
+| Every legitimate call in [13 §3](../13-access-control.md) passes                             | P0S-04 `rpc-legitimate-calls.test.ts` and `rpc-client-calls.test.ts`, extended by P0S-05                                 |
 | The `synchronous` setting has a test                                                         | P0S-08                                                                                                                   |
 | VRChat-host rule (0.2)                                                                       | P0S-07                                                                                                                   |
 | `parameterise-user-queries.patch` applies; the scan passes with every reviewed entry classed | P0S-01                                                                                                                   |
@@ -635,17 +647,17 @@ S36's `request.status` and settings-snapshot paths do not exist in phase 0; S36 
 
 - **R1 (decided 9 December 2026, the owner: 0a-R1).** `getAvatarHistory` is covered: in the patch, the RPC type checks and S42. Done in P0S-01.
 - **R2 (decided 9 December 2026, the owner: 0a-R2).** `initUserTables` accepts a well-formed id that equals `currentUser.id` or that the server's own `auth/user` call returns, so switching saved accounts works. Cost: one VRChat request per `initUserTables` whose id differs from `currentUser.id`, at most once per client login. Done in P0S-01.
-- **R3 (open, 0a-R3; decide before P0S-06).** The address policy behind `HTTPS_PROXY`. The image sets `NODE_USE_ENV_PROXY=1`, and behind a proxy the connect lookup sees the proxy. Recommended, and followed by P0S-06: check the target's resolved addresses before handing the request to the proxy, which leaves DNS rebinding possible behind a proxy and is documented. The alternatives are to refuse RPC `Execute` to private ranges whenever a proxy is set, or to rely on the proxy's own policy ([13 §4.1](../13-access-control.md)).
-- **R4 (open, 0a-R4; decide before P0S-04).** What a write to a read-only key returns. Recommended, and followed by P0S-04: `enablePrimaryPassword` and `VRCX_databaseVersion` reply ok, store nothing and log; `VRCX_forkUpdateRepo` is refused with an error; the shims never cache the first two ([13 §4.2](../13-access-control.md)).
+- **R3 (moot, 0a-R3).** The address policy behind `HTTPS_PROXY`. The policy was built with the recommended pre-check, then dropped (0a-R5, 9 December 2026, the owner), so there is nothing left to decide.
+- **R4 (decided 9 December 2026, the owner: 0a-R4, as recommended).** What a write to a read-only key returns. Done in P0S-04: `enablePrimaryPassword` and `VRCX_databaseVersion` reply ok, store nothing and log; `VRCX_forkUpdateRepo` is refused with an error; the shims never cache the first two ([13 §4.2](../13-access-control.md)).
 - **R5.** A refresh re-tags sockets instead of closing them. Whoever holds session A can refresh it anyway, so this gives nothing away ([13 §4.7](../13-access-control.md)). The risk is a socket the re-tag misses: it would keep the old `jti`, so a later logout of the new session would not close it, though the expiry sweep still would. P0S-10's tests cover both refresh routes and both socket kinds (stream and agent).
 - **R6.** Users, entities or Discord ids already planted by another host before P0S-07 stay until VRChat overwrites them. A clean-up is not specified. One option is a `server` CLI command to clear `discord_ids` rows not seen in a VRChat response, but there is no provenance column. The owner decides whether to clear `discord_ids` once at upgrade.
-- **R7.** The P0S-09 Origin rule breaks deployments behind a proxy that rewrites `Host`, until the operator sets `VRCX_PUBLIC_ORIGIN`. The release notes must say so before the image is pulled.
-- **R8.** `undici` from npm and Node's bundled undici differ in version. Using npm undici's own `fetch` for RPC calls keeps one implementation per request. The server's in-process calls stay on the global `fetch`.
+- **R7.** The P0S-09 Origin rule breaks plain-HTTP deployments behind a proxy that rewrites `Host`, until the operator sets `VRCX_PUBLIC_ORIGIN` or forwards `X-Forwarded-Host` under `--trust-proxy`. Over HTTPS or on `localhost` the browser's `Sec-Fetch-Site` decides and nothing is needed (0a-R7). The release notes must say so before the image is pulled.
+- **R8 (gone with P0S-06).** `undici` from npm and Node's bundled undici differed in version. With the address policy dropped, client and server calls both use the global `fetch`, and `undici` is not a server dependency.
 - **R9.** The patch must apply at every upstream sync until upstream takes it. Its three spec sites and two scan-found sites are small and local; a conflict is resolved from the patch message (AGENTS.md §6.1). If upstream rewrites one of these methods with its own binding, the hunk is dropped and the scan confirms the result.
 
 ## Spec discrepancies
 
-Items 1 to 15 were found while planning. The spec was corrected on 9 December 2026; each item says whether that fixed it. Items 16 to 19 were found while bringing this plan in line with the corrected spec and are open.
+Items 1 to 15 were found while planning. The spec was corrected on 9 December 2026; each item says whether that fixed it. Items 16 to 19 were found while bringing this plan in line with the corrected spec, and were fixed in the spec the same day, with what was built. None is open.
 
 1. **A fourth injection route, `getAvatarHistory`.** Fixed in the spec, 9 December 2026: [13 §1.1, §4.4](../13-access-control.md), S42, [appendix A §8](../appendix-a-database-methods.md) and [10 §2](../10-delivery-plan.md) 0.1a cover it, in the patch and the type checks (decision 0a-R1).
 2. **The scan's classes.** Fixed in the spec, 9 December 2026: [13 §4.4](../13-access-control.md) has the "escaped by the method" class and the bound-parameter-name class, and the rule is now "no argument reaches SQL text except the table prefix". Items 16 and 17 are what that rule still finds.
@@ -656,13 +668,13 @@ Items 1 to 15 were found while planning. The spec was corrected on 9 December 20
 7. **The client-shim tests' path.** Fixed in the spec, 9 December 2026: [13 §6](../13-access-control.md) names `server/test/client-config-shim.test.ts`.
 8. **`GET <VRChat endpoint>/auth` with differing endpoints.** Fixed in the spec, 9 December 2026: [13 §4.1](../13-access-control.md) matches the server's endpoint and any `/api/1/auth` path.
 9. **`/api/import` and the content-type rule.** Fixed in the spec, 9 December 2026: [13 §4.7](../13-access-control.md) makes `PUT /api/import` bearer-only (P0S-09).
-10. **Read-only keys.** Recorded in the spec on 9 December 2026 as open decision 0a-R4 ([13 §4.2](../13-access-control.md), [10 §8](../10-delivery-plan.md)), with a recommendation that P0S-04 follows. Still to be decided.
-11. **The proxy case.** Recorded in the spec on 9 December 2026 as open decision 0a-R3 ([13 §4.1](../13-access-control.md), [10 §8](../10-delivery-plan.md)), with a recommendation that P0S-06 follows. Still to be decided.
-12. **4005 handling and refresh.** Fixed in [13 §4.7](../13-access-control.md), 9 December 2026: a refresh re-tags sockets, and clients' reaction to 4005 is stated. Still open in [10 §2](../10-delivery-plan.md): its 0.4 row says each `/api/web/session/refresh` "revokes the session the browser's other open tabs use, so their sockets close with 4005 and reconnect", which contradicts 13. This plan follows 13. Fix: 10's 0.4 row says a refresh re-tags the sockets and only logout and expiry close them.
+10. **Read-only keys.** Decided on 9 December 2026 as recommended (0a-R4, [13 §4.2](../13-access-control.md), [10 §8](../10-delivery-plan.md)).
+11. **The proxy case.** Moot: the address policy was dropped on 9 December 2026 (0a-R5, [13 §4.1](../13-access-control.md), [10 §8](../10-delivery-plan.md)).
+12. **4005 handling and refresh.** Fixed in [13 §4.7](../13-access-control.md), 9 December 2026: a refresh re-tags sockets, and clients' reaction to 4005 is stated. [10 §2](../10-delivery-plan.md)'s 0.4 row said each `/api/web/session/refresh` "revokes the session the browser's other open tabs use, so their sockets close with 4005 and reconnect". Fixed in the spec, 9 December 2026: 10's 0.4 row now says a refresh re-tags the sockets and only logout and expiry close them, and states the 30-second replay window (0a-R8).
 13. **`revoked_session` bookkeeping.** Fixed in the spec, 9 December 2026: [13 §4.7](../13-access-control.md) and [10](../10-delivery-plan.md) 0.4 add it to AGENTS.md §6.3 and carry it across an import.
 14. **0.6's unreadable state and `previous/`.** Fixed in the spec, 9 December 2026: [10](../10-delivery-plan.md) 0.6.
 15. **S36 in phase 0.** Fixed in the spec, 9 December 2026: [13 §4.3](../13-access-control.md) and [10 §2](../10-delivery-plan.md) phase 0 "Accept" check `request.status` from 2.7.
-16. **`deleteGameLogInstance` puts an argument into SQL text.** `deleteGameLogInstance(input)` interpolates `input.events.join(',')` unquoted (`vrcx/src/services/database/gameLog.js:1597`), and it is callable over RPC (not refused by `rpc-db-policy.ts`; a `user` writer in [appendix A](../appendix-a-database-methods.md) §1). A crafted entry can widen the `DELETE` to every join/leave row, or add a subquery. Neither [13 §1.1, §4.4](../13-access-control.md) nor [10 §6.1](../10-delivery-plan.md) lists it, but the scan's rule fails on it. This plan binds `@e0…` in the patch and adds a type check (integers). Fix: add it to 13 §1.1 and §4.4, 10 0.1a and §6.1, S42 and appendix A §8.
-17. **`lookupNotificationDatabase`'s `maxEntries` reaches SQL text.** `LIMIT ${maxEntries}` (`notifications.js:68`). Today `SIZE_ARGUMENTS` clamps it over RPC (`server/src/rpc-db-policy.ts:48`), so it is safe, but the spec's scan has no "clamped" class and its rule allows no argument but the prefix. This plan binds `@maxEntries` in the patch, a one-line change. Fix: list it in 13 §4.4 and 10 §6.1, or add a "clamped" class to the scan.
-18. **`getAvatarHistory`'s `limit`: refused or clamped.** [13 §4.4](../13-access-control.md) and [appendix A §8](../appendix-a-database-methods.md) clamp it, and a missing one keeps the default; [09](../09-tests.md) S42 says a `limit` "that is not a positive integer" is refused, and [10](../10-delivery-plan.md) 0.1a says it must be "an integer". This plan clamps, as `limitDbArguments` does for every other size argument. Fix: 09 S42 and 10 0.1a say clamped.
-19. **10 0.1a still lists `gameLog.js:490` as an escaped value.** The patch binds `getAllUserStats`'s display names, so after it that line is gone and the reviewed table has no entry for it. [13 §4.4](../13-access-control.md) already leaves it out. Fix: drop `gameLog.js:490` from 10 0.1a's escaped list.
+16. **`deleteGameLogInstance` puts an argument into SQL text.** `deleteGameLogInstance(input)` interpolates `input.events.join(',')` unquoted (`vrcx/src/services/database/gameLog.js:1597`), and it is callable over RPC (not refused by `rpc-db-policy.ts`; a `user` writer in [appendix A](../appendix-a-database-methods.md) §1). A crafted entry can widen the `DELETE` to every join/leave row, or add a subquery. Neither [13 §1.1, §4.4](../13-access-control.md) nor [10 §6.1](../10-delivery-plan.md) lists it, but the scan's rule fails on it. This plan binds `@e0…` in the patch and adds a type check (integers). Fixed in the spec, 9 December 2026: 13 §1.1 and §4.4, 10 0.1a and §6.1, S42 and appendix A §4 and §8 list it.
+17. **`lookupNotificationDatabase`'s `maxEntries` reaches SQL text.** `LIMIT ${maxEntries}` (`notifications.js:68`). Today `SIZE_ARGUMENTS` clamps it over RPC (`server/src/rpc-db-policy.ts:48`), so it is safe, but the spec's scan has no "clamped" class and its rule allows no argument but the prefix. This plan binds `@maxEntries` in the patch, a one-line change. Fixed in the spec, 9 December 2026: 13 §1.1 and §4.4, 10 0.1a and §6.1, and appendix A §4 and §8 list it as bound; the scan has no "clamped" class.
+18. **`getAvatarHistory`'s `limit`: refused or clamped.** [13 §4.4](../13-access-control.md) and [appendix A §8](../appendix-a-database-methods.md) clamp it, and a missing one keeps the default; [09](../09-tests.md) S42 says a `limit` "that is not a positive integer" is refused, and [10](../10-delivery-plan.md) 0.1a says it must be "an integer". This plan clamps, as `limitDbArguments` does for every other size argument. Fixed in the spec, 9 December 2026: 09 S42 and its access-control row, 10 0.1a and 05 §1 say clamped (0a-R10).
+19. **10 0.1a still lists `gameLog.js:490` as an escaped value.** The patch binds `getAllUserStats`'s display names, so after it that line is gone and the reviewed table has no entry for it. [13 §4.4](../13-access-control.md) already leaves it out. Fixed in the spec, 9 December 2026: 10 0.1a and 05 §1 no longer list it.

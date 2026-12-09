@@ -279,7 +279,7 @@ const call = <T extends string>(target: T, methods: readonly [string, ...string[
 export const RpcRequest = z.discriminatedUnion('target', [
   call('db', DB_CLIENT_METHODS), // the manifest's read, user and maintenance methods (05 §1); today rpc-db-policy.ts's deny-list; table prefix and argument types checked as 13 §4.4 says (0.1a); values bound by the upstream patch
   call('config', CONFIG_METHODS).extend({ base: z.number().int().nonnegative().optional() }), // init, remove, get/set of String … Array (13 §4.2), and snapshot from task 5.1 (§1); keys checked by the server; base: §3.2
-  call('webapi', WEBAPI_METHODS), // ['Execute'] (13 §4.1); its address policy is the server's
+  call('webapi', WEBAPI_METHODS), // ['Execute'] (13 §4.1); its URL rules are the server's
   call('update', ['getUpdateInfo']),
   call('usercache', ['get']),
   call('entitycache', ['get', 'getFresh']),

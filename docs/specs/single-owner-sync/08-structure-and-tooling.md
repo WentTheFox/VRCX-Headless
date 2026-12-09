@@ -231,7 +231,7 @@ Since upstream became the `vrcx/` submodule, the repository's root files belong 
 | Fork addition                                                   | Goes in                                                                                                                                                            | Not in                           |
 | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------- |
 | Tool packages: dependency-cruiser, knip, fast-check, Playwright | the root `package.json`'s `devDependencies`                                                                                                                        | `vrcx/package.json`              |
-| `zod`, `undici`, and any package the server loads at run time   | `server/package.json` (the image installs only that package)                                                                                                       | the root `package.json`          |
+| `zod`, and any package the server loads at run time             | `server/package.json` (the image installs only that package)                                                                                                       | the root `package.json`          |
 | Scripts for the fork's checks                                   | the root `package.json`'s `scripts`                                                                                                                                | `vrcx/package.json`              |
 | Lint, type-check, boundary and test configs                     | the root files (`oxlint.config.mts`, `tsconfig.json`, the new `tsconfig.upstream-contract.json`), `server/vitest.config.ts`, new files beside them                 | upstream's configs under `vrcx/` |
 | CI jobs                                                         | the fork's workflows (`ci.yaml`, `fork-format.yaml`, `coverage.yaml`, `server-docker.yaml`, `client-desktop.yaml`, and the new `integration.yaml` and `soak.yaml`) | `vrcx/.github/workflows/`        |
@@ -253,7 +253,7 @@ Today `server/scripts/check-deps.ts` keeps the ranges in `server/package.json` e
 
 - One Node range for the repository, `>=24.15.0`, in the root and `server/package.json`. Done.
 - `zod` and every other package that a module outside `node_modules` in the server's closure imports by a bare specifier are declared in `server/package.json`. The boot test enforces it.
-- `undici` is a new run-time dependency of `server/package.json`, added in 0.1c: `Execute`'s address check runs in an undici dispatcher's connect lookup, and Node's built-in `fetch` does not export its dispatcher classes ([13](13-access-control.md) §4.1). Today `server/package.json` declares `tough-cookie` but not `undici`, although AGENTS.md §1 says "undici + tough-cookie".
+- `undici` is not a run-time dependency. 0.1c planned it for an address check in an undici dispatcher's connect lookup; the check was dropped (decision 0a-R5, [13](13-access-control.md) §4.1), and every request uses the global `fetch`, which is Node's bundled undici, so AGENTS.md §1's "undici + tough-cookie" stays true without it.
 
 ### 7.3 Path lists that gain `shared/`
 

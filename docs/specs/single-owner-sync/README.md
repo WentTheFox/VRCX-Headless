@@ -121,4 +121,11 @@ Taken on 9 December 2026, after planning:
 - **`initUserTables` accepts the id the server confirms** (plan decision 0a-R2): its signed-in user's, or the one its own `auth/user` call returns, so switching to another saved account works.
 - **The two holes are rated low** (above).
 
+Taken on 9 December 2026, while phase 0a was built (plan decisions 0a-R4 to 0a-R10, [10-delivery-plan.md](10-delivery-plan.md) §8):
+
+- **No address policy for `Execute`.** It was dropped as likely to cause problems with proxies and unusual networks for little benefit; a client's `Execute` keeps the `http`/`https` rule and the token-route refusal on every hop. 0a-R3 is moot.
+- **Saved logins are guarded minimally.** Clients never see a stored password; it is sent only to its login's endpoint origin and dropped when a write moves the login. A signed-in client can still change which account or endpoint the saved logins use.
+- **`Sec-Fetch-Site` decides the origin check** when the browser sends it, and a 30-second window gives tabs refreshing together one session ([13-access-control.md](13-access-control.md) §4.7).
+- **Read-only keys, the update repository field and the database checks** follow the plans' recommendations, with legacy 10-character user ids accepted and two more value sites bound.
+
 Five spec decisions are open, each with a recommendation: D2 (tie alerts to committed rows), D3 (build the read worker), D4 (how long the temporary auto-accept list lasts), D8 (Playwright in CI, to be decided before phase 2) and D13 (should `login` take the writer lock, or refuse while `serve` runs?). See [10-delivery-plan.md](10-delivery-plan.md) §8. The plans add smaller open decisions, each blocking a named pull request; [plans/README.md](plans/README.md) lists them with recommendations.
