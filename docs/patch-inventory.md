@@ -17,7 +17,7 @@ A conflicting file with no entry should have no fork edit: take upstream's versi
 ## Adding an entry
 
 1. Pick the topic whose **Add an entry here when** line fits. Match on _why_ the edit exists, not on which file it touches.
-2. Append an entry in the shape above, with a `(YYYY-MM-DD)` date in the change. One entry per logical change; it may list several files.
+2. Append an entry in the shape above. One entry per logical change; it may list several files. Write the _intent_: what changes for the user or the split, and why it needs an upstream edit, in a few sentences. Leave out implementation detail, dates and debugging history; the diff and git history hold those. When a later change alters a feature, rewrite its entry to describe the current state instead of appending to it.
 3. Add every upstream-owned file it touches to the **path index**, sorted.
 4. If no topic fits, create `docs/patch-inventory/<slug>.md` by copying another topic's header and add it to the list below. Don't let `other-features.md` grow.
 5. Fork-owned new files need no entry; mention one only as part of an edit to an upstream file.
@@ -26,7 +26,7 @@ A conflicting file with no entry should have no fork edit: take upstream's versi
 
 - [`build-packaging-ci.md`](patch-inventory/build-packaging-ci.md): Build, packaging, CI and dependencies (20 entries)
 - [`upstream-test-fixes.md`](patch-inventory/upstream-test-fixes.md): Upstream test and format fixes (5 entries)
-- [`split-seams.md`](patch-inventory/split-seams.md): Client/server split seams (17 entries)
+- [`split-seams.md`](patch-inventory/split-seams.md): Client/server split seams (16 entries)
 - [`branding-and-versioning.md`](patch-inventory/branding-and-versioning.md): Fork branding and version display (4 entries)
 - [`updater.md`](patch-inventory/updater.md): Fork updater and self-update (10 entries)
 - [`windows-native-dotnet.md`](patch-inventory/windows-native-dotnet.md): Windows native support in the Electron client (`Dotnet/**`) (7 entries)
@@ -40,7 +40,6 @@ A conflicting file with no entry should have no fork edit: take upstream's versi
 
 ## Path index
 
-- `__tests__/vrcBackup.test.js`: [other-features]
 - `.github/actions/build-electron/action.yaml`: [build-packaging-ci]
 - `.github/workflows/ci.yaml`: [build-packaging-ci], [windows-native-dotnet]
 - `.github/workflows/github_actions.yml`: [build-packaging-ci]
@@ -54,11 +53,9 @@ A conflicting file with no entry should have no fork edit: take upstream's versi
 - `build-scripts/patch-package-version.js`: [build-packaging-ci]
 - `build-scripts/rename-builds.js`: [build-packaging-ci]
 - `build-scripts/utils.js`: [build-packaging-ci]
-- `client-desktop/shims/entity-cache-target.js`: [split-seams]
 - `client-desktop/shims/user-cache-target.js`: [split-seams]
 - `client-web/shims/app-api.js`: [notifications]
 - `client-web/shims/current-instance-sync.js`: [current-instance]
-- `client-web/shims/entity-cache-target.js`: [split-seams]
 - `client-web/shims/user-cache-target.js`: [split-seams]
 - `Dotnet/AppApi/Cef/**`: [build-packaging-ci]
 - `Dotnet/AppApi/Cef/AppApiCef.cs`: [startup-and-host-os]
@@ -69,7 +66,6 @@ A conflicting file with no entry should have no fork edit: take upstream's versi
 - `Dotnet/AppApi/Electron/RegistryPlayerPrefs.cs`: [windows-native-dotnet]
 - `Dotnet/AppApi/Electron/VrcDefaultPaths.cs`: [windows-native-dotnet]
 - `Dotnet/AppApi/Electron/WindowsNative.cs`: [windows-native-dotnet]
-- `Dotnet/AppApi/Electron/WindowsRegistry.cs`: [windows-native-dotnet]
 - `Dotnet/Cef/**`: [build-packaging-ci]
 - `Dotnet/LogWatcher.cs`: [notifications]
 - `Dotnet/Overlay/Cef/**`: [build-packaging-ci]
@@ -82,7 +78,6 @@ A conflicting file with no entry should have no fork edit: take upstream's versi
 - `electron-builder.config.js`: [build-packaging-ci], [notifications]
 - `Folders.cs`: [windows-native-dotnet]
 - `GLContextWindows.cs`: [windows-native-dotnet]
-- `InstanceCard.test.js`: [current-instance]
 - `instanceCardDrift.test.js`: [current-instance]
 - `NavMenuFolderItem.vue`: [notifications]
 - `navMenuUtils.js`: [notifications]
@@ -93,9 +88,6 @@ A conflicting file with no entry should have no fork edit: take upstream's versi
 - `README.md`: [build-packaging-ci]
 - `server/package.json`: [build-packaging-ci]
 - `server/scripts/check-update-tests.js`: [updater]
-- `server/test/lock.test.js`: [upstream-test-fixes]
-- `server/test/overlay-shm.test.js`: [windows-native-dotnet]
-- `server/test/windows-update-script.test.js`: [updater]
 - `src-electron/main.js`: [split-seams], [updater], [windows-native-dotnet], [notifications], [other-features], [fork-hooks]
 - `src-electron/overlayShm.js`: [windows-native-dotnet]
 - `src-electron/preload.js`: [build-packaging-ci], [split-seams], [updater], [notifications]
@@ -138,7 +130,7 @@ A conflicting file with no entry should have no fork edit: take upstream's versi
 - `src/coordinators/userCoordinator.js`: [friends-and-users]
 - `src/coordinators/worldCoordinator.js`: [split-seams], [friends-and-users]
 - `src/plugins/i18n.js`: [fork-hooks]
-- `src/plugins/interopApi.js`: [split-seams] , [fork-hooks]
+- `src/plugins/interopApi.js`: [split-seams], [fork-hooks]
 - `src/plugins/router.js`: [current-instance]
 - `src/services/database/feed.js`: [friends-and-users]
 - `src/services/database/notifications.js`: [notifications]
@@ -147,22 +139,18 @@ A conflicting file with no entry should have no fork edit: take upstream's versi
 - `src/shared/constants/link.js`: [branding-and-versioning]
 - `src/shared/constants/tools.js`: [current-instance]
 - `src/shared/utils/__tests__/activityEngine.test.js`: [activity]
-- `src/shared/utils/__tests__/avatarPerformance.test.js`: [other-features]
-- `src/shared/utils/__tests__/unhandledRejection.test.js`: [split-seams]
 - `src/shared/utils/activityEngine.js`: [activity]
 - `src/shared/utils/avatarPerformance.js`: [other-features]
 - `src/shared/utils/base/devtool.js`: [friends-and-users]
 - `src/shared/utils/hostOs.js`: [startup-and-host-os]
-- `src/shared/utils/unhandledRejection.js`: [split-seams]
 - `src/shared/utils/vrcBackup.js`: [other-features]
 - `src/shared/utils/zoom.js`: [other-features]
-- `src/shared/utils/__tests__/zoom.test.js`: [other-features]
 - `src/stores/activity.js`: [activity], [split-seams]
 - `src/stores/currentInstance.js`: [current-instance]
 - `src/stores/friend.js`: [friends-and-users]
 - `src/stores/instance.js`: [notifications]
 - `src/stores/launch.js`: [startup-and-host-os]
-- `src/stores/notification/index.js`: [notifications], [friends-and-users] , [fork-hooks]
+- `src/stores/notification/index.js`: [notifications], [friends-and-users], [fork-hooks]
 - `src/stores/notification/overlayDispatch.js`: [notifications]
 - `src/stores/settings/advanced.js`: [other-features]
 - `src/stores/settings/appearance.js`: [friends-and-users]
@@ -171,7 +159,7 @@ A conflicting file with no entry should have no fork edit: take upstream's versi
 - `src/stores/settings/notifications.js`: [startup-and-host-os], [notifications]
 - `src/stores/ui.js`: [notifications]
 - `src/stores/vrcx.js`: [other-features]
-- `src/stores/vrcxUpdater.js`: [split-seams], [updater], [startup-and-host-os] , [fork-hooks]
+- `src/stores/vrcxUpdater.js`: [split-seams], [updater], [fork-hooks]
 - `src/styles/globals.css`: [split-seams]
 - `src/types/globals.d.ts`: [updater], [startup-and-host-os], [notifications]
 - `src/views/CurrentInstance/CurrentInstance.vue`: [current-instance]
@@ -200,7 +188,6 @@ A conflicting file with no entry should have no fork edit: take upstream's versi
 - `tests/dotnet/VRCX.Tests/VrcDefaultPathsTests.cs`: [windows-native-dotnet]
 - `vitest.config.js`: [build-packaging-ci]
 - `VRCX.slnx`: [build-packaging-ci]
-- `WindowsShell.cs`: [windows-native-dotnet]
 
 ## Notes
 
