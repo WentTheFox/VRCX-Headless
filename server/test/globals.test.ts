@@ -55,6 +55,15 @@ describe('agent-aware globals', () => {
         expect(call).not.toHaveBeenCalled();
     });
 
+    it('forwards a listed method to an attached agent rather than answering from the table', async () => {
+        vi.spyOn(desktopAgent, 'isConnected').mockReturnValue(true);
+        const call = vi.spyOn(desktopAgent, 'call').mockResolvedValue(false);
+        installAppApiPolyfill();
+
+        await expect(globalThis.AppApi.VrcClosedGracefully()).resolves.toBe(false);
+        expect(call).toHaveBeenCalledWith('AppApiElectron', 'VrcClosedGracefully', []);
+    });
+
     it('rejects a method missing from the answer table under the tests', async () => {
         vi.spyOn(desktopAgent, 'isConnected').mockReturnValue(false);
         installAppApiPolyfill();

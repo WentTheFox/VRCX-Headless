@@ -8,6 +8,10 @@
  * The boot test records what a real `serve` loads; this walk also sees modules
  * a boot only loads on a later path (a command, a lazy import), which is what
  * a scan of the calls they make needs.
+ *
+ * It follows string-literal `import`, `export … from` and `import('…')` only.
+ * A worker started with `new Worker(new URL(…))`, a template-literal or
+ * `data:` import, and `.vue` files are not followed.
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
