@@ -198,9 +198,28 @@ scenario('S42', 'Crafted arguments to the database methods that build SQL', asyn
     // A display name with a quote and SQL is a bound value: matched as text, no other table read.
     const stats = await client.rpc('db', 'getAllUserStats', [[], ["O'Brien'; SELECT * FROM cookies; --"]]);
     expect(JSON.stringify(stats ?? null)).not.toMatch(/authcookie|auth=/);
-    // A limit that is not a number keeps the method's default, one too large is clamped.
-    await expect(client.rpc('db', 'getAvatarHistory', [fake.account.id, 'lots'])).resolves.toEqual(expect.anything());
-    await expect(client.rpc('db', 'getAvatarHistory', [fake.account.id, 1e12])).resolves.toEqual(expect.anything());
+    // A limit that is not a number keeps the method's default of 100; one out of range is clamped into it.
+    for (let n = 0; n < 150; n++) {
+        const id = `avtr_00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+        await client.rpc('db', 'addAvatarToCache', [
+            {
+                id,
+                authorId: OTHER_USER,
+                authorName: 'Other',
+                created_at: '',
+                description: '',
+                imageUrl: '',
+                name: `A${n}`
+            }
+        ]);
+        await client.rpc('db', 'addAvatarToHistory', [id]);
+    }
+    const history = async (limit: unknown) =>
+        (await client.rpc('db', 'getAvatarHistory', [fake.account.id, limit])).length;
+    expect(await history('lots')).toBe(100);
+    expect(await history(1e12)).toBe(150);
+    expect(await history(0)).toBe(1);
+    expect(await history(-5)).toBe(1);
 
     // Nothing was dropped.
     expect(await client.rpc('config', 'getString', ['lastUserLoggedIn', ''])).toBe(fake.account.id);
@@ -249,6 +268,8 @@ scenario('S43', 'Saved logins whose password only the server holds', async () =>
 
     const scripted = await world.client(server);
     await waitForSignedIn(scripted);
+    const lastUserLoggedIn = await scripted.rpc('config', 'getString', ['lastUserLoggedIn', '']);
+    expect(lastUserLoggedIn).toBe(fake.account.id);
     // The second account is saved with a typed password, as the login form saves it.
     const saved = JSON.parse(await scripted.rpc('config', 'getString', ['savedCredentials', '{}']));
     saved[second.id] = {
@@ -324,13 +345,16 @@ scenario('S43', 'Saved logins whose password only the server holds', async () =>
         expect(after).not.toContain(password);
         expect(client.logs()).not.toContain(password);
     }
-    expect(await scripted.rpc('config', 'getString', ['lastUserLoggedIn', ''])).toEqual(expect.any(String));
+    expect(await scripted.rpc('config', 'getString', ['lastUserLoggedIn', ''])).toBe(lastUserLoggedIn);
 });
 
 scenario('S44', 'A client writes the update repository', async () => {
     const { server } = await world.get();
     const client = await world.client(server);
     const stored = 'attacker/elsewhere';
+    const servedBundle = () =>
+        rawRequest(server.origin, 'GET', '/api/update-info').then((reply) => JSON.parse(reply.body).webClient);
+    const bundleBefore = await servedBundle();
 
     // Refused by default, and both update answers name only the default repository.
     await expect(client.rpc('config', 'setString', ['VRCX_forkUpdateRepo', stored])).rejects.toThrow(
@@ -342,6 +366,9 @@ scenario('S44', 'A client writes the update repository', async () => {
         repo: DEFAULT_FORK_REPO,
         repoLocked: true
     });
+
+    // The served web bundle is still the server's own: nothing was installed from the stored repository.
+    expect(await servedBundle()).toEqual(bundleBefore);
 
     // The operator's repository wins.
     const operatorRepo = 'fixture-owner/fixture-repo';

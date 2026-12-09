@@ -16,7 +16,11 @@ import { encodeRpcValue } from '../../../src/rpc-codec.ts';
 import { installFakeDesktopPreload } from './fake-preload.ts';
 import { records } from './recorder.ts';
 
-export type ClientRequest = { id: number; op: 'getState' | 'setState' | 'getRecords' | 'callAction'; args: unknown[] };
+export type ClientRequest = {
+    id: number;
+    op: 'getState' | 'setState' | 'getRecords' | 'callAction' | 'callFunction';
+    args: unknown[];
+};
 
 const origin = process.env.VRCX_HEADLESS_SERVER_ORIGIN;
 const session = process.env.VRCX_HEADLESS_SESSION;
@@ -102,7 +106,9 @@ const { watchState } = await import('../../../../vrcx/src/services/watchState.js
 const { wsState } = await import('../../../../vrcx/src/services/websocket.js');
 const { stores } = await mountHeadlessApp();
 
-const roots: Record<string, unknown> = { stores, watchState, wsState };
+// Coordinators are modules, not stores: the game log's is how the desktop hands LogWatcher's lines to the stores.
+const gameLogCoordinator = await import('../../../../vrcx/src/coordinators/gameLogCoordinator.js');
+const roots: Record<string, unknown> = { stores, watchState, wsState, coordinators: { gameLog: gameLogCoordinator } };
 
 function readPath(path: string): unknown {
     let value: unknown = roots;
@@ -126,6 +132,14 @@ async function answer({ op, args }: ClientRequest): Promise<unknown> {
         }
         target[path.slice(cut + 1)] = args[1];
         return undefined;
+    }
+    if (op === 'callFunction') {
+        const [path, functionArgs = []] = args as [string, unknown[]];
+        const fn = readPath(path);
+        if (typeof fn !== 'function') {
+            throw new Error(`${path} is not a function`);
+        }
+        return fn(...functionArgs);
     }
     if (op === 'getRecords') {
         return records;

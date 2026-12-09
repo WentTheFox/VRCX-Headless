@@ -154,7 +154,14 @@ scenario('S10', 'The device vanishes mid-session; later the fake shows the accou
     const server = await world.own();
     const { fake } = await world.get();
     const lines = movedTo(fixtureLines(SHORT_SESSION)).filter((line) => line[2] !== 'vrc-quit');
+    const location = lines.find((line) => line[2] === 'location')[3];
     await startedDevice(server, lines);
+    const rows = () => countRows(server, `SELECT 1 FROM gamelog_location WHERE location = '${location}'`);
+    await waitFor(() => rows() === 1, 30_000);
+    // While the session is open, a user-location frame writes no row of its own.
+    fake.pushFrame({ type: 'user-location', content: { userId: fake.account.id, location, travelingToLocation: '' } });
+    await settle(2_000);
+    expect(rows()).toBe(1);
 
     // The device is gone; VRChat shows the account offline for longer than close rule 1 needs.
     fake.pushFrame({ type: 'user-location', content: { userId: fake.account.id, location: 'offline' } });

@@ -11,9 +11,9 @@
  *
  * It runs on a copy of the large database (`VRCX_LARGE_DATABASE`, the
  * workflow's cached file, or one generated first), and checks the server
- * really has that file open. The limit is ten times the 50 ms slice: wide enough for a slow
- * runner, narrow enough to catch the stall the time-slicer prevents (the
- * same burst run unsliced holds the loop for seconds).
+ * really has that file open. The limit is ten times the 50 ms the benchmark
+ * job holds the server to: wide enough for a slow runner, narrow enough to
+ * catch a stall (the same burst run on the event loop holds it for seconds).
  */
 import { DatabaseSync } from 'node:sqlite';
 
@@ -146,7 +146,10 @@ scenario('S27', 'One statement that takes 2 s runs while pipeline frames and cli
         await new Promise((resolve) => setTimeout(resolve, FRAME_INTERVAL_MS));
     }
     await waitFor(() => /loop-monitor statement-(done|failed)/.test(server.logs().slice(before)), 120_000);
-    expect(server.logs().slice(before)).toMatch(/loop-monitor statement-done/);
+    // The statement really held the database for about the time it was sized for.
+    const done = /loop-monitor statement-done ms=([\d.]+)/.exec(server.logs().slice(before));
+    expect(done, server.logs().slice(before)).not.toBeNull();
+    expect(Number(done[1])).toBeGreaterThanOrEqual(STATEMENT_MS * 0.75);
     await waitFor(() => [...sentAt.keys()].every((id) => receivedAt.has(id)), 60_000);
     await Promise.all(reads);
     await new Promise((resolve) => setTimeout(resolve, 600));

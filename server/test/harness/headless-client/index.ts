@@ -24,6 +24,11 @@ export type HeadlessClient = {
     /** Assigns a value in the client, as typing into a form does (`stores.auth.loginForm.username`). */
     setState: (path: string, value: unknown) => Promise<void>;
     getRecords: () => Promise<ClientRecord[]>;
+    /**
+     * Calls a function by path from the same roots plus `coordinators.gameLog`
+     * (`coordinators.gameLog.addGameLogEntry`).
+     */
+    callFunction: (path: string, args?: unknown[]) => Promise<any>;
     callAction: (store: string, action: string, args?: unknown[]) => Promise<any>;
     waitForState: (path: string, predicate: (value: any) => boolean, timeoutMs?: number) => Promise<any>;
     stop: () => Promise<void>;
@@ -147,6 +152,7 @@ export async function startHeadlessClient(
         getState,
         getRecords: () => ask('getRecords', []),
         setState: (path, value) => ask('setState', [path, value]),
+        callFunction: (path, args = []) => ask('callFunction', [path, args]),
         callAction: (store, action, args = []) => ask('callAction', [store, action, args]),
         async waitForState(path, predicate, waitMs = 30_000) {
             let value: any;

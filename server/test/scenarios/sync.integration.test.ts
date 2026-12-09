@@ -179,12 +179,33 @@ scenario('S29', "The server restarts while a desktop's game is running, and a re
     await client.sync();
     const desktop = await world.headless(server, 'desktop');
     await desktop.waitForState('watchState.isLoggedIn', (value) => value === true, 120_000);
+    // A game session with players, as the desktop's LogWatcher hands it to the stores.
+    await desktop.setState('stores.game.isGameRunning', true);
+    const location = 'wrld_00000000-0000-4000-8000-0000000000d1:29001~region(eu)';
+    const at = (offset: number) => new Date(Date.now() - 60_000 + offset).toJSON();
+    await desktop.callFunction('coordinators.gameLog.addGameLogEntry', [
+        { dt: at(0), type: 'location', location, worldName: 'Fixture World' },
+        location
+    ]);
+    for (const [n, name] of ['Player 001', 'Player 002'].entries()) {
+        const userId = `usr_00000000-0000-4000-c000-00000000000${n + 1}`;
+        await desktop.callFunction('coordinators.gameLog.addGameLogEntry', [
+            { dt: at(1_000 + n), type: 'player-joined', displayName: name, userId },
+            location
+        ]);
+        await desktop.callFunction('coordinators.gameLog.addGameLogEntry', [
+            { dt: at(2_000 + n), type: 'avatar-change', displayName: name, userId, avatarName: `Avatar ${n + 1}` },
+            location
+        ]);
+    }
     const read = async () => ({
         players: await desktop.getState('stores.location.lastLocation.playerList'),
         photonLobby: await desktop.getState('stores.photon.photonLobby'),
-        lastAvatar: await desktop.getState('stores.gameLog.lastAvatar')
+        lastAvatars: await desktop.getState('stores.gameLog.state.lastLocationAvatarList')
     });
     const before = await read();
+    expect([...before.players.values()].map((player: any) => player.displayName)).toEqual(['Player 001', 'Player 002']);
+    expect([...before.lastAvatars.values()]).toEqual(['Avatar 1', 'Avatar 2']);
 
     // A request in flight when the server goes: its reply is lost.
     const lost = desktop.callAction('user', 'getCurrentUser').catch(() => {});
