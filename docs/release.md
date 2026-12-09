@@ -15,10 +15,10 @@
 
 **`<vrcx-date-no-dots>.<minor>.<patch>`**, real semver with the VRCX base as the major: `20260718.1.0` is the first fork release on VRCX 2026.07.18. The fixed-width date sorts as an integer.
 
-- **MINOR**: anything that needs the server redeployed (`server/**`, the shared `src/services/**` data layer, schema changes, anything the server executes or serves).
-- **PATCH**: client-only (UI, `src-electron/**`, `client-desktop/**`, `Dotnet/**`, client shims). Resets on the next MINOR. The desktop updater relies on this split (§9).
+- **MINOR**: anything that needs the server redeployed (`server/**`, the shared `src/services/**` data layer, schema changes, anything the server executes or serves), and the wire modules: `shared/**`, the client RPC codec and database shims (`client-{web,desktop}/shims/{rpc-client,agent-rpc,database}.ts`), `client-desktop/device/**` and `src-electron/serverConnection.js`. They are client code, but a PATCH would let a client speak a protocol its server does not.
+- **PATCH**: client code outside the wire modules (UI, `src-electron/**`, `client-desktop/**`, `Dotnet/**`, client shims). Resets on the next MINOR. The desktop updater relies on this split (§9).
 
-The bump is **derived from the changed files** by `server/scripts/release-plan.ts`, in the Release Plan workflow. Unrecognised paths count as server, since an unneeded redeploy is cheap and a client-only build against unbumped server code is not. A new upstream date in `vrcx/Version` (a `vrcx:bump` to a new release) restarts at `<new-date>.1.0`. A patch counts as the upstream paths it touches, an overlay file as its path in `vrcx/`, and any other pin move as a server change. Docs, tests and release tooling produce no release.
+The bump is **derived from the changed files** by `server/scripts/release-plan.ts`, in the Release Plan workflow. Unrecognised paths count as server, since an unneeded redeploy is cheap and a client-only build against unbumped server code is not. A new upstream date in `vrcx/Version` (a `vrcx:bump` to a new release) restarts at `<new-date>.1.0`. A patch counts as the upstream paths it touches, an overlay file as its path in `vrcx/`, and any other pin move as a server change. Docs, tests and release tooling produce no release, nor does the fork's root tooling the image never loads (`scripts/**`, `.githooks/**`, `tsconfig*.json`, the knip and dependency-cruiser configs, `server/vitest*.config.ts`, `*.d.ts`).
 
 Sources:
 
