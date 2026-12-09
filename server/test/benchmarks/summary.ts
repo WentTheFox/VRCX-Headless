@@ -23,7 +23,7 @@ export function summaryTable(reports: BenchmarkResult[]): string {
     for (const report of reports) {
         for (const result of report.results) {
             lines.push(
-                `| ${report.benchmark} | ${report.stage} | ${String(result.operation)} | ${cell(result.longestBlockMs)} | ${cell(result.p99Ms)} | ${cell(result.maxMs)} | ${cell(result.durationMs ?? result.statementMs)} |`
+                `| ${report.benchmark} | ${report.stage} | ${typeof result.operation === 'string' ? result.operation : ''} | ${cell(result.longestBlockMs)} | ${cell(result.p99Ms)} | ${cell(result.maxMs)} | ${cell(result.durationMs ?? result.statementMs)} |`
             );
         }
     }

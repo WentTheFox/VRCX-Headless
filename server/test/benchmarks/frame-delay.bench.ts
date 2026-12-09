@@ -14,15 +14,23 @@
  * a busy event loop delays both alike. It is the baseline the hook's figures
  * are later read against.
  *
+ * The server runs on a copy of the large database: `--db`, else
+ * `VRCX_LARGE_DATABASE` (the benchmark job's cached file), else one generated
+ * first.
+ *
  * It is a measurement, not a test: nothing here fails on a slow figure.
  *
- *     node server/test/benchmarks/frame-delay.bench.ts [--out=<results.json>] [--statement-ms=2000]
+ *     node server/test/benchmarks/frame-delay.bench.ts [--db=<large database>] [--out=<results.json>] [--statement-ms=2000]
  */
 import { writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 import {
     connect,
+    generateLargeDatabase,
+    LARGE_DATABASE_SEED,
+    makeScratchDir,
     LOOP_MONITOR,
     longestLoopBlock,
     prepareTemplateDatabase,
@@ -39,7 +47,11 @@ const IDLE_FRAMES = 20;
 const READ_INTERVAL_MS = 200;
 
 const { values } = parseArgs({
-    options: { out: { type: 'string' }, 'statement-ms': { type: 'string', default: '2000' } }
+    options: {
+        db: { type: 'string' },
+        out: { type: 'string' },
+        'statement-ms': { type: 'string', default: '2000' }
+    }
 });
 const statementMs = Number(values['statement-ms']);
 
@@ -66,16 +78,30 @@ function summarise(delays: number[]) {
 const count = calibrateLongStatement(statementMs);
 console.log(`A recursive count to ${count} takes about ${statementMs} ms here`);
 
+let database = values.db ?? process.env.VRCX_LARGE_DATABASE;
+const generated = database ? null : makeScratchDir('vrcx-bench-frames-');
+if (generated) {
+    console.log('Generating the large database...');
+    database = path.join(generated.dir, 'VRCX.sqlite3');
+    await generateLargeDatabase({ seed: LARGE_DATABASE_SEED, path: database });
+}
+
 const fake = await startFakeVRChat();
-const template = await prepareTemplateDatabase(fake);
+const template = await prepareTemplateDatabase(fake, { database });
 const server = await startServer({ template, preloads: [LOOP_MONITOR] });
 let report: BenchmarkResult;
 try {
     const client = await connect(server);
     const stream = await client.stream();
     await fake.waitForSocket(60_000);
-    // Let boot's own work settle first.
-    await idle(3_000);
+    // Let boot's own work settle first: on the large database, the friend list the fake reports differs from the one
+    // stored, and the server reconciles them. Wait for a quiet second, as the event-loop monitor reports it.
+    await waitFor(async () => {
+        const mark = server.logs().length;
+        await idle(1_000);
+        const longest = longestLoopBlock(server.logs().slice(mark));
+        return longest !== null && longest < 20;
+    }, 120_000);
 
     const sentAt = new Map<string, number>();
     const receivedAt = new Map<string, number>();
@@ -164,6 +190,7 @@ try {
     await server.stop();
     server.scratch.remove();
     template.scratch.remove();
+    generated?.remove();
     await fake.close();
 }
 

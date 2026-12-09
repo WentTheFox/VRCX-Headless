@@ -76,7 +76,7 @@ await device.start({ carried }); // replayed lines, then the carried events (a s
 
 ## The large database
 
-`generateLargeDatabase({ seed, path, friends = 3000, years = 4 })` (`large-db.ts`) runs `migrate --create` for the fake VRChat's account into a new file, then fills the friend list, the friend log, the friend feed and the game log with a seeded generator: about 1.4 million rows and 450 MB at full size, in about a minute on a desktop. The same seed always gives the same bytes. The rows are written with `node:sqlite` directly, not through the server.
+`generateLargeDatabase({ seed, path, friends = 3000, years = 4 })` (`large-db.ts`) runs `migrate --create` for the fake VRChat's account into a new file, then fills the friend list, the friend log, the friend feed, notifications, moderations, avatar history, the avatar and world caches and the game log with a seeded generator: about 1.5 million rows and 470 MB at full size, made in 26 s on an i9-14900K (time on a CI runner not yet measured). The same seed always gives the same bytes. The rows are written with `node:sqlite` directly, not through the server.
 
 ```sh
 node server/test/harness/large-db.ts --out=<path> [--seed=1] [--friends=3000] [--years=4]
@@ -93,7 +93,9 @@ node --import ./server/register-hooks.mts server/test/benchmarks/event-loop-bloc
 node --import ./server/register-hooks.mts server/test/benchmarks/frame-delay.bench.ts --out=frames.json
 ```
 
-On Windows the event-loop monitor cannot see a block shorter than the system timer's tick, about 15.6 ms, so smaller figures read as that.
+On Windows the event-loop monitor measures against the system timer's tick, about 15.6 ms, so any figure, small or large, can read up to that much high, and nothing below it is seen. Figures taken on a developer's Windows machine are therefore indicative only. The baseline to compare against is the `Benchmarks` workflow's run on its Linux runner (`workflow_dispatch`, which needs Actions enabled on the repository).
+
+What `event-loop-blocks` measures as "one table page read" is still an open question for the owner. Until it is answered, it is read as the row counts of every table that the settings page's table sizes show (`get*TableSize`).
 
 ## The guards
 

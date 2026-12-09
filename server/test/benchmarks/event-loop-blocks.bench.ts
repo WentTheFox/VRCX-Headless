@@ -139,7 +139,8 @@ const operations: Operation[] = [
     },
     {
         name: 'table-page',
-        detail: "the row counts of every table, as the settings page's table sizes read them",
+        // Which read "one table page read" means is still open; this is the reading taken until the owner answers.
+        detail: "the row counts of every table, as the settings page's table sizes read them (provisional reading of 'one table page read')",
         async run() {
             const sizes = Object.keys(database).filter((key) => /^get\w+TableSize$/.test(key));
             return Promise.all(sizes.map((key) => database[key]()));

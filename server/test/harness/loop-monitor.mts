@@ -11,18 +11,26 @@
  *   statement that holds SQLite (and, while SQLite runs on the event loop, the server) for as long as n takes, then
  *   writes `loop-monitor statement-done ms=<t>`.
  */
-import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { createInterface } from 'node:readline';
 
 import { longStatementSql } from './long-statement.ts';
 
-const histogram = monitorEventLoopDelay({ resolution: 10 });
-histogram.enable();
+// A block is the gap between two ticks of a short timer, less the tick. Not `monitorEventLoopDelay`: after its
+// `reset()` the first sample only restarts its clock, so a block that ends with the window's report is lost when the
+// report's timer runs first. Here a block ending then is counted in the next window instead.
+const TICK_MS = 5;
+let lastTick = performance.now();
+let windowMax = 0;
+const sampler = setInterval(() => {
+    const now = performance.now();
+    windowMax = Math.max(windowMax, now - lastTick - TICK_MS);
+    lastTick = now;
+}, TICK_MS);
+sampler.unref();
 
 const timer = setInterval(() => {
-    const maxMs = histogram.max / 1e6;
-    histogram.reset();
-    process.stderr.write(`loop-monitor window-max-ms=${maxMs.toFixed(1)}\n`);
+    process.stderr.write(`loop-monitor window-max-ms=${Math.max(0, windowMax).toFixed(1)}\n`);
+    windowMax = 0;
 }, 250);
 timer.unref();
 

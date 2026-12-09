@@ -48,7 +48,7 @@ jobs:
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ${{ runner.temp }}/large-db/VRCX.sqlite3
-          key: large-db-seed-${{ env.LARGE_DATABASE_SEED }}-${{ hashFiles('server/test/harness/large-db.ts', 'vrcx/src/services/database/**', 'vrcx/src/stores/vrcx.js') }}
+          key: large-db-seed-${{ env.LARGE_DATABASE_SEED }}-${{ hashFiles('server/test/harness/large-db.ts', 'server/test/harness/fake-vrchat.ts', 'vrcx/src/services/database/**', 'vrcx/src/stores/vrcx.js') }}
       - name: Generate the large database
         if: steps.large-db.outputs.cache-hit != 'true'
         run: |

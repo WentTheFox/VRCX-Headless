@@ -183,9 +183,18 @@ export type Template = { scratch: ScratchDir; fake: FakeVRChat };
  * A database migrated and logged in to the fake's account, with the saved
  * credentials and cookie jar pointing at the fake. Made once per test run;
  * each server starts from a copy.
+ *
+ * @param [options] `database`: start from a copy of this file instead of an empty one
  */
-export async function prepareTemplateDatabase(fake: FakeVRChat): Promise<Template> {
+export async function prepareTemplateDatabase(
+    fake: FakeVRChat,
+    { database }: { database?: string } = {}
+): Promise<Template> {
     const scratch = makeScratchDir('vrcx-harness-template-');
+    if (database) {
+        // A copy of an existing file, such as the large database; the migration below then finds nothing to do.
+        cpSync(database, scratch.databasePath);
+    }
     const env = harnessEnv(scratch, { VRCHAT_PASSWORD: fake.account.password }, fake.origin);
     const steps = [
         ['migrate', '--create'],

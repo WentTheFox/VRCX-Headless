@@ -83,7 +83,11 @@ const PER_DAY = {
     videoPlay: 10,
     portalSpawn: 2,
     event: 5,
-    resourceLoad: 20
+    resourceLoad: 20,
+    external: 2,
+    notifications: 20,
+    notificationsV2: 10,
+    avatarsWorn: 3
 };
 
 type Random = {
@@ -471,6 +475,136 @@ export async function generateLargeDatabase(options: LargeDatabaseOptions): Prom
                     ];
                 }
             })()
+        );
+
+        rows.gamelog_external = insertAll(
+            db,
+            'INSERT OR IGNORE INTO gamelog_external (created_at, message, display_name, user_id, location) VALUES (?, ?, ?, ?, ?)',
+            (function* () {
+                for (const at of daily(rng, days, PER_DAY.external)) {
+                    const player = rng.pick(players);
+                    yield [at, `External ${rng.hex(12)}`, player.displayName, player.id, visitAt(at).location];
+                }
+            })()
+        );
+
+        rows[`${prefix}_notifications`] = insertAll(
+            db,
+            `INSERT INTO ${prefix}_notifications (id, created_at, type, sender_user_id, sender_username, receiver_user_id, message, world_id, world_name, image_url, invite_message, request_message, response_message, expired) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            (function* () {
+                for (const at of daily(rng, days, PER_DAY.notifications)) {
+                    const friend = rng.pick(friends);
+                    const type = rng.pick(['friendRequest', 'invite', 'requestInvite', 'groupChange'] as const);
+                    const world = rng.pick(worlds);
+                    const group = type === 'groupChange';
+                    yield [
+                        `not_${rng.uuid()}`,
+                        at,
+                        type,
+                        group ? `grp_${rng.uuid()}` : friend.id,
+                        group ? `Group ${rng.int(500)}` : friend.displayName,
+                        userId,
+                        `Message ${rng.hex(8)}`,
+                        type === 'invite' ? location(rng, world, friend) : '',
+                        type === 'invite' ? world.name : '',
+                        group ? fileUrl(rng) : '',
+                        '',
+                        '',
+                        '',
+                        rng.int(2)
+                    ];
+                }
+            })()
+        );
+
+        rows[`${prefix}_notifications_v2`] = insertAll(
+            db,
+            `INSERT INTO ${prefix}_notifications_v2 (id, created_at, updated_at, expires_at, type, link, link_text, message, title, image_url, seen, sender_user_id, sender_username, data, responses, details) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            (function* () {
+                for (const at of daily(rng, days, PER_DAY.notificationsV2)) {
+                    const groupId = `grp_${rng.uuid()}`;
+                    const groupName = `Group ${rng.int(500)}`;
+                    yield [
+                        `ntf_${rng.uuid()}`,
+                        at,
+                        at,
+                        '',
+                        rng.pick(['group.announcement', 'group.informative', 'group.invite']),
+                        `group:${groupId}`,
+                        groupName,
+                        `Announcement ${rng.hex(8)}`,
+                        groupName,
+                        fileUrl(rng),
+                        rng.int(2),
+                        groupId,
+                        groupName,
+                        JSON.stringify({ groupId, groupName }),
+                        '[]',
+                        '{}'
+                    ];
+                }
+            })()
+        );
+
+        // Avatars the account wore, and the cache rows upstream keeps for avatars and worlds it has looked at.
+        const avatars: { id: string; name: string; author: Friend }[] = [];
+        rows[`${prefix}_avatar_history`] = insertAll(
+            db,
+            `INSERT OR REPLACE INTO ${prefix}_avatar_history (avatar_id, created_at, time) VALUES (?, ?, ?)`,
+            (function* () {
+                for (const at of daily(rng, days, PER_DAY.avatarsWorn)) {
+                    const avatar = {
+                        id: `avtr_${rng.uuid()}`,
+                        name: `Avatar ${rng.int(5000)}`,
+                        author: rng.pick(players)
+                    };
+                    avatars.push(avatar);
+                    yield [avatar.id, at, rng.int(7_200_000)];
+                }
+            })()
+        );
+
+        const cacheRow = (id: string, name: string, author: Friend, at: string) => {
+            const image = fileUrl(rng);
+            return [
+                id,
+                at,
+                author.id,
+                author.displayName,
+                at,
+                `Description ${rng.hex(8)}`,
+                image,
+                name,
+                'public',
+                `${image}/256`,
+                at,
+                1 + rng.int(20)
+            ];
+        };
+        const cacheColumns =
+            '(id, added_at, author_id, author_name, created_at, description, image_url, name, release_status, thumbnail_image_url, updated_at, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)';
+        const cacheAt = (i: number, count: number) =>
+            new Date(END - days * DAY_MS + Math.floor(((i + 1) * days * DAY_MS) / (count + 1))).toISOString();
+        rows.cache_avatar = insertAll(
+            db,
+            `INSERT INTO cache_avatar ${cacheColumns}`,
+            avatars.map((avatar, i) => cacheRow(avatar.id, avatar.name, avatar.author, cacheAt(i, avatars.length)))
+        );
+        rows.cache_world = insertAll(
+            db,
+            `INSERT INTO cache_world ${cacheColumns}`,
+            worlds.map((world, i) => cacheRow(world.id, world.name, rng.pick(players), cacheAt(i, worlds.length)))
+        );
+
+        rows[`${prefix}_moderation`] = insertAll(
+            db,
+            `INSERT INTO ${prefix}_moderation (user_id, updated_at, display_name, block, mute) VALUES (?, ?, ?, ?, ?)`,
+            players
+                .slice(friendCount, friendCount + Math.max(1, Math.round(friendCount / 10)))
+                .map((player, i, list) => {
+                    const block = rng.next() < 0.5 ? 1 : 0;
+                    return [player.id, cacheAt(i, list.length), player.displayName, block, block ? 0 : 1];
+                })
         );
 
         // Fold the write-ahead log into the file, so the file alone is the database.
