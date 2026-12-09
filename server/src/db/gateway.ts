@@ -144,9 +144,22 @@ type Outer = {
     state: 'open' | 'committing' | 'failed';
     /** Why the call failed */
     failure: Error | null;
+    /** Run once the `COMMIT` is answered, in order; dropped if the transaction rolls back */
+    afterCommit: (() => void)[];
 };
 
 let nextSavepoint = 1;
+
+/** A callback's failure is logged, never the caller's: what it announces is already stored. */
+function runCommitted(fn: () => void) {
+    try {
+        fn();
+    } catch (err) {
+        log.error('A callback run after a commit failed', {
+            message: err instanceof Error ? err.message : String(err)
+        });
+    }
+}
 
 /** A new error with `err`'s text and driver codes, so each failed statement has an error of its own. */
 function sameError(err: Error): Error {
@@ -280,7 +293,14 @@ export class Gateway {
     ): Promise<T> {
         return runInScope(scope, async () => {
             await this.#hold('statement', 'ExecuteNonQuery', 'BEGIN IMMEDIATE', null, {}, true);
-            const outer: Outer = { savepoint: null, savepointError: null, ended: null, state: 'open', failure: null };
+            const outer: Outer = {
+                savepoint: null,
+                savepointError: null,
+                ended: null,
+                state: 'open',
+                failure: null,
+                afterCommit: []
+            };
             this.#outer.set(scope, outer);
             try {
                 const result = await fn();
@@ -304,8 +324,13 @@ export class Gateway {
                 outer.state = 'committing';
                 await this.#hold('statement', 'ExecuteNonQuery', 'COMMIT', null, {}, true);
                 this.#outer.delete(scope);
+                for (const callback of outer.afterCommit.splice(0)) {
+                    runCommitted(callback);
+                }
                 return result;
             } catch (err) {
+                // Nothing it wrote was stored, so nothing may be announced.
+                outer.afterCommit.length = 0;
                 // From here the scope's statements are refused: a method still running (one of a
                 // `Promise.all`) would otherwise write outside any transaction.
                 outer.state = 'failed';
@@ -319,6 +344,35 @@ export class Gateway {
                     );
                 }
                 throw err;
+            }
+        });
+    }
+
+    /**
+     * Runs `fn` once what the current call scope has written is committed, and
+     * never if it is not. Inside a call's own transaction (`runInTransaction`)
+     * `fn` waits for the reply to its `COMMIT` and is dropped on any rollback:
+     * an error in the call, a failed `beforeCommit` or `COMMIT`, or the stall
+     * rule. A savepoint's `ROLLBACK TO` leaves it queued, since the call goes
+     * on. Outside one, `fn` runs once the statements the scope has issued so
+     * far have settled, and is dropped if one of them failed.
+     */
+    afterCommit(fn: () => void): void {
+        const scope = callScope.getStore();
+        if (scope === undefined) {
+            runCommitted(fn);
+            return;
+        }
+        const outer = this.#outer.get(scope);
+        if (outer !== undefined) {
+            if (outer.state !== 'failed') {
+                outer.afterCommit.push(fn);
+            }
+            return;
+        }
+        void Promise.all(scope.statements).then((outcomes) => {
+            if (outcomes.every((outcome) => outcome === null)) {
+                runCommitted(fn);
             }
         });
     }

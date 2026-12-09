@@ -7,6 +7,7 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { installCommitGate, type GatePublish } from '../commit/gate.ts';
 import { loadDiscordIds } from '../discord-ids.ts';
 import { installEntityCacheBackfill } from '../entity-cache-backfill.ts';
 import { installFeedDedup } from '../feed-dedup.ts';
@@ -80,7 +81,9 @@ export type DatabaseHandle = {
  *   if that worker dies while the database is open: the process must then
  *   exit, since a writer started again could resume inside a transaction.
  *   `checkpoints` (worker only) checkpoints the write-ahead log on a timer, for
- *   a process that keeps the database open (`maintenance.ts`).
+ *   a process that keeps the database open (`maintenance.ts`). `publish`
+ *   installs the commit gate (`commit/gate.ts`), which hands it each stored
+ *   row and changed set the sync channel announces.
  */
 export async function openDatabase(
     options: {
@@ -90,6 +93,7 @@ export async function openDatabase(
         connection?: 'direct' | 'worker';
         onWriterExit?: (err: Error) => void;
         checkpoints?: boolean;
+        publish?: GatePublish;
     } = {}
 ): Promise<DatabaseHandle> {
     const resolved = resolveDatabasePath();
@@ -107,19 +111,21 @@ export async function openDatabase(
     }
 
     let sqlite: SQLiteShim | null = null;
+    let gateway: Gateway | null = null;
     let close: DatabaseHandle['close'];
     if (options.connection === 'worker') {
         const writer = await startWriterWorker(databasePath, { readOnly: options.readOnly === true });
         if (options.onWriterExit) {
             writer.onExit(options.onWriterExit);
         }
-        const gateway = new Gateway(writer);
+        gateway = new Gateway(writer);
         globalThis.SQLite = gateway;
         // The first ones run minutes from now, long after the migrations.
         const checkpoints = options.checkpoints === true ? startCheckpoints(gateway) : null;
+        const opened = gateway;
         close = (closeOptions) => {
             checkpoints?.stop();
-            return gateway.close(closeOptions);
+            return opened.close(closeOptions);
         };
     } else {
         const shim = new SQLiteShim().open(databasePath, {
@@ -140,6 +146,18 @@ export async function openDatabase(
     // dependencies at resolution time.
     const { database, dbVars } = await import('../../../vrcx/src/services/database/index.js');
     const { default: configRepository } = await import('../../../vrcx/src/services/config.js');
+    if (options.publish !== undefined) {
+        // Beneath `feed-dedup`, so a duplicate it collapses publishes nothing.
+        const gate = installCommitGate(database, options.publish, {
+            // A direct connection has stored each statement by the time it returns.
+            afterCommit: gateway === null ? (fn) => fn() : (fn) => gateway.afterCommit(fn)
+        });
+        const closeDatabase = close;
+        close = (closeOptions) => {
+            gate.stop();
+            return closeDatabase(closeOptions);
+        };
+    }
     installFeedDedup(database, dbVars);
     // After the dedup wrapper, so a collapsed duplicate event still upserts once.
     installSeenAvatars(database, dbVars);
