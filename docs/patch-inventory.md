@@ -17,7 +17,7 @@ A conflicting file with no entry should have no fork edit: take upstream's versi
 ## Adding an entry
 
 1. Pick the topic whose **Add an entry here when** line fits. Match on _why_ the edit exists, not on which file it touches.
-2. Append an entry in the shape above. One entry per logical change; it may list several files. Write the _intent_: what changes for the user or the split, and why it needs an upstream edit, in a few sentences. Leave out implementation detail, dates and debugging history; the diff and git history hold those. When a later change alters a feature, rewrite its entry to describe the current state instead of appending to it.
+2. Append an entry in the shape above. One entry per logical change; it may list several files. Write the _intent_: what changes for the user or the split, why (the problem it fixes, and how it showed up if that explains the change), and why it needs an upstream edit, in a few sentences. Leave out implementation detail and the step-by-step debugging story; the diff and git history hold those. When a later change alters a feature, rewrite its entry to describe the current state instead of appending to it.
 3. Add every upstream-owned file it touches to the **path index**, sorted.
 4. If no topic fits, create `docs/patch-inventory/<slug>.md` by copying another topic's header and add it to the list below. Don't let `other-features.md` grow.
 5. Fork-owned new files need no entry; mention one only as part of an edit to an upstream file.
