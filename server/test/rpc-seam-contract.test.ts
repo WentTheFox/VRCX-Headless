@@ -18,7 +18,7 @@ import { rpcCall as webRpcCall } from '../../client-web/shims/rpc-client.ts';
 import { migrate, openDatabase } from '../src/db/database.ts';
 import { setServerTotp } from '../src/http-auth.ts';
 import { createHttpServer } from '../src/http-server.ts';
-import { decodeRpcValue, encodeRpcValue } from '../src/rpc-codec.ts';
+import { decodeRpcValue, encodeRpcValue } from '../../shared/protocol/codec.ts';
 import { generateTotpCode, generateTotpSecret } from '../src/totp.ts';
 
 const TEST_USER_ID = 'usr_12345678-1234-1234-1234-123456789abc';

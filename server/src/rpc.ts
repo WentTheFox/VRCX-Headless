@@ -51,7 +51,7 @@ import {
     noteIgnoredConfigWrite,
     readConfigForClient
 } from './rpc-access.ts';
-import { decodeRpcValue } from './rpc-codec.ts';
+import { decodeRpcValue } from '../../shared/protocol/codec.ts';
 import { checkDbArguments, limitDbArguments, refuseDbMethod, resolveInitUserTables } from './rpc-db-policy.ts';
 import { isSavedCredentialsJson, mergeSavedCredentials } from './saved-credentials.ts';
 import { getUpdateInfo } from './update-release.ts';

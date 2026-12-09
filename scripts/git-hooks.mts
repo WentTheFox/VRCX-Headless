@@ -86,7 +86,7 @@ const CHECKS: Check[] = [
                     f === 'vrcx' ||
                     f === 'tsconfig.upstream-contract.json' ||
                     f === 'server/globals.d.ts' ||
-                    f === 'server/src/rpc-codec.ts'
+                    f.startsWith('shared/')
             )
     },
     {

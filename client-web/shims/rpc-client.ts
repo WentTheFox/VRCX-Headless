@@ -9,7 +9,7 @@
  * `Set` or `undefined` arrives as itself on both sides (see that file).
  */
 
-import { decodeRpcValue, rpcReplacer } from '../../server/src/rpc-codec.ts';
+import { decodeRpcValue, rpcReplacer } from '../../shared/protocol/codec.ts';
 
 /**
  * Identifies this page to the server so settings sync (`config-sync.ts`) does

@@ -13,7 +13,7 @@ import { migrate, openDatabase, type DatabaseHandle } from '../../src/db/databas
 import type { Gateway } from '../../src/db/gateway.ts';
 import { callScope } from '../../src/db/scopes.ts';
 import { FEED_DEDUP_METHODS } from '../../src/feed-dedup.ts';
-import { encodeRpcValue } from '../../src/rpc-codec.ts';
+import { encodeRpcValue } from '../../../shared/protocol/codec.ts';
 import { dispatchRpc } from '../../src/rpc.ts';
 
 const USER_ID = 'usr_12345678-1234-1234-1234-123456789abc';

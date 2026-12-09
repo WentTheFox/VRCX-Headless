@@ -148,8 +148,7 @@ export default defineConfig({
             }
         },
         {
-            // The clients never load server code. The RPC codec is the one
-            // shared module until it moves into shared/.
+            // The clients never load server code; what both sides share is in shared/.
             files: ['client-web/**', 'client-desktop/**'],
             rules: {
                 'no-restricted-imports': [
@@ -158,7 +157,7 @@ export default defineConfig({
                         paths: [NODE_SQLITE],
                         patterns: [
                             {
-                                group: ['**/server/**', '!**/server/src/rpc-codec.ts'],
+                                group: ['**/server/**'],
                                 message: 'Client code does not import server code.'
                             }
                         ]

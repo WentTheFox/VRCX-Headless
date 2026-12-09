@@ -14,7 +14,7 @@ import http from 'node:http';
 
 import { WebSocket } from 'ws';
 
-import { decodeRpcValue, rpcReplacer } from '../../src/rpc-codec.ts';
+import { decodeRpcValue, rpcReplacer } from '../../../shared/protocol/codec.ts';
 import { generateTotpCode } from '../../src/totp.ts';
 
 export type RpcTarget = 'db' | 'config' | 'webapi' | 'usercache' | 'entitycache';

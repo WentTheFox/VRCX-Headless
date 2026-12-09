@@ -12,7 +12,7 @@
  * with neither. A caller cannot override them; a test of a foreign-origin
  * request builds it itself.
  */
-import { encodeRpcValue } from '../../../src/rpc-codec.ts';
+import { encodeRpcValue } from '../../../../shared/protocol/codec.ts';
 import { installFakeDesktopPreload } from './fake-preload.ts';
 import { records } from './recorder.ts';
 

@@ -55,7 +55,7 @@ import {
 import { pipelineRelay } from './pipeline-relay.ts';
 import { handlePublicApi } from './public-api.ts';
 import { configChangeFrame, normalizeClientId } from './config-sync.ts';
-import { rpcReplacer } from './rpc-codec.ts';
+import { rpcReplacer } from '../../shared/protocol/codec.ts';
 import { dispatchRpc } from './rpc.ts';
 import { runAsRpcClient } from './rpc-caller.ts';
 import { checkForUpdateSafe } from './update-check.ts';

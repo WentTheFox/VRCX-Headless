@@ -13,7 +13,7 @@ import { CONFIG_CHANGED_TYPE, configChangeFrame, normalizeClientId } from '../sr
 import { openDatabase } from '../src/db/database.ts';
 import { setServerTotp } from '../src/http-auth.ts';
 import { createHttpServer } from '../src/http-server.ts';
-import { rpcReplacer } from '../src/rpc-codec.ts';
+import { rpcReplacer } from '../../shared/protocol/codec.ts';
 import { generateTotpCode, generateTotpSecret } from '../src/totp.ts';
 
 describe('configChangeFrame', () => {

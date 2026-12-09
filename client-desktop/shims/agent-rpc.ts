@@ -25,7 +25,7 @@
  * itself on both sides.
  */
 
-import { decodeRpcValue, encodeRpcValue } from '../../server/src/rpc-codec.ts';
+import { decodeRpcValue, encodeRpcValue } from '../../shared/protocol/codec.ts';
 
 export async function rpcCall(
     target: 'db' | 'config' | 'webapi' | 'update' | 'usercache' | 'entitycache',

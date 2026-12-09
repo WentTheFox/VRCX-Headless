@@ -6,7 +6,7 @@
 import { fork, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import { decodeRpcValue } from '../../../src/rpc-codec.ts';
+import { decodeRpcValue } from '../../../../shared/protocol/codec.ts';
 import { generateTotpCode } from '../../../src/totp.ts';
 import { clientEnv, repoRoot } from '../launcher.ts';
 import { connect, waitFor, type HarnessServer } from '../scripted-client.ts';

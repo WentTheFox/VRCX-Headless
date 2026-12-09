@@ -13,7 +13,7 @@
  */
 
 import { checkConfigWrite, isServerOnlyKey, normalizeConfigKey } from './rpc-access.ts';
-import { decodeRpcValue } from './rpc-codec.ts';
+import { decodeRpcValue } from '../../shared/protocol/codec.ts';
 
 export const CONFIG_CHANGED_TYPE = 'vrcx-headless-config-changed';
 

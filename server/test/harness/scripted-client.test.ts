@@ -9,7 +9,7 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WebSocketServer } from 'ws';
 
-import { encodeRpcValue } from '../../src/rpc-codec.ts';
+import { encodeRpcValue } from '../../../shared/protocol/codec.ts';
 import { generateTotpSecret, verifyTotpCode } from '../../src/totp.ts';
 import { connect } from './scripted-client.ts';
 
