@@ -18,7 +18,18 @@ import { records } from './recorder.ts';
 
 export type ClientRequest = {
     id: number;
-    op: 'getState' | 'setState' | 'getRecords' | 'callAction' | 'callFunction';
+    op:
+        | 'getState'
+        | 'setState'
+        | 'getRecords'
+        | 'callAction'
+        | 'callFunction'
+        | 'rpcCalls'
+        | 'holdRpc'
+        | 'heldRpc'
+        | 'releaseRpc'
+        | 'dropRpcReply'
+        | 'advanceClock';
     args: unknown[];
 };
 
@@ -40,6 +51,46 @@ function pageHeaders(method: string, upgrade: boolean): Record<string, string> {
         headers.Cookie = session;
     }
     return headers;
+}
+
+/** An RPC the page sent: its target, method, arguments and request id, if it carried one. */
+export type PageRpcCall = { target: string; method: string; args: unknown[]; requestId: string | null };
+
+const rpcCalls: PageRpcCall[] = [];
+/** RPC methods whose replies are held once they arrive, until released. */
+const holds = new Map<string, { held: number; release: () => void; gate: Promise<void> }>();
+/** RPC methods whose next reply is lost: the server answers, the page sees a failed fetch. */
+const drops = new Set<string>();
+
+function readRpcCall(body: string, requestId: string | null): PageRpcCall {
+    try {
+        const { target, method, args } = JSON.parse(body);
+        return { target, method, args: args ?? [], requestId };
+    } catch {
+        return { target: '', method: '', args: [], requestId };
+    }
+}
+
+let clockOffset = 0;
+/** Moves the page's clock on: `Date.now()` and `new Date()` with no argument read ahead by `ms` from then on. */
+function advanceClock(ms: number) {
+    if (clockOffset === 0) {
+        const RealDate = Date;
+        class ShiftedDate extends RealDate {
+            constructor(...args: any[]) {
+                if (args.length === 0) {
+                    super(RealDate.now() + clockOffset);
+                } else {
+                    super(...(args as [any]));
+                }
+            }
+            static now() {
+                return RealDate.now() + clockOffset;
+            }
+        }
+        globalThis.Date = ShiftedDate as DateConstructor;
+    }
+    clockOffset += ms;
 }
 
 function isSameOrigin(url: URL): boolean {
@@ -64,7 +115,7 @@ function installPage() {
     };
 
     const nativeFetch = globalThis.fetch;
-    globalThis.window.fetch = (input: RequestInfo | URL, init: RequestInit = {}) => {
+    globalThis.window.fetch = async (input: RequestInfo | URL, init: RequestInit = {}) => {
         const request = new Request(typeof input === 'string' ? new URL(input, page) : input, init);
         const url = new URL(request.url);
         if (!isSameOrigin(url)) {
@@ -74,7 +125,23 @@ function installPage() {
         for (const [name, value] of Object.entries(pageHeaders(request.method.toUpperCase(), false))) {
             headers.set(name, value);
         }
-        return nativeFetch(new Request(request, { headers }));
+        const outgoing = new Request(request, { headers });
+        if (url.pathname !== '/api/rpc') {
+            return nativeFetch(outgoing);
+        }
+        const call = readRpcCall(await outgoing.clone().text(), headers.get('X-Vrcx-Request'));
+        rpcCalls.push(call);
+        const response = await nativeFetch(outgoing);
+        if (drops.delete(call.method)) {
+            await response.arrayBuffer().catch(() => {});
+            throw new TypeError('fetch failed: the reply was lost');
+        }
+        const hold = holds.get(call.method);
+        if (hold) {
+            hold.held++;
+            await hold.gate;
+        }
+        return response;
     };
 
     const NativeWebSocket = globalThis.WebSocket;
@@ -140,6 +207,33 @@ async function answer({ op, args }: ClientRequest): Promise<unknown> {
             throw new Error(`${path} is not a function`);
         }
         return fn(...functionArgs);
+    }
+    if (op === 'rpcCalls') {
+        return rpcCalls;
+    }
+    if (op === 'holdRpc') {
+        const method = String(args[0]);
+        let release: () => void;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        holds.set(method, { held: 0, release, gate });
+        return undefined;
+    }
+    if (op === 'heldRpc') {
+        return holds.get(String(args[0]))?.held ?? 0;
+    }
+    if (op === 'releaseRpc') {
+        const method = String(args[0]);
+        holds.get(method)?.release();
+        holds.delete(method);
+        return undefined;
+    }
+    if (op === 'dropRpcReply') {
+        drops.add(String(args[0]));
+        return undefined;
+    }
+    if (op === 'advanceClock') {
+        advanceClock(Number(args[0]));
+        return undefined;
     }
     if (op === 'getRecords') {
         return records;

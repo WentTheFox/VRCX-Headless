@@ -3,6 +3,7 @@
  * client would (a session cookie for the web page, a bearer token for the
  * desktop's main process), then forks `main.ts` with the client's preload.
  */
+import type { PageRpcCall } from './main.ts';
 import { fork, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -30,6 +31,17 @@ export type HeadlessClient = {
      */
     callFunction: (path: string, args?: unknown[]) => Promise<any>;
     callAction: (store: string, action: string, args?: unknown[]) => Promise<any>;
+    /** The RPCs the page has sent, oldest first, with the request id each carried. */
+    rpcCalls: () => Promise<PageRpcCall[]>;
+    /** Holds the reply of every call of an RPC method once the server has answered, until `releaseRpc`. */
+    holdRpc: (method: string) => Promise<void>;
+    /** How many replies of `method` are held now. */
+    heldRpc: (method: string) => Promise<number>;
+    releaseRpc: (method: string) => Promise<void>;
+    /** The next call of `method` reaches the server, but its reply is lost: the page sees a failed fetch. */
+    dropRpcReply: (method: string) => Promise<void>;
+    /** Moves the page's clock on by `ms`, as a machine left asleep does. */
+    advanceClock: (ms: number) => Promise<void>;
     waitForState: (path: string, predicate: (value: any) => boolean, timeoutMs?: number) => Promise<any>;
     stop: () => Promise<void>;
 };
@@ -154,6 +166,12 @@ export async function startHeadlessClient(
         setState: (path, value) => ask('setState', [path, value]),
         callFunction: (path, args = []) => ask('callFunction', [path, args]),
         callAction: (store, action, args = []) => ask('callAction', [store, action, args]),
+        rpcCalls: () => ask('rpcCalls', []),
+        holdRpc: (method) => ask('holdRpc', [method]),
+        heldRpc: (method) => ask('heldRpc', [method]),
+        releaseRpc: (method) => ask('releaseRpc', [method]),
+        dropRpcReply: (method) => ask('dropRpcReply', [method]),
+        advanceClock: (ms) => ask('advanceClock', [ms]),
         async waitForState(path, predicate, waitMs = 30_000) {
             let value: any;
             await waitFor(async () => predicate((value = await getState(path))), waitMs);
