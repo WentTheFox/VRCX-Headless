@@ -2,6 +2,16 @@
 
 Fork-only changes, newest first. Upstream VRCX changes are not listed here.
 
+## v20261114.18.0 (2026-12-09)
+
+The server container must be redeployed for this release.
+
+### Requires a server redeploy
+
+- Say in the dialogs when a group, world or avatar is a stored copy ([#52](https://github.com/WentTheFox/VRCX-Headless/pull/52)) by [@GNimrodG](https://github.com/GNimrodG)
+- Log out of a server without removing it (a3b2d8f)
+- Convert the fork's own code to TypeScript (3aaee29)
+
 ## v20261114.17.0 (2026-12-09)
 
 The server container must be redeployed for this release.
