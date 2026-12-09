@@ -23,7 +23,9 @@ export type SettingsStoreName =
     | 'wristOverlaySettings'
     | 'trayDotSettings'
     | 'vrcx'
-    | 'vrcxUpdater';
+    | 'vrcxUpdater'
+    | 'photon'
+    | 'avatarProvider';
 
 export type SettingsGetter = 'getBool' | 'getInt' | 'getFloat' | 'getString';
 
@@ -355,6 +357,56 @@ export const SETTINGS_KEYS: readonly SettingsKeyRow[] = [
         wholeValue: true
     }),
 
+    // The photon store's init, for the Settings page's photon options
+    row('photon', 'VRCX_PhotonEventOverlay', 'photonEventOverlay', bool(false)),
+    row('photon', 'VRCX_PhotonEventOverlayFilter', 'photonEventOverlayFilter', str('Everyone')),
+    row('photon', 'VRCX_photonEventTypeOverlayFilter', 'photonEventTableTypeOverlayFilter', json('[]')),
+    row('photon', 'VRCX_TimeoutHudOverlay', 'timeoutHudOverlay', bool(false)),
+    row('photon', 'VRCX_TimeoutHudOverlayFilter', 'timeoutHudOverlayFilter', str('Everyone')),
+    // Their store fields are computed refs whose setters write the key again, so the apply sets the state.
+    row('photon', 'VRCX_photonLobbyTimeoutThreshold', 'photonLobbyTimeoutThreshold', int(6000), {
+        apply: 'photonTimeouts'
+    }),
+    row('photon', 'VRCX_photonOverlayMessageTimeout', 'photonOverlayMessageTimeout', str('6000', 'Number(value)'), {
+        apply: 'photonTimeouts'
+    }),
+    row('photon', 'VRCX_photonEventTypeFilter', 'photonEventTableTypeFilter', json('[]'), {
+        apply: 'photonEventTypeFilter',
+        effect: 'the type filter of photonEventTable and photonEventTablePrevious'
+    }),
+    row(
+        'photon',
+        'VRCX_chatboxUserBlacklist',
+        'chatboxUserBlacklist',
+        str(null, "a Map of JSON.parse(value || '{}')"),
+        {
+            apply: 'chatboxBlacklists',
+            wholeValue: true
+        }
+    ),
+    row(
+        'photon',
+        'VRCX_chatboxBlacklist',
+        'chatboxBlacklist',
+        str(null, 'JSON.parse(value), kept only when an array'),
+        {
+            apply: 'chatboxBlacklists',
+            wholeValue: true
+        }
+    ),
+
+    // initAvatarProviderState
+    row(
+        'avatarProvider',
+        'VRCX_avatarRemoteDatabaseProviderList',
+        ['avatarRemoteDatabaseProviderList', 'avatarRemoteDatabaseProvider'],
+        json(
+            '\'[ "https://api.avtrdb.com/v3/avatar/search/vrcx" ]\'',
+            'old provider URLs replaced; the provider is the first entry'
+        ),
+        { apply: 'avatarProviders', wholeValue: true }
+    ),
+
     // Fields outside the settings stores that drive the server's own work
     row('vrcx', 'VRCX_clearVRCXCacheFrequency', 'clearVRCXCacheFrequency', int(172800), {
         effect: 'updateLoopStore.setNextClearVRCXCacheCheck(value / 2)'
@@ -375,8 +427,9 @@ export const SETTINGS_KEYS: readonly SettingsKeyRow[] = [
 ];
 
 /**
- * Keys an initialiser reads that are not settings to apply from outside, and why.
- * The final table's contract test accepts a key that is in the table or here.
+ * Stored config keys that are not settings to apply from outside, and why. A
+ * key ending in `*` covers every key with that prefix. Every key upstream
+ * stores is in the table, here, or in {@link SETTINGS_NEEDS_RESTART}.
  */
 export const SETTINGS_KEY_EXCLUSIONS: Readonly<Record<string, string>> = {
     VRCX_StartAsMinimizedState: 'VRCXStorage: machine-local window state',
@@ -386,7 +439,83 @@ export const SETTINGS_KEY_EXCLUSIONS: Readonly<Record<string, string>> = {
     VRCX_queueReadyAlarm: 'old key: the sharedFeedFilters migration reads it once and removes it',
     enablePrimaryPassword: 'clients always read it as off from the server, and the server never uses it',
     VRCX_branch: "every process rewrites it at start from its own version, so it is not a person's choice",
-    VRCX_navWidth: 'old key: the appearance initialiser removes it at every start'
+    VRCX_navWidth: 'old key: the appearance initialiser removes it at every start',
+    'orderFriendGroup*': 'old sidebar sort keys: merged into VRCX_sidebarSortMethods once and removed',
+    orderFriendsGroupStatus: 'old sidebar sort key: merged into VRCX_sidebarSortMethods once and removed',
+    VRCX_avatarRemoteDatabaseProvider: 'old key: moved into VRCX_avatarRemoteDatabaseProviderList once and removed',
+    VRCX_photonLoggingEnabled: 'written (always true) by its toggle and never read',
+
+    // Read where it is used, with no store field: the next use reads the new value.
+    vrcLaunchPathOverride: 'read by launchGame at each launch',
+    launchArguments: 'read by launchGame at each launch',
+
+    // Not a setting: per install, per process or per account, or data the app keeps.
+    VRCX_id: 'an install id, written once when unset',
+    VRCX_databaseVersion: "the schema version; the server's",
+    VRCX_lastVRCXVersion: "every process writes its own version once it has shown that version's notes",
+    lastUserLoggedIn: 'the last account signed in',
+    savedCredentials: 'saved logins; the server merges a client write into its copy',
+    'VRCX_currentUserGroups_*': "the account's groups, fetched at sign-in",
+    'VRCX_failedFreeListingIds_*': 'data: free store listings that failed',
+    'VRCX_friendNumber_*': 'data: friend numbering',
+    'VRCX_friendOrder_*': 'data: friend order',
+    'VRCX_lastStoreTime_*': 'data: last store check',
+    'VRCX_lastAvatarCleanupDate_*': 'data: last avatar feed clean-up',
+    'friendLogInit_*': 'data: friend log initialised for an account',
+    VRCX_VRChatRegistryBackups: 'data: registry backups',
+    VRCX_VRChatRegistryLastBackupDate: 'data: registry backup date',
+    VRCX_VRChatRegistryLastRestoreCheck: 'data: registry restore check',
+    VRCX_lastGameOfflineAt: 'data: game state',
+    VRCX_lastGameSessionMs: 'data: game state',
+    isGameNoVR: 'data: game state',
+    VRCX_hideYoutubeBotErrorPrompt: 'a dismissed prompt',
+    VRCX_onboarding_welcome_seen: 'a dismissed prompt',
+    VRCX_tempAutoAccept: 'data: the temporary auto-accept list',
+    VRCX_statusPresets: 'data: saved status presets',
+    VRCX_currentInstanceSnapshot: 'data: the last current-instance snapshot',
+    'VRCX_Headless_changelogSeen*': 'a dismissed prompt: the change log last seen',
+    VRCX_forkUpdateRepo: "the desktop updater's repository; the server refuses client writes unless allowed",
+
+    // A view's own state, read by a view or a store when it loads; the next load reads the new value.
+    VRCX_feedTableFilters: 'view state',
+    VRCX_feedTableVIPFilter: 'view state',
+    VRCX_feedTableExcludedUsers: 'view state',
+    VRCX_friendLogTableFilters: 'view state',
+    VRCX_gameLogTableFilters: 'view state',
+    VRCX_gameLogTableVIPFilter: 'view state',
+    VRCX_gameLogViewMode: 'view state',
+    VRCX_notificationTableFilters: 'view state',
+    VRCX_playerModerationTableFilters: 'view state',
+    'VRCX_FriendLocation*': 'view state',
+    'VRCX_InstanceActivity*': 'view state',
+    'VRCX_MutualGraph*': 'view state',
+    'VRCX_MyAvatars*': 'view state',
+    'VRCX_Favorites*': 'view state: card spacing',
+    VRCX_toolsCategoryCollapsed: 'view state',
+    VRCX_groupCalendarShowFeaturedEvents: 'view state',
+    VRCX_imageCropAutoResize: 'view state',
+    'VRCX_isFriendsGroup*': 'view state: sidebar groups open or closed',
+    VRCX_sidebarGroupByInstanceCollapsed: 'view state',
+    'VRCX_overlapExclude*': 'view state',
+    'VRCX_activitySelf*': 'view state',
+    'VRCX_statusBar*': 'view state',
+    VRCX_showVrcEmojis: 'view state: the gallery tab',
+    VRCX_showVrcStickers: 'view state: the gallery tab',
+    'instanceDialog*': 'view state: the last new-instance choices',
+    instanceRegion: 'view state: the last new-instance choice',
+    inviteGroupLastGroup: 'view state',
+    launchAsDesktop: 'view state: the launch dialog',
+    'vrcx:table:*': 'view state: table columns and sizes',
+    'reka:*': 'view state: panel layouts'
+};
+
+/**
+ * Settings that cannot be applied from outside while the process runs; a
+ * change takes effect at its next start.
+ */
+export const SETTINGS_NEEDS_RESTART: Readonly<Record<string, string>> = {
+    VRCX_enableCustomEndpoint:
+        "which VRChat endpoint the login form uses: the auth store reads it at init, and changing the server's endpoint under a live session is not safe"
 };
 
 /** The rows by lowercased key, as `configRepository` stores keys. */

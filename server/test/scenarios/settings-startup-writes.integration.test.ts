@@ -39,13 +39,19 @@ const INIT_TIME_WRITES: { key: string; prefix?: boolean; kind: WriteKind; from: 
     { key: 'vrcx_trustcolor', kind: 'once', from: 'appearance initialiser resets a non-default value' },
     { key: 'sharedfeedfilters', kind: 'once', from: 'notifications initialiser adds the alarm section' },
     { key: 'vrcx_queuereadyalarm', kind: 'once', from: 'removed by the same migration' },
-    // One-off migrations this run does not set up; each fires only on the old stored form named.
     { key: 'vrcx_tabledensity', kind: 'once', from: 'appearance initialiser, when unset (from VRCX_compactTableMode)' },
     { key: 'vrcx_fontfamily', kind: 'once', from: 'appearance initialiser, when the stored name is not a known font' },
     { key: 'vrcx_closetotray', kind: 'once', from: 'general initialiser moves the old config copy to VRCXStorage' },
     { key: 'orderfriendgroup', prefix: true, kind: 'once', from: 'old sidebar sort keys, merged and removed' },
     { key: 'orderfriendsgroupstatus', kind: 'once', from: 'old sidebar sort keys, merged and removed' },
     { key: 'vrcx_sidebarsortmethods', kind: 'once', from: 'written by the merge of the old sidebar sort keys' },
+    { key: 'vrcx_id', kind: 'once', from: 'updater init writes an install id when none is stored' },
+    {
+        key: 'vrcx_avatarremotedatabaseprovider',
+        kind: 'once',
+        from: 'avatar provider init moves the old key into the list'
+    },
+    { key: 'vrcx_avatarremotedatabaseproviderlist', kind: 'once', from: 'written by the same move' },
     { key: 'vrcx_photonlobbytimeoutthreshold', kind: 'unchanged', from: 'photon store init, through its setter' },
     { key: 'vrcx_photonoverlaymessagetimeout', kind: 'unchanged', from: 'photon store init, through its setter' },
     { key: 'vrcx_feedtablefilters', kind: 'unchanged', from: 'feed table lookup at sign-in' },
@@ -115,20 +121,36 @@ test('a starting client writes only the listed init-time config keys', async () 
     const owner = await world.client(server);
     await waitForSignedIn(owner);
     // The old stored forms the one-off migrations rewrite: filters without the alarm section, the alarm
-    // key they absorb, and a trust colour other than the defaults.
+    // key they absorb, a trust colour other than the defaults, no table density, an unknown font, the old
+    // close-to-tray copy, the old sidebar sort keys, no install id and the old single avatar provider.
     const { alarm: _alarm, ...filters } = structuredClone(sharedFeedFiltersDefaults);
-    await owner.rpc('config', 'setString', ['sharedFeedFilters', JSON.stringify(filters)]);
-    await owner.rpc('config', 'setBool', ['VRCX_queueReadyAlarm', true]);
-    await owner.rpc('config', 'setString', ['VRCX_trustColor', JSON.stringify({ untrusted: '#123456' })]);
+    const seed: [string, unknown[]][] = [
+        ['setString', ['sharedFeedFilters', JSON.stringify(filters)]],
+        ['setBool', ['VRCX_queueReadyAlarm', true]],
+        ['setString', ['VRCX_trustColor', JSON.stringify({ untrusted: '#123456' })]],
+        ['remove', ['VRCX_tableDensity']],
+        ['setString', ['VRCX_fontFamily', 'no-such-font']],
+        ['setBool', ['VRCX_CloseToTray', true]],
+        ['setBool', ['orderFriendGroupPrivate', true]],
+        ['setBool', ['orderFriendsGroupStatus', true]],
+        ['setBool', ['orderFriendGroupGPS', true]],
+        ['setBool', ['orderFriendGroup0', true]],
+        ['remove', ['VRCX_id']],
+        ['setString', ['VRCX_avatarRemoteDatabaseProvider', 'https://avatars.invalid/search']]
+    ];
+    for (const [method, args] of seed) {
+        await owner.rpc('config', method, args);
+    }
 
     const beforeFirst = storedConfig(server);
     const first = await startClient(server);
     const firstWrites = await configWrites(first);
     expect(unexpectedWrites(firstWrites, beforeFirst, true)).toEqual([]);
-    const migrated = firstWrites.map((call) => `${call.method} ${call.args[0] as string}`);
-    expect(migrated).toContain('setString sharedFeedFilters');
-    expect(migrated).toContain('remove VRCX_queueReadyAlarm');
-    expect(migrated).toContain('setString VRCX_trustColor');
+    // Every one-off migration on the list ran, so each entry is needed: without it the scenario fails.
+    const notRun = INIT_TIME_WRITES.filter(
+        (entry) => entry.kind === 'once' && !firstWrites.some((call) => listed(call.args[0] as string) === entry)
+    ).map((entry) => entry.key);
+    expect(notRun).toEqual([]);
     const after = storedConfig(server);
     expect(JSON.parse(after.get('sharedfeedfilters')).alarm['group.queueReady']).toBe('On');
     expect(after.has('vrcx_queuereadyalarm')).toBe(false);
