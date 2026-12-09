@@ -39,6 +39,30 @@ describe('link gaps', () => {
         expect(transport.lastQuery.get('after')).toBe('10');
     });
 
+    it('retries a recurring gap through the back-off, not in a loop', async () => {
+        const { transport } = await connected();
+        transport.send({ t: 'vrc', seq: 12, raw: 'gap' });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(transport.opens).toHaveLength(2);
+        transport.hello({ seq: 12, resumed: true });
+        transport.send({ t: 'vrc', seq: 14, raw: 'gap again' });
+        await vi.advanceTimersByTimeAsync(100);
+        expect(transport.opens).toHaveLength(2);
+        await vi.advanceTimersByTimeAsync(1_200);
+        expect(transport.opens).toHaveLength(3);
+    });
+
+    it('retries at once again once messages have arrived in order', async () => {
+        const { transport } = await connected();
+        transport.send({ t: 'vrc', seq: 12, raw: 'gap' });
+        await vi.advanceTimersByTimeAsync(0);
+        transport.hello({ seq: 10, resumed: true });
+        transport.send({ t: 'vrc', seq: 11, raw: 'replayed' });
+        transport.send({ t: 'vrc', seq: 13, raw: 'gap later' });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(transport.opens).toHaveLength(3);
+    });
+
     it('accepts a heartbeat that matches', async () => {
         const { transport } = await connected();
         transport.send({ t: 'hb', seq: 10 });

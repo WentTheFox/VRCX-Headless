@@ -1,7 +1,7 @@
 // oxlint-disable unicorn/prefer-add-event-listener -- upstream's websocket.js assigns the on- handlers, so the stand-in is tested that way
 import { describe, expect, it, vi } from 'vitest';
 
-import { createPipelineStandIn, STAND_IN_SENTINEL } from '../../../shared/link/stand-in.ts';
+import { createPipelineStandIn, STAND_IN_SENTINEL, utf8Length } from '../../../shared/link/stand-in.ts';
 
 class NativeSocket {
     readonly url: string;
@@ -13,15 +13,16 @@ class NativeSocket {
     }
 }
 
-function setUp(now = () => 0) {
+function setUp(now = () => 0, onOpened = vi.fn()) {
     const onHoldOverflow = vi.fn();
     const standIn = createPipelineStandIn({
         NativeWebSocket: NativeSocket,
         onHoldOverflow,
         now,
-        limits: { maxAgeMs: 1_000, maxBytes: 10 }
+        limits: { maxAgeMs: 1_000, maxBytes: 10 },
+        onOpened
     });
-    return { standIn, onHoldOverflow };
+    return { standIn, onHoldOverflow, onOpened };
 }
 
 const tick = () => new Promise((resolve) => queueMicrotask(() => resolve(undefined)));
@@ -50,9 +51,66 @@ describe('pipeline stand-in', () => {
         await tick();
         expect(onclose).not.toHaveBeenCalled();
         socket.close();
+        expect(standIn.isOpen()).toBe(false);
+        // Later, as a real socket's.
+        expect(onclose).not.toHaveBeenCalled();
+        await tick();
         expect(onclose).toHaveBeenCalledTimes(1);
         expect(onclose).toHaveBeenCalledWith({ code: 1000, reason: '', wasClean: true });
-        expect(standIn.isOpen()).toBe(false);
+    });
+
+    it('closes uncleanly (1006) when closed before it opened, and never opens', async () => {
+        const { standIn } = setUp();
+        const socket: any = new standIn.WebSocket(STAND_IN_SENTINEL);
+        socket.onopen = vi.fn();
+        socket.onclose = vi.fn();
+        socket.close();
+        await tick();
+        await tick();
+        expect(socket.onclose).toHaveBeenCalledWith({ code: 1006, reason: '', wasClean: false });
+        expect(socket.onopen).not.toHaveBeenCalled();
+    });
+
+    it('has the ready-state constants of a WebSocket', () => {
+        const { standIn } = setUp();
+        expect([
+            standIn.WebSocket.CONNECTING,
+            standIn.WebSocket.OPEN,
+            standIn.WebSocket.CLOSING,
+            standIn.WebSocket.CLOSED
+        ]).toEqual([0, 1, 2, 3]);
+    });
+
+    it('puts back the link state after upstream marks the pipeline connected on open', async () => {
+        const order: string[] = [];
+        const { standIn } = setUp(
+            () => 0,
+            vi.fn(() => order.push('link state'))
+        );
+        const socket: any = new standIn.WebSocket(STAND_IN_SENTINEL);
+        socket.onopen = () => order.push('upstream onopen');
+        await tick();
+        expect(order).toEqual(['upstream onopen', 'link state']);
+    });
+
+    it('drops a lone frame held past the age limit when the socket opens', async () => {
+        let now = 0;
+        const { standIn, onHoldOverflow } = setUp(() => now);
+        standIn.deliver('a');
+        now = 600_000;
+        const socket: any = new standIn.WebSocket(STAND_IN_SENTINEL);
+        socket.onmessage = vi.fn();
+        await tick();
+        expect(socket.onmessage).not.toHaveBeenCalled();
+        expect(onHoldOverflow).toHaveBeenCalledTimes(1);
+    });
+
+    it('counts the hold in UTF-8 bytes', () => {
+        const { standIn } = setUp();
+        // Four characters, twelve bytes: over the ten-byte limit.
+        standIn.deliver('\u3042\u3044\u3046\u3048');
+        expect(standIn.heldCount()).toBe(0);
+        expect(utf8Length('a\u00e9\u3042\u{1f600}')).toBe(1 + 2 + 3 + 4);
     });
 
     it('gives any other address a real socket', () => {
