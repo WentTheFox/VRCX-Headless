@@ -104,9 +104,13 @@ export async function startWriterWorker(databasePath: string, options: WriterOpt
             if (message.kind === 'ready') {
                 resolve();
             } else {
-                const err = new Error(message.message) as Error & { code?: string };
+                // The same details the in-process connection's error carries.
+                const err = new Error(message.message) as Error & { code?: string; errcode?: number };
                 if (message.code !== undefined) {
                     err.code = message.code;
+                }
+                if (message.errcode !== undefined) {
+                    err.errcode = message.errcode;
                 }
                 reject(err);
             }

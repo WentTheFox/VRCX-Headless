@@ -30,7 +30,7 @@ export type WriterReply =
     | { id: number; ok: false; message: string; code?: string; errcode?: number; inTransaction: boolean };
 
 /** The worker's first message: the connection is open, or why it could not be. */
-export type WriterReady = { kind: 'ready' } | { kind: 'open-failed'; message: string; code?: string };
+export type WriterReady = { kind: 'ready' } | { kind: 'open-failed'; message: string; code?: string; errcode?: number };
 
 /** What the worker is started with. */
 export type WriterWorkerData = {

@@ -9,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { openConnection } from '../../src/db/driver.ts';
 import { StatementCache } from '../../src/db/statement-cache.ts';
 import { replyError, startWriterWorker, type WriterClient } from '../../src/db/writer-client.ts';
 import { errorFields, openWriter } from '../../src/db/writer.ts';
@@ -158,6 +159,29 @@ describe('writer worker statements', () => {
         await expect(startWriterWorker(path.join(dir, 'missing', 'x.sqlite3'), { fence })).rejects.toThrow(
             /unable to open database file/
         );
+    });
+
+    it('fails to start with the same message, code and errcode as the in-process connection', async () => {
+        const unopenable = path.join(dir, 'missing', 'x.sqlite3');
+        const direct = (() => {
+            try {
+                openConnection(unopenable, { readOnly: false }).close();
+                return null;
+            } catch (err) {
+                return err as Error & { code?: string; errcode?: number };
+            }
+        })();
+        expect(direct).toMatchObject({ code: 'ERR_SQLITE_ERROR', errcode: 14 });
+        const viaWorker = await startWriterWorker(unopenable, { fence }).then(
+            () => null,
+            (err) => err
+        );
+        expect(viaWorker).toBeInstanceOf(Error);
+        expect({ message: viaWorker.message, code: viaWorker.code, errcode: viaWorker.errcode }).toEqual({
+            message: direct.message,
+            code: direct.code,
+            errcode: direct.errcode
+        });
     });
 });
 
