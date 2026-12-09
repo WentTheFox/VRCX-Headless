@@ -39,6 +39,12 @@ import { useVrStore } from '../../vrcx/src/stores/vr.js';
 import { installCurrentInstanceSync } from '../../client-web/shims/current-instance-sync.ts';
 import { watchState } from '../../vrcx/src/services/watchState.js';
 
+function setIpcTimeout() {}
+function setNextCurrentUserRefresh() {}
+function setNextDiscordUpdate() {}
+function setNextGroupInstanceRefresh() {}
+function setNextClearVRCXCacheCheck() {}
+
 export const useUpdateLoopStore = defineStore('UpdateLoop', () => {
     const vrStore = useVrStore();
     let started = false;
@@ -69,12 +75,6 @@ export const useUpdateLoopStore = defineStore('UpdateLoop', () => {
         installCurrentInstanceSync();
         void localMachineLoop();
     }
-
-    function setIpcTimeout() {}
-    function setNextCurrentUserRefresh() {}
-    function setNextDiscordUpdate() {}
-    function setNextGroupInstanceRefresh() {}
-    function setNextClearVRCXCacheCheck() {}
 
     return {
         nextGroupInstanceRefresh: 0,

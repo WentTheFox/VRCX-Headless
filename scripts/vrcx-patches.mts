@@ -183,10 +183,10 @@ function inputsHash(pinSha) {
     // Only what apply reads: the series and the patches, not README.md.
     for (const f of walk(patchesDir)
         .filter((p) => p.endsWith('.patch') || p === seriesFile)
-        .sort(byCodeUnits)) {
+        .toSorted(byCodeUnits)) {
         h.update(`patch ${toPosix(relative(patchesDir, f))}\n`).update(readFileSync(f));
     }
-    for (const f of overlayFiles().sort(byCodeUnits)) {
+    for (const f of overlayFiles().toSorted(byCodeUnits)) {
         h.update(`overlay ${f}\n`).update(readFileSync(join(overlayDir, f)));
     }
     return h.digest('hex');

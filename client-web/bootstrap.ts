@@ -32,6 +32,8 @@
  * (from a real, RPC-proxied VRChat `/auth` call) and is harmless — the
  * server's upgrade handler only checks the path and the session cookie.
  */
+// The package's types declare only the default export.
+// oxlint-disable-next-line import/no-named-as-default
 import qrcode from 'qrcode-generator';
 
 import { AppDebug } from '../vrcx/src/services/appConfig.js';

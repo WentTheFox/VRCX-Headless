@@ -55,10 +55,9 @@ const realFileSource = readFileSync(realFilePath, 'utf8');
 await import(`data:text/javascript;base64,${Buffer.from(realFileSource).toString('base64')}`);
 
 export default class QuickSearchWorker {
-    onmessage: any;
+    onmessage: any = null;
 
     constructor() {
-        this.onmessage = null;
         // The shim tracks its one live worker.
         // oxlint-disable-next-line typescript/no-this-alias
         activeInstance = this;

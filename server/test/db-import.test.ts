@@ -62,7 +62,7 @@ function readConfig(file: string, key: string): string | undefined {
 }
 
 function readBytes(file: string): Buffer {
-    return readFileSync(file) as Buffer;
+    return readFileSync(file);
 }
 
 describe('validateImportFile', () => {
@@ -129,7 +129,7 @@ describe('receiveImport', () => {
         const result = await receiveImport(upload(body), serverDb, { expectedSha256: sha256 });
         expect(result).toMatchObject({ bytes: body.length, version: 17, sha256 });
         expect(hasPendingImport(serverDb)).toBe(true);
-        expect(readdirSync(path.dirname(serverDb)).sort()).toEqual(['VRCX.sqlite3.import-pending']);
+        expect(readdirSync(path.dirname(serverDb)).toSorted()).toEqual(['VRCX.sqlite3.import-pending']);
     });
 
     it('rejects a checksum mismatch and stages nothing', async () => {

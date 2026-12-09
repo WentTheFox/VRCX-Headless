@@ -233,7 +233,7 @@ for (const [file, lines] of changed) {
         }
     }
     if (uncovered.length) {
-        missed.push([file, uncovered.sort((a, b) => a - b)]);
+        missed.push([file, uncovered.toSorted((a, b) => a - b)]);
     }
 }
 
@@ -261,7 +261,7 @@ const percent = (covered / coverable) * 100;
 console.log(`Changed-line coverage since ${from}: ${covered}/${coverable} = ${percent.toFixed(2)}% (minimum ${min}%).`);
 if (missed.length) {
     console.log('Changed lines no test runs:');
-    for (const [file, lines] of missed.sort(([a], [b]) => a.localeCompare(b))) {
+    for (const [file, lines] of missed.toSorted(([a], [b]) => a.localeCompare(b))) {
         console.log(`  ${file}: ${ranges(lines)}`);
     }
 }

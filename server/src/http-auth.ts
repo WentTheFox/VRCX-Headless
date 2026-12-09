@@ -381,6 +381,7 @@ export async function destroySession(handle: import('./db.ts').DatabaseHandle, t
         }
     }
     for (const claims of ended) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- few rows, and each write goes through the paced SQLite queue in order
         await storeRevocation(claims);
     }
 }
