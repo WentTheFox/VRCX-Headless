@@ -1,0 +1,175 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: LogWatcher reports where each line ends, and can replay from there
+
+The desktop client will forward game-log lines to the server and, after a
+restart or a lost connection, replay the log from the last line the server
+has. Today the only way to say where to start is a time: SetDateTill()
+skips every line at or before it. A time cannot name a line exactly. When
+summer time ends the log's local times repeat for an hour, so lines after
+the change sort before the cursor and are lost or sent twice; several lines
+share one second; and the lines before the cursor are skipped unparsed, so
+a line after it can come out differently (a location with no world name,
+because its "Entering Room" line came before the cursor).
+
+LogWatcher now knows the byte offset just after each line it reads.
+GetWithPositions() returns each item with that offset, and
+SetPosition(file, offset) replays the lines that start at or after it and
+then every later file, parsing the file from its start without emitting the
+earlier lines so their context is kept. Get() and SetDateTill() behave as
+before. StreamReader cannot give a line's offset, so lines are read by a
+fork-owned reader (overlay Dotnet/LogLineReader.cs) with the same line
+rules; on a 100 MB log the whole pass is under a tenth slower.
+
+The offsets are only known inside LogWatcher's read loop, and the items are
+built and queued inside upstream's class, so there is no seam for an alias
+or an overlay file to do this from outside.
+
+Patch-Topic: split-seams
+Patch-Name: logwatcher-line-positions
+---
+ Dotnet/LogWatcher.cs | 76 ++++++++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 74 insertions(+), 2 deletions(-)
+
+diff --git a/Dotnet/LogWatcher.cs b/Dotnet/LogWatcher.cs
+index 554ba74b1a035d4bbbe5b46fea9e3e5fe731202f..757821a9da725547e44a21c09fb085f8901c2ef0 100644
+--- a/Dotnet/LogWatcher.cs
++++ b/Dotnet/LogWatcher.cs
+@@ -27,6 +27,11 @@ namespace VRCX
+         private List<string[]> m_LogList;
+         private ReaderWriterLockSlim m_LogListLock;
+         private readonly object m_UpdateLock = new();
++        private readonly List<long> m_LogPositionList = new(); // in step with m_LogList, under m_LogListLock
++        private string m_StartFileName;
++        private long m_StartPosition;
++        private long m_LineStart;
++        private long m_LinePosition;
+         private bool m_FirstRun = true;
+         private bool m_ResetLog;
+         private bool threadActive;
+@@ -112,6 +117,7 @@ namespace VRCX
+                 try
+                 {
+                     m_LogList.Clear();
++                    m_LogPositionList.Clear();
+                 }
+                 finally
+                 {
+@@ -138,6 +144,9 @@ namespace VRCX
+                     if (DateTime.Compare(fileInfo.LastWriteTimeUtc, tillDate) < 0)
+                         continue;
+ 
++                    if (m_StartFileName != null && string.CompareOrdinal(fileInfo.Name, m_StartFileName) < 0)
++                        continue;
++
+                     if (m_LogContextMap.TryGetValue(fileInfo.Name, out var logContext))
+                     {
+                         deletedNameSet.Remove(fileInfo.Name);
+@@ -176,9 +185,10 @@ namespace VRCX
+             {
+                 using var stream = new FileStream(fileInfo.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 65536, FileOptions.SequentialScan);
+                 stream.Position = logContext.Position;
+-                using var streamReader = new StreamReader(stream, Encoding.UTF8);
++                var streamReader = new LogLineReader(stream);
+                 while (true)
+                 {
++                    m_LineStart = streamReader.Position;
+                     line = streamReader.ReadLine();
+                     if (line == null)
+                     {
+@@ -186,6 +196,8 @@ namespace VRCX
+                         break;
+                     }
+ 
++                    m_LinePosition = streamReader.Position;
++
+                     if (line.Length == 0)
+                     {
+                         continue;
+@@ -287,6 +299,10 @@ namespace VRCX
+ 
+         private void AppendLog(string[] item)
+         {
++            // Lines that start before the start position are parsed for their context but not emitted.
++            if (item[0] == m_StartFileName && m_LineStart < m_StartPosition)
++                return;
++
+             m_LogListLock.EnterWriteLock();
+             try
+             {
+@@ -302,6 +318,7 @@ namespace VRCX
+                 }
+ 
+                 m_LogList.Add(item);
++                m_LogPositionList.Add(item[0].Length > 0 ? m_LinePosition : -1);
+             }
+             finally
+             {
+@@ -1483,10 +1500,65 @@ namespace VRCX
+             }
+         }
+ 
++        /// <summary>
++        /// Replays from a position instead of a time: the lines of fileName that start at or after the byte offset
++        /// position, then every later file. fileName is still parsed from its start, so the lines after position keep
++        /// their context (the world name, the video errors already seen). Files are ordered by name, which VRChat
++        /// dates. Call Reset() afterwards to replay what was already read.
++        /// </summary>
++        public void SetPosition(string fileName, long position)
++        {
++            lock (m_UpdateLock)
++            {
++                m_StartFileName = fileName;
++                m_StartPosition = position;
++                tillDate = DateTime.MinValue;
++                threadActive = true;
++            }
++        }
++
++        /// <summary>
++        /// Get(), with each item preceded by the byte offset just after the line it came from: [position, fileName,
++        /// dt, type, ...]. SetPosition(fileName, position) resumes exactly after that item. An item that comes from
++        /// no line (desktop-mode) has position -1.
++        /// </summary>
++        public string[][] GetWithPositions()
++        {
++            string[][] items;
++            long[] positions;
++            lock (m_UpdateLock)
++                items = TakePositions(GetLocked(), out positions);
++
++            var result = new string[items.Length][];
++            for (var i = 0; i < items.Length; i++)
++                result[i] = [positions[i].ToString(CultureInfo.InvariantCulture), .. items[i]];
++            return result;
++        }
++
+         public string[][] Get()
+         {
+             lock (m_UpdateLock)
+-                return GetLocked();
++                return TakePositions(GetLocked(), out _);
++        }
++
++        /// <summary>
++        /// GetLocked() took items from the front of m_LogList; the same number come off the front of
++        /// m_LogPositionList. Only Update() clears both, and the caller holds m_UpdateLock.
++        /// </summary>
++        private string[][] TakePositions(string[][] items, out long[] positions)
++        {
++            m_LogListLock.EnterWriteLock();
++            try
++            {
++                positions = m_LogPositionList.GetRange(0, items.Length).ToArray();
++                m_LogPositionList.RemoveRange(0, items.Length);
++            }
++            finally
++            {
++                m_LogListLock.ExitWriteLock();
++            }
++
++            return items;
+         }
+ 
+         private string[][] GetLocked()
