@@ -127,6 +127,24 @@ describe('transaction ownership', () => {
         expect(await values()).toEqual(['after', 'other']);
     });
 
+    it("keeps another caller's write out of the owner's next transaction begun behind an unanswered COMMIT", async () => {
+        let other: Promise<number>;
+        await asCaller(async () => {
+            await gateway.ExecuteNonQuery('BEGIN');
+            await insert('first');
+            other = asCaller(() => insert('other'));
+            // Neither awaited: the next BEGIN is queued while the COMMIT is in flight.
+            const committed = gateway.ExecuteNonQuery('COMMIT');
+            const begun = gateway.ExecuteNonQuery('BEGIN');
+            await committed;
+            await begun;
+            await insert('discarded');
+            await gateway.ExecuteNonQuery('ROLLBACK');
+        });
+        expect(await other).toBe(1);
+        expect(await values()).toEqual(['first', 'other']);
+    });
+
     it("fails the owner's own second BEGIN as SQLite does", async () => {
         await asCaller(async () => {
             await gateway.ExecuteNonQuery('BEGIN');
@@ -274,6 +292,19 @@ describe('priority and flow', () => {
         const order = await values();
         const mine = order.filter((v) => v.startsWith('s'));
         expect(mine).toEqual([...Array.from({ length: 10 }, (_, i) => `s${i}`), 's-last']);
+    });
+
+    it('writes a binary value as it was when queued, whatever the caller does to its buffer afterwards', async () => {
+        await open({ maxInFlight: 1 });
+        await gateway.exec('CREATE TABLE b (data BLOB)');
+        const slow = gateway.Execute(SLOW_SQL);
+        const buffer = Buffer.from([1, 2, 3]);
+        const write = gateway.ExecuteNonQuery('INSERT INTO b (data) VALUES (@data)', { '@data': buffer });
+        // Still held behind the slow statement: reuse the buffer.
+        buffer.fill(9);
+        await Promise.all([slow, write]);
+        const [[stored]] = await gateway.Execute('SELECT data FROM b');
+        expect([...stored]).toEqual([1, 2, 3]);
     });
 
     it('keeps at most maxInFlight statements posted to the worker', async () => {

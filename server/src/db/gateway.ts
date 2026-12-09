@@ -13,7 +13,8 @@
  *   only when nothing else is in flight, and while it is pending nothing else is posted: a statement of another scope
  *   posted just before it would otherwise run inside the new transaction. While the transaction is open only its
  *   owner's statements are posted; everyone else's, a second caller's `BEGIN` included, wait until a reply reports it
- *   closed. The owner's own second `BEGIN` is posted and fails as SQLite fails it.
+ *   closed. The owner's own `BEGIN` waits for its statements in flight the same way (its `COMMIT` may be one of them);
+ *   a second `BEGIN` inside its open transaction then fails as SQLite fails it.
  * - **Unknown owner.** A transaction opened by a statement other than `BEGIN`, or by a `BEGIN` with no scope, has no
  *   known owner. It is noticed from the worker's reply, and statements from any caller run inside it, as they always
  *   have.
@@ -55,6 +56,22 @@ export class ShutdownError extends Error {
         super(message);
         this.name = 'ShutdownError';
     }
+}
+
+/**
+ * A statement may wait a while before it is posted: binary values are copied,
+ * so a caller reusing its buffer meanwhile does not change what is written.
+ */
+function copyBinary(params: Record<string, BindValue> | undefined): Record<string, BindValue> | undefined {
+    if (params === undefined) {
+        return undefined;
+    }
+    for (const [key, value] of Object.entries(params)) {
+        if (value instanceof Uint8Array) {
+            params[key] = new Uint8Array(value);
+        }
+    }
+    return params;
 }
 
 type Held = {
@@ -202,7 +219,7 @@ export class Gateway {
         try {
             // Now, not when posted: a bad bind fails at once, and a caller
             // that changes its arguments afterwards changes nothing here.
-            params = kind === 'statement' ? normaliseArgs(args) : undefined;
+            params = kind === 'statement' ? copyBinary(normaliseArgs(args)) : undefined;
         } catch (err) {
             return Promise.reject(err);
         }
@@ -267,7 +284,10 @@ export class Gateway {
                 }
                 continue;
             }
-            if (item.isBegin && !this.#isOwners(item)) {
+            // Every BEGIN, the owner's included: one sent behind the owner's
+            // unanswered COMMIT would otherwise let another caller's statement
+            // be posted after it, into the owner's next transaction.
+            if (item.isBegin) {
                 if (this.#inFlight > 0) {
                     // Sent alone: wait for what is in flight, and let nothing overtake it.
                     this.#beginWaiting = item;
