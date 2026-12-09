@@ -17,7 +17,8 @@
  * The root suite runs inside vrcx/ (`pnpm run vrcx:apply` first).
  */
 import { spawnSync } from 'node:child_process';
-import { join } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
 
 /**
  * Floors, set on 2026-12-09 under the measured numbers (root
@@ -74,7 +75,10 @@ const suites = [
             'server/scripts/check-update-tests.ts',
             'server/scripts/generate-openapi.ts'
         ],
-        thresholds: { lines: 68, statements: 68, branches: 66, functions: 63 }
+        thresholds: { lines: 68, statements: 68, branches: 66, functions: 63 },
+        // Per-folder floors, checked from the JSON report after the run:
+        // Vitest's command line cannot carry a glob key reliably.
+        folderFloors: [{ folder: 'server/src/db/', lines: 80, branches: 80 }]
     }
 ];
 
@@ -114,6 +118,73 @@ for (const suite of suites) {
         failed = true;
     }
     reports.push(join(dir, 'coverage-final.json'));
+}
+
+/** `covered` of `total` as a percentage; nothing to cover counts as fully covered. */
+function percent(covered: number, total: number): number {
+    return total === 0 ? 100 : (covered / total) * 100;
+}
+
+/**
+ * Line and branch coverage of the files under `folder`, from an Istanbul
+ * `coverage-final.json`. A line counts as covered when a statement starting on
+ * it ran, as Istanbul's own line figure does.
+ */
+function folderCoverage(report: Record<string, any>, folder: string) {
+    let lines = 0;
+    let coveredLines = 0;
+    let branches = 0;
+    let coveredBranches = 0;
+    let files = 0;
+    for (const [file, data] of Object.entries(report)) {
+        const path = relative(root, data.path ?? file).replaceAll('\\', '/');
+        if (!path.startsWith(folder)) {
+            continue;
+        }
+        files += 1;
+        const hits = new Map<number, number>();
+        for (const [id, location] of Object.entries<any>(data.statementMap)) {
+            const line = location.start.line;
+            hits.set(line, Math.max(hits.get(line) ?? 0, data.s[id]));
+        }
+        lines += hits.size;
+        coveredLines += [...hits.values()].filter((count) => count > 0).length;
+        for (const counts of Object.values<number[]>(data.b)) {
+            branches += counts.length;
+            coveredBranches += counts.filter((count) => count > 0).length;
+        }
+    }
+    return { files, lines: percent(coveredLines, lines), branches: percent(coveredBranches, branches) };
+}
+
+/** Fails when a folder is under its floor, or when no file of it was measured. */
+function checkFolderFloors(reportPath: string, floors: { folder: string; lines: number; branches: number }[]) {
+    if (!existsSync(reportPath)) {
+        console.error(`No coverage report at ${reportPath}; folder floors not checked.`);
+        return false;
+    }
+    const report = JSON.parse(readFileSync(reportPath, 'utf8'));
+    let ok = true;
+    for (const floor of floors) {
+        const measured = folderCoverage(report, floor.folder);
+        const summary =
+            `${floor.folder}: lines ${measured.lines.toFixed(2)}% (floor ${floor.lines}), ` +
+            `branches ${measured.branches.toFixed(2)}% (floor ${floor.branches}), ${measured.files} file(s)`;
+        if (measured.files === 0 || measured.lines < floor.lines || measured.branches < floor.branches) {
+            console.error(`Under the folder floor: ${summary}`);
+            ok = false;
+        } else {
+            console.log(summary);
+        }
+    }
+    return ok;
+}
+
+for (const [index, suite] of suites.entries()) {
+    if (suite.folderFloors) {
+        console.log(`\n== ${suite.name} folder floors`);
+        failed = !checkFolderFloors(reports[index], suite.folderFloors) || failed;
+    }
 }
 
 const base = option('base');

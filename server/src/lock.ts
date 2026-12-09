@@ -2,7 +2,7 @@
  * A single-writer lock for `VRCX.sqlite3`, held by whichever long-running
  * process (`serve`, `pipeline`) currently owns the VRChat pipeline
  * connection. SQLite/WAL itself gives no exclusivity signal to build this
- * on — `server/src/shims/sqlite.ts` deliberately uses `locking_mode=NORMAL`
+ * on — `server/src/db/connection.ts` deliberately uses `locking_mode=NORMAL`
  * (ported from `Dotnet/SQLite.cs`'s own connection string) so short-lived
  * commands (`query`, `tables`, `info`) can coexist with a running `serve`;
  * `node:sqlite` has no `SQLITE_OPEN_EXCLUSIVE` equivalent either. So this is
@@ -418,6 +418,10 @@ export function beatLock(lockPath: string, token: string, content: string): 'ok'
  * Runs on the heartbeat worker, or on the main thread if the worker cannot
  * start.
  *
+ * `fence`, when given, is the database's shared fence flag (`db/fence.ts`):
+ * set here, before `onLost`, so the writer worker stops at its next statement
+ * without waiting for the main thread's event loop to hear of the loss.
+ *
  * `control` is how the main thread stops the worker without a race (see
  * {@link stopWorkerHeartbeat}): `[STOP]` set means beat no more, and `[BUSY]`
  * is 1 while a beat is under way. A beat claims `BUSY` before it looks at
@@ -431,8 +435,16 @@ export function runLockHeartbeat(
         token,
         content,
         intervalMs,
-        control
-    }: { lockPath: string; token: string; content: string; intervalMs: number; control?: Int32Array },
+        control,
+        fence
+    }: {
+        lockPath: string;
+        token: string;
+        content: string;
+        intervalMs: number;
+        control?: Int32Array;
+        fence?: Int32Array;
+    },
     onLost: () => void
 ): NodeJS.Timeout {
     const timer = setInterval(() => {
@@ -454,6 +466,9 @@ export function runLockHeartbeat(
         }
         if (result === 'lost') {
             clearInterval(timer);
+            if (fence) {
+                Atomics.store(fence, 0, 1);
+            }
             onLost();
         }
     }, intervalMs);
@@ -488,10 +503,10 @@ function startHeartbeat(
     databasePath: string,
     token: string,
     content: string,
-    { onLost, heartbeatMs = HEARTBEAT_MS }: { onLost?: () => void; heartbeatMs?: number }
+    { onLost, heartbeatMs = HEARTBEAT_MS, fence }: { onLost?: () => void; heartbeatMs?: number; fence?: Int32Array }
 ): () => void {
     const lockPath = lockPathFor(databasePath);
-    const lock = { lockPath, token, content, intervalMs: heartbeatMs };
+    const lock = { lockPath, token, content, intervalMs: heartbeatMs, fence };
     let stop: () => void = noop;
     let stopped = false;
     let onMainThread = false;
@@ -512,6 +527,12 @@ function startHeartbeat(
             return;
         }
         onMainThread = true;
+        if (fence) {
+            // The fence now waits for this thread's event loop.
+            log.warn(
+                'The database fence is now set from the main thread: it takes effect only when that thread is free'
+            );
+        }
         const timer = runLockHeartbeat(lock, lost);
         timer.unref();
         stop = () => clearInterval(timer);
@@ -571,10 +592,14 @@ function startHeartbeat(
  * one lock exactly one wins.
  *
  * @param [options] `onLost` is called once if another process takes
- *   the lock over while this one holds it; the caller must then stop writing. `heartbeatMs` is for tests.
+ *   the lock over while this one holds it; the caller must then stop writing. `fence` is the database's shared
+ *   fence flag, set as soon as the loss is found, before `onLost`. `heartbeatMs` is for tests.
  * @throws If another live process holds the lock
  */
-export function acquireLock(databasePath: string, options: { onLost?: () => void; heartbeatMs?: number } = {}) {
+export function acquireLock(
+    databasePath: string,
+    options: { onLost?: () => void; heartbeatMs?: number; fence?: Int32Array } = {}
+) {
     const lockPath = lockPathFor(databasePath);
     for (let attempt = 0; attempt < 3; attempt++) {
         const token = randomUUID();

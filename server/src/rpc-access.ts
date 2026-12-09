@@ -57,7 +57,7 @@ export function normalizeConfigKey(key: unknown): string {
 
 /**
  * The server's own secrets. A database import carries these over from the
- * database it replaces (`db-import.ts`).
+ * database it replaces (`db/import.ts`).
  */
 export const SERVER_SECRET_CONFIG_KEYS: readonly string[] = [
     'VRCX_ServerTotpSecret',

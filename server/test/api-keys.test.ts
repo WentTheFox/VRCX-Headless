@@ -8,7 +8,7 @@ import path from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { openDatabase } from '../src/db.ts';
+import { openDatabase } from '../src/db/database.ts';
 import { createSession, setServerTotp } from '../src/http-auth.ts';
 import { createHttpServer } from '../src/http-server.ts';
 import { generateTotpSecret } from '../src/totp.ts';
@@ -405,7 +405,7 @@ describe('public-only listener', () => {
             expect((await fetch(`${o}/`)).status).toBe(404);
         } finally {
             await new Promise((r) => server.close(r));
-            handle.close();
+            await handle.close();
             rmSync(dir, { recursive: true, force: true });
         }
     });
@@ -436,7 +436,7 @@ describe('public-only listener failures', () => {
         } finally {
             errorLog.mockRestore();
             await new Promise((r) => server.close(r));
-            handle.close();
+            await handle.close();
             rmSync(dir, { recursive: true, force: true });
         }
     });
@@ -464,7 +464,7 @@ describe('opt-in', () => {
             expect(await page.text()).not.toContain('id="create"');
         } finally {
             await new Promise((r) => server.close(r));
-            handle.close();
+            await handle.close();
             rmSync(dir, { recursive: true, force: true });
         }
     });
@@ -508,7 +508,7 @@ describe('apikeys RPC target', () => {
                 ).result
             ).toBe(true);
         } finally {
-            handle.close();
+            await handle.close();
             rmSync(dir, { recursive: true, force: true });
         }
     });
