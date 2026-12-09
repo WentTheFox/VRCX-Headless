@@ -90,6 +90,16 @@ function differingColumns(reference: Row, replay: Row): string[] {
         .toSorted(byText);
 }
 
+/**
+ * Two "left" rows for one session close that differ only by when the close was noticed: every other column equal,
+ * and the stay lengthened by exactly the delay. Anything else is a real difference, not a moved close.
+ */
+function movesOnlyTheClose(reference: Row, replay: Row): boolean {
+    const others = differingColumns(reference, replay).filter((column) => column !== 'created_at' && column !== 'time');
+    const delay = Date.parse(String(reference.created_at)) - Date.parse(String(replay.created_at));
+    return others.length === 0 && Number(reference.time) - Number(replay.time) === delay;
+}
+
 function isLeft(row: Row): boolean {
     return row.type === 'OnPlayerLeft';
 }
@@ -148,7 +158,10 @@ export function diffTable(table: string, reference: Row[], replay: Row[], facts:
         if (table === 'gamelog_join_leave' && isLeft(row)) {
             const pair = closeRows.find(
                 (other) =>
-                    other.display_name === row.display_name && other.location === row.location && afterClose(row, other)
+                    other.display_name === row.display_name &&
+                    other.location === row.location &&
+                    afterClose(row, other) &&
+                    movesOnlyTheClose(row, other)
             );
             if (pair) {
                 closeRows.splice(closeRows.indexOf(pair), 1);

@@ -1,4 +1,10 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
 import { describe, expect, it } from 'vitest';
+
+import { copyDatabase } from '../scripts/gamelog-replay-copy.ts';
 
 import {
     diffTable,
@@ -74,6 +80,19 @@ describe('game-log replay comparison', () => {
         expect(classes(differences)).toEqual(['leftAtCloseMoved']);
         expect(differences[0].reference).toBe(reference[0]);
         expect(differences[0].replay).toBe(replay[0]);
+    });
+
+    it('does not pair "left" rows that differ in more than the close time', () => {
+        const replay = [joinLeave('2026-02-14T21:44:17.000Z', 'OnPlayerLeft', 'Player 006', 842000)];
+        const wrongUser = [
+            { ...joinLeave('2026-02-14T21:44:21.000Z', 'OnPlayerLeft', 'Player 006', 846000), user_id: 'usr_x' }
+        ];
+        // Noticed 4 s later, but the stay is 10 s longer.
+        const wrongDuration = [joinLeave('2026-02-14T21:44:21.000Z', 'OnPlayerLeft', 'Player 006', 852000)];
+
+        for (const reference of [wrongUser, wrongDuration]) {
+            expect(classes(diffTable('gamelog_join_leave', reference, replay, facts()))).toEqual(['extra', 'missing']);
+        }
     });
 
     it('does not pair a "left" row too far from the close, or for another player', () => {
@@ -161,5 +180,43 @@ describe('game-log replay comparison', () => {
         expect(markdown).toContain('| gamelog_location | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |');
         expect(markdown).toContain('- gamelog_location: time: 1');
         expect(markdown).not.toContain(WORLD);
+    });
+});
+
+describe('game-log replay database copy', () => {
+    it('removes a write-ahead log an earlier run left at the destination', () => {
+        const dir = mkdtempSync(path.join(tmpdir(), 'gamelog-replay-copy-'));
+        try {
+            const from = path.join(dir, 'source.sqlite3');
+            const to = path.join(dir, 'replay.sqlite3');
+            writeFileSync(from, 'fresh');
+            writeFileSync(`${to}-wal`, 'stale');
+            writeFileSync(`${to}-shm`, 'stale');
+
+            copyDatabase(from, to);
+
+            expect(readFileSync(to, 'utf8')).toBe('fresh');
+            expect(existsSync(`${to}-wal`)).toBe(false);
+            expect(existsSync(`${to}-shm`)).toBe(false);
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('copies the source write-ahead log over a stale one', () => {
+        const dir = mkdtempSync(path.join(tmpdir(), 'gamelog-replay-copy-'));
+        try {
+            const from = path.join(dir, 'source.sqlite3');
+            const to = path.join(dir, 'replay.sqlite3');
+            writeFileSync(from, 'fresh');
+            writeFileSync(`${from}-wal`, 'fresh log');
+            writeFileSync(`${to}-wal`, 'stale');
+
+            copyDatabase(from, to);
+
+            expect(readFileSync(`${to}-wal`, 'utf8')).toBe('fresh log');
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
     });
 });

@@ -11,7 +11,7 @@
  * replayed span are deleted and written again by the replay). `--out` receives `report.json`, every difference, and
  * `summary.md`, counts only. The copies hold the VRChat session: delete `--out` afterwards.
  */
-import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -24,6 +24,7 @@ import {
     type Difference,
     type Row
 } from './gamelog-replay-diff.ts';
+import { copyDatabase } from './gamelog-replay-copy.ts';
 
 const REPOSITORY = path.resolve(import.meta.dirname, '../..');
 
@@ -64,14 +65,6 @@ function realOrResolved(file: string): string {
 function isInside(child: string, parent: string): boolean {
     const relative = path.relative(parent, child);
     return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
-}
-
-/** Copies a database with its write-ahead log, so rows not yet checkpointed come along. */
-function copyDatabase(from: string, to: string) {
-    copyFileSync(from, to);
-    for (const suffix of ['-wal', '-shm']) {
-        if (existsSync(from + suffix)) copyFileSync(from + suffix, to + suffix);
-    }
 }
 
 function readRows(databasePath: string, table: string, from: string, to: string) {
