@@ -145,9 +145,9 @@ export async function startHeadlessClient(
         getState,
         getRecords: () => ask('getRecords', []),
         callAction: (store, action, args = []) => ask('callAction', [store, action, args]),
-        async waitForState(path, predicate, timeoutMs = 30_000) {
+        async waitForState(path, predicate, waitMs = 30_000) {
             let value: any;
-            await waitFor(async () => predicate((value = await getState(path))), timeoutMs);
+            await waitFor(async () => predicate((value = await getState(path))), waitMs);
             return value;
         },
         async stop() {

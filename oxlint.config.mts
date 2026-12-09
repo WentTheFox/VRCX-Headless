@@ -14,12 +14,18 @@ export default defineConfig({
             specifier: 'oxlint-plugin-eslint'
         }
     ],
+    // This config lints only the fork's own code: vrcx/ and overlay/ are
+    // ignored below and linted with upstream's config. Overrides cannot set
+    // categories, so the fork's category is set here.
     categories: {
-        correctness: 'off'
+        correctness: 'error',
+        suspicious: 'error',
+        perf: 'error'
     },
     // vrcx/ (upstream, the patches and the overlay copies) is linted with its
     // own config: `pnpm --dir vrcx exec oxlint`.
-    ignorePatterns: ['build/**', 'vrcx/**', 'overlay/**'],
+    // The scan fixtures are deliberately odd code for the contract scanners to read.
+    ignorePatterns: ['build/**', 'vrcx/**', 'overlay/**', 'server/test/contract/fixtures/**'],
     env: {
         // specified in overrides
     },
@@ -93,6 +99,90 @@ export default defineConfig({
         //'vue/no-use-v-if-with-v-for': 'warn',
     },
     overrides: [
+        {
+            // The fork's own code: promises that are dropped or used where a
+            // value is expected, on top of the correctness category.
+            files: ['server/**', 'shared/**', 'client-web/**', 'client-desktop/**', 'scripts/**'],
+            rules: {
+                // Both need strictNullChecks, which the fork's loose project
+                // does not set (AGENTS.md §1, "Language"): they report once
+                // per file instead of linting it.
+                'typescript/no-useless-default-assignment': 'off',
+                'typescript/no-unnecessary-boolean-literal-compare': 'off',
+                // In a project without strict types an untyped mock gains
+                // nothing from a type parameter.
+                'vitest/require-mock-type-parameters': 'off',
+                // The project is not strict, so most values are untyped and an
+                // assertion is how a type is stated at all.
+                'typescript/no-unsafe-type-assertion': 'off',
+                // Node's and VRChat's own field names start with underscores.
+                'eslint/no-underscore-dangle': 'off',
+                // Without strictNullChecks a value typed string or boolean may
+                // still be null or undefined, so String() and Boolean() do
+                // change it, and removing them would change behaviour.
+                'typescript/no-unnecessary-type-conversion': 'off',
+                // Vitest's expect takes a message as its second argument.
+                'vitest/valid-expect': ['error', { maxArgs: 2 }],
+                // The fork turns untyped client input into strings with
+                // String() on purpose, and without strict types the rule
+                // cannot tell such a value from an object: kept as a warning.
+                'typescript/no-base-to-string': 'warn',
+                'typescript/no-floating-promises': 'error',
+                'typescript/no-misused-promises': 'error',
+                'promise/always-return': ['error', { ignoreLastCallback: true }],
+                'promise/no-promise-in-callback': 'warn',
+                'import/no-cycle': 'error',
+                // The upstream facades name the function each declaration
+                // mirrors, and the contract it is held to.
+                'jsdoc/check-tag-names': ['error', { definedTags: ['upstream', 'contract'] }]
+            }
+        },
+        {
+            // The clients never load server code. The RPC codec is the one
+            // shared module until it moves into shared/.
+            files: ['client-web/**', 'client-desktop/**'],
+            rules: {
+                'no-restricted-imports': [
+                    'error',
+                    {
+                        patterns: [
+                            {
+                                group: ['**/server/**', '!**/server/src/rpc-codec.ts'],
+                                message: 'Client code does not import server code.'
+                            }
+                        ]
+                    }
+                ]
+            }
+        },
+        {
+            // Code both sides use depends on neither upstream nor the server.
+            files: ['shared/**'],
+            rules: {
+                'no-restricted-imports': [
+                    'error',
+                    {
+                        patterns: [
+                            {
+                                group: ['**/vrcx/**', '**/server/**'],
+                                message: 'shared/ does not import upstream or server code.'
+                            }
+                        ]
+                    }
+                ]
+            }
+        },
+        {
+            // Tests step through their cases in order, on shared state, and
+            // keep each helper beside the cases that use it.
+            files: ['server/test/**'],
+            rules: {
+                'eslint/no-await-in-loop': 'off',
+                'unicorn/consistent-function-scoping': 'off',
+                // scenario() registers its body as a test (server/test/scenarios/scenario.ts).
+                'vitest/no-standalone-expect': ['error', { additionalTestBlockFunctions: ['scenario'] }]
+            }
+        },
         {
             // front end that uses browser and vue, with custom globals, excluding tests
             files: ['src/**'],

@@ -36,6 +36,7 @@
         "format": "oxfmt",
         "format:check": "oxfmt --check",
         "typecheck": "tsc -p .",
+        "typecheck:upstream": "tsc -p tsconfig.upstream-contract.json",
         "typecheck:js": "pnpm --dir vrcx run typecheck:js",
         "hooks:install": "node scripts/git-hooks.mts install",
         "prepare": "node -e \"const f='scripts/git-hooks.mts';if(require('fs').existsSync(f))require('child_process').spawnSync(process.execPath,[f,'install'],{stdio:'inherit'})\""

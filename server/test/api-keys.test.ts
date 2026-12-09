@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { openDatabase } from '../src/db.ts';
 import { createSession, setServerTotp } from '../src/http-auth.ts';
@@ -52,8 +52,8 @@ describe('API keys', () => {
         const now = Date.now(); // pinned: per-row Date.now() skews durations by 1ms
         const t = (daysAgo, minutes = 0) => new Date(now - daysAgo * 864e5 + minutes * 6e4).toISOString();
         const ms = (m) => m * 6e4;
-        const leave = (user, name, loc, end, minutes) =>
-            `('${end}','OnPlayerLeft','${name}','${loc}','${user}',${ms(minutes)})`;
+        const leave = (userId, name, loc, end, minutes) =>
+            `('${end}','OnPlayerLeft','${name}','${loc}','${userId}',${ms(minutes)})`;
         handle.sqlite.ExecuteNonQuery(
             `INSERT INTO gamelog_location (created_at, location, world_id, world_name, time, group_name) VALUES
              ('${t(2)}','wrld_a:1','wrld_a','A',${ms(60)},''),
@@ -159,10 +159,16 @@ describe('API keys', () => {
         expect(list.status).toBe(200);
         // the 200-day-old stay and the local user are absent
         const rows = list.body.results.map((r) => `${r.userId.slice(-1)}:${r.durationMs / 6e4}:${r.otherPlayerCount}`);
-        expect([...rows].sort()).toEqual(['a:20:0', 'a:30:1', 'a:50:1', 'b:20:1', 'b:30:1']);
+        expect([...rows].toSorted((a, b) => a.localeCompare(b))).toEqual([
+            'a:20:0',
+            'a:30:1',
+            'a:50:1',
+            'b:20:1',
+            'b:30:1'
+        ]);
         // newest first, with real timestamps
         const starts = list.body.results.map((r) => r.start);
-        expect(starts).toEqual([...starts].sort().reverse());
+        expect(starts).toEqual([...starts].toSorted((a, b) => b.localeCompare(a)));
         expect(list.body.results[0].end > list.body.results[0].start).toBe(true);
         expect(list.body.total).toBe(5);
         expect(list.body.results[0]).toHaveProperty('start');
@@ -226,7 +232,7 @@ describe('API keys', () => {
         const { body } = await mint(['users:read']);
         const one = await call('/api/v1/users/usr_00000000-0000-0000-0000-00000000000a', { key: body.key });
         expect(one.body.user).toMatchObject({ displayName: 'Alice', profilePictureUrl: 'https://img/a.png' });
-        expect(Object.keys(one.body.user).sort()).toEqual([
+        expect(Object.keys(one.body.user).toSorted()).toEqual([
             'avatarThumbnailUrl',
             'discordId',
             'displayName',
@@ -398,6 +404,37 @@ describe('public-only listener', () => {
             expect((await fetch(`${o}/api/rpc`, { method: 'POST' })).status).toBe(404);
             expect((await fetch(`${o}/`)).status).toBe(404);
         } finally {
+            await new Promise((r) => server.close(r));
+            handle.close();
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+});
+
+describe('public-only listener failures', () => {
+    it('logs a response that cannot be written and closes the connection', async () => {
+        const { createPublicApiServer } = await import('../src/public-api.ts');
+        const { createApiKey } = await import('../src/api-keys.ts');
+        const { log } = await import('../src/log.ts');
+        const dir = mkdtempSync(path.join(tmpdir(), 'vrcx-headless-pubapi-fail-'));
+        const handle = await openDatabase({ databasePath: path.join(dir, 'VRCX.sqlite3'), create: true });
+        await handle.configRepository.init();
+        const { key } = await createApiKey(handle, { name: 'k', scopes: ['profile:read'] });
+        // JSON.stringify throws on a BigInt, after the route has answered.
+        const server = createPublicApiServer(handle, {
+            apiEnabled: true,
+            getCurrentUser: () => ({ id: 'usr_x', displayName: 1n })
+        });
+        const errorLog = vi.spyOn(log, 'error').mockImplementation(() => {});
+        await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+        const o = `http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}`;
+        try {
+            await expect(fetch(`${o}/api/v1/me`, { headers: { Authorization: `Bearer ${key}` } })).rejects.toThrow(
+                /fetch failed/
+            );
+            expect(errorLog).toHaveBeenCalledWith('Public API response failed', expect.any(Object));
+        } finally {
+            errorLog.mockRestore();
             await new Promise((r) => server.close(r));
             handle.close();
             rmSync(dir, { recursive: true, force: true });

@@ -32,6 +32,8 @@
  * (from a real, RPC-proxied VRChat `/auth` call) and is harmless — the
  * server's upgrade handler only checks the path and the session cookie.
  */
+// The package's types declare only the default export.
+// oxlint-disable-next-line import/no-named-as-default
 import qrcode from 'qrcode-generator';
 
 import { AppDebug } from '../vrcx/src/services/appConfig.js';
@@ -151,9 +153,10 @@ function renderLoginForm(error?: string) {
     // callback like the TOTP route's. Hidden until the answer is in, so the
     // code field never flashes up first.
     form.style.visibility = 'hidden';
-    fetch('/api/oidc/config', { credentials: 'same-origin' })
-        .then((response) => (response.ok ? response.json() : null))
-        .then((config) => {
+    void (async () => {
+        try {
+            const response = await fetch('/api/oidc/config', { credentials: 'same-origin' });
+            const config = response.ok ? await response.json() : null;
             if (config?.enabled && form.isConnected) {
                 input.remove();
                 button.remove();
@@ -163,13 +166,12 @@ function renderLoginForm(error?: string) {
                 link.style.cssText = `${BUTTON_STYLE}text-align:center;text-decoration:none;box-sizing:border-box;`;
                 form.append(link);
             }
-        })
-        .catch(() => {
+        } catch {
             // An older server without the route: the code form stays.
-        })
-        .finally(() => {
+        } finally {
             form.style.visibility = '';
-        });
+        }
+    })();
 
     if (error) {
         const errorText = document.createElement('p');
@@ -181,17 +183,17 @@ function renderLoginForm(error?: string) {
     form.addEventListener('submit', (submitEvent) => {
         submitEvent.preventDefault();
         button.disabled = true;
-        login(input.value)
-            .then((ok) => {
-                if (ok) {
+        void (async () => {
+            try {
+                if (await login(input.value)) {
                     startApp();
                 } else {
                     renderLoginForm('Wrong code.');
                 }
-            })
-            .catch((err) => {
+            } catch (err) {
                 renderLoginForm(err.message ?? 'Could not reach the server.');
-            });
+            }
+        })();
     });
 
     wrapper.append(form);
@@ -253,17 +255,17 @@ function renderSetupForm(secret: string, uri: string, error?: string) {
     form.addEventListener('submit', (submitEvent) => {
         submitEvent.preventDefault();
         button.disabled = true;
-        confirmSetup(secret, input.value)
-            .then((ok) => {
-                if (ok) {
+        void (async () => {
+            try {
+                if (await confirmSetup(secret, input.value)) {
                     startApp();
                 } else {
                     renderSetupForm(secret, uri, "That code didn't match.");
                 }
-            })
-            .catch((err) => {
+            } catch (err) {
                 renderSetupForm(secret, uri, err.message ?? 'Could not reach the server.');
-            });
+            }
+        })();
     });
 
     wrapper.append(form);
@@ -343,23 +345,24 @@ async function refreshSession(): Promise<boolean> {
 }
 
 function startApp() {
-    import('../vrcx/src/app.js');
+    import('../vrcx/src/app.js').catch((err) => {
+        console.error('Could not load the app:', err);
+    });
 }
 
-refreshSession().then((valid) => {
-    if (valid) {
-        startApp();
-        return;
+void (async () => {
+    try {
+        if (await refreshSession()) {
+            startApp();
+            return;
+        }
+        const status = await checkTotpSetupNeeded();
+        if (status.needed) {
+            renderSetupForm(status.secret, status.uri);
+        } else {
+            renderLoginForm();
+        }
+    } catch (err) {
+        renderLoginForm(err.message ?? 'Could not reach the server.');
     }
-    checkTotpSetupNeeded()
-        .then((status) => {
-            if (status.needed) {
-                renderSetupForm(status.secret, status.uri);
-            } else {
-                renderLoginForm();
-            }
-        })
-        .catch((err) => {
-            renderLoginForm(err.message ?? 'Could not reach the server.');
-        });
-});
+})();

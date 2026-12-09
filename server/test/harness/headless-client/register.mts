@@ -54,7 +54,7 @@ if (globalThis.localStorage === undefined) {
         setItem: (key: string, value: string) => void items.set(String(key), String(value)),
         removeItem: (key: string) => void items.delete(String(key)),
         clear: () => items.clear()
-    } as Storage;
+    };
 }
 
 register('../../../hooks.mts', import.meta.url, {

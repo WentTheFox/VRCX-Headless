@@ -51,6 +51,8 @@ import { userRequest } from '../../vrcx/src/api';
 
 import { AppDebug } from '../../vrcx/src/services/appConfig.js';
 
+const noop = () => {};
+
 const USAGE = `vrcx-headless server
 
 Usage: cli.js <command> [options]
@@ -270,7 +272,7 @@ async function runLogin(handle: import('./db.ts').DatabaseHandle, flags: Record<
  * writes alongside the new holder while it shuts down.
  */
 function lockLossSignal(): { lost: Promise<void>; report: () => void } {
-    let report: () => void = () => {};
+    let report: () => void = noop;
     const lost = new Promise<void>((resolve) => {
         report = () => {
             fenceSQLite(new Error('This process lost the database write lock to another one; it no longer writes'));
@@ -606,12 +608,14 @@ async function main() {
                 'Nothing is saved yet — enter the current code from your app below to confirm it was set up correctly.'
             );
             for (;;) {
+                // oxlint-disable-next-line eslint/no-await-in-loop -- each prompt waits for the answer to the last
                 const code = await ask('6-digit code (blank to cancel): ');
                 if (!code) {
                     console.log('Cancelled — no secret was saved.');
                     return 1;
                 }
                 if (verifyTotpCode(secret, code.trim())) {
+                    // oxlint-disable-next-line eslint/no-await-in-loop -- runs once, then returns
                     await setServerTotp(handle, secret);
                     console.log('TOTP secret saved.');
                     return 0;
@@ -687,17 +691,17 @@ async function main() {
         // until `markReady()`.
         const handle: import('./db.ts').DatabaseHandle = {
             databasePath,
-            sqlite: null as any,
-            database: null as any,
-            dbVars: null as any,
+            sqlite: null,
+            database: null,
+            dbVars: null,
             configRepository: null as any,
             close: () => {}
         };
-        let stores: Awaited<ReturnType<typeof bootstrapSession>>['stores'] | null = null;
+        let stores: Awaited<ReturnType<typeof bootstrapSession>>['stores'] = null;
         // `PUT /api/import` (db-import.ts) stages a database and stops the
         // server so the next start swaps it in.
         let importWasStaged = false;
-        let markImportStaged: () => void = () => {};
+        let markImportStaged: () => void = noop;
         const importStaged = new Promise<void>((resolve) => {
             markImportStaged = () => {
                 importWasStaged = true;

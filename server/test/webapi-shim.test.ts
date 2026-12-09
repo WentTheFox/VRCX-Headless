@@ -721,9 +721,9 @@ describe('WebApiShim caches learn from the VRChat API only', () => {
         });
     }
 
-    async function listen(server: import('node:http').Server): Promise<string> {
-        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
-        return `http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}`;
+    async function listen(target: import('node:http').Server): Promise<string> {
+        await new Promise<void>((resolve) => target.listen(0, '127.0.0.1', () => resolve()));
+        return `http://127.0.0.1:${(target.address() as import('node:net').AddressInfo).port}`;
     }
 
     function recorded(): number {

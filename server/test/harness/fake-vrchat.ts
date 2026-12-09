@@ -237,7 +237,7 @@ export async function startFakeVRChat(script: FakeVRChatScript = {}): Promise<Fa
     const unhandled: FakeRequest[] = [];
     const offLoopback: string[] = [];
 
-    const server = http.createServer(async (req, res) => {
+    const respond = async (req: http.IncomingMessage, res: http.ServerResponse) => {
         // A proxied plain-HTTP request names its absolute URL.
         if (req.url && !req.url.startsWith('/')) {
             offLoopback.push(`${req.method} ${req.url}`);
@@ -269,6 +269,14 @@ export async function startFakeVRChat(script: FakeVRChatScript = {}): Promise<Fa
         const body = reply.body === undefined ? '' : JSON.stringify(reply.body);
         res.writeHead(reply.status ?? 200, { 'Content-Type': 'application/json', ...reply.headers });
         res.end(body);
+    };
+    const server = http.createServer((req, res) => {
+        respond(req, res).catch((err) => {
+            if (!res.headersSent) {
+                res.writeHead(500);
+            }
+            res.end(err instanceof Error ? err.message : String(err));
+        });
     });
 
     // A proxied HTTPS request or WebSocket asks to tunnel to its host.

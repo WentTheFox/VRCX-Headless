@@ -9,10 +9,11 @@
  * helper outside the facade's files, is not scanned; upstream's facade builds
  * its SQL with templates, so review a change to either by hand.
  */
-import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import ts from 'typescript';
+
+import { lineOf, parseSource } from './scan.ts';
 
 /**
  * Why a reviewed `${…}` cannot carry a caller's value into SQL:
@@ -211,13 +212,7 @@ export function scanDatabaseInterpolations(
 
     for (const filePath of files) {
         const file = path.basename(filePath);
-        const source = ts.createSourceFile(
-            filePath,
-            readFileSync(filePath, 'utf8'),
-            ts.ScriptTarget.Latest,
-            true,
-            ts.ScriptKind.JS
-        );
+        const source = parseSource(filePath);
         const methods = collectMethods(source);
         methodsPerFile[file] = methods.size;
 
@@ -234,7 +229,7 @@ export function scanDatabaseInterpolations(
             if (ts.isTemplateExpression(node) && !cannotReachSql(node)) {
                 for (const span of node.templateSpans) {
                     const expression = span.expression;
-                    const line = source.getLineAndCharacterOfPosition(expression.getStart(source)).line + 1;
+                    const line = lineOf(expression);
                     const method = methodOf(node);
                     const text = expression.getText(source);
                     const key = `${file}:${method}:${text}`;
