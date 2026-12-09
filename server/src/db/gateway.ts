@@ -32,6 +32,7 @@ import { clearTimeout, setTimeout } from 'node:timers';
 
 import { log } from '../log.ts';
 import { normaliseArgs, type BindValue, type SQLiteArgs, type StatementMethod } from './driver.ts';
+import { FENCE_MESSAGE, isFenced } from './fence.ts';
 import { GatewayStats, type GatewayFigures } from './gateway-stats.ts';
 import { callScope, currentLane, type Lane, type Scope } from './scopes.ts';
 import type { WriterReply } from './worker-protocol.ts';
@@ -177,9 +178,15 @@ export class Gateway {
         };
     }
 
-    /** Waits for what is held and in flight, then closes the worker. */
+    /**
+     * Waits for what is held and in flight, then closes the worker. Once the
+     * database is fenced nothing held may run, so it is failed at once.
+     */
     async close(): Promise<void> {
         this.stopAccepting();
+        if (isFenced()) {
+            this.#failHeld(new Error(FENCE_MESSAGE));
+        }
         await this.idle();
         this.#clearStallTimer();
         this.#stats.stop();
@@ -397,11 +404,16 @@ export class Gateway {
         }
         this.#dead = new Error(`The database writer is gone: ${cause.message}`);
         this.#clearStallTimer();
+        this.#failHeld(this.#dead);
+    }
+
+    /** Rejects every statement not yet posted. */
+    #failHeld(err: Error) {
         this.#beginWaiting = null;
         const held = this.#held;
         this.#held = [];
         for (const item of held) {
-            item.reject(this.#dead);
+            item.reject(err);
         }
         this.#notifyIfIdle();
     }

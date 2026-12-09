@@ -21,6 +21,7 @@ Upstream declines UI PRs (`.github/CONTRIBUTING.md`), so **everything we diverge
                     ┌──────────────────────────────────────────┐
                     │  server/   (Node, headless)               │
                     │  ── sole owner of VRCX.sqlite3 ──         │
+                    │  • SQLite in a worker thread              │
                     │  • runs src/services/database/** verbatim │
                     │  • VRChat REST  (undici + tough-cookie)   │
                     │  • VRChat pipeline WebSocket              │
@@ -96,7 +97,7 @@ This is headless mode. The Electron client also has a **local mode** (`VRCX_Desk
 | `server/**` | ours | The headless server. Setup: `server/README.md`. |
 | `client-web/**` | ours | Browser-client shims. |
 | `client-desktop/**` | ours | Desktop-agent shims + server-connection gate. Build: `client-desktop/README.md`. |
-| `server/src/db/**` | ours | The only fork code that opens a SQLite connection (`node:sqlite`, enforced by lint outside tests): the `window.SQLite` shim, the time-slicer, `openDatabase`/`migrate`, the start-up backup, the database import and the SQLite version floor. |
+| `server/src/db/**` | ours | The only fork code that opens a SQLite connection (`node:sqlite`, enforced by lint outside tests): the `window.SQLite` shim, the writer worker and its gateway, the time-slicer, `openDatabase`/`migrate`, the start-up backup, the database import and the SQLite version floor. |
 | `server/src/api-keys*.ts`, `public-api*.ts` | ours | Opt-in read-only external API (`VRCX_API_ENABLED`); see [`docs/external-api.md`](docs/external-api.md). |
 | `.github/CODEOWNERS` | ours | Makes the `main` ruleset's code-owner review apply to everyone but the owner. |
 | `AGENTS.md` (`CLAUDE.md` imports it) | ours | This file. |
@@ -148,7 +149,9 @@ A behavioural port of `Dotnet/SQLite.cs` onto `node:sqlite` (`server/test/sqlite
 
 Parameters are coerced (`undefined`→null, `boolean`→0/1, `Date`→`toJSON()`, anything else throws). PRAGMAs mirror `SQLite.cs`: `locking_mode=NORMAL`, `busy_timeout=5000`, `journal_mode=WAL`; plus `synchronous=FULL`, set explicitly although it is the build's default, so an acknowledged write survives a power loss.
 
-`window.SQLite` sits behind a time-slicer (`server/src/db/sqlite-pacer.ts`), because `node:sqlite` runs synchronously and an upstream loop of un-awaited writes would hold the event loop for seconds. Statements run at once until the current turn has used 50 ms, then queue and run in 50 ms slices. A transaction belongs to the `database` facade call that issued its `BEGIN` (an `AsyncLocalStorage` scope from `scopeDatabaseCalls`, installed in `server/src/db/database.ts`): its owner's statements run uncut, everyone else's wait until it closes, and an owner silent for 5 s while others wait is rolled back. Server code holding `handle.sqlite` directly stays synchronous. `serve`, `pipeline` and `login` flush the queue (`flushPacedSQLite`) before closing.
+`node:sqlite` runs synchronously, so `serve`, `pipeline` and `login` open the database on a writer worker thread (`server/src/db/writer-worker.ts`), and `window.SQLite` is a gateway to it (`server/src/db/gateway.ts`), whose methods return promises. A transaction belongs to the `database` facade call that issued its `BEGIN` (an `AsyncLocalStorage` scope from `scopeDatabaseCalls`, `server/src/db/scopes.ts`): its owner's statements go first, everyone else's wait until it closes, and an owner silent for 5 s while others wait is rolled back. Interactive work (pipeline frames, client requests) is posted before background work. Fork code reaches the database through `handle.sql` (the same object as `window.SQLite`) or upstream's `sqliteService`, never a connection of its own. Closing the handle writes everything queued first, unless the lock is lost (the shared fence in `server/src/db/fence.ts` fails it all at once); a worker that dies ends the process with exit code 1.
+
+The short commands (`info`, `migrate`, `tables`, `query`, …) keep a direct connection on the main thread (`handle.sqlite`, synchronous), with `window.SQLite` behind a time-slicer (`server/src/db/sqlite-pacer.ts`) that runs statements in 50 ms slices under the same transaction rules.
 
 ### 3.4 Database location (`server/src/paths.ts`)
 
@@ -187,7 +190,7 @@ All in `server/src/globals.ts`:
 | `history` | vue-router reads `history.state` once the `document` polyfill makes it think it's in a browser | polyfill (`mountHeadlessApp()` uses memory history) |
 | `WebSocket` sends no `User-Agent` | Cloudflare drops the pipeline handshake (1006, endless reconnect) | wrapper adds one |
 | `window` | aliasing it to `globalThis` would defeat SSR guards in `@tanstack/query-core`/`@vueuse/core` | `Proxy`; `window.X = Y` writes mirror onto `globalThis` |
-| 250 ms per-address connect timeout | Without IPv6, both IPv4 addresses time out: `fetch failed (ETIMEDOUT … ENETUNREACH …)`. **Synchronous work holding the event loop for 250 ms causes the same error on a healthy network**, so read it as "was the server busy?" first | `installConnectAttemptTimeout` raises it to 2.5 s (a higher `NODE_OPTIONS` value is kept). Long jobs must yield, e.g. `server/src/seen-avatars.ts`'s batched backfill |
+| 250 ms per-address connect timeout | Without IPv6, both IPv4 addresses time out: `fetch failed (ETIMEDOUT … ENETUNREACH …)`. **Synchronous work holding the event loop for 250 ms causes the same error on a healthy network**, so read it as "was the server busy?" first | `installConnectAttemptTimeout` raises it to 2.5 s (a higher `NODE_OPTIONS` value is kept). Long main-thread jobs must yield, e.g. `server/src/seen-avatars.ts`'s batched backfill; database statements run on the writer worker and no longer hold the loop |
 
 ### 3.8 Schema version
 

@@ -244,12 +244,13 @@ export class WebApiShim {
 
     SetCookies(blob: string) {
         this.#cookies.deserialize(blob);
-        this.#cookies.save();
+        // Not awaited, as WebApi.cs does not wait for the write; a failed save logs itself.
+        void this.#cookies.save();
         this.#sessionUser = null;
     }
 
     ClearCookies() {
-        this.#cookies.clear();
+        void this.#cookies.clear();
         this.#sessionUser = null;
     }
 
@@ -393,7 +394,7 @@ export class WebApiShim {
             const authBefore = this.#cookies.valueFor(url, 'auth');
             if (setCookie.length > 0) {
                 this.#cookies.store(setCookie, url);
-                this.#cookies.save();
+                void this.#cookies.save();
             }
             if (this.#cookies.valueFor(url, 'auth') !== authBefore) {
                 // A new session, perhaps waiting for a second factor: its user is known once `auth/user` names it.

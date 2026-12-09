@@ -27,22 +27,23 @@ export const ACTIVITY_SESSION_RULES_KEY = 'VRCXHeadless_ActivitySessionRules';
 /**
  * Empties every activity cache table, for every user.
  */
-export function clearActivityCache(
-    sqlite: import('./db/connection.ts').SQLiteShim
-): { name: string; cleared: number }[] {
-    const tableNames = sqlite
-        .Execute(
-            "SELECT name FROM sqlite_schema WHERE type = 'table' AND (" +
-                "name LIKE '%\\_activity_sessions_v2' ESCAPE '\\' OR " +
-                "name LIKE '%\\_activity_sync_state_v2' ESCAPE '\\' OR " +
-                "name LIKE '%\\_activity_bucket_cache_v2' ESCAPE '\\'" +
-                ')'
-        )
-        .map((row) => String(row[0]));
-    return tableNames.map((name) => {
+export async function clearActivityCache(
+    sql: import('./db/database.ts').SQLiteContract
+): Promise<{ name: string; cleared: number }[]> {
+    const rows = await sql.Execute(
+        "SELECT name FROM sqlite_schema WHERE type = 'table' AND (" +
+            "name LIKE '%\\_activity_sessions_v2' ESCAPE '\\' OR " +
+            "name LIKE '%\\_activity_sync_state_v2' ESCAPE '\\' OR " +
+            "name LIKE '%\\_activity_bucket_cache_v2' ESCAPE '\\'" +
+            ')'
+    );
+    const cleared: { name: string; cleared: number }[] = [];
+    for (const [table] of rows) {
+        const name = String(table);
         const quoted = `"${name.replaceAll('"', '""')}"`;
-        return { name, cleared: Number(sqlite.ExecuteNonQuery(`DELETE FROM ${quoted}`)) };
-    });
+        cleared.push({ name, cleared: Number(await sql.ExecuteNonQuery(`DELETE FROM ${quoted}`)) });
+    }
+    return cleared;
 }
 
 /**
@@ -52,14 +53,14 @@ export function clearActivityCache(
  * @returns Whether it was cleared
  */
 export async function resetActivityCacheIfRulesChanged(handle: {
-    sqlite: import('./db/connection.ts').SQLiteShim;
+    sql: import('./db/database.ts').SQLiteContract;
     configRepository: any;
 }): Promise<boolean> {
     const stored = await handle.configRepository.getString(ACTIVITY_SESSION_RULES_KEY, '');
     if (stored === ACTIVITY_SESSION_RULES) {
         return false;
     }
-    const cleared = clearActivityCache(handle.sqlite);
+    const cleared = await clearActivityCache(handle.sql);
     await handle.configRepository.setString(ACTIVITY_SESSION_RULES_KEY, ACTIVITY_SESSION_RULES);
     const rows = cleared.reduce((total, table) => total + table.cleared, 0);
     log.info(

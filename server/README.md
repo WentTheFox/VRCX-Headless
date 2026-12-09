@@ -105,7 +105,7 @@ pnpm run server -- login
 - `dedupe-group-changes [--apply] [--force]`: remove duplicate `groupChange` notifications (same group and message within 10 s). Dry run unless `--apply`, which writes a `.pre-dedupe-<timestamp>.bak` first
 - `check-update [--force] [--json]`: is there a newer upstream VRCX release, and does this fork have a matching one? Exits 1 when a sync is needed and no fork release exists; `--force` bypasses the 6 h cache
 - `update-web-bundle [--force]`: install the newest web client bundle now (`--force` bypasses the 30-minute cache)
-- `login` / `whoami` / `logout`: VRChat session (`logout` keeps saved credentials)
+- `login` / `whoami` / `logout`: VRChat session (`logout` keeps saved credentials). `login` runs its database work on a worker thread, as `serve` does, but takes no write lock
 - `pipeline`: stream VRChat pipeline events
 - `setup-totp`: set the TOTP secret protecting `serve`
 - `import <file>`: replace this server's database with a desktop `VRCX.sqlite3` (see [Importing a desktop database](#importing-a-desktop-database))

@@ -76,7 +76,7 @@ async function resolveSelfId(
  * @returns Newest
  * first
  */
-function computeTogether(
+async function computeTogether(
     handle: import('./db/database.ts').DatabaseHandle,
     selfId: string,
     {
@@ -85,14 +85,14 @@ function computeTogether(
         days,
         maxOthers
     }: { userId?: string; userIds?: Set<string>; days: number; maxOthers: number | null }
-): { userId: string; start: string; end: string; durationMs: number; otherPlayerCount: number }[] {
+): Promise<{ userId: string; start: string; end: string; durationMs: number; otherPlayerCount: number }[]> {
     const since = new Date(Date.now() - days * DAY_MS).toISOString();
-    const stays = handle.sqlite.Execute(
+    const stays = await handle.sql.Execute(
         `SELECT created_at, location, time FROM gamelog_location
          WHERE created_at >= @since AND time > 0 AND location != ''`,
         { '@since': since }
     );
-    const leaves = handle.sqlite.Execute(
+    const leaves = await handle.sql.Execute(
         `SELECT user_id, location, created_at, time FROM gamelog_join_leave
          WHERE type = 'OnPlayerLeft' AND user_id != '' AND time > 0
            AND created_at >= @since`,
@@ -399,7 +399,7 @@ function togetherHandler(fromPath: boolean) {
     return async ({ handle, getCurrentUser, url, params }) => {
         const days = Math.max(1, intParam(url.searchParams.get('days'), MAX_DAYS, MAX_DAYS));
         const maxRaw = url.searchParams.get('maxOthers');
-        const all = computeTogether(handle, await resolveSelfId(handle, getCurrentUser), {
+        const all = await computeTogether(handle, await resolveSelfId(handle, getCurrentUser), {
             userId: fromPath ? params.userId : undefined,
             days,
             maxOthers: maxRaw === null ? null : intParam(maxRaw, 0, 1e6)
@@ -578,7 +578,7 @@ export const routes: Route[] = [
             const maxOthers = typeof body.maxOthers === 'number' ? num(body.maxOthers, 0, 1e6) : null;
             const limit = Math.max(1, num(body.limit, DEFAULT_LIMIT, MAX_LIMIT));
             const offset = num(body.offset, 0, 1e9);
-            const all = computeTogether(handle, await resolveSelfId(handle, getCurrentUser), {
+            const all = await computeTogether(handle, await resolveSelfId(handle, getCurrentUser), {
                 userIds: new Set(ids),
                 days,
                 maxOthers

@@ -13,7 +13,8 @@ import { createSession, setServerTotp } from '../src/http-auth.ts';
 import { createHttpServer } from '../src/http-server.ts';
 import { generateTotpSecret } from '../src/totp.ts';
 
-describe('API keys', () => {
+// The time-together routes read through `handle.sql`, so run them on both kinds of connection.
+describe.each(['direct', 'worker'] as const)('API keys, %s connection', (connection) => {
     let dir, handle, server, origin, session;
     const user = {
         id: 'usr_me',
@@ -42,7 +43,8 @@ describe('API keys', () => {
         dir = mkdtempSync(path.join(tmpdir(), 'vrcx-headless-apikeys-'));
         handle = await openDatabase({
             databasePath: path.join(dir, 'VRCX.sqlite3'),
-            create: true
+            create: true,
+            connection
         });
         await handle.configRepository.init();
         await setServerTotp(handle, generateTotpSecret());
@@ -54,7 +56,7 @@ describe('API keys', () => {
         const ms = (m) => m * 6e4;
         const leave = (user, name, loc, end, minutes) =>
             `('${end}','OnPlayerLeft','${name}','${loc}','${user}',${ms(minutes)})`;
-        handle.sqlite.ExecuteNonQuery(
+        await handle.sql.ExecuteNonQuery(
             `INSERT INTO gamelog_location (created_at, location, world_id, world_name, time, group_name) VALUES
              ('${t(2)}','wrld_a:1','wrld_a','A',${ms(60)},''),
              ('${t(1)}','wrld_a:2','wrld_a','A',${ms(30)},''),
@@ -64,7 +66,7 @@ describe('API keys', () => {
         // wrld_a:1 — Alice 1-on-1 for 20min, then Bob joins; both stay.
         // wrld_a:2 — Alice and Bob together the whole 30min.
         // wrld_a:3 — 200 days ago, outside the window.
-        handle.sqlite.ExecuteNonQuery(
+        await handle.sql.ExecuteNonQuery(
             `INSERT INTO gamelog_join_leave (created_at, type, display_name, location, user_id, time) VALUES
              ${[
                  leave('usr_00000000-0000-0000-0000-00000000000a', 'Alice', 'wrld_a:1', t(2, 50), 50),
@@ -114,7 +116,7 @@ describe('API keys', () => {
 
     afterAll(async () => {
         await new Promise((r) => server.close(r));
-        handle.close();
+        await handle.close();
         rmSync(dir, { recursive: true, force: true });
     });
 

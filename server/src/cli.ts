@@ -42,7 +42,7 @@ import {
     wsState
 } from './session.ts';
 import { fenceSQLite, flushPacedSQLite } from './db/connection.ts';
-import { FENCE_MESSAGE } from './db/fence.ts';
+import { FENCE_MESSAGE, fenceFlag } from './db/fence.ts';
 import { generateTotpSecret, totpProvisioningUri, verifyTotpCode } from './totp.ts';
 import { checkForUpdate } from './update-check.ts';
 import { publicOriginFromEnv } from './request-origin.ts';
@@ -210,7 +210,7 @@ function parseArgs(argv: string[]) {
 async function bootstrapSession(
     handle: import('./db/database.ts').DatabaseHandle
 ): Promise<Awaited<ReturnType<typeof mountHeadlessApp>>> {
-    installWebApi(handle, { userAgent: buildUserAgent(readVersion()) });
+    await installWebApi(handle, { userAgent: buildUserAgent(readVersion()) });
     return mountHeadlessApp();
 }
 
@@ -283,8 +283,24 @@ function lockLossSignal(): { lost: Promise<void>; report: () => void } {
 }
 
 /**
+ * The writer worker's death, as a promise. It is logged here; the process
+ * then shuts down and exits non-zero, as on a lost lock, since a writer
+ * started again in this process could resume inside a transaction.
+ */
+function writerExitSignal(): { exited: Promise<void>; report: (err: Error) => void } {
+    let report: (err: Error) => void = () => {};
+    const exited = new Promise<void>((resolve) => {
+        report = (err) => {
+            log.error('The database writer stopped unexpectedly; shutting down', { message: err.message });
+            resolve(undefined);
+        };
+    });
+    return { exited, report };
+}
+
+/**
  * Waits for Ctrl-C/SIGTERM, or for the write lock to be lost (`lock.ts` has
- * already logged that).
+ * already logged that), or for the database writer to die.
  *
  * @param [importStaged] Resolves once a database import is staged: a clean stop, so it is applied on
  *   restart
@@ -292,12 +308,14 @@ function lockLossSignal(): { lost: Promise<void>; report: () => void } {
  */
 function waitForShutdown(
     lockLost: Promise<void>,
+    writerExited: Promise<void>,
     importStaged: Promise<void> = new Promise(() => {})
 ): Promise<boolean> {
     return new Promise((resolve) => {
         process.on('SIGINT', () => resolve(false));
         process.on('SIGTERM', () => resolve(false));
         void lockLost.then(() => resolve(true));
+        void writerExited.then(() => resolve(true));
         void importStaged.then(() => resolve(false));
     });
 }
@@ -391,7 +409,7 @@ async function main() {
                     'stop it first (it will rebuild correctly on restart), or pass --force to reset anyway.'
             );
         }
-        const cleared = clearActivityCache(handle.sqlite);
+        const cleared = await clearActivityCache(handle.sql);
         for (const { name, cleared: count } of cleared) {
             console.log(`cleared ${String(count).padStart(9)} row(s) from ${name}`);
         }
@@ -519,13 +537,14 @@ async function main() {
     }
 
     if (command === 'login') {
-        const handle = await openDatabase({ ...openOptions, create: false });
+        // On the writer worker like the long-running commands, but without
+        // the write lock: a login beside a running `serve` is allowed.
+        const handle = await openDatabase({ ...openOptions, create: false, connection: 'worker' });
         try {
             return await runLogin(handle, flags);
         } finally {
-            // Write whatever the time-slicer still holds before the connection goes.
-            await flushPacedSQLite();
-            handle.close();
+            // Writes whatever is still queued before the connection goes.
+            await handle.close();
         }
     }
 
@@ -543,6 +562,8 @@ async function main() {
             console.log(`endpoint : ${AppDebug.endpointDomain}`);
             return 0;
         } finally {
+            // The cookie jar saves through the time-slicer, which may still hold the write.
+            await flushPacedSQLite();
             handle.close();
         }
     }
@@ -555,21 +576,37 @@ async function main() {
             console.log('Logged out; saved credentials kept.');
             return 0;
         } finally {
+            await flushPacedSQLite();
             handle.close();
         }
     }
 
     if (command === 'pipeline') {
-        const handle = await openDatabase({ ...openOptions, create: false });
+        const databasePath = openOptions.databasePath
+            ? path.resolve(openOptions.databasePath)
+            : resolveDatabasePath().databasePath;
+        if (!existsSync(databasePath)) {
+            // Its usual "No VRCX database at ..." error, before the lock.
+            await openDatabase({ ...openOptions, create: false });
+        }
+        // The lock before the writer opens the file, as `serve` does.
+        await waitForForeignLock(databasePath);
         const lockLoss = lockLossSignal();
+        const writerExit = writerExitSignal();
+        acquireLock(databasePath, { onLost: lockLoss.report, fence: fenceFlag });
+        installLockReleaseOnExit(databasePath);
+        let handle: import('./db/database.ts').DatabaseHandle;
         try {
-            await waitForForeignLock(handle.databasePath);
-            acquireLock(handle.databasePath, { onLost: lockLoss.report });
+            handle = await openDatabase({
+                ...openOptions,
+                create: false,
+                connection: 'worker',
+                onWriterExit: writerExit.report
+            });
         } catch (err) {
-            handle.close();
+            releaseLock(databasePath);
             throw err;
         }
-        installLockReleaseOnExit(handle.databasePath);
         const { stores } = await bootstrapSession(handle);
         const user = await restoreSession(stores);
         if (!user?.id) {
@@ -589,15 +626,12 @@ async function main() {
             lastMessageCount = wsState.messageCount;
             console.log(`pipeline messages received: ${wsState.messageCount}`);
         }, 1000);
-        const lostLock = await waitForShutdown(lockLoss.lost);
+        const lostLock = await waitForShutdown(lockLoss.lost, writerExit.exited);
         clearInterval(interval);
-        // Write whatever the time-slicer still holds before the connection
-        // goes, unless the lock is gone: the fence would reject it all anyway.
-        if (!lostLock) {
-            await flushPacedSQLite();
-        }
+        // Writes whatever is still queued, unless the lock is gone: the fence
+        // fails it all at once. The lock goes only after the writer has closed.
+        await handle.close();
         releaseLock(handle.databasePath);
-        handle.close();
         console.log(`\nReceived ${wsState.messageCount} events (${wsState.bytesReceived} bytes)`);
         return lostLock ? 1 : 0;
     }
@@ -685,7 +719,8 @@ async function main() {
         // A lock left by a hard-killed container is waited out first.
         await waitForForeignLock(databasePath);
         const lockLoss = lockLossSignal();
-        acquireLock(databasePath, { onLost: lockLoss.report });
+        const writerExit = writerExitSignal();
+        acquireLock(databasePath, { onLost: lockLoss.report, fence: fenceFlag });
         installLockReleaseOnExit(databasePath);
 
         // Filled in by `openDatabase()` below. The HTTP listener starts
@@ -775,7 +810,15 @@ async function main() {
                 });
             }
 
-            Object.assign(handle, await openDatabase({ ...openOptions, create: false }));
+            Object.assign(
+                handle,
+                await openDatabase({
+                    ...openOptions,
+                    create: false,
+                    connection: 'worker',
+                    onWriterExit: writerExit.report
+                })
+            );
             await warnIgnoredUpdateRepo(handle.configRepository);
             await warnPrimaryPasswordStored(handle.configRepository);
             // Before the stores load: a change to how sessions are counted
@@ -828,7 +871,7 @@ async function main() {
             });
         } catch (err) {
             markFailed(err);
-            handle.close();
+            await handle.close();
             releaseLock(databasePath);
             throw err;
         }
@@ -862,7 +905,7 @@ async function main() {
             );
         }
 
-        const lostLock = await waitForShutdown(lockLoss.lost, importStaged);
+        const lostLock = await waitForShutdown(lockLoss.lost, writerExit.exited, importStaged);
 
         console.log(
             importWasStaged
@@ -888,13 +931,10 @@ async function main() {
         }, 2000);
         await closed;
         clearTimeout(grace);
-        // Write whatever the time-slicer still holds before the connection
-        // goes, unless the lock is gone: the fence would reject it all anyway.
-        if (!lostLock) {
-            await flushPacedSQLite();
-        }
+        // Writes whatever is still queued, unless the lock is gone: the fence
+        // fails it all at once. The lock goes only after the writer has closed.
+        await handle.close();
         releaseLock(handle.databasePath);
-        handle.close();
         if (importWasStaged && !lostLock) {
             return IMPORT_EXIT_CODE;
         }

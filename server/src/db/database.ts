@@ -69,10 +69,18 @@ export type DatabaseHandle = {
 /**
  * @param [options] `connection`: `'direct'` (the default) opens the file on
  *   this thread, behind the time-slicer; `'worker'` starts the writer worker
- *   and installs a gateway to it as `window.SQLite`.
+ *   and installs a gateway to it as `window.SQLite`. `onWriterExit` is called
+ *   if that worker dies while the database is open: the process must then
+ *   exit, since a writer started again could resume inside a transaction.
  */
 export async function openDatabase(
-    options: { readOnly?: boolean; create?: boolean; databasePath?: string; connection?: 'direct' | 'worker' } = {}
+    options: {
+        readOnly?: boolean;
+        create?: boolean;
+        databasePath?: string;
+        connection?: 'direct' | 'worker';
+        onWriterExit?: (err: Error) => void;
+    } = {}
 ): Promise<DatabaseHandle> {
     const resolved = resolveDatabasePath();
     const databasePath = options.databasePath ? path.resolve(options.databasePath) : resolved.databasePath;
@@ -92,6 +100,9 @@ export async function openDatabase(
     let close: () => Promise<void>;
     if (options.connection === 'worker') {
         const writer = await startWriterWorker(databasePath, { readOnly: options.readOnly === true });
+        if (options.onWriterExit) {
+            writer.onExit(options.onWriterExit);
+        }
         const gateway = new Gateway(writer);
         globalThis.SQLite = gateway;
         close = () => gateway.close();

@@ -3,10 +3,17 @@
  * same VRCX.sqlite3 stays readable by the desktop app. These tests pin that
  * format; if they fail after an upstream merge, check WebApi.cs first.
  */
-import { describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+import { describe, expect, it, vi } from 'vitest';
 
 import { CookieStore } from '../src/cookies.ts';
 import { SQLiteShim } from '../src/db/connection.ts';
+import { Gateway } from '../src/db/gateway.ts';
+import { startWriterWorker } from '../src/db/writer-client.ts';
+import { log } from '../src/log.ts';
 
 function decode(blob: string): any[] {
     return JSON.parse(Buffer.from(blob, 'base64').toString('utf8'));
@@ -95,12 +102,12 @@ describe('CookieStore', () => {
         expect(() => store.deserialize('not base64 at all!!')).not.toThrow();
     });
 
-    it('persists through the cookies table and reloads', () => {
+    it('persists through the cookies table and reloads', async () => {
         const sqlite = new SQLiteShim().open(':memory:');
         try {
-            const store = new CookieStore().attach(sqlite);
+            const store = await new CookieStore().attach(sqlite);
             store.store(['auth=persisted; Path=/; Domain=.vrchat.cloud'], 'https://api.vrchat.cloud/');
-            store.save();
+            await store.save();
 
             // The `cookies` table is created by the C# side, not by the JS
             // migration layer, so the store has to create it itself.
@@ -108,23 +115,89 @@ describe('CookieStore', () => {
             expect(rows).toHaveLength(1);
             expect(rows[0][0]).toBe('default');
 
-            const reloaded = new CookieStore().attach(sqlite).load();
+            const reloaded = await (await new CookieStore().attach(sqlite)).load();
             expect(reloaded.headerFor('https://api.vrchat.cloud/')).toBe('auth=persisted');
+            expect(reloaded.isDirty).toBe(false);
         } finally {
             sqlite.close();
         }
     });
 
-    it('clearing empties the jar and the stored row', () => {
+    it('clearing empties the jar and the stored row', async () => {
         const sqlite = new SQLiteShim().open(':memory:');
         try {
-            const store = new CookieStore().attach(sqlite);
+            const store = await new CookieStore().attach(sqlite);
             store.store(['auth=gone; Path=/'], 'https://api.vrchat.cloud/');
-            store.save();
-            store.clear();
+            await store.save();
+            await store.clear();
 
             expect(store.headerFor('https://api.vrchat.cloud/')).toBe('');
             expect(decode(String(sqlite.Execute('SELECT `value` FROM `cookies`')[0][0]))).toEqual([]);
+        } finally {
+            sqlite.close();
+        }
+    });
+
+    it('keeps a cookie set while a save is in flight for the next save', async () => {
+        const dir = mkdtempSync(path.join(tmpdir(), 'vrcx-cookies-'));
+        const writer = await startWriterWorker(path.join(dir, 'VRCX.sqlite3'), {
+            fence: new Int32Array(new SharedArrayBuffer(4))
+        });
+        const gateway = new Gateway(writer, { monitor: false });
+        try {
+            const store = await new CookieStore().attach(gateway);
+            store.store(['auth=first; Path=/'], 'https://api.vrchat.cloud/');
+            const saving = store.save();
+            // The write is with the worker; this cookie is not in it.
+            store.store(['twoFactorAuth=second; Path=/'], 'https://api.vrchat.cloud/');
+            await saving;
+            expect(store.isDirty).toBe(true);
+            await store.save();
+            expect(store.isDirty).toBe(false);
+
+            const reloaded = await (await new CookieStore().attach(gateway)).load();
+            expect(reloaded.headerFor('https://api.vrchat.cloud/')).toBe('auth=first; twoFactorAuth=second');
+        } finally {
+            await gateway.close();
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('stays dirty when a save fails, so the next one writes', async () => {
+        vi.spyOn(log, 'error').mockImplementation(() => {});
+        let fail = true;
+        const sql = {
+            Execute: async () => [],
+            ExecuteJson: async () => '[]',
+            ExecuteInsert: async () => 0,
+            ExecuteNonQuery: vi.fn(async (statement: string) => {
+                if (fail && statement.startsWith('INSERT')) {
+                    throw new Error('database is locked');
+                }
+                return 1;
+            })
+        };
+        try {
+            const store = await new CookieStore().attach(sql);
+            store.store(['auth=a; Path=/'], 'https://api.vrchat.cloud/');
+            await store.save();
+            expect(store.isDirty).toBe(true);
+            expect(log.error).toHaveBeenCalledWith('Failed to save cookies: database is locked');
+
+            fail = false;
+            await store.save();
+            expect(store.isDirty).toBe(false);
+        } finally {
+            vi.restoreAllMocks();
+        }
+    });
+
+    it('loads nothing from a fresh database', async () => {
+        const sqlite = new SQLiteShim().open(':memory:');
+        try {
+            const store = await (await new CookieStore().attach(sqlite)).load();
+            expect(store.headerFor('https://api.vrchat.cloud/')).toBe('');
+            expect(store.isDirty).toBe(false);
         } finally {
             sqlite.close();
         }

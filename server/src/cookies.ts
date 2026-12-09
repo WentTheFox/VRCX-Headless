@@ -88,13 +88,25 @@ function fromDotNetCookie(entry: Record<string, any>): { cookie: Cookie; url: st
 
 export class CookieStore {
     #jar: CookieJar = new CookieJar();
-    #sqlite: import('./db/connection.ts').SQLiteShim | null = null;
+    #sql: import('./db/database.ts').SQLiteContract | null = null;
     #dirty = false;
+    /**
+     * Counts every change to the jar. A save is asynchronous, so a cookie set
+     * while it is in flight must keep the jar dirty: the save only clears the
+     * flag if nothing changed after it took its copy.
+     */
+    #changes = 0;
 
-    attach(sqlite: import('./db/connection.ts').SQLiteShim) {
-        this.#sqlite = sqlite;
-        sqlite.ExecuteNonQuery('CREATE TABLE IF NOT EXISTS `cookies` (`key` TEXT PRIMARY KEY, `value` TEXT)');
+    /** @param sql `handle.sql`: the writer worker's gateway, or the in-process connection */
+    async attach(sql: import('./db/database.ts').SQLiteContract) {
+        this.#sql = sql;
+        await sql.ExecuteNonQuery('CREATE TABLE IF NOT EXISTS `cookies` (`key` TEXT PRIMARY KEY, `value` TEXT)');
         return this;
+    }
+
+    #changed() {
+        this.#dirty = true;
+        this.#changes += 1;
     }
 
     get jar() {
@@ -106,7 +118,7 @@ export class CookieStore {
     }
 
     markDirty() {
-        this.#dirty = true;
+        this.#changed();
     }
 
     /**
@@ -137,7 +149,7 @@ export class CookieStore {
         for (const header of setCookieHeaders) {
             try {
                 this.#jar.setCookieSync(header, url, { ignoreError: true });
-                this.#dirty = true;
+                this.#changed();
             } catch (err) {
                 log.debug('Ignoring unparseable Set-Cookie', err.message);
             }
@@ -150,7 +162,7 @@ export class CookieStore {
     serialize(): string {
         // Matches WebApi.cs:242 — reading the blob marks the jar dirty so the
         // next save definitely writes, which is what persists a fresh login.
-        this.#dirty = true;
+        this.#changed();
         const cookies = this.#jar
             .serializeSync()
             .cookies.map((raw) => Cookie.fromJSON(raw))
@@ -182,7 +194,7 @@ export class CookieStore {
                     });
                 }
             }
-            this.#dirty = true;
+            this.#changed();
         } catch (err) {
             // WebApi.cs logs and continues here too; a corrupt blob must not
             // stop the process from starting.
@@ -190,21 +202,21 @@ export class CookieStore {
         }
     }
 
-    clear() {
+    clear(): Promise<void> {
         this.#jar = new CookieJar();
-        this.#dirty = true;
-        this.save();
+        this.#changed();
+        return this.save();
     }
 
     /**
      * Loads the persisted jar. Mirrors WebApi.cs:150.
      */
-    load() {
-        if (!this.#sqlite) {
+    async load() {
+        if (!this.#sql) {
             return this;
         }
         try {
-            const rows = this.#sqlite.Execute('SELECT `value` FROM `cookies` WHERE `key` = @key', {
+            const rows = await this.#sql.Execute('SELECT `value` FROM `cookies` WHERE `key` = @key', {
                 '@key': COOKIE_ROW_KEY
             });
             if (rows.length > 0 && rows[0][0]) {
@@ -218,18 +230,23 @@ export class CookieStore {
     }
 
     /**
-     * Persists the jar if anything changed. Mirrors WebApi.cs:213.
+     * Persists the jar if anything changed. Mirrors WebApi.cs:213. A failed
+     * write leaves the jar dirty, so the next save tries again.
      */
-    save() {
-        if (!this.#sqlite || !this.#dirty) {
+    async save(): Promise<void> {
+        if (!this.#sql || !this.#dirty) {
             return;
         }
+        const value = this.serialize();
+        const savedAt = this.#changes;
         try {
-            this.#sqlite.ExecuteNonQuery('INSERT OR REPLACE INTO `cookies` (`key`, `value`) VALUES (@key, @value)', {
+            await this.#sql.ExecuteNonQuery('INSERT OR REPLACE INTO `cookies` (`key`, `value`) VALUES (@key, @value)', {
                 '@key': COOKIE_ROW_KEY,
-                '@value': this.serialize()
+                '@value': value
             });
-            this.#dirty = false;
+            if (this.#changes === savedAt) {
+                this.#dirty = false;
+            }
         } catch (err) {
             log.error(`Failed to save cookies: ${err.message}`);
         }
