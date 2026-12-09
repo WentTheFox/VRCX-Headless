@@ -67,6 +67,7 @@ export class ClientSession {
     #pingTimer: NodeJS.Timeout | null = null;
     #pongTimer: NodeJS.Timeout | null = null;
     #closed = false;
+    #lastPongAt: number | null = null;
 
     constructor({
         socket,
@@ -103,6 +104,7 @@ export class ClientSession {
             this.#cleanUp();
         });
         socket.on('pong', () => {
+            this.#lastPongAt = Date.now();
             if (this.#pongTimer) {
                 clearTimeout(this.#pongTimer);
                 this.#pongTimer = null;
@@ -115,6 +117,11 @@ export class ClientSession {
         this.#pump();
         this.#pingTimer = setInterval(() => this.#ping(), this.#limits.pingIntervalMs);
         this.#pingTimer.unref?.();
+    }
+
+    /** When the client last answered a ping (`Date.now()`), or null before its first answer. */
+    get lastPongAt(): number | null {
+        return this.#lastPongAt;
     }
 
     get closed(): boolean {

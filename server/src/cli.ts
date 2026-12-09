@@ -31,6 +31,7 @@ import { assertSqliteVersion } from './db/sqlite-version.ts';
 import { buildServerVersion, buildUserAgent, readForkVersion, readVersion } from './globals.ts';
 import { installGroupInstanceRelay } from './group-instance-relay.ts';
 import { setServerTotp } from './http-auth.ts';
+import { healthLogFields } from './http/health.ts';
 import { createHttpServer } from './http-server.ts';
 import { loadOidcConfig } from './oidc.ts';
 import { createPublicApiServer, isApiEnabled } from './public-api.ts';
@@ -41,6 +42,7 @@ import { ask, askHidden } from './prompt.ts';
 import { warnPrimaryPasswordStored } from './rpc-access.ts';
 import {
     accountReady,
+    isSignedIn,
     loginWithCredentials,
     logoutSession,
     restoreNow,
@@ -794,6 +796,7 @@ async function main() {
         let syncClientCount: () => number;
         let closeSockets: (force?: boolean) => void;
         let beginShutdown: () => void;
+        let health: Awaited<ReturnType<typeof createHttpServer>>['health'];
         let useHttps: boolean;
 
         const serverVersion = parseMajorMinor(buildServerVersion(readForkVersion(), readVersion())) ?? '0.0';
@@ -807,11 +810,12 @@ async function main() {
         });
 
         try {
-            ({ server, streamClientCount, syncClientCount, closeSockets, beginShutdown, useHttps } =
+            ({ server, streamClientCount, syncClientCount, closeSockets, beginShutdown, health, useHttps } =
                 await createHttpServer(handle, {
                     tls,
                     syncHub,
                     accountReady,
+                    signedIn: isSignedIn,
                     serverVersion,
                     trustProxy,
                     publicOrigin,
@@ -914,6 +918,15 @@ async function main() {
             }
 
             markReady();
+            // The figures `/api/health` answers, for an operator reading the log rather than the endpoint.
+            const healthLog = setInterval(() => {
+                health().then(
+                    (figures) => log.info('Health', healthLogFields(figures)),
+                    (err) => log.warn('Health figures not collected', { message: err.message })
+                );
+            }, 60_000);
+            healthLog.unref();
+            server.once('close', () => clearInterval(healthLog));
             console.log(`Serving on ${useHttps ? 'https' : 'http'}://${host}:${port}. Press Ctrl-C to stop.`);
 
             // One check at boot; after that the desktop clients' own update

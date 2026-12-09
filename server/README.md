@@ -119,7 +119,7 @@ Options: `--db=PATH`, `--user=ID`, `--create`, `--force`, `--apply`, `--json`, `
 
 Clients receive the server's events on `/api/sync` (a WebSocket, signed in like `/api/rpc`): VRChat's pipeline frames and settings changes, numbered so a client that reconnects within a minute is sent what it missed. `/api/sync` refuses clients with 503 until the server has signed in to VRChat and loaded the friends list. `/api/stream`, the older stream, remains until the clients move to `/api/sync`.
 
-Clients receive the server's events on `/api/sync` (a WebSocket, signed in like `/api/rpc`): VRChat's pipeline frames and settings changes, numbered so a client that reconnects within a minute is sent what it missed. `/api/sync` refuses clients with 503 until the server has signed in to VRChat and loaded the friends list. `/api/stream`, the older stream, remains until the clients move to `/api/sync`.
+`GET /api/health`, signed in like `/api/rpc` (cookie or `Authorization: Bearer <token>`), reports event-loop delay over the current minute (p50, p99, max), each sync client (its id, the start of its session id, bytes waiting to be sent, time since its last pong), the replay range and how many resumes were refused for size, the database queue, client requests in flight, whether the server is signed in to VRChat and when its pipeline last sent a frame, operator warnings, and memory use. `serve` logs the same figures once a minute at `info` (`Health`).
 
 `serve` serves the web client at `/` (same-origin, no CORS): the updater-installed bundle if there is one, else `build/html-web` (from `pnpm run prod-web`, always present in the image). Without either it is API-only.
 

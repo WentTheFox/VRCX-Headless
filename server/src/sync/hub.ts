@@ -58,6 +58,10 @@ export function createSyncHub({
      * resume past it: it rebuilds instead.
      */
     let resyncFloor = 0;
+    /** Resumes answered with a rebuild because the replay was over `maxResumeBytes`. */
+    let resumesRefusedForSize = 0;
+    /** When the server's VRChat pipeline last sent a frame (`now()`), or null before the first. */
+    let lastPipelineFrameAt: number | null = null;
 
     function resumePlan(clientEpoch: string | undefined, after: number | undefined): ResumePlan {
         if (clientEpoch !== epoch || after === undefined || after < resyncFloor) {
@@ -71,7 +75,11 @@ export function createSyncHub({
         for (const entry of entries) {
             bytes += entry.bytes;
         }
-        return bytes > maxResumeBytes ? { kind: 'resync' } : { kind: 'resume', entries };
+        if (bytes > maxResumeBytes) {
+            resumesRefusedForSize += 1;
+            return { kind: 'resync' };
+        }
+        return { kind: 'resume', entries };
     }
 
     /**
@@ -160,23 +168,49 @@ export function createSyncHub({
         }
     }
 
+    /** Called by the pipeline tap for every frame, relayed or not, so health can tell a quiet pipeline from a dead one. */
+    function notePipelineFrame() {
+        lastPipelineFrameAt = now();
+    }
+
     function stats() {
         const byJti = new Map<string, number>();
+        const clients: { clientId: string; jti: string | null; bufferedAmount: number; lastPongAt: number | null }[] =
+            [];
         for (const session of sessions) {
             // A refresh moves a socket to the new session's id (http-server.ts), so the socket's tag wins.
             const jti: string | null = (session.socket as any).sessionJti ?? session.jti;
             if (jti) {
                 byJti.set(jti, (byJti.get(jti) ?? 0) + 1);
             }
+            clients.push({
+                clientId: session.clientId,
+                jti,
+                bufferedAmount: session.socket.bufferedAmount,
+                lastPongAt: session.lastPongAt
+            });
         }
         return {
             epoch,
             seq: lastSeq,
             sessions: sessions.size,
             byJti,
-            buffer: { size: buffer.size, bytes: buffer.bytes }
+            clients,
+            buffer: { size: buffer.size, bytes: buffer.bytes, firstSeq: buffer.firstSeq },
+            resumesRefusedForSize,
+            lastPipelineFrameAt
         };
     }
 
-    return { epoch, publish, connect, resumePlan, closeAll, closeWhere, stats, onResyncNeeded };
+    return {
+        epoch,
+        publish,
+        connect,
+        resumePlan,
+        closeAll,
+        closeWhere,
+        stats,
+        onResyncNeeded,
+        notePipelineFrame
+    };
 }

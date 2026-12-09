@@ -447,3 +447,8 @@ export function superviseSession(
 }
 
 export { watchState, wsState };
+
+/** Whether the server is signed in to VRChat now, as the app sees it. */
+export function isSignedIn(): boolean {
+    return watchState.isLoggedIn === true;
+}

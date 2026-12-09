@@ -57,6 +57,13 @@ async function syncWhenReady(client: ScriptedClient, options = {}): Promise<Sync
     return sync;
 }
 
+/** What `/api/health` reports now. */
+async function health(client: ScriptedClient): Promise<any> {
+    const reply = await client.request('GET', '/api/health');
+    expect(reply.status).toBe(200);
+    return JSON.parse(reply.body).result;
+}
+
 let padding = 0;
 /** A pipeline frame of an unknown type, about `bytes` long, each one different. */
 function paddingFrame(bytes: number): string {
@@ -68,6 +75,7 @@ scenario('S11', 'a client that stops reading is closed, not buffered for ever', 
     const client = await connect(server);
     const sync = await syncWhenReady(client);
     await sync.waitForFrame((frame) => frame.t === 'hello');
+    expect((await health(client)).sync.clients.map((listed) => listed.clientId)).toContain(client.clientId);
     sync.stopReading();
 
     const before = server.logs().length;
@@ -99,6 +107,7 @@ test('a resume over the replay limit is refused whole, not replayed in part', as
     for (let i = 0; i < 80; i++) {
         fake.pushFrame(paddingFrame(64 * 1024));
     }
+    const refusedBefore = (await health(client)).sync.resumesRefusedForSize;
     const resumed = await syncWhenReady(client, { epoch: hello.epoch, after: hello.seq });
     const next = await resumed.waitForFrame((frame) => frame.t === 'hello');
     expect(next.resumed).toBe(false);
@@ -106,5 +115,9 @@ test('a resume over the replay limit is refused whole, not replayed in part', as
     // Nothing replayed: the next message, if any, is live.
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(resumed.frames.filter((frame) => frame.t === 'vrc' && frame.seq <= next.seq)).toEqual([]);
+    const after = await health(client);
+    expect(after.sync.resumesRefusedForSize).toBe(refusedBefore + 1);
+    // The fake VRChat's frames reached the server's pipeline.
+    expect(after.vrchat).toMatchObject({ signedIn: true, lastPipelineFrameAgeMs: expect.any(Number) });
     await client.close();
 });

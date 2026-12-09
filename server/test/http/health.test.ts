@@ -1,0 +1,139 @@
+/**
+ * `GET /api/health` through a real listening server: who may read it, what
+ * it reports, and that its figures move with what they measure.
+ */
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { WebSocket } from 'ws';
+
+import { PROTOCOL } from '../../../shared/protocol/version.ts';
+import { openDatabase } from '../../src/db/database.ts';
+import { setServerTotp } from '../../src/http-auth.ts';
+import { createHttpServer } from '../../src/http-server.ts';
+import { createSyncHub } from '../../src/sync/hub.ts';
+import { generateTotpCode, generateTotpSecret } from '../../src/totp.ts';
+
+describe('/api/health', () => {
+    let dir: string;
+    let handle: any;
+    let server: import('node:http').Server;
+    let closeSockets: (force?: boolean) => void;
+    let origin: string;
+    let token: string;
+    const hub = createSyncHub({ serverVersion: '20261114.10', randomEpoch: () => 'epoch-1' });
+
+    beforeAll(async () => {
+        dir = mkdtempSync(path.join(tmpdir(), 'vrcx-headless-health-'));
+        handle = await openDatabase({ databasePath: path.join(dir, 'VRCX.sqlite3'), create: true });
+        await handle.configRepository.init();
+        const secret = generateTotpSecret();
+        await setServerTotp(handle, secret);
+        ({ server, closeSockets } = await createHttpServer(handle, {
+            publicOrigin: null,
+            syncHub: hub,
+            accountReady: () => true,
+            signedIn: () => false,
+            serverVersion: '20261114.10'
+        }));
+        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+        origin = `http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}`;
+        const response = await fetch(`${origin}/api/login`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ code: generateTotpCode(secret) })
+        });
+        token = (await response.json()).token;
+    });
+
+    afterAll(async () => {
+        closeSockets(true);
+        await new Promise((resolve) => server.close(resolve));
+        await handle.close();
+        rmSync(dir, { recursive: true, force: true });
+    });
+
+    async function health(): Promise<any> {
+        const response = await fetch(`${origin}/api/health`, { headers: { Authorization: `Bearer ${token}` } });
+        expect(response.status).toBe(200);
+        return (await response.json()).result;
+    }
+
+    it('answers 401 without a session', async () => {
+        expect((await fetch(`${origin}/api/health`)).status).toBe(401);
+        const forged = await fetch(`${origin}/api/health`, { headers: { Authorization: 'Bearer nope' } });
+        expect(forged.status).toBe(401);
+    });
+
+    it('reports every field, typed', async () => {
+        const result = await health();
+        expect(result).toMatchObject({
+            protocol: PROTOCOL,
+            serverVersion: '20261114.10',
+            eventLoop: { p50Ms: expect.any(Number), p99Ms: expect.any(Number), maxMs: expect.any(Number) },
+            sync: {
+                clients: expect.any(Array),
+                replay: { lastSeq: expect.any(Number), bytes: expect.any(Number) },
+                resumesRefusedForSize: expect.any(Number)
+            },
+            requestsInFlight: 0,
+            vrchat: { signedIn: false, lastPipelineFrameAgeMs: null },
+            devices: [],
+            seat: null,
+            warnings: [],
+            memory: { rss: expect.any(Number), heapUsed: expect.any(Number), heapTotal: expect.any(Number) }
+        });
+        expect(result.memory.rss).toBeGreaterThan(0);
+        // The database runs on the main thread here, so there is no gateway to describe.
+        expect(result).toHaveProperty('database');
+    });
+
+    it('lists the stored settings an operator should act on', async () => {
+        await handle.configRepository.setBool('enablePrimaryPassword', true);
+        try {
+            expect((await health()).warnings).toEqual([expect.stringContaining('enablePrimaryPassword')]);
+        } finally {
+            await handle.configRepository.setBool('enablePrimaryPassword', false);
+        }
+    });
+
+    it('shows the event loop blocked for 100 ms', async () => {
+        // Give the monitor a sample on each side of the block.
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        const until = Date.now() + 100;
+        while (Date.now() < until) {
+            // Holds the event loop.
+        }
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        expect((await health()).eventLoop.maxMs).toBeGreaterThanOrEqual(90);
+    });
+
+    it('lists a sync client once it connects', async () => {
+        const socket = new WebSocket(
+            `${origin.replace('http', 'ws')}/api/sync?protocol=${PROTOCOL}&client=health-client-1`,
+            { headers: { Authorization: `Bearer ${token}` } }
+        );
+        await new Promise((resolve, reject) => {
+            socket.once('message', resolve);
+            socket.once('error', reject);
+        });
+        try {
+            hub.publish({ t: 'vrc', raw: '{}' });
+            const result = await health();
+            expect(result.sync.clients).toEqual([
+                {
+                    clientId: 'health-client-1',
+                    session: expect.stringMatching(/^.{1,8}$/),
+                    bufferedAmount: expect.any(Number),
+                    lastPongAgeMs: null
+                }
+            ]);
+            expect(result.sync.replay.lastSeq).toBeGreaterThanOrEqual(1);
+            expect(result.sync.replay.firstSeq).toBeGreaterThanOrEqual(1);
+        } finally {
+            socket.terminate();
+        }
+    });
+});

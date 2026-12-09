@@ -46,6 +46,11 @@ export class ReplayBuffer {
         return this.#lastSeq;
     }
 
+    /** The oldest `seq` still kept, or null when empty. */
+    get firstSeq(): number | null {
+        return this.size > 0 ? this.#entries[this.#head].seq : null;
+    }
+
     get size(): number {
         return this.#entries.length - this.#head;
     }

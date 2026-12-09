@@ -43,7 +43,8 @@ function setUp() {
             order.push(`publish ${message.raw}`);
             return 1;
         }),
-        onResyncNeeded: vi.fn()
+        onResyncNeeded: vi.fn(),
+        notePipelineFrame: vi.fn()
     };
     const restore = installPipelineTap(hub, target);
     return { target, hub, order, restore };
@@ -58,6 +59,7 @@ describe('pipeline tap', () => {
         socket.fire('message', { data: 'frame-1' });
         expect(hub.publish).toHaveBeenCalledWith({ t: 'vrc', raw: 'frame-1' });
         expect(order).toEqual(['publish frame-1', 'handled frame-1']);
+        expect(hub.notePipelineFrame).toHaveBeenCalledOnce();
     });
 
     it('relays a notification frame as it arrived while the server does not handle notifications itself', () => {

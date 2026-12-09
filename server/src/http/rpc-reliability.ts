@@ -128,6 +128,11 @@ export class RpcReliability {
         this.#pruneTimer.unref();
     }
 
+    /** Requests running now, each once however often it was sent. */
+    get inFlight(): number {
+        return this.#inFlight.size;
+    }
+
     stop() {
         if (this.#pruneTimer !== null) {
             clearInterval(this.#pruneTimer);

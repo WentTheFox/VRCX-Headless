@@ -58,7 +58,7 @@ export function relaysRaw(raw: string): boolean {
     return policy === 'raw';
 }
 
-export type TapTarget = Pick<SyncHub, 'publish' | 'onResyncNeeded'>;
+export type TapTarget = Pick<SyncHub, 'publish' | 'onResyncNeeded'> & Partial<Pick<SyncHub, 'notePipelineFrame'>>;
 
 /**
  * Wraps whatever `globalThis.WebSocket` is now (the User-Agent polyfill's
@@ -74,6 +74,7 @@ export function installPipelineTap(hub: TapTarget, target: { WebSocket: any } = 
         constructor(url: string | URL, options?: unknown) {
             super(url, options);
             this.addEventListener('message', (event: { data: string }) => {
+                hub.notePipelineFrame?.();
                 const raw = String(event.data);
                 if (relaysRaw(raw)) {
                     hub.publish({ t: 'vrc', raw });

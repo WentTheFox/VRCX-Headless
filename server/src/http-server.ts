@@ -56,6 +56,8 @@ import { pipelineRelay } from './pipeline-relay.ts';
 import { handlePublicApi } from './public-api.ts';
 import { configChangeFrame, configMessage, normalizeClientId } from './config-sync.ts';
 import { rpcReplacer } from '../../shared/protocol/codec.ts';
+import { Gateway } from './db/gateway.ts';
+import { collectHealth, EventLoopDelay } from './http/health.ts';
 import { RpcReliability } from './http/rpc-reliability.ts';
 import { CLOSE_CODES } from '../../shared/protocol/version.ts';
 import { runAsRpcClient } from './rpc-caller.ts';
@@ -560,6 +562,8 @@ export interface HttpServerOptions {
     accountReady?: () => boolean;
     /** The server's MAJOR.MINOR, told to a client speaking another protocol. */
     serverVersion?: string;
+    /** Whether the server is signed in to VRChat, for `/api/health`. */
+    signedIn?: () => boolean;
     oidc?: any;
     [key: string]: any;
 }
@@ -603,11 +607,24 @@ export async function createHttpServer(
     });
     // Request ids and the record of what each one did (`http/rpc-reliability.ts`).
     const reliability = new RpcReliability(handle);
+    const eventLoop = new EventLoopDelay();
+    eventLoop.start();
+    const health = () =>
+        collectHealth({
+            loop: eventLoop,
+            hub: options.syncHub ?? null,
+            gateway: () => (handle.sql instanceof Gateway ? handle.sql.stats() : null),
+            requestsInFlight: () => reliability.inFlight,
+            signedIn: options.signedIn,
+            configRepository: handle.configRepository,
+            serverVersion: options.serverVersion ?? '0.0'
+        });
     // Tells the other clients about a config write; see config-sync.ts.
     const requestOptions = {
         ...options,
         originContext,
         reliability,
+        health,
         onConfigWrite: (request, originClientId) => {
             const hub = options.syncHub;
             if (hub) {
@@ -712,6 +729,7 @@ export async function createHttpServer(
     // database upload (`PUT /api/import`) on a slow link. Headers still have
     // their own, shorter limit.
     server.requestTimeout = IMPORT_REQUEST_TIMEOUT_MS;
+    server.on('close', () => eventLoop.stop());
 
     const wss = new WebSocketServer({ noServer: true });
     // Sync clients only receive; nothing they may send (pongs, a close) comes near this, so a larger frame is an error.
@@ -928,7 +946,10 @@ export async function createHttpServer(
         beginShutdown: () => {
             shuttingDown = true;
             reliability.stop();
+            eventLoop.stop();
         },
+        /** What `/api/health` answers. */
+        health,
         useHttps
     };
 }
@@ -1224,6 +1245,16 @@ async function handleRequest(
             options.onConfigWrite?.(body, clientId);
         }
         sendJson(res, httpStatus, reply);
+        return;
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/health') {
+        if (!(await validateSession(handle, readSessionToken(req)))) {
+            sendJson(res, 401, { ok: false, error: 'Not authenticated' });
+            return;
+        }
+        const health = options.health ?? (() => collectHealth({ loop: new EventLoopDelay(), serverVersion: '0.0' }));
+        sendJson(res, 200, { ok: true, result: await health() });
         return;
     }
 

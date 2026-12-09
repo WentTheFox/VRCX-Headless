@@ -93,6 +93,8 @@ describe('sync hub', () => {
             const over = hub({ limits: { maxResumeBytes: bytes - 1 } });
             over.publish({ t: 'vrc', raw: 'a'.repeat(100) });
             expect(over.resumePlan('epoch-1', 0)).toEqual({ kind: 'resync' });
+            expect(exact.stats().resumesRefusedForSize).toBe(0);
+            expect(over.stats().resumesRefusedForSize).toBe(1);
         });
 
         it('resumes an empty gap with nothing to replay', () => {
@@ -154,6 +156,15 @@ describe('sync hub', () => {
         expect(h.stats().sessions).toBe(1);
     });
 
+    it('records when the pipeline last sent a frame', () => {
+        let now = 1000;
+        const h = hub({ now: () => now });
+        expect(h.stats().lastPipelineFrameAt).toBeNull();
+        now = 5000;
+        h.notePipelineFrame();
+        expect(h.stats().lastPipelineFrameAt).toBe(5000);
+    });
+
     it('closes every session with the given code and counts sessions per session id', () => {
         const h = hub();
         const a = new FakeSocket();
@@ -161,6 +172,10 @@ describe('sync hub', () => {
         h.connect(a, { client: 'client-aaaa' }, { jti: 'j1' });
         h.connect(b, { client: 'client-bbbb' }, { jti: 'j1' });
         expect(h.stats().byJti.get('j1')).toBe(2);
+        expect(h.stats().clients.map((client) => [client.clientId, client.jti, client.lastPongAt])).toEqual([
+            ['client-aaaa', 'j1', null],
+            ['client-bbbb', 'j1', null]
+        ]);
         h.closeAll(4003, 'bye');
         expect(a.closedWith?.code).toBe(4003);
         expect(b.closedWith?.code).toBe(4003);
