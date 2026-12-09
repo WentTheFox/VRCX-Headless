@@ -81,7 +81,7 @@ index 9ad8c336da2dcd4f4111a8635f21e872cc135ced..61832ac49405edc4592b08c15a4c4e8b
              loadRealApp();
          } else {
 diff --git a/src-electron/preload.js b/src-electron/preload.js
-index e524940b8d86681ed1b3b99bdeb9688e8741cc85..7f3447172e4fd30d89db824a7679ce14fd92c8d0 100644
+index 33f9a5dc2df3284d05a53b95d86738eb2eac99f0..312ad063ad66e1f7d14c2907e467a0a893b5322c 100644
 --- a/src-electron/preload.js
 +++ b/src-electron/preload.js
 @@ -44,6 +44,17 @@ contextBridge.exposeInMainWorld('interopApi', {
@@ -100,5 +100,5 @@ index e524940b8d86681ed1b3b99bdeb9688e8741cc85..7f3447172e4fd30d89db824a7679ce14
 +    onTransferProgress: (callback) =>
 +        registerManagedListener('vrcx-transfer-progress', (_event, state) => callback(state)),
      connectToServer: (url, code) => ipcRenderer.invoke('vrcx-connect-server', url, code),
-     checkTotpSetupNeeded: (url) => ipcRenderer.invoke('vrcx-totp-setup', url),
-     confirmTotpSetup: (url, secret, code) => ipcRenderer.invoke('vrcx-totp-confirm', url, secret, code),
+     oidcConfig: (url) => ipcRenderer.invoke('vrcx-oidc-config', url),
+     oidcDeviceStart: (url) => ipcRenderer.invoke('vrcx-oidc-device-start', url),
