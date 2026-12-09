@@ -44,4 +44,7 @@ for (const dir of dirs) {
     }
     console.log(`Checked ${files.length} JS files in ${dir}`);
 }
-process.exit(failed ? 1 : 0);
+// exitCode, not process.exit(): with stdout on a pipe (CI), Node 26.13.1 hung
+// in shutdown after process.exit() in about one run in seven, holding the job
+// until its timeout. Reproduced on Linux; a natural exit never hung.
+process.exitCode = failed ? 1 : 0;
