@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Package the desktop files a packaged build was missing
+
+The packaged desktop app crashed at startup with "Cannot find module 'ws'": the
+main process requires ws (the server connection), but the app's module lookup
+only reaches app.asar.unpacked, where electron-builder had put nothing but
+node-api-dotnet. ws is now unpacked next to it. The "Move my data to a server"
+page (client-desktop/transfer.html and transfer.js) was also not in the
+builder's file list, so the move would have failed in every packaged build;
+both files are listed now. Both gaps only show in a packaged app, not in
+`electron .`. This is the builder's own config, so it can't be an alias or an
+overlay file.
+
+Patch-Topic: build-and-packaging
+Patch-Name: package-ws-and-transfer-page
+---
+ electron-builder.config.js | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/electron-builder.config.js b/electron-builder.config.js
+index 5968e98482fe6b6fbb6bd5ed8d3f9ff856d99041..2404d282e2a480408fa23dc5a3ca8dc0ba1d5e45 100644
+--- a/electron-builder.config.js
++++ b/electron-builder.config.js
+@@ -21,6 +21,8 @@ module.exports = {
+         'src-electron/*',
+         'client-desktop/setup.html',
+         'client-desktop/setup.js',
++        'client-desktop/transfer.html',
++        'client-desktop/transfer.js',
+         'client-desktop/splash.html',
+         'client-desktop/splash.js',
+         'node_modules/qrcode-generator/dist/qrcode.js',
+@@ -36,6 +38,7 @@ module.exports = {
+     ],
+     asarUnpack: [
+         'node_modules/node-api-dotnet/**/*',
++        'node_modules/ws/**/*',
+         'node_modules/node-api-dotnet/net10.0/**/*',
+         'build/Electron/*',
+         'build/Electron/**',
