@@ -43,6 +43,7 @@ import {
 import { fenceSQLite, flushPacedSQLite } from './shims/sqlite.ts';
 import { generateTotpSecret, totpProvisioningUri, verifyTotpCode } from './totp.ts';
 import { checkForUpdate } from './update-check.ts';
+import { publicOriginFromEnv } from './request-origin.ts';
 import { assertUpdateRepoEnv, warnIgnoredUpdateRepo } from './update-release.ts';
 import { checkForWebBundleUpdate } from './web-bundle.ts';
 import { installWebApi } from './webapi-init.ts';
@@ -133,7 +134,8 @@ Options:
                         terminates TLS in front of \`serve\` (nginx, Caddy, …)
                         — without it, the session cookie never gets the
                         \`Secure\` flag in that deployment, since \`serve\`'s
-                        own listener genuinely is plain HTTP
+                        own listener genuinely is plain HTTP. Also trusts
+                        X-Forwarded-Host for the browser Origin check
 
 Environment:
   VRCX_DATABASE        Absolute path to VRCX.sqlite3
@@ -163,6 +165,10 @@ Environment:
   VRCX_SERVER_TLS_KEY  PEM private key file, instead of --tls-key
   VRCX_SERVER_TRUST_PROXY
                        1 to trust X-Forwarded-Proto, instead of --trust-proxy
+  VRCX_PUBLIC_ORIGIN   The URL browsers use to reach \`serve\` (e.g.
+                       https://vrcx.example.org). Browsers send no
+                       Sec-Fetch-Site over plain HTTP except to localhost;
+                       there, set it when a reverse proxy rewrites Host
   VRCX_OIDC_ISSUER     OpenID Connect provider URL (e.g. https://id.example.com);
                        turns on "Sign in with ...", which REPLACES the TOTP code
   VRCX_OIDC_CLIENT_ID  Its public (PKCE) client's ID
@@ -652,6 +658,7 @@ async function main() {
         const tls = resolveTlsOptions(flags);
         const trustProxy = resolveTrustProxy(flags);
         const oidc = loadOidcConfig(); // throws on a half-configured setup
+        const publicOrigin = publicOriginFromEnv(); // throws on a value that is not a URL
         const databasePath = openOptions.databasePath
             ? path.resolve(openOptions.databasePath)
             : resolveDatabasePath().databasePath;
@@ -717,6 +724,7 @@ async function main() {
             ({ server, streamClientCount, closeSockets, useHttps } = await createHttpServer(handle, {
                 tls,
                 trustProxy,
+                publicOrigin,
                 oidc,
                 apiEnabled: isApiEnabled(),
                 ready,

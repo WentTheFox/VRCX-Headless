@@ -201,6 +201,28 @@ describe('applyPendingImport', () => {
         expect(readdirSync(backupDirectoryFor(serverDb))).toHaveLength(1);
     });
 
+    it("carries the server's revoked sessions into the imported database", async () => {
+        makeDatabase(serverDb, { VRCX_databaseVersion: '18' });
+        const db = new DatabaseSync(serverDb);
+        db.exec('CREATE TABLE revoked_session (jti TEXT PRIMARY KEY, exp INTEGER)');
+        db.prepare('INSERT INTO revoked_session (jti, exp) VALUES (?, ?)').run('jti-logged-out', 4102444800000);
+        db.close();
+        const incoming = path.join(dir, 'desktop.sqlite3');
+        makeDatabase(incoming, { VRCX_databaseVersion: '17' });
+        stageImportFile(incoming, serverDb);
+
+        expect(await applyPendingImport(serverDb)).toBe(true);
+
+        const swapped = new DatabaseSync(serverDb, { readOnly: true });
+        try {
+            expect(swapped.prepare('SELECT jti, exp FROM revoked_session').all()).toEqual([
+                { jti: 'jti-logged-out', exp: 4102444800000 }
+            ]);
+        } finally {
+            swapped.close();
+        }
+    });
+
     it('applies onto a server that has no database yet', async () => {
         const incoming = path.join(dir, 'desktop.sqlite3');
         makeDatabase(incoming, { VRCX_databaseVersion: '17' });

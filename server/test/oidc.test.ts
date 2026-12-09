@@ -250,7 +250,7 @@ describe('provider sign-in routes', () => {
 
         const refresh = await fetch(`${app.origin}/api/web/session/refresh`, {
             method: 'POST',
-            headers: { Cookie: session.split(';')[0] }
+            headers: { Cookie: session.split(';')[0], Origin: app.origin }
         });
         expect(refresh.status).toBe(200);
     });

@@ -46,6 +46,7 @@ Everything here is on top of upstream VRCX, which keeps working as before. This 
 - **Automatic VRChat settings backup**, stored server-side.
 - **Automatic database safety backups**: before `serve` opens `VRCX.sqlite3` and runs migrations, it writes a gzip-compressed copy to `backups/` next to the database and keeps the newest few (`VRCX_DB_BACKUPS`, default 5, `0` disables). The HTTP listener comes up first and holds requests until the database is ready, so a restart does not refuse connections during the copy.
 - **Fork update checker**: Settings shows the upstream VRCX version the fork is based on, and the server operator can set the repository to update from (`VRCX_UPDATE_REPO`).
+- **Browser requests checked for origin**: the server refuses a browser's state-changing request that does not come from its own pages. Over HTTPS or on `localhost`, browsers need no setting behind a reverse proxy. Over plain HTTP at another address (a LAN IP, say) the server checks `Origin` instead, so behind a plain-HTTP proxy that rewrites `Host`, set `VRCX_PUBLIC_ORIGIN` to the public URL (see [Behind a reverse proxy](./server/README.md#behind-a-reverse-proxy)).
 - **Web client auto-updates**: a running server installs a newer PATCH release's browser bundle by itself (SHA-256 verified, no restart or redeploy), so browser users get UI fixes without pulling a new image. `VRCX_WEB_BUNDLE_UPDATE=0` opts out.
 
 ### Desktop client features

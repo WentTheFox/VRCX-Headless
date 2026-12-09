@@ -30,6 +30,12 @@ import {
     createSession,
     destroySession,
     hasServerTotp,
+    loadRevokedSessions,
+    onSessionReplaced,
+    onSessionRevoked,
+    readBearerToken,
+    refreshSession,
+    readSessionClaims,
     readSessionToken,
     SESSION_COOKIE_NAME,
     SESSION_TTL_MS,
@@ -37,6 +43,7 @@ import {
     validateSession
 } from './http-auth.ts';
 import { log } from './log.ts';
+import { publicOriginFromEnv, refuseCookieRequest, type OriginContext } from './request-origin.ts';
 import {
     finishWebLogin,
     OIDC_STATE_COOKIE_NAME,
@@ -64,6 +71,12 @@ const TOTP_ROUTES = new Set([
     '/api/totp/confirm',
     '/api/web/totp/confirm'
 ]);
+
+/** Close code for a socket whose session was logged out or expired. */
+export const SESSION_ENDED_CLOSE_CODE = 4005;
+
+/** How often sockets are checked for a session that has expired. */
+const SESSION_EXPIRY_SWEEP_MS = 60 * 1000;
 
 const MAX_BODY_BYTES = 1024 * 1024; // 1 MiB: every route but a signed-in /api/rpc
 /**
@@ -328,11 +341,36 @@ async function sendNewSession(
     secure: boolean,
     includeToken: boolean
 ) {
-    const token = await createSession(handle);
+    sendSession(res, await createSession(handle), secure, includeToken);
+}
+
+function sendSession(res: http.ServerResponse, token: string, secure: boolean, includeToken: boolean) {
     const body = includeToken ? { ok: true, token } : { ok: true };
     sendJson(res, 200, body, {
         'Set-Cookie': sessionCookieHeader(token, secure)
     });
+}
+
+/**
+ * Replaces a session on refresh (`refreshSession`): the old session's sockets
+ * move to the new one instead of closing, since a browser launch refreshes the
+ * cookie every tab shares and closing the other tabs' streams would make each
+ * run upstream's full reconnect refresh. A tab that refreshes the same old
+ * cookie moments later gets the same new one.
+ */
+async function sendRefreshedSession(
+    handle: import('./db.ts').DatabaseHandle,
+    res: http.ServerResponse,
+    oldToken: string | undefined,
+    secure: boolean,
+    includeToken: boolean
+) {
+    const token = await refreshSession(handle, oldToken);
+    if (!token) {
+        sendJson(res, 401, { ok: false, error: 'Not authenticated' });
+        return;
+    }
+    sendSession(res, token, secure, includeToken);
 }
 
 function oidcStateCookie(value, maxAge, secure: boolean) {
@@ -477,7 +515,8 @@ async function handleOidcRoute(
  *   it ever were". Only honour `X-Forwarded-Proto` when this is explicitly
  *   set — trusting it unconditionally would let anyone who can reach the
  *   listener directly (bypassing the proxy) claim their own plain-HTTP
- *   request was secure.
+ *   request was secure. Also makes the Origin check of cookie requests
+ *   compare with `X-Forwarded-Proto` and `X-Forwarded-Host`.
  * @param options.onImportStaged Called once a database import
  *   (`PUT /api/import`, db-import.ts) is staged and answered; `serve` shuts
  *   down so the staged file is swapped in on the next start.
@@ -495,6 +534,8 @@ export interface HttpServerOptions {
     getCachedUser?: (id: string) => any;
     fetchUser?: (id: string) => Promise<any>;
     trustProxy?: boolean;
+    /** The origin browsers reach this server at; defaults to `VRCX_PUBLIC_ORIGIN`. */
+    publicOrigin?: string | null;
     onImportStaged?: () => void;
     onConfigWrite?: (request: any, originClientId: any) => void;
     ready?: Promise<void>;
@@ -530,9 +571,16 @@ export async function createHttpServer(handle: import('./db.ts').DatabaseHandle,
     const trustProxy = Boolean(options.trustProxy);
     const isSecureRequest = (req: http.IncomingMessage): boolean =>
         useHttps || (trustProxy && req.headers['x-forwarded-proto'] === 'https');
+    const publicOrigin = options.publicOrigin !== undefined ? options.publicOrigin : publicOriginFromEnv();
+    const originContext = (req: http.IncomingMessage): OriginContext => ({
+        secure: isSecureRequest(req),
+        trustProxy,
+        publicOrigin
+    });
     // Tells the other clients about a config write; see config-sync.ts.
     const requestOptions = {
         ...options,
+        originContext,
         onConfigWrite: (request, originClientId) => {
             const frame = configChangeFrame(request);
             if (frame === null) {
@@ -550,9 +598,15 @@ export async function createHttpServer(handle: import('./db.ts').DatabaseHandle,
     // during the startup backup waits for it instead of getting
     // ECONNREFUSED. Headers are already parsed here; the body stays buffered
     // on the socket, so the client's own timeout is the only limit.
-    let gateState: 'pending' | 'ready' | 'failed' = ready ? 'pending' : 'ready';
-    if (ready) {
-        ready.then(
+    // Revoked sessions are loaded before anything is let through, so a token
+    // revoked before a restart is never accepted after it.
+    const gate: Promise<void> | null = ready ? ready.then(() => loadRevokedSessions(handle)) : null;
+    if (!gate) {
+        await loadRevokedSessions(handle);
+    }
+    let gateState: 'pending' | 'ready' | 'failed' = gate ? 'pending' : 'ready';
+    if (gate) {
+        gate.then(
             () => {
                 gateState = 'ready';
             },
@@ -586,7 +640,7 @@ export async function createHttpServer(handle: import('./db.ts').DatabaseHandle,
         } else if (gateState === 'failed') {
             sendJson(res, 503, { ok: false, error: 'Server failed to start' });
         } else {
-            ready.then(
+            gate.then(
                 () => dispatch(req, res),
                 () => {
                     if (!res.headersSent && !res.writableEnded) {
@@ -663,7 +717,7 @@ export async function createHttpServer(handle: import('./db.ts').DatabaseHandle,
         // Pause the raw socket so the handshake bytes stay put until the
         // database is open; `ws` then completes it exactly as usual.
         socket.pause();
-        ready.then(
+        gate.then(
             () => {
                 if (socket.destroyed) {
                     return;
@@ -688,15 +742,26 @@ export async function createHttpServer(handle: import('./db.ts').DatabaseHandle,
             socket.destroy();
             return;
         }
+        const refused = refuseCookieRequest(req, originContext(req));
+        if (refused) {
+            log.warn('Cross-origin socket refused', { path: url.pathname, reason: refused });
+            socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+            socket.destroy();
+            return;
+        }
         // The desktop agent (phase 5) isn't same-origin, so it authenticates
         // with `Authorization: Bearer <token>` instead of the cookie the
         // browser client relies on — readSessionToken accepts either.
-        if (!(await validateSession(handle, readSessionToken(req)))) {
+        const claims = await readSessionClaims(handle, readSessionToken(req));
+        if (!claims) {
             socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
             socket.destroy();
             return;
         }
         wss.handleUpgrade(req, socket, head, (ws) => {
+            // The session this socket lives and dies with; see the listeners below.
+            ws.sessionJti = claims.jti;
+            ws.sessionExp = claims.exp;
             if (isAgent) {
                 desktopAgent.attach(ws);
                 return;
@@ -717,7 +782,37 @@ export async function createHttpServer(handle: import('./db.ts').DatabaseHandle,
      *
      * @param [force] Terminate instead of sending a close frame
      */
+    /** Closes the sockets of a session that has ended, so they stop receiving its data. */
+    const closeSessionSockets = (matches: (client: import('ws').WebSocket) => boolean) => {
+        for (const client of wss.clients) {
+            if (matches(client)) {
+                client.close(SESSION_ENDED_CLOSE_CODE, 'Session ended');
+            }
+        }
+    };
+    const stopRevokedListener = onSessionRevoked((jti) => {
+        closeSessionSockets((client) => client.sessionJti === jti);
+    });
+    const stopReplacedListener = onSessionReplaced((oldJti, next) => {
+        for (const client of wss.clients) {
+            if (client.sessionJti === oldJti) {
+                client.sessionJti = next.jti;
+                client.sessionExp = next.exp;
+            }
+        }
+    });
+    // One sweep rather than a timer per socket: a 180-day session is beyond
+    // setTimeout's range.
+    const expirySweep = setInterval(() => {
+        const now = Date.now();
+        closeSessionSockets((client) => typeof client.sessionExp === 'number' && client.sessionExp <= now);
+    }, SESSION_EXPIRY_SWEEP_MS);
+    expirySweep.unref();
+
     const closeSockets = (force: boolean = false) => {
+        clearInterval(expirySweep);
+        stopRevokedListener();
+        stopReplacedListener();
         for (const client of wss.clients) {
             if (force) {
                 client.terminate();
@@ -749,6 +844,17 @@ async function handleRequest(
 ) {
     const url = new URL(req.url, 'http://localhost');
     const oidc = options.oidc ?? null;
+
+    // A browser's state-changing cookie request must come from this server's
+    // own pages, as JSON (request-origin.ts). Bearer requests are exempt.
+    if (url.pathname.startsWith('/api/') && options.originContext) {
+        const refused = refuseCookieRequest(req, options.originContext(req));
+        if (refused) {
+            log.warn('Cross-origin request refused', { path: url.pathname, reason: refused });
+            sendJson(res, 403, { ok: false, error: 'Cross-origin request refused' });
+            return;
+        }
+    }
 
     // Provider sign-in (see ./oidc.ts). Its routes answer 404 unless
     // `VRCX_OIDC_*` is configured, like the API routes do without
@@ -944,16 +1050,12 @@ async function handleRequest(
     // call this on every launch instead of a read-only validity probe, so
     // "reopen within the window" slides the window forward indefinitely
     // rather than counting down from the original login. The old token is
-    // revoked immediately (`destroySession`) so a launch doesn't leave a
-    // trail of still-valid tokens behind it.
+    // revoked immediately (`refreshSession`) so a launch doesn't leave a
+    // trail of still-valid tokens behind it; its sockets move to the new one.
+    // Bearer only: it returns the token in its body, so a browser must not be
+    // able to trade its cookie for one. The browser uses the route below.
     if (req.method === 'POST' && url.pathname === '/api/session/refresh') {
-        const existingToken = readSessionToken(req);
-        if (!(await validateSession(handle, existingToken))) {
-            sendJson(res, 401, { ok: false, error: 'Not authenticated' });
-            return;
-        }
-        await destroySession(handle, existingToken);
-        await sendNewSession(handle, res, secure, true);
+        await sendRefreshedSession(handle, res, readBearerToken(req), secure, true);
         return;
     }
 
@@ -964,13 +1066,7 @@ async function handleRequest(
     // most: it's the one moment an attacker with persistent XSS could
     // reliably wait for and steal from, with no user interaction needed.
     if (req.method === 'POST' && url.pathname === '/api/web/session/refresh') {
-        const existingToken = readSessionToken(req);
-        if (!(await validateSession(handle, existingToken))) {
-            sendJson(res, 401, { ok: false, error: 'Not authenticated' });
-            return;
-        }
-        await destroySession(handle, existingToken);
-        await sendNewSession(handle, res, secure, false);
+        await sendRefreshedSession(handle, res, readSessionToken(req), secure, false);
         return;
     }
 
@@ -982,8 +1078,10 @@ async function handleRequest(
 
     // The desktop client's one-time "switch to headless" transfer of its local
     // database (db-import.ts). Streamed, so it bypasses readJsonBody's limits.
+    // Bearer only, as the desktop sends it: a web page must not be able to
+    // replace the server's database.
     if (req.method === 'PUT' && url.pathname === '/api/import') {
-        if (!(await validateSession(handle, readSessionToken(req)))) {
+        if (!(await validateSession(handle, readBearerToken(req)))) {
             sendJson(res, 401, { ok: false, error: 'Not authenticated' });
             return;
         }
