@@ -96,6 +96,8 @@ This is headless mode. The Electron client also has a **local mode** (`VRCX_Desk
 | `server/**` | ours | The headless server. Setup: `server/README.md`. |
 | `client-web/**` | ours | Browser-client shims. |
 | `client-desktop/**` | ours | Desktop-agent shims + server-connection gate. Build: `client-desktop/README.md`. |
+| `server/src/upstream/` | ours | Typed facades (`.d.ts`) of the upstream functions the fork calls, each tagged with its module and export. `server/test/contract/upstream-functions.test.ts` checks each exists. |
+| `tsconfig.upstream-contract.json` | ours | The facade check (`pnpm run typecheck:upstream`): types upstream's JavaScript from its JSDoc, with `@/` mapped, and checks it against the facades. A separate project, because the root one types every upstream export as `any`. |
 | `server/src/api-keys*.ts`, `public-api*.ts` | ours | Opt-in read-only external API (`VRCX_API_ENABLED`); see [`docs/external-api.md`](docs/external-api.md). |
 | `.github/CODEOWNERS` | ours | Makes the `main` ruleset's code-owner review apply to everyone but the owner. |
 | `AGENTS.md` (`CLAUDE.md` imports it) | ours | This file. |
@@ -298,6 +300,7 @@ pnpm install --frozen-lockfile
 pnpm run vrcx:check                      # the pin is upstream, every patch applies, patches/ is canonical
 pnpm run test:server
 pnpm test
+pnpm run typecheck:upstream             # upstream's JSDoc types against server/src/upstream/
 pnpm run lint && pnpm run format:check
 node scripts/check-upstream-format.mts   # the fork's lines in vrcx/
 node scripts/dotnet-format.mts --check   # the fork's C# files

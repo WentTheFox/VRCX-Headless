@@ -66,6 +66,10 @@ function promptReload() {
     }, TOAST_DEBOUNCE_MS);
 }
 
+type RemoteApplier = {
+    applyRemote?: (key: string, removed: boolean, hasValue: boolean, value: unknown) => void;
+};
+
 /**
  * @param frame A `vrcx-headless-config-changed` frame
  */
@@ -75,7 +79,9 @@ export function handleConfigFrame(frame: { key?: unknown; method?: unknown; valu
     }
     const removed = frame.method === 'remove';
     const hasValue = !removed && 'value' in frame;
-    configRepository.applyRemote?.(frame.key, removed, hasValue, frame.value);
+    // Only the client shims' repository has `applyRemote`; upstream's, which
+    // this import names before the client build aliases it, does not.
+    (configRepository as RemoteApplier).applyRemote?.(frame.key, removed, hasValue, frame.value);
     const live = liveSettings.filter((entry) => entry.matches(frame.key as string));
     let handled = live.length > 0;
     for (const entry of live) {

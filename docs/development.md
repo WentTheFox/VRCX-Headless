@@ -68,6 +68,7 @@ pnpm run dev-linux                  # the Electron desktop client in dev mode
 pnpm test                           # upstream's suite plus the fork's tests, in vrcx/
 pnpm run test:server                # the server suite
 pnpm run typecheck                  # tsc over the fork's TypeScript (server/, client-*, scripts/)
+pnpm run typecheck:upstream         # upstream's JSDoc types against the facades in server/src/upstream/
 pnpm run lint && pnpm run format:check
 node scripts/check-upstream-format.mts   # the fork's lines inside vrcx/ follow upstream's formatting
 node scripts/dotnet-format.mts --check   # the fork's C# files (never run a bare `dotnet format`)
