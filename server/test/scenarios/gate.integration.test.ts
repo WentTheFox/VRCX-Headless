@@ -203,9 +203,12 @@ scenario('S5', 'An invite request arrives with auto-accept on and two clients co
 scenario('S6', 'A setting that drives server behaviour is changed in a client', async () => {
     const { server, fake } = await world.get();
     const [watcher] = await signedInClients(server, 1);
+    // Its own starting value, whatever an earlier scenario left: the change below is a real one.
+    await watcher.rpc('config', 'setString', ['VRCX_autoAcceptInviteRequests', 'Off']);
     const stream = await watcher.sync();
     const client = await world.headless(server);
     await client.waitForState('watchState.isLoggedIn', (value) => value === true, 120_000);
+    expect(await client.getState('stores.generalSettings.autoAcceptInviteRequests')).toBe('Off');
 
     // The one RPC that writes it, published once, with no restart of the server.
     await client.callAction('generalSettings', 'setAutoAcceptInviteRequests', ['All']);
@@ -226,27 +229,40 @@ scenario('S6', 'A setting that drives server behaviour is changed in a client', 
 
 scenario('S15', 'A table lookup and a row push are forced into each order', async () => {
     const { server, fake } = await world.get();
-    const [client] = await signedInClients(server, 1);
-    for (const order of ['lookup first', 'push first'] as const) {
-        const stream = await client.sync();
-        const location = `${WORLD}:${order === 'lookup first' ? 400 : 401}`;
-        let lookup: Promise<any>;
-        if (order === 'lookup first') {
-            lookup = client.rpc('db', 'lookupFeedDatabase', [[], [], 1000]);
-            fake.pushFrame(friendLocation(BOB, location));
-        } else {
-            fake.pushFrame(friendLocation(BOB, location));
-            await stream.waitForMessage('row', (m) => JSON.stringify(m.rows).includes(location));
-            lookup = client.rpc('db', 'lookupFeedDatabase', [[], [], 1000]);
-        }
-        const rows = (await lookup) as { location?: string }[];
-        await stream.waitForMessage('row', (m) => JSON.stringify(m.rows).includes(location));
-        // What the table holds: the lookup's rows, with the pushed row merged in by its id.
-        const pushed = stream.messages.filter((m) => m.t === 'row').flatMap((m) => m.rows as any[]);
-        const merged = new Map([...rows, ...pushed].map((row: any) => [row.id ?? JSON.stringify(row), row]));
-        expect([...merged.values()].filter((row: any) => row.location === location)).toHaveLength(1);
-        await stream.close();
-    }
+    const [watcher] = await signedInClients(server, 1);
+    const stream = await watcher.sync();
+    const app = await world.headless(server);
+    await app.waitForState('watchState.isLoggedIn', (value) => value === true, 120_000);
+    const inTable = async (location: string) =>
+        ((await app.getState('stores.feed.feedTableData')) as { location?: string }[]).filter(
+            (row) => row.location === location
+        ).length;
+
+    // The lookup's reply is computed before the push and reaches the table after it.
+    const first = `${WORLD}:400`;
+    await app.holdRpc('lookupFeedDatabase');
+    const lookup = app.callAction('feed', 'feedTableLookup');
+    await waitFor(async () => (await app.heldRpc('lookupFeedDatabase')) === 1, 30_000);
+    fake.pushFrame(friendLocation(BOB, first));
+    await stream.waitForMessage('row', (m) => JSON.stringify(m.rows).includes(first), 30_000);
+    await settle(1_000);
+    await app.releaseRpc('lookupFeedDatabase');
+    await lookup;
+    await settle(1_000);
+    expect(await inTable(first)).toBe(1);
+
+    // The push reaches the table first, and the lookup's reply, computed after it, carries the row again.
+    const second = `${WORLD}:401`;
+    fake.pushFrame(friendLocation(BOB, second));
+    await stream.waitForMessage('row', (m) => JSON.stringify(m.rows).includes(second), 30_000);
+    await app.waitForState('stores.feed.feedTableData', (rows: any[]) => rows.some((r) => r.location === second));
+    await app.holdRpc('lookupFeedDatabase');
+    const again = app.callAction('feed', 'feedTableLookup');
+    await waitFor(async () => (await app.heldRpc('lookupFeedDatabase')) === 1, 30_000);
+    await app.releaseRpc('lookupFeedDatabase');
+    await again;
+    await settle(1_000);
+    expect(await inTable(second)).toBe(1);
 });
 
 scenario('S16', 'The fake adds a friend', async () => {
@@ -336,13 +352,27 @@ scenario('S40', 'A signed-out client sees the server publish the current user', 
     const signedIn = await world.headless(server);
     await signedIn.waitForState('watchState.isLoggedIn', (value) => value === true, 120_000);
 
-    // The server's poll of the current user, and a current user for another id.
+    const ownName = await signedIn.getState('stores.user.currentUser.displayName');
+
+    // The server's poll of the current user.
     const stream = await probe.sync();
     fake.pushFrame({ type: 'user-update', content: { userId: fake.account.id, user: { id: fake.account.id } } });
     await stream.waitForMessage('observed', (m) => m.kind === 'currentUser');
     await settle(2_000);
     expect(await signedOut.getState('watchState.isLoggedIn')).toBe(false);
     expect(await signedIn.getState('stores.user.currentUser.id')).toBe(fake.account.id);
+
+    // A current user for another id: the signed-in client ignores it.
+    const other = { id: 'usr_00000000-0000-4000-9000-000000000040', displayName: 'Someone Else' };
+    fake.pushFrame({ type: 'user-update', content: { userId: other.id, user: other } });
+    await stream.waitForMessage('observed', (m) => m.kind === 'currentUser' && JSON.stringify(m).includes(other.id));
+    await settle(2_000);
+    expect(await signedIn.getState('stores.user.currentUser.id')).toBe(fake.account.id);
+    expect(await signedIn.getState('stores.user.currentUser.displayName')).toBe(ownName);
+    expect(await signedOut.getState('watchState.isLoggedIn')).toBe(false);
+    // The server's own current user is put back for the scenarios after this one.
+    fake.pushFrame({ type: 'user-update', content: { userId: fake.account.id, user: { id: fake.account.id } } });
+    await settle(2_000);
 });
 
 scenario('S41', "The server's pipeline drops and reconnects while three friends change state", async () => {
@@ -357,12 +387,16 @@ scenario('S41', "The server's pipeline drops and reconnects while three friends 
     const total = () =>
         tables.reduce((sum, table) => sum + countRows(server, `SELECT 1 FROM ${userTable(fake, table)}`), 0);
     const before = total();
+    // Three changes from whatever earlier scenarios left: each is a real change.
+    const current = (id: string) => fake.friends.find((friend) => friend.id === id);
+    expect(current(ALICE.id).location).not.toBe('offline');
+    const daveStatus = current(DAVE.id).status === 'join me' ? 'ask me' : 'join me';
 
     // The pipeline drops; meanwhile three friends change, which the server sees only in its catch-up.
     expect(fake.dropSockets()).toBeGreaterThan(0);
     fake.updateFriend(ALICE.id, { state: 'offline', location: 'offline' });
     fake.updateFriend(BOB.id, { location: `${WORLD}:410` });
-    fake.updateFriend(DAVE.id, { status: 'busy' });
+    fake.updateFriend(DAVE.id, { status: daveStatus });
 
     await stream.waitForMessage('observed', (m) => m.catchUp === true, 60_000);
     await settle(3_000);
