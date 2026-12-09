@@ -18,14 +18,14 @@ place to layer a second manifest over it.
 Patch-Topic: build-and-packaging
 Patch-Name: package-json-fork-identity
 ---
- package.json | 47 ++++++++++++++++++++++++++++-------------------
- 1 file changed, 28 insertions(+), 19 deletions(-)
+ package.json | 41 ++++++++++++++++++++++-------------------
+ 1 file changed, 22 insertions(+), 19 deletions(-)
 
 diff --git a/package.json b/package.json
-index b38e79a70b99e9eb894b1f3f14a546146d1be40e..5324fe8872fea00c7f1222bd5075204b148023be 100644
+index b38e79a70b99e9eb894b1f3f14a546146d1be40e..a727ced8793f1cbc31622d3640082f998fdfcfa7 100644
 --- a/package.json
 +++ b/package.json
-@@ -1,24 +1,26 @@
+@@ -1,24 +1,25 @@
  {
 -    "name": "vrcx",
 -    "version": "2026.09.16",
@@ -55,27 +55,20 @@ index b38e79a70b99e9eb894b1f3f14a546146d1be40e..5324fe8872fea00c7f1222bd5075204b
 -        "dev": "vite serve src",
 +        "dev": "cross-env PLATFORM=windows VITE_CONFIG_NATIVE_IGNORE_WARNING=true vite serve src",
 +        "dev-linux": "cross-env PLATFORM=linux VITE_CONFIG_NATIVE_IGNORE_WARNING=true vite serve src",
-+        "dev-web": "cross-env PLATFORM=web VITE_CONFIG_NATIVE_IGNORE_WARNING=true vite serve client-web --config src/vite.config.js",
          "localization": "node ./src/shared/utils/localizationHelperCLI.js",
          "format": "oxfmt",
          "format:check": "oxfmt --check",
-@@ -32,8 +34,14 @@
-         "typecheck:node": "tsc -p tsconfig.node.json",
+@@ -33,7 +34,8 @@
          "test": "vitest run",
          "test:coverage": "vitest run --coverage",
-+        "upstream-changelog": "node server/scripts/upstream-changelog.js",
-+        "openapi": "node --disable-warning=ExperimentalWarning --import ./server/register-hooks.mjs server/scripts/generate-openapi.js",
-+        "test:server": "vitest run --config server/vitest.config.js",
-+        "server": "node --disable-warning=ExperimentalWarning --import ./server/register-hooks.mjs server/src/cli.js",
          "build:licenses": "node ./build-scripts/generate-third-party-licenses.js",
 -        "prod": "vite build src && npm run build:licenses",
 +        "prod": "cross-env PLATFORM=windows VITE_CONFIG_NATIVE_IGNORE_WARNING=true vite build src && pnpm run build:licenses",
 +        "prod-linux": "cross-env PLATFORM=linux VITE_CONFIG_NATIVE_IGNORE_WARNING=true vite build src && pnpm run build:licenses",
-+        "prod-web": "cross-env PLATFORM=web VITE_CONFIG_NATIVE_IGNORE_WARNING=true vite build client-web --config src/vite.config.js && cross-env PLATFORM=web pnpm run build:licenses",
          "build-electron": "node ./build-scripts/download-dotnet-runtime.js --arch=x64 && node ./build-scripts/patch-package-version.js && cross-env DEBUG=electron-builder electron-builder --config electron-builder.config.js --x64 --publish never",
          "build-electron-arm64": "node ./build-scripts/download-dotnet-runtime.js --arch=arm64 && node ./build-scripts/patch-package-version.js && electron-builder --config electron-builder.config.js --arm64 --publish never",
          "postbuild-electron": "node ./build-scripts/rename-builds.js --arch=x64",
-@@ -41,10 +49,15 @@
+@@ -41,10 +43,15 @@
          "start-electron": "electron . --hot-reload"
      },
      "dependencies": {
@@ -92,7 +85,7 @@ index b38e79a70b99e9eb894b1f3f14a546146d1be40e..5324fe8872fea00c7f1222bd5075204b
          "@dnd-kit/vue": "^0.5.3",
          "@fontsource-variable/inter": "^5.3.0",
          "@fontsource-variable/noto-sans-jp": "^5.3.1",
-@@ -68,6 +81,7 @@
+@@ -68,6 +75,7 @@
          "@vitest/coverage-v8": "^5.0.5",
          "@vue/test-utils": "^2.6.0",
          "@vueuse/core": "^15.0.0",
@@ -100,7 +93,7 @@ index b38e79a70b99e9eb894b1f3f14a546146d1be40e..5324fe8872fea00c7f1222bd5075204b
          "class-variance-authority": "^0.7.1",
          "clsx": "^2.1.1",
          "cross-env": "^10.1.0",
-@@ -94,8 +108,9 @@
+@@ -94,8 +102,9 @@
          "reka-ui": "^2.11.0",
          "remixicon": "^4.9.1",
          "sigma": "^4.0.6",
@@ -111,7 +104,7 @@ index b38e79a70b99e9eb894b1f3f14a546146d1be40e..5324fe8872fea00c7f1222bd5075204b
          "tw-animate-css": "^1.4.0",
          "typescript": "^6.0.3",
          "vee-validate": "^4.15.1",
-@@ -128,14 +143,8 @@
+@@ -128,14 +137,8 @@
      },
      "engines": {
          "node": ">=24.15.0",

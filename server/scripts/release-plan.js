@@ -13,8 +13,14 @@
  *   to take effect;
  * - PATCH when only client code changed (components, views, `src-electron`, `Dotnet`, the client shims), because the
  *   browser bundle and the desktop client update themselves;
- * - A new VRCX base (the root `Version` file changed) restarts the counter at `<new-date>.1.0`;
+ * - A new VRCX base (`vrcx/Version` differs from the last tag's date) restarts the counter at `<new-date>.1.0`;
  * - Documentation, tests and release tooling do not need a release at all.
+ *
+ * Upstream's files live in the vrcx submodule, so a commit changes them only
+ * through `patches/<topic>/<name>.patch`, `overlay/<path>` or the pin (the
+ * `vrcx` gitlink). A patch counts as the upstream paths its diff touches, an
+ * overlay file as its path under overlay/, and moving the pin as a server
+ * change: the server runs upstream's code.
  *
  * Classification defaults to **server** for anything not on the explicit
  * client or ignored list. That asymmetry is deliberate: an unnecessary MINOR
@@ -74,6 +80,9 @@ const IGNORED_PATTERNS = [
     /^(?:oxlint|vitest|vite)\.config\./,
     /^vitest\.setup\./,
     /^pnpm-workspace\.yaml$/,
+    // Reordered or extended only together with the patch files themselves,
+    // which are classified by what they touch.
+    /^patches\/series$/,
     /(?:^|\/)(?:__tests__|__mocks__|test|tests)\//,
     /\.(?:test|spec)\.[cm]?[jt]s$/
 ];
@@ -119,8 +128,8 @@ function strongest(a, b) {
  * @returns {'major' | 'server' | 'client' | 'none'}
  */
 export function classifyFile(file) {
-    if (file === 'Version') {
-        return 'major';
+    if (file === 'vrcx') {
+        return 'server';
     }
     if (IGNORED_PATTERNS.some((pattern) => pattern.test(file))) {
         return 'none';
@@ -129,6 +138,46 @@ export function classifyFile(file) {
         return 'client';
     }
     return 'server';
+}
+
+/**
+ * Maps a commit's changed files onto the paths they change in the app:
+ * `overlay/<path>` is `<path>`, and a patch file is every upstream path its diff
+ * touches (read at `commit`, or its parent for a deleted patch).
+ *
+ * @param {string} commit
+ * @param {string[]} files
+ * @param {(rev: string) => string | null} [readRev] Reads `<rev>:<path>` (a seam for tests)
+ * @returns {string[]}
+ */
+export function expandPatchFiles(commit, files, readRev = readRevision) {
+    const out = [];
+    for (const file of files) {
+        if (file.startsWith('overlay/')) {
+            out.push(file.slice('overlay/'.length));
+        } else if (/^patches\/.+\.patch$/.test(file)) {
+            const text = readRev(`${commit}:${file}`) ?? readRev(`${commit}^:${file}`) ?? '';
+            const touched = [...text.matchAll(/^diff --git a\/(\S+) b\/\S+$/gm)].map((match) => match[1]);
+            out.push(...(touched.length ? touched : [file]));
+        } else {
+            out.push(file);
+        }
+    }
+    return out;
+}
+
+/** @param {string} rev @returns {string | null} */
+function readRevision(rev) {
+    try {
+        return execFileSync('git', ['show', rev], {
+            cwd: REPO_ROOT,
+            encoding: 'utf8',
+            maxBuffer: 64 * 1024 * 1024,
+            stdio: ['ignore', 'pipe', 'ignore']
+        });
+    } catch {
+        return null;
+    }
 }
 
 /**
@@ -516,7 +565,7 @@ export async function planRelease({ from, to = 'HEAD', date, repo, token, prs = 
         throw new Error('No fork release tag (v<date>.<minor>.<patch>) found; pass --from.');
     }
     const last = parseForkTag(lastTag);
-    const vrcxVersion = readRepoFile('Version');
+    const vrcxVersion = readRepoFile('vrcx/Version');
     const major = Number(vrcxVersion.replaceAll('.', ''));
     const newBase = last.major !== major;
 
@@ -526,7 +575,9 @@ export async function planRelease({ from, to = 'HEAD', date, repo, token, prs = 
     let rangeFrom = lastTag;
     let syncCommit = null;
     if (newBase) {
-        syncCommit = gitOutput(['log', '-1', '--format=%H', `${lastTag}..${to}`, '--', 'Version']).trim();
+        // `vrcx` is the submodule pin; `Version` was upstream's file at the
+        // root before the submodule.
+        syncCommit = gitOutput(['log', '-1', '--format=%H', `${lastTag}..${to}`, '--', 'vrcx', 'Version']).trim();
         if (syncCommit) {
             rangeFrom = syncCommit;
         }
@@ -562,7 +613,7 @@ export async function planRelease({ from, to = 'HEAD', date, repo, token, prs = 
         const files = gitOutput(['diff-tree', '--no-commit-id', '--name-only', '-r', '-z', '--root', hash])
             .split('\0')
             .filter(Boolean);
-        const level = classifyFiles(files);
+        const level = classifyFiles(expandPatchFiles(hash, files));
         if (level === 'none') {
             continue;
         }

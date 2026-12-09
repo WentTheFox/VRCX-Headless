@@ -35,16 +35,16 @@ index 57b6d1b71663b82835f769ba3a71d9eb26a69eca..5da7387cb667a6c57fde7d5e7f64e6b7
  
  @import 'noty/lib/noty.css';
 diff --git a/src/vite.config.js b/src/vite.config.js
-index ea276e968e1cdfc68897dbcf8f73f7c8c465c4c6..e5598f78de4fa91f3049e565120dcf4b841e761c 100644
+index ea276e968e1cdfc68897dbcf8f73f7c8c465c4c6..f7e0a2cd96bbe2e830c27ed6624c5bbb28dfc2ed 100644
 --- a/src/vite.config.js
 +++ b/src/vite.config.js
 @@ -10,6 +10,9 @@ import tailwindcss from '@tailwindcss/vite';
  import vue from '@vitejs/plugin-vue';
  import vueJsx from '@vitejs/plugin-vue-jsx';
  
-+import { clientDesktopAliases } from '../client-desktop/aliases.js';
-+import { clientWebAliases } from '../client-web/aliases.js';
-+import { headlessAliasPlugin } from '../server/vite-alias-plugin.js';
++import { clientDesktopAliases } from '../../client-desktop/aliases.js';
++import { clientWebAliases } from '../../client-web/aliases.js';
++import { headlessAliasPlugin } from '../../server/vite-alias-plugin.js';
  import { languageCodes } from './localization/locales';
  
  /**
@@ -155,7 +155,7 @@ index ea276e968e1cdfc68897dbcf8f73f7c8c465c4c6..e5598f78de4fa91f3049e565120dcf4b
 +                          // No `vr` entry: VR overlay is a desktop-only
 +                          // capability (§1's ownership table) with no web
 +                          // client build at all.
-+                          index: resolve(import.meta.dirname, '../client-web/index.html')
++                          index: resolve(import.meta.dirname, '../../client-web/index.html')
 +                      }
 +                    : {
 +                          index: resolve(import.meta.dirname, './index.html'),

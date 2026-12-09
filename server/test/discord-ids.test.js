@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const rows = new Map();
-vi.mock('../../src/services/sqlite.js', () => ({
+vi.mock('../../vrcx/src/services/sqlite.js', () => ({
     default: {
         executeNonQuery: vi.fn(async (sql, params) => {
             if (params?.['@user_id']) {

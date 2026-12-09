@@ -13,14 +13,11 @@
  *   are compared. A line of upstream's that oxfmt would also change is not our concern and is ignored.
  * - A file we added under an ignored path (e.g. a new module in `src/`): it is ours, so the whole file must be formatted.
  *
- * "Upstream" is the merge base of HEAD with upstream's branch, compared with
- * the working tree. Nothing is written.
+ * "Upstream" is the pinned vrcx submodule commit; "ours" is vrcx/'s working
+ * tree after `pnpm run vrcx:apply` (the patches, plus overlay/ copied in).
+ * Nothing is written.
  *
- * Usage: `node scripts/check-upstream-format.mjs [--upstream=<ref>]`
- *
- * The ref defaults to $UPSTREAM_REF, then `upstream/master`. In CI, fetch
- * upstream first: `git fetch https://github.com/vrcx-team/VRCX.git master` and
- * pass `--upstream=FETCH_HEAD`.
+ * Usage: `node scripts/check-upstream-format.mjs`
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { availableParallelism } from 'node:os';
@@ -30,28 +27,26 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const vrcxRoot = join(repoRoot, 'vrcx');
 const oxfmtBin = join(repoRoot, 'node_modules', 'oxfmt', 'bin', 'oxfmt');
 const FORMATTED = /\.(c|m)?(j|t)sx?$|\.(vue|json|jsonc|css|scss|less|html|md|ya?ml)$/;
 
-const upstreamArg = process.argv.find((arg) => arg.startsWith('--upstream='));
-const upstreamRef = upstreamArg?.slice('--upstream='.length) || process.env.UPSTREAM_REF || 'upstream/master';
-
-/** @param {string[]} args */
+/** Runs git in vrcx/; paths are relative to it. @param {string[]} args */
 function git(args) {
-    return execFileSync('git', args, { cwd: repoRoot, maxBuffer: 1 << 28 }).toString();
+    return execFileSync('git', args, { cwd: vrcxRoot, maxBuffer: 1 << 28 }).toString();
 }
 
 /**
  * Runs oxfmt on `text` as if it were `path`, ignoring `.prettierignore`.
  *
- * @param {string} path Repo-relative, picks the parser and config overrides
+ * @param {string} path Relative to vrcx/, picks the parser and config overrides
  * @param {string} text
  * @returns {Promise<string | null>} Null for a type oxfmt does not format
  */
 function format(path, text) {
     return new Promise((done, fail) => {
         const child = spawn(process.execPath, [oxfmtBin, `--stdin-filepath=${path}`, `--ignore-path=${emptyIgnore}`], {
-            cwd: repoRoot
+            cwd: vrcxRoot
         });
         const out = [];
         const err = [];
@@ -112,13 +107,13 @@ function ranges(lines) {
     return out.join(', ');
 }
 
-let base;
-try {
-    base = git(['merge-base', 'HEAD', upstreamRef]).trim();
-} catch {
-    console.error(`Cannot find upstream ref "${upstreamRef}". Add the remote (AGENTS.md §6) or pass --upstream=<ref>.`);
+const stale = spawnSync(process.execPath, [join(repoRoot, 'scripts', 'vrcx-patches.mjs'), 'stale'], {
+    stdio: 'inherit'
+});
+if (stale.status !== 0) {
     process.exit(2);
 }
+const base = execFileSync('git', ['ls-files', '--stage', '--', 'vrcx'], { cwd: repoRoot }).toString().split(' ')[1];
 
 const scratch = mkdtempSync(join(tmpdir(), 'vrcx-upstream-format-'));
 const emptyIgnore = join(scratch, 'empty-ignore');
@@ -126,16 +121,13 @@ writeFileSync(emptyIgnore, '');
 
 const problems = [];
 let checked = 0;
-// Top-level folders upstream has: a file the fork added inside one of them is
-// ignored by `.prettierignore` too, but it is ours, so it is checked whole.
-const upstreamFolders = new Set(git(['ls-tree', '-d', '--name-only', base]).split('\n').filter(Boolean));
 
 /**
  * @param {string} status
  * @param {string} path
  */
 async function check(status, path) {
-    const ours = readFileSync(join(repoRoot, path), 'utf8');
+    const ours = readFileSync(join(vrcxRoot, path), 'utf8');
     const formatted = await format(path, ours);
     if (formatted === null) {
         return;
@@ -145,7 +137,7 @@ async function check(status, path) {
         return;
     }
     if (status === 'A') {
-        problems.push(`${path}: added by the fork, not formatted (format a copy; .prettierignore skips this folder)`);
+        problems.push(`overlay/${path}: added by the fork, not formatted`);
         return;
     }
     const added = changedLines(git(['diff', '-U0', '--no-color', base, '--', path]), 'new');
@@ -155,19 +147,20 @@ async function check(status, path) {
     writeFileSync(oursPath, ours);
     writeFileSync(formattedPath, formatted);
     const run = spawnSync('git', ['diff', '--no-index', '-U0', '--no-color', oursPath, formattedPath], {
-        cwd: repoRoot,
+        cwd: vrcxRoot,
         maxBuffer: 1 << 28
     });
     const touched = changedLines(run.stdout.toString(), 'old');
     const ourBad = new Set([...touched].filter((line) => added.has(line)));
     if (ourBad.size) {
-        problems.push(`${path}: lines ${ranges(ourBad)} are ours and not in upstream's format`);
+        problems.push(
+            `vrcx/${path}: lines ${ranges(ourBad)} are ours and not in upstream's format (pnpm run vrcx:which ${path})`
+        );
     }
 }
 
 try {
-    // Untracked files too: a new file is checked before it is committed, not
-    // first in CI.
+    // Untracked: the overlay copies (and any new file not moved there yet).
     const untracked = git(['ls-files', '--others', '--exclude-standard'])
         .split('\n')
         .filter(Boolean)
@@ -179,9 +172,8 @@ try {
             if (!FORMATTED.test(path)) {
                 return false;
             }
-            // Modified: an upstream file. Added: only inside an upstream
-            // folder; elsewhere `pnpm run format:check` covers it.
-            return status === 'M' || (status === 'A' && path.includes('/') && upstreamFolders.has(path.split('/')[0]));
+            // Modified: an upstream file a patch touches. Added: the fork's, whole.
+            return status === 'M' || status === 'A';
         });
     const workers = Array.from({ length: Math.min(8, availableParallelism()) }, async () => {
         while (queue.length) {

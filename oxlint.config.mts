@@ -17,7 +17,9 @@ export default defineConfig({
     categories: {
         correctness: 'off'
     },
-    ignorePatterns: ['build/**', 'Dotnet/**'],
+    // vrcx/ (upstream, the patches and the overlay copies) is linted with its
+    // own config: `pnpm --dir vrcx exec oxlint`.
+    ignorePatterns: ['build/**', 'vrcx/**', 'overlay/**'],
     env: {
         // specified in overrides
     },

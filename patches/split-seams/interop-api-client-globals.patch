@@ -20,7 +20,7 @@ Patch-Name: interop-api-client-globals
  1 file changed, 14 insertions(+), 1 deletion(-)
 
 diff --git a/src/plugins/interopApi.js b/src/plugins/interopApi.js
-index 1d8bfab24ce42c92c3208d89c07c2cf0d7f262ca..d9190b3453d85f83c5d70f8920e3ff0f143a6ed4 100644
+index 1d8bfab24ce42c92c3208d89c07c2cf0d7f262ca..d36ad7326969cfa4869637b4f5a7475d4eadb28b 100644
 --- a/src/plugins/interopApi.js
 +++ b/src/plugins/interopApi.js
 @@ -33,6 +33,10 @@ export async function initInteropApi(isVrOverlay = false) {
@@ -29,7 +29,7 @@ index 1d8bfab24ce42c92c3208d89c07c2cf0d7f262ca..d9190b3453d85f83c5d70f8920e3ff0f
              );
 +        } else if (WEB) {
 +            // Fork: the web client's globals (client-web/shims/install-globals.js).
-+            const { installWebGlobals } = await import('../../client-web/shims/install-globals.js');
++            const { installWebGlobals } = await import('../../../client-web/shims/install-globals.js');
 +            installWebGlobals();
          } else {
              window.AppApi = InteropApi.AppApiElectron;
@@ -39,7 +39,7 @@ index 1d8bfab24ce42c92c3208d89c07c2cf0d7f262ca..d9190b3453d85f83c5d70f8920e3ff0f
              window.AssetBundleManager = InteropApi.AssetBundleManager;
              window.AppApiVrElectron = InteropApi.AppApiVrElectron;
 +            // Fork: server-backed overrides (client-desktop/shims/install-globals.js).
-+            const { installDesktopGlobals } = await import('../../client-desktop/shims/install-globals.js');
++            const { installDesktopGlobals } = await import('../../../client-desktop/shims/install-globals.js');
 +            installDesktopGlobals();
          }
  

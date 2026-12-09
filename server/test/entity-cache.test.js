@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { memoryDb, memorySqliteService } from './helpers/memory-sqlite.js';
 
-vi.mock('../../src/services/sqlite.js', async () => ({
+vi.mock('../../vrcx/src/services/sqlite.js', async () => ({
     default: (await import('./helpers/memory-sqlite.js')).memorySqliteService
 }));
 

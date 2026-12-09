@@ -27,7 +27,7 @@ import { installSQLiteGlobal, SQLiteShim } from './shims/sqlite.js';
 export function readTargetDatabaseVersion() {
     const fallback = 16;
     try {
-        const source = readFileSync(path.join(repoRoot, 'src', 'stores', 'vrcx.js'), 'utf8');
+        const source = readFileSync(path.join(repoRoot, 'vrcx', 'src', 'stores', 'vrcx.js'), 'utf8');
         const match = source.match(/const\s+databaseVersion\s*=\s*(\d+)\s*;/);
         if (match) {
             return Number(match[1]);
@@ -79,8 +79,8 @@ export async function openDatabase(options = {}) {
     // Imported *after* `window.SQLite` exists. These are the real upstream
     // modules; the alias map in server/aliases.js swaps out their browser-only
     // dependencies at resolution time.
-    const { database, dbVars } = await import('../../src/services/database/index.js');
-    const { default: configRepository } = await import('../../src/services/config.js');
+    const { database, dbVars } = await import('../../vrcx/src/services/database/index.js');
+    const { default: configRepository } = await import('../../vrcx/src/services/config.js');
     installFeedDedup(database, dbVars);
     // After the dedup wrapper, so a collapsed duplicate event still upserts once.
     installSeenAvatars(database, dbVars);

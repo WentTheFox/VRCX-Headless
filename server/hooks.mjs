@@ -17,7 +17,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { aliases, packageAliases, resolveExtensions, resolveIndexFiles } from './aliases.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const srcRoot = path.join(repoRoot, 'src');
+const srcRoot = path.join(repoRoot, 'vrcx', 'src');
 
 /** Alias map with absolute, normalised keys. */
 const aliasMap = new Map(
@@ -87,7 +87,7 @@ export async function resolve(specifier, context, nextResolve) {
             const target = aliasMap.get(resolved) ?? resolved;
             return {
                 url: pathToFileURL(target).href,
-                // `src/**` is ESM-by-convention but lives under a package.json
+                // `vrcx/src/**` is ESM-by-convention but lives under a package.json
                 // with no "type" field, so Node needs to be told explicitly.
                 format: target.startsWith(srcRoot)
                     ? target.endsWith('.ts')

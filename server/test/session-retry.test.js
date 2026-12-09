@@ -4,7 +4,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 
-import { isTransientStatus, refreshWithRetry } from '../../src-electron/sessionRetry.js';
+import { isTransientStatus, refreshWithRetry } from '../../vrcx/src-electron/sessionRetry.js';
 
 const sleep = () => vi.fn().mockResolvedValue(undefined);
 

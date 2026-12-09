@@ -100,7 +100,7 @@ export function systemIsDarkMode() {
 }
 
 /**
- * @param {import('../../../src/services/config.js').default} configRepository
+ * @param {import('../../../vrcx/src/services/config.js').default} configRepository
  */
 export async function getThemeMode(configRepository) {
     const initThemeMode = await configRepository.getString('VRCX_ThemeMode', 'system');

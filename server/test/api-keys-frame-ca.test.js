@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { isTrustedByCustomCa, verifyWithCustomCa } from '../../src-electron/customCaTrust.js';
+import { isTrustedByCustomCa, verifyWithCustomCa } from '../../vrcx/src-electron/customCaTrust.js';
 
 const CA =
     '-----BEGIN CERTIFICATE-----\nMIIDBzCCAe+gAwIBAgIUIOSMyYrCVVAEyBtCCCvxLg+dZrowDQYJKoZIhvcNAQEL\nBQAwEjEQMA4GA1UEAwwHVGVzdCBDQTAgFw0yNjExMDUxNjIwMTNaGA8yMTI2MTAx\nMjE2MjAxM1owEjEQMA4GA1UEAwwHVGVzdCBDQTCCASIwDQYJKoZIhvcNAQEBBQAD\nggEPADCCAQoCggEBALZwprKZZBa6FK/0QIE/tSdwKw6sWR7EFBRW75YoaNVeoR3+\nOlmZAlDckGWS+cqmJZrYjrw+SiDwCa4ErF6PMFV9tTQ87CLWN//1vqp6gozvDJ/q\n7GWYUwo92jZVlRMDQdf+i1ivU2rNK/of+34UL1A41zXtW0MVT023Y3FREqnOiKGQ\nbu3ZuUHAr3qsNHTk7wKSyYYA08Bx0nlDGjV9yPh1Gs7VhhgHggKirHA6ypjfaVU9\nqC/SoZdY2hkdrSVgbxGqJK2Eo+xSsEj3kwsQ+y7SeYRANDagf1k2zSLbB5dOvBss\nICYyExeFV0D5GwwdLha6F7SyKfgX93HSjPNWEOcCAwEAAaNTMFEwHQYDVR0OBBYE\nFI9leu7hmAJBWpvD9zbMuLeb4XOoMB8GA1UdIwQYMBaAFI9leu7hmAJBWpvD9zbM\nuLeb4XOoMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggEBAHCRey/F\nJ/50dzV54wFqSkagT/9OgysFc+TukqAyCmawh/DO5oPr7xWX3mGogIsYjfWrDQZ1\nLh6qv6cKc4EU0I2sAkdSDcgF6ajqPQfpew/2vt74eJDf7JyOe1SiZX5xAw81feje\nk895DaIXQDO6k7GaNh53yNsRxcvtMXYRjE/BL9mxA8PADDA5dvVeV0A0tHGb7yE6\n9MKSaF4hpkQjx5BnP1Tqe+7SaLW/Cg574x2VS2ggSMI5DkO82EJpW2ZH6P7fK2N4\nw2tbUtIPUJSzLOqvlPeKiFBjPOFxrIE6QHb9iFs9ETjjxTtcaAy7w6FZhG/2kwR3\nz/euiuBCIX/8b/0=\n-----END CERTIFICATE-----\n';

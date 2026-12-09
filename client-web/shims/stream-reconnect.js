@@ -13,8 +13,8 @@
  * or when the user is no longer logged in with friends loaded, since
  * login itself starts the socket.
  */
-import { initWebsocket } from '../../src/services/websocket.js';
-import { watchState } from '../../src/services/watchState.js';
+import { initWebsocket } from '../../vrcx/src/services/websocket.js';
+import { watchState } from '../../vrcx/src/services/watchState.js';
 
 const MIN_DELAY_MS = 2000;
 const MAX_DELAY_MS = 10000;

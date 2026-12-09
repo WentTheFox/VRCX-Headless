@@ -43,7 +43,7 @@ afterAll(async () => {
 
 describe('src/services/webapi.js against the headless shim', () => {
     it('returns {status, data} through the real upstream wrapper', async () => {
-        const { default: webApiService } = await import('../../src/services/webapi.js');
+        const { default: webApiService } = await import('../../vrcx/src/services/webapi.js');
 
         const result = await webApiService.execute({ url: `${origin}/echo` });
 
@@ -55,7 +55,7 @@ describe('src/services/webapi.js against the headless shim', () => {
         // webapi.js does `if (item.Item1 === -1) throw item.Item2`. If the shim
         // returned an Error object here, $throw in src/services/request.js would
         // JSON.stringify it to '{}' and the real cause would be lost.
-        const { default: webApiService } = await import('../../src/services/webapi.js');
+        const { default: webApiService } = await import('../../vrcx/src/services/webapi.js');
 
         await expect(webApiService.execute({ url: 'http://127.0.0.1:1/nope' })).rejects.toSatisfy(
             (thrown) => typeof thrown === 'string' && thrown.length > 0
@@ -63,7 +63,7 @@ describe('src/services/webapi.js against the headless shim', () => {
     });
 
     it('round-trips cookies through the real getCookies/setCookies', async () => {
-        const { default: webApiService } = await import('../../src/services/webapi.js');
+        const { default: webApiService } = await import('../../vrcx/src/services/webapi.js');
 
         // The shim's cookie methods are synchronous; the real bound objects
         // return promises. `src/services/webapi.js` awaits either way, so this

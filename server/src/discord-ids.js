@@ -16,7 +16,7 @@
  * - A user who unlinks Discord stops returning `discordId`; we keep the last known value rather than guess (`last_seen`
  *   says how fresh it is).
  */
-import sqliteService from '../../src/services/sqlite.js';
+import sqliteService from '../../vrcx/src/services/sqlite.js';
 import { log } from './log.js';
 
 const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS discord_ids (

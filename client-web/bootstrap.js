@@ -6,7 +6,7 @@
  * `initPlugins()`/`initPiniaPlugins()` and creates the real Vue app the
  * moment it's imported — there is no hook inside it to gate on. So instead,
  * this file gates *whether `src/app.js` gets imported at all*: render a
- * minimal TOTP form, and only `import('../src/app.js')` once `/api/login`
+ * minimal TOTP form, and only `import('../vrcx/src/app.js')` once `/api/login`
  * (phase 3) has set a valid session cookie. Everything the real app needs
  * (stores, `App.vue`, the router) stays completely untouched.
  *
@@ -34,7 +34,7 @@
  */
 import qrcode from 'qrcode-generator';
 
-import { AppDebug } from '../src/services/appConfig.js';
+import { AppDebug } from '../vrcx/src/services/appConfig.js';
 import { clientId } from './shims/rpc-client.js';
 import { createStreamReconnector } from './shims/stream-reconnect.js';
 import { isInternalFrame, tapInternalFrame } from './shims/stream-frames.js';
@@ -339,7 +339,7 @@ async function refreshSession() {
 }
 
 function startApp() {
-    import('../src/app.js');
+    import('../vrcx/src/app.js');
 }
 
 refreshSession().then((valid) => {

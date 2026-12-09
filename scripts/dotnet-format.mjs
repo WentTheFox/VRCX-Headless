@@ -1,30 +1,31 @@
 #!/usr/bin/env node
 /**
- * `dotnet format whitespace`, limited to the C# files the fork added.
+ * `dotnet format whitespace`, limited to the fork's own C# files.
  *
  * `dotnet format` has no ignore file (the C# counterpart of `.prettierignore`),
- * so run bare it reformats upstream's files too. Upstream does not always ship
- * its C# formatted, and reformatting it turns every later upstream edit into a
- * merge conflict (AGENTS.md §2, invariant 7). Use this instead of a bare
- * `dotnet format`.
+ * so run bare inside vrcx/ it reformats upstream's files too. Upstream does not
+ * always ship its C# formatted, and reformatting it turns every later upstream
+ * change into a patch conflict (AGENTS.md §2, invariant 7). Use this instead of
+ * a bare `dotnet format`.
  *
- * A file is the fork's if it does not exist at the merge base of HEAD with
- * upstream's branch. Fork edits inside upstream's C# files are not checked by
- * default: keep them in the surrounding style by hand.
+ * The fork's C# files are the ones in this repository: overlay/ (copied into
+ * vrcx/ by `pnpm run vrcx:apply`) and tests/dotnet/. Fork edits inside
+ * upstream's C# files (the patches) are not checked by default: keep them in
+ * the surrounding style by hand.
  *
- * Usage: `node scripts/dotnet-format.mjs [--check [--touched]] [--upstream=<ref>]`
+ * Usage: `node scripts/dotnet-format.mjs [--check [--touched]]`
  *
  * --check verifies without writing. --touched (check only, never written) also
- * checks the upstream C# files the fork modified, except UNFORMATTED_BY_DESIGN;
- * upstream's `format_c_sharp` job in ci.yaml runs it, because upstream's own
- * files (which it ships unformatted, its CI being manual-only) are not ours to
- * reformat. The ref defaults to $UPSTREAM_REF, then `upstream/master`.
+ * checks the upstream C# files a patch modifies, except UNFORMATTED_BY_DESIGN,
+ * as they stand in vrcx/; CI's `format_c_sharp` job runs it. Upstream's own
+ * files (which it ships unformatted) are not ours to reformat.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { dirname, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const vrcxRoot = join(repoRoot, 'vrcx');
 const check = process.argv.includes('--check');
 const touched = process.argv.includes('--touched');
 if (touched && !check) {
@@ -33,47 +34,57 @@ if (touched && !check) {
 }
 
 /**
- * Upstream files where a fork edit deliberately breaks the formatter: it wraps
- * upstream's lines in a block and leaves them at their old indentation, so they
- * still merge (invariant 7).
+ * Upstream files where a patch deliberately breaks the formatter: it wraps
+ * upstream's lines in a block and leaves them at their old indentation, so the
+ * patch stays small and keeps applying (invariant 7).
  */
 const UNFORMATTED_BY_DESIGN = new Set([
     // The overlay loop body sits in a try/catch so an exception cannot kill the app.
     'Dotnet/Overlay/Electron/VRCXVRElectron.cs'
 ]);
-const upstreamArg = process.argv.find((arg) => arg.startsWith('--upstream='));
-const upstreamRef = upstreamArg?.slice('--upstream='.length) || process.env.UPSTREAM_REF || 'upstream/master';
 
-/** @param {string[]} args */
-function git(args) {
-    return execFileSync('git', args, { cwd: repoRoot, maxBuffer: 1 << 28 }).toString();
+/** @param {string} cwd @param {string[]} args */
+function git(cwd, args) {
+    return execFileSync('git', args, { cwd, maxBuffer: 1 << 28 }).toString();
 }
 
-let base;
-try {
-    base = git(['merge-base', 'HEAD', upstreamRef]).trim();
-} catch {
-    console.error(`Cannot find upstream ref "${upstreamRef}". Add the remote (AGENTS.md §6) or pass --upstream=<ref>.`);
-    process.exit(2);
+function lines(text) {
+    return text.split('\n').filter(Boolean);
 }
 
-const files = git(['diff', '--name-status', '--no-renames', base, '--', '*.cs'])
-    .split('\n')
-    .map((line) => line.split('\t'))
-    .filter(([status, path]) => status === 'A' || (touched && status === 'M' && !UNFORMATTED_BY_DESIGN.has(path)))
-    .map(([, path]) => path);
-const what = touched ? 'fork-added or fork-modified C# files' : 'fork-added C# files';
-if (!files.length) {
-    console.log(`No ${what}.`);
-    process.exit(0);
+/** @param {string} cwd @param {string[]} files @param {boolean} verify */
+function format(cwd, files, verify) {
+    if (!files.length) {
+        return 0;
+    }
+    const args = ['format', 'whitespace', '--folder', '--include', ...files];
+    if (verify) {
+        args.push('--verify-no-changes');
+    }
+    return spawnSync('dotnet', args, { cwd, stdio: 'inherit' }).status ?? 1;
 }
 
-const args = ['format', 'whitespace', '--folder', '--include', ...files];
-if (check) {
-    args.push('--verify-no-changes');
+const ours = lines(git(repoRoot, ['ls-files', '--cached', '--others', '--exclude-standard', '--', '*.cs']));
+let status = format(repoRoot, ours, check);
+let count = ours.length;
+
+if (touched) {
+    const stale = spawnSync(process.execPath, [join(repoRoot, 'scripts', 'vrcx-patches.mjs'), 'stale'], {
+        stdio: 'inherit'
+    });
+    if (stale.status !== 0) {
+        process.exit(2);
+    }
+    const pin = git(repoRoot, ['ls-files', '--stage', '--', 'vrcx']).split(' ')[1];
+    const modified = lines(git(vrcxRoot, ['diff', '--name-only', '--diff-filter=M', pin, '--', '*.cs'])).filter(
+        (path) => !UNFORMATTED_BY_DESIGN.has(path)
+    );
+    status ||= format(vrcxRoot, modified, true);
+    count += modified.length;
 }
-const run = spawnSync('dotnet', args, { cwd: repoRoot, stdio: 'inherit' });
-if (run.status === 0) {
-    console.log(`${files.length} ${what} ${check ? 'are formatted' : 'formatted'}.`);
+
+const what = touched ? "the fork's and patched C# files" : "the fork's C# files";
+if (status === 0) {
+    console.log(`${count} of ${what} ${check ? 'are formatted' : 'formatted'}.`);
 }
-process.exit(run.status ?? 1);
+process.exit(status);

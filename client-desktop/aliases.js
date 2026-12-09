@@ -9,7 +9,7 @@
  * (the server runs the one real daemon loop).
  */
 export const clientDesktopAliases = {
-    'src/services/database/index.js': 'client-desktop/shims/database.js',
-    'src/services/config.js': 'client-desktop/shims/config.js',
-    'src/stores/updateLoop.js': 'client-desktop/shims/update-loop.js'
+    'vrcx/src/services/database/index.js': 'client-desktop/shims/database.js',
+    'vrcx/src/services/config.js': 'client-desktop/shims/config.js',
+    'vrcx/src/stores/updateLoop.js': 'client-desktop/shims/update-loop.js'
 };

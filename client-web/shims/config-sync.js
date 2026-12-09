@@ -11,7 +11,7 @@
  */
 import { toast } from 'vue-sonner';
 
-import configRepository from '../../src/services/config.js';
+import configRepository from '../../vrcx/src/services/config.js';
 
 export const CONFIG_CHANGED_TYPE = 'vrcx-headless-config-changed';
 

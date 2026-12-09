@@ -26,7 +26,7 @@ export default defineConfig({
     },
     resolve: {
         alias: {
-            '@': resolve(repoRoot, 'src')
+            '@': resolve(repoRoot, 'vrcx', 'src')
         }
     }
 });

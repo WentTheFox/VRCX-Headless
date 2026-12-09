@@ -7,7 +7,7 @@ import path from 'node:path';
 
 // src-electron/windowsUpdateScript.js is CommonJS and shared with the Electron main process
 const require = createRequire(import.meta.url);
-const { buildWindowsUpdateScript, DEFAULT_TIMINGS } = require('../../src-electron/windowsUpdateScript.js');
+const { buildWindowsUpdateScript, DEFAULT_TIMINGS } = require('../../vrcx/src-electron/windowsUpdateScript.js');
 
 const baseOptions = {
     pid: 4242,

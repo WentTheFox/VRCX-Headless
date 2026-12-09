@@ -9,7 +9,7 @@ const {
     getOverlayFrameResize,
     shouldResizeOverlayWindow,
     isOverlayFrameShapeValid
-} = require('../../src-electron/overlayShm.js');
+} = require('../../vrcx/src-electron/overlayShm.js');
 
 describe('getOverlayFrameTransport', () => {
     it('uses the /dev/shm file on Linux', () => {

@@ -13,14 +13,14 @@ Standalone CLI script, nothing to alias.
 Patch-Topic: build-and-packaging
 Patch-Name: licenses-per-platform
 ---
- .../generate-third-party-licenses.js          | 34 +++++++++++++------
- 1 file changed, 24 insertions(+), 10 deletions(-)
+ .../generate-third-party-licenses.js          | 35 +++++++++++++------
+ 1 file changed, 25 insertions(+), 10 deletions(-)
 
 diff --git a/build-scripts/generate-third-party-licenses.js b/build-scripts/generate-third-party-licenses.js
-index a0adeb7617ce045498df18faeab5e444b1375fb5..de4042caa4b91097b7abc4078dc95bd7345998b0 100644
+index a0adeb7617ce045498df18faeab5e444b1375fb5..c3f340ea07e702b7e14d238d746193ef00542340 100644
 --- a/build-scripts/generate-third-party-licenses.js
 +++ b/build-scripts/generate-third-party-licenses.js
-@@ -31,8 +31,15 @@ const os = require('os');
+@@ -31,8 +31,16 @@ const os = require('os');
  const path = require('path');
  
  const rootDir = path.join(__dirname, '..');
@@ -30,15 +30,16 @@ index a0adeb7617ce045498df18faeab5e444b1375fb5..de4042caa4b91097b7abc4078dc95bd7
 +// '../build/html'` outDir split — vite's `build.license: true` option
 +// already writes .vite/license.md into whichever outDir a given build
 +// used, so this has to follow it there, not assume the Windows/Electron
-+// path unconditionally.
++// path unconditionally. The web build's Vite root is VRCX-Headless's
++// client-web/, beside this checkout, so its output is too.
 +const isWeb = process.env.PLATFORM === 'web';
-+const htmlDir = path.join(rootDir, 'build', isWeb ? 'html-web' : 'html');
++const htmlDir = isWeb ? path.join(rootDir, '..', 'build', 'html-web') : path.join(rootDir, 'build', 'html');
 +const frontendLicensePath = path.join(htmlDir, '.vite', 'license.md');
 +const outputDir = path.join(htmlDir, 'licenses');
  const outputManifestPath = path.join(outputDir, 'third-party-licenses.json');
  const outputNoticePath = path.join(outputDir, 'THIRD_PARTY_NOTICES.txt');
  const dotnetDir = path.join(rootDir, 'Dotnet');
-@@ -468,14 +475,21 @@ function main() {
+@@ -468,14 +476,21 @@ function main() {
  
      const frontendLicenseMarkdown = readFileIfExists(frontendLicensePath) || '';
      const frontendEntries = parseFrontendLicenses(frontendLicenseMarkdown);

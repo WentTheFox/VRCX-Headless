@@ -20,14 +20,14 @@
  * single-owner sync work (each facade method gets a class); until then, every
  * method not refused here stays callable.
  */
-import { tableAlter } from '../../src/services/database/tableAlter.js';
-import { tableFixes } from '../../src/services/database/tableFixes.js';
+import { tableAlter } from '../../vrcx/src/services/database/tableAlter.js';
+import { tableFixes } from '../../vrcx/src/services/database/tableFixes.js';
 import {
     SEARCH_LIMIT_MAX,
     SEARCH_LIMIT_MIN,
     TABLE_MAX_SIZE_MAX,
     TABLE_MAX_SIZE_MIN
-} from '../../src/shared/constants/settings.js';
+} from '../../vrcx/src/shared/constants/settings.js';
 
 /** Facade methods only the server itself may run. */
 export const SERVER_ONLY_DB_METHODS = new Set([

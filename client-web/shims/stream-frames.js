@@ -27,7 +27,7 @@ const handlers = {
         } catch {
             return;
         }
-        import('../../src/coordinators/groupCoordinator.js').then(({ handleGroupUserInstances }) => {
+        import('../../vrcx/src/coordinators/groupCoordinator.js').then(({ handleGroupUserInstances }) => {
             handleGroupUserInstances({ json: payload });
         });
     }

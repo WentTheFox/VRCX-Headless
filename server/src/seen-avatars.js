@@ -18,8 +18,8 @@
  * - `addAvatarToDatabase` is wrapped: every new feed event upserts its row.
  * - `getSeenAvatarsByOwner(ownerId)` is the read the client calls over RPC.
  */
-import sqliteService from '../../src/services/sqlite.js';
-import { extractFileId } from '../../src/shared/utils/fileUtils.js';
+import sqliteService from '../../vrcx/src/services/sqlite.js';
+import { extractFileId } from '../../vrcx/src/shared/utils/fileUtils.js';
 import { log } from './log.js';
 
 /** Feed rows read, merged and written per turn of the event loop. */

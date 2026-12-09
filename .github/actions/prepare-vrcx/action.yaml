@@ -1,0 +1,35 @@
+name: Prepare vrcx
+description: >-
+  Checks out the vrcx submodule (upstream VRCX at the pinned commit) and
+  applies the fork's patches and overlay to it (`scripts/vrcx-patches.mjs
+  apply`), so vrcx/ holds the fork's app. Needs Node (preinstalled on
+  GitHub's runners). Does nothing when vrcx/ is already prepared, so jobs may
+  call it directly and through install-deps.
+
+inputs:
+  full-history:
+    description: >-
+      Fetch upstream's full history instead of just the pinned commit. Only
+      `vrcx:check` needs it, to prove the pin is an upstream commit.
+    required: false
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - name: Apply the fork's patches to vrcx
+      shell: bash
+      env:
+        FULL_HISTORY: ${{ inputs.full-history }}
+      run: |
+        set -euo pipefail
+        if node scripts/vrcx-patches.mjs stale 2>/dev/null; then
+            echo "vrcx/ is already prepared."
+            exit 0
+        fi
+        if [ "$FULL_HISTORY" = true ]; then
+            git submodule update --init -- vrcx
+        else
+            git submodule update --init --depth 1 -- vrcx
+        fi
+        node scripts/vrcx-patches.mjs apply

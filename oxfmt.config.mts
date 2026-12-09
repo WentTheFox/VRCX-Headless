@@ -19,7 +19,8 @@ export default defineConfig({
         lineWrappingStyle: 'balance',
         commentLineStrategy: 'keep'
     },
-    ignorePatterns: ['build/**'],
+    // vrcx/ is checked by scripts/check-upstream-format.mjs.
+    ignorePatterns: ['build/**', 'vrcx/**'],
     overrides: [
         {
             files: ['*.vue'],

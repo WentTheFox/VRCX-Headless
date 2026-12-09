@@ -27,7 +27,7 @@
  * (server/src/agent.js) is additional, not a replacement for
  * this.
  */
-import { installUnhandledRejectionReporting } from '../../src/shared/utils/unhandledRejectionReporting.js';
+import { installUnhandledRejectionReporting } from '../../vrcx/src/shared/utils/unhandledRejectionReporting.js';
 import { entityCacheTarget } from './entity-cache-target.js';
 import { installPipelineRelay } from './pipeline-relay.js';
 import { updateService } from './update-service.js';

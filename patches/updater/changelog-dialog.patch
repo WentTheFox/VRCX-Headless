@@ -77,7 +77,7 @@ index 49926757d37c1bdca08355379d43c5e74770a5b7..a11fab6df6edaebc2dbf82caea2541cf
              const loaded = await ensureChangeLogReady();
              if (!loaded) {
 diff --git a/src/views/Settings/dialogs/ChangelogDialog.vue b/src/views/Settings/dialogs/ChangelogDialog.vue
-index fc901d4a9a2430d696bcccbf5a0fa23b4772d9a2..db5cc5ed8837c59083c9447df8562668bb725a59 100644
+index fc901d4a9a2430d696bcccbf5a0fa23b4772d9a2..db26cb4bdfe488db0b255d2e394ff2c017d24823 100644
 --- a/src/views/Settings/dialogs/ChangelogDialog.vue
 +++ b/src/views/Settings/dialogs/ChangelogDialog.vue
 @@ -5,20 +5,22 @@
@@ -131,8 +131,8 @@ index fc901d4a9a2430d696bcccbf5a0fa23b4772d9a2..db5cc5ed8837c59083c9447df8562668
 +    // at every upstream sync) in one list with the fork's, newest first, and
 +    // opens by itself on start with only the releases this account has not seen
 +    // yet (src/shared/utils/forkChangelog.js).
-+    import changelogMarkdown from '../../../../CHANGELOG.md?raw';
-+    import upstreamChangelogMarkdown from '../../../../UPSTREAM_CHANGELOG.md?raw';
++    import changelogMarkdown from '../../../../../CHANGELOG.md?raw';
++    import upstreamChangelogMarkdown from '../../../../../UPSTREAM_CHANGELOG.md?raw';
 +    import {
 +        combineChangelogs,
 +        newerThan,
@@ -244,7 +244,7 @@ index fc901d4a9a2430d696bcccbf5a0fa23b4772d9a2..db5cc5ed8837c59083c9447df8562668
       * @param event
       */
 diff --git a/src/views/Settings/dialogs/__tests__/ChangelogDialog.test.js b/src/views/Settings/dialogs/__tests__/ChangelogDialog.test.js
-index 9d8882736a27a0a6cae47200c74fb8acc19ba7d8..a960dd25a82b719c1ffed30a49e8cc747636e996 100644
+index 9d8882736a27a0a6cae47200c74fb8acc19ba7d8..4cf4d815ecf1bf67e66f51d1c689451819e25766 100644
 --- a/src/views/Settings/dialogs/__tests__/ChangelogDialog.test.js
 +++ b/src/views/Settings/dialogs/__tests__/ChangelogDialog.test.js
 @@ -10,10 +10,49 @@ const changeLogDialog = ref({
@@ -266,7 +266,7 @@ index 9d8882736a27a0a6cae47200c74fb8acc19ba7d8..a960dd25a82b719c1ffed30a49e8cc74
 +        })
 +    }
 +}));
-+vi.mock('../../../../../CHANGELOG.md?raw', () => ({
++vi.mock('../../../../../../CHANGELOG.md?raw', () => ({
 +    default: `# Changelog
 +
 +## v20261114.17.0 (2026-12-09)
@@ -278,7 +278,7 @@ index 9d8882736a27a0a6cae47200c74fb8acc19ba7d8..a960dd25a82b719c1ffed30a49e8cc74
 +- Fork change A
 +`
 +}));
-+vi.mock('../../../../../UPSTREAM_CHANGELOG.md?raw', () => ({
++vi.mock('../../../../../../UPSTREAM_CHANGELOG.md?raw', () => ({
 +    default: `# VRCX upstream changelog
 +
 +## v2026.11.14 (2026-11-15)

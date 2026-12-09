@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { applyApiKeysFrameOverride } from '../../src-electron/apiKeysFrame.js';
+import { applyApiKeysFrameOverride } from '../../vrcx/src-electron/apiKeysFrame.js';
 
 const SERVER = 'https://pi.example:9010/';
 const headers = () => ({

@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
- * Guards against dependency drift between server/package.json and the root
- * package.json.
+ * Guards against dependency drift between server/package.json and upstream's
+ * vrcx/package.json (with the fork's patches applied).
  *
  * The server declares its own runtime dependencies so the Docker image can be
- * built from a small manifest instead of installing the root's ~100 dev
+ * built from a small manifest instead of installing upstream's ~100 dev
  * dependencies (electron, vite, the whole Vue toolchain) under QEMU. The cost
  * of that is two places to state a version — and if they drift, the container
  * silently runs a different Vue/Pinia than the client is built against.
@@ -25,7 +25,7 @@ function readManifest(relativePath) {
     return JSON.parse(readFileSync(path.join(repoRoot, relativePath), 'utf8'));
 }
 
-const root = readManifest('package.json');
+const root = readManifest('vrcx/package.json');
 const server = readManifest('server/package.json');
 
 const rootDeps = { ...root.dependencies, ...root.devDependencies };
@@ -43,7 +43,7 @@ for (const [name, range] of Object.entries(serverDeps)) {
         continue;
     }
     if (rootRange !== range) {
-        problems.push(`  ${name}: server declares ${range}, root declares ${rootRange}`);
+        problems.push(`  ${name}: server declares ${range}, vrcx/package.json declares ${rootRange}`);
     }
 }
 
@@ -62,5 +62,5 @@ if (problems.length > 0) {
 }
 
 console.log(
-    `server/package.json: ${Object.keys(serverDeps).length} dependencies, all consistent with the root manifest.`
+    `server/package.json: ${Object.keys(serverDeps).length} dependencies, all consistent with vrcx/package.json.`
 );

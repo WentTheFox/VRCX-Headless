@@ -13,18 +13,18 @@
  *
  * Commands (pnpm run vrcx:<command>, or node scripts/vrcx-patches.mjs <command>):
  *
- *   apply [--force]   Rebuild vrcx/ from the pin, the patches and the overlay. Refuses
- *                     to discard work in vrcx/ that `export` has not saved, unless --force.
- *   apply --resume    Finish an `apply` that stopped on a conflict, after
- *                     `git -C vrcx am --continue` has applied the rest.
- *   export            Write the commits on fork/patched back to patches/ and edited
- *                     overlay copies back to overlay/.
- *   bump <ref>        Move the pin to an upstream commit or tag, then apply.
- *   check             CI: the pin is an upstream commit, the queue applies cleanly,
- *                     and exporting it reproduces patches/ byte for byte.
- *   which <path>      The patches that touch an upstream path.
- *   status            Pin, branch, and whether vrcx/ is up to date with the queue.
- *   stale             Exit 1 (with a hint) when vrcx/ is not up to date; for build scripts.
+ * Apply [--force]   Rebuild vrcx/ from the pin, the patches and the overlay. Refuses
+ * to discard work in vrcx/ that `export` has not saved, unless --force.
+ * apply --resume    Finish an `apply` that stopped on a conflict, after
+ * `git -C vrcx am --continue` has applied the rest.
+ * export            Write the commits on fork/patched back to patches/ and edited
+ * overlay copies back to overlay/.
+ * bump <ref>        Move the pin to an upstream commit or tag, then apply.
+ * check             CI: the pin is an upstream commit, the queue applies cleanly,
+ * and exporting it reproduces patches/ byte for byte.
+ * which <path>      The patches that touch an upstream path.
+ * status            Pin, branch, and whether vrcx/ is up to date with the queue.
+ * stale             Exit 1 (with a hint) when vrcx/ is not up to date; for build scripts.
  *
  * Every patch commit carries two trailers, which name its file:
  *
@@ -41,8 +41,7 @@ import {
     readdirSync,
     readFileSync,
     rmSync,
-    statSync,
-    writeFileSync,
+    writeFileSync
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
@@ -65,20 +64,30 @@ const IDENTITY = {
     GIT_AUTHOR_DATE: '2026-12-09T00:00:00Z',
     GIT_COMMITTER_NAME: 'VRCX-Headless',
     GIT_COMMITTER_EMAIL: 'vrcx-headless@users.noreply.github.com',
-    GIT_COMMITTER_DATE: '2026-12-09T00:00:00Z',
+    GIT_COMMITTER_DATE: '2026-12-09T00:00:00Z'
 };
 // Pinned so the output doesn't depend on anyone's git config.
 const GIT_CONFIG = [
-    '-c', 'core.autocrlf=false',
-    '-c', 'diff.algorithm=myers',
-    '-c', 'diff.noprefix=false',
-    '-c', 'diff.mnemonicPrefix=false',
-    '-c', 'diff.renames=false',
-    '-c', 'format.signature=',
-    '-c', 'format.coverLetter=false',
-    '-c', 'am.threeWay=true',
-    '-c', 'am.keepcr=false',
-    '-c', 'commit.gpgSign=false',
+    '-c',
+    'core.autocrlf=false',
+    '-c',
+    'diff.algorithm=myers',
+    '-c',
+    'diff.noprefix=false',
+    '-c',
+    'diff.mnemonicPrefix=false',
+    '-c',
+    'diff.renames=false',
+    '-c',
+    'format.signature=',
+    '-c',
+    'format.coverLetter=false',
+    '-c',
+    'am.threeWay=true',
+    '-c',
+    'am.keepcr=false',
+    '-c',
+    'commit.gpgSign=false'
 ];
 
 class Fail extends Error {}
@@ -89,7 +98,7 @@ function git(cwd, args, { env, input, allowFail = false } = {}) {
         env: { ...process.env, ...env },
         input,
         maxBuffer: 1 << 28,
-        encoding: 'buffer',
+        encoding: 'buffer'
     });
     if (res.status !== 0 && !allowFail) {
         throw new Fail(`git ${args.join(' ')} failed:\n${res.stderr.toString()}${res.stdout.toString()}`);
@@ -194,12 +203,16 @@ function apply({ force = false, resume = false } = {}) {
     ensureSubmodule(pinSha);
     if (resume) {
         if (amInProgress()) {
-            throw new Fail('git am is still in progress: resolve, `git -C vrcx add` the files, then `git -C vrcx am --continue`.');
+            throw new Fail(
+                'git am is still in progress: resolve, `git -C vrcx add` the files, then `git -C vrcx am --continue`.'
+            );
         }
     } else {
         if (amInProgress()) {
             if (!force) {
-                throw new Fail('A previous apply stopped on a conflict. Finish it (`git -C vrcx am --continue`, then `vrcx:apply --resume`) or start over with `vrcx:apply --force`.');
+                throw new Fail(
+                    'A previous apply stopped on a conflict. Finish it (`git -C vrcx am --continue`, then `vrcx:apply --resume`) or start over with `vrcx:apply --force`.'
+                );
             }
             git(sub, ['am', '--abort'], { allowFail: true });
         }
@@ -207,6 +220,10 @@ function apply({ force = false, resume = false } = {}) {
             guardUnsavedWork(pinSha);
         }
         git(sub, ['checkout', '--quiet', '--force', '-B', BRANCH, pinSha]);
+        // Commits made in vrcx/ become patches, so they take the patches' identity
+        // (export rewrites it anyway); this also spares a per-repository identity.
+        git(sub, ['config', 'user.name', IDENTITY.GIT_AUTHOR_NAME]);
+        git(sub, ['config', 'user.email', IDENTITY.GIT_AUTHOR_EMAIL]);
         removeOverlayCopies();
         const series = readSeries();
         if (series.length) {
@@ -218,7 +235,7 @@ function apply({ force = false, resume = false } = {}) {
             }
             const res = git(sub, ['am', '--quiet', '--3way', '--committer-date-is-author-date', ...files], {
                 env: IDENTITY,
-                allowFail: true,
+                allowFail: true
             });
             if (!res.ok) {
                 reportConflict(series, res);
@@ -230,7 +247,9 @@ function apply({ force = false, resume = false } = {}) {
     copyOverlay();
     writeFileSync(stampPath(), `${inputsHash(pinSha)}\n`);
     const count = Number(sg(['rev-list', '--count', `${pinSha}..HEAD`]));
-    console.log(`vrcx/ is upstream ${pinSha.slice(0, 12)} + ${count} patches + ${overlayFiles().length} overlay files.`);
+    console.log(
+        `vrcx/ is upstream ${pinSha.slice(0, 12)} + ${count} patches + ${overlayFiles().length} overlay files.`
+    );
     return true;
 }
 
@@ -266,7 +285,9 @@ function guardUnsavedWork(pinSha) {
     }
     const stray = strayFiles();
     if (stray.length) {
-        problems.push(`vrcx/ has new files that are not in overlay/: ${stray.slice(0, 5).join(', ')}${stray.length > 5 ? ', …' : ''}`);
+        problems.push(
+            `vrcx/ has new files that are not in overlay/: ${stray.slice(0, 5).join(', ')}${stray.length > 5 ? ', …' : ''}`
+        );
     }
     for (const f of overlayFiles()) {
         const copy = join(sub, f);
@@ -291,7 +312,9 @@ function guardUnsavedWork(pinSha) {
         problems.push(`${BRANCH} is not based on the pin`);
     }
     if (problems.length) {
-        throw new Fail(`Not rebuilding vrcx/, it holds work that would be lost:\n  - ${problems.join('\n  - ')}\nRun vrcx:export first, or vrcx:apply --force to discard it.`);
+        throw new Fail(
+            `Not rebuilding vrcx/, it holds work that would be lost:\n  - ${problems.join('\n  - ')}\nRun vrcx:export first, or vrcx:apply --force to discard it.`
+        );
     }
 }
 
@@ -324,7 +347,9 @@ function trailer(commit, key) {
  * returns the series. Throws on commits without trailers or body.
  */
 function exportPatches(pinSha, outDir) {
-    const commits = sg(['rev-list', '--reverse', `${pinSha}..HEAD`]).split('\n').filter(Boolean);
+    const commits = sg(['rev-list', '--reverse', `${pinSha}..HEAD`])
+        .split('\n')
+        .filter(Boolean);
     const series = [];
     const seen = new Map();
     const problems = [];
@@ -339,11 +364,15 @@ function exportPatches(pinSha, outDir) {
             .trim();
         const label = `${c.slice(0, 10)} "${subject}"`;
         if (!/^[a-z0-9][a-z0-9-]*$/.test(topic) || !/^[a-z0-9][a-z0-9-]*$/.test(name)) {
-            problems.push(`${label}: needs Patch-Topic and Patch-Name trailers (lowercase, a-z0-9-), e.g.\n      git -C vrcx commit --amend --trailer "Patch-Topic: split-seams" --trailer "Patch-Name: my-change"`);
+            problems.push(
+                `${label}: needs Patch-Topic and Patch-Name trailers (lowercase, a-z0-9-), e.g.\n      git -C vrcx commit --amend --trailer "Patch-Topic: split-seams" --trailer "Patch-Name: my-change"`
+            );
             continue;
         }
         if (!body) {
-            problems.push(`${label}: the commit message needs a body saying what the patch changes and why (AGENTS.md §2, invariant 6)`);
+            problems.push(
+                `${label}: the commit message needs a body saying what the patch changes and why (AGENTS.md §2, invariant 6)`
+            );
         }
         const rel = `${topic}/${name}.patch`;
         if (seen.has(rel)) {
@@ -354,8 +383,17 @@ function exportPatches(pinSha, outDir) {
             problems.push(`${label}: the commit changes nothing`);
         }
         const patch = git(sub, [
-            'format-patch', '-1', c, '--stdout', '--zero-commit', '--no-signature', '--no-numbered',
-            '--full-index', '--no-renames', '--keep-subject', '--encoding=UTF-8',
+            'format-patch',
+            '-1',
+            c,
+            '--stdout',
+            '--zero-commit',
+            '--no-signature',
+            '--no-numbered',
+            '--full-index',
+            '--no-renames',
+            '--keep-subject',
+            '--encoding=UTF-8'
         ]).buf.toString('utf8');
         const normalised = patch
             .replace(/^From: .*$/m, `From: ${IDENTITY.GIT_AUTHOR_NAME} <${IDENTITY.GIT_AUTHOR_EMAIL}>`)
@@ -406,11 +444,15 @@ function exportCommand() {
         throw new Fail(`${BRANCH} is not based on the pin ${pinSha.slice(0, 12)}.`);
     }
     if (trackedChanges()) {
-        throw new Fail(`vrcx/ has uncommitted changes to upstream files. Commit them into a patch first:\n${trackedChanges()}`);
+        throw new Fail(
+            `vrcx/ has uncommitted changes to upstream files. Commit them into a patch first:\n${trackedChanges()}`
+        );
     }
     const stray = strayFiles();
     if (stray.length) {
-        throw new Fail(`New files in vrcx/ that are not in overlay/. Fork-owned files go in overlay/<same path>:\n  ${stray.join('\n  ')}`);
+        throw new Fail(
+            `New files in vrcx/ that are not in overlay/. Fork-owned files go in overlay/<same path>:\n  ${stray.join('\n  ')}`
+        );
     }
     // Overlay copies edited in place go back to overlay/.
     for (const f of overlayFiles()) {
@@ -427,7 +469,11 @@ function exportCommand() {
     const tmp = mkdtempSync(join(tmpdir(), 'vrcx-export-'));
     try {
         const series = exportPatches(pinSha, tmp);
-        const old = new Set(walk(patchesDir).map((f) => toPosix(relative(patchesDir, f))).filter((f) => f.endsWith('.patch')));
+        const old = new Set(
+            walk(patchesDir)
+                .map((f) => toPosix(relative(patchesDir, f)))
+                .filter((f) => f.endsWith('.patch'))
+        );
         let changed = 0;
         for (const rel of [...series, 'series']) {
             const src = join(tmp, ...rel.split('/'));
@@ -464,7 +510,9 @@ function exportCommand() {
 
 function bump(ref) {
     if (!ref) {
-        throw new Fail('Usage: vrcx:bump <upstream tag or commit>, e.g. vrcx:bump v2026.12.20 or vrcx:bump origin/master');
+        throw new Fail(
+            'Usage: vrcx:bump <upstream tag or commit>, e.g. vrcx:bump v2026.12.20 or vrcx:bump origin/master'
+        );
     }
     ensureSubmodule(pin());
     guardUnsavedWork(pin());
@@ -472,7 +520,9 @@ function bump(ref) {
     const sha = sg(['rev-parse', '--verify', `${ref}^{commit}`]);
     assertUpstream(sha);
     rg(['update-index', '--cacheinfo', `160000,${sha},vrcx`]);
-    console.log(`Pinned vrcx to ${sha.slice(0, 12)} (${sg(['log', '-1', '--format=%s', sha])}). Commit the gitlink with the resolved patches.`);
+    console.log(
+        `Pinned vrcx to ${sha.slice(0, 12)} (${sg(['log', '-1', '--format=%s', sha])}). Commit the gitlink with the resolved patches.`
+    );
     return apply({ force: true });
 }
 
@@ -483,7 +533,9 @@ function assertUpstream(sha) {
     }
     git(sub, ['fetch', '--quiet', 'origin', UPSTREAM_BRANCH]);
     if (!git(sub, ['merge-base', '--is-ancestor', sha, 'FETCH_HEAD'], { allowFail: true }).ok) {
-        throw new Fail(`${sha.slice(0, 12)} is not on upstream's ${UPSTREAM_BRANCH}: the pin must be an unmodified upstream commit.`);
+        throw new Fail(
+            `${sha.slice(0, 12)} is not on upstream's ${UPSTREAM_BRANCH}: the pin must be an unmodified upstream commit.`
+        );
     }
 }
 
@@ -499,7 +551,9 @@ function check() {
         const series = exportPatches(pinSha, tmp);
         if (!sameTree(tmp, patchesDir, series)) {
             const diff = spawnSync('git', ['diff', '--no-index', '--stat', patchesDir, tmp], { encoding: 'utf8' });
-            throw new Fail(`patches/ is not what vrcx:export writes for this queue. Run vrcx:apply then vrcx:export and commit the result.\n${diff.stdout}`);
+            throw new Fail(
+                `patches/ is not what vrcx:export writes for this queue. Run vrcx:apply then vrcx:export and commit the result.\n${diff.stdout}`
+            );
         }
     } finally {
         rmSync(tmp, { recursive: true, force: true });
@@ -579,7 +633,11 @@ try {
             break;
         }
         default:
-            console.error(readFileSync(fileURLToPath(import.meta.url), 'utf8').match(/\/\*\*([\s\S]*?)\*\//)[1].replace(/^ \* ?/gm, ''));
+            console.error(
+                readFileSync(fileURLToPath(import.meta.url), 'utf8')
+                    .match(/\/\*\*([\s\S]*?)\*\//)[1]
+                    .replace(/^ \* ?/gm, '')
+            );
             process.exitCode = command ? 2 : 0;
     }
 } catch (err) {

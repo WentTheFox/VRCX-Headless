@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({
 }));
 const sentinel = (name) => ({ sentinel: name });
 
-vi.mock('../../src/shared/utils/unhandledRejectionReporting.js', () => ({
+vi.mock('../../vrcx/src/shared/utils/unhandledRejectionReporting.js', () => ({
     installUnhandledRejectionReporting: mocks.installUnhandledRejectionReporting
 }));
 vi.mock('../../client-web/shims/app-api.js', () => ({ appApiTarget: sentinel('web AppApi') }));

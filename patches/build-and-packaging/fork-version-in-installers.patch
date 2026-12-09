@@ -16,9 +16,9 @@ Patch-Topic: build-and-packaging
 Patch-Name: fork-version-in-installers
 ---
  build-scripts/patch-package-version.js | 24 +++++++++----------
- build-scripts/rename-builds.js         | 29 ++++++++++++-----------
- build-scripts/utils.js                 | 32 +++++++++++++++++++++++++-
- 3 files changed, 58 insertions(+), 27 deletions(-)
+ build-scripts/rename-builds.js         | 29 +++++++++++-----------
+ build-scripts/utils.js                 | 33 +++++++++++++++++++++++++-
+ 3 files changed, 59 insertions(+), 27 deletions(-)
 
 diff --git a/build-scripts/patch-package-version.js b/build-scripts/patch-package-version.js
 index ce54331329e79e00d2be813e73d1c7f5f7f7fec5..292085d76fc238e15d011d1c1be0afc6d665d388 100644
@@ -129,10 +129,10 @@ index 5c65ba5721282b20f39aacdb634b3652291689d0..c961f2a422ca38b8524131749b710996
              if (fs.existsSync(oldSetup)) {
                  fs.renameSync(oldSetup, newSetup);
 diff --git a/build-scripts/utils.js b/build-scripts/utils.js
-index 1be2dfaf751ea1fc3778f3961ac65fd549d46bd7..a3d1ead1279bbb779a62b9019001cf5e76ea41a1 100644
+index 1be2dfaf751ea1fc3778f3961ac65fd549d46bd7..8853dd9fbcb7aab5743649da2dccc2804e22e2a7 100644
 --- a/build-scripts/utils.js
 +++ b/build-scripts/utils.js
-@@ -1,3 +1,33 @@
+@@ -1,3 +1,34 @@
 +const fs = require('fs');
 +const path = require('path');
 +
@@ -159,14 +159,15 @@ index 1be2dfaf751ea1fc3778f3961ac65fd549d46bd7..a3d1ead1279bbb779a62b9019001cf5e
 +    }
 +    const rootDir = path.join(__dirname, '..');
 +    const vrcxVersion = fs.readFileSync(path.join(rootDir, 'Version'), 'utf8').trim();
-+    const forkVersion = fs.readFileSync(path.join(rootDir, 'server', 'VERSION'), 'utf8').trim();
++    // VRCX-Headless's server/ sits beside this checkout (vrcx/).
++    const forkVersion = fs.readFileSync(path.join(rootDir, '..', 'server', 'VERSION'), 'utf8').trim();
 +    return `${vrcxVersion.replaceAll('.', '')}.${forkVersion}`;
 +}
 +
  function getArchAndPlatform() {
      // --arch= win32, darwin, linux
      // --platform= x64, arm64
-@@ -16,4 +46,4 @@ function getArchAndPlatform() {
+@@ -16,4 +47,4 @@ function getArchAndPlatform() {
      return { arch, platform };
  }
  

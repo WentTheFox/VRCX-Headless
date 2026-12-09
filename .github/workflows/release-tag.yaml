@@ -25,12 +25,16 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
+      # vrcx/Version, upstream's date, is the tag's first component.
+      - name: Check out the vrcx submodule (the pinned commit only)
+        run: git submodule update --init --depth 1 -- vrcx
+
       # Same scheme as docs/release.md's "Cutting a release", step 2.
       - name: Compute tag
         id: tag
         run: |
           set -euo pipefail
-          tag="v$(tr -d '.\n' < Version).$(tr -d '\n' < server/VERSION)"
+          tag="v$(tr -d '.\n' < vrcx/Version).$(tr -d '\n' < server/VERSION)"
           echo "name=$tag" >> "$GITHUB_OUTPUT"
           if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
               echo "Tag $tag already exists; bump server/VERSION first." >&2
