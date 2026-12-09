@@ -37,13 +37,13 @@ export async function clearActivityCache(
             "name LIKE '%\\_activity_bucket_cache_v2' ESCAPE '\\'" +
             ')'
     );
-    const cleared: { name: string; cleared: number }[] = [];
-    for (const [table] of rows) {
-        const name = String(table);
-        const quoted = `"${name.replaceAll('"', '""')}"`;
-        cleared.push({ name, cleared: Number(await sql.ExecuteNonQuery(`DELETE FROM ${quoted}`)) });
-    }
-    return cleared;
+    return Promise.all(
+        rows.map(async ([table]) => {
+            const name = String(table);
+            const quoted = `"${name.replaceAll('"', '""')}"`;
+            return { name, cleared: Number(await sql.ExecuteNonQuery(`DELETE FROM ${quoted}`)) };
+        })
+    );
 }
 
 /**

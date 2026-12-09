@@ -52,7 +52,7 @@ beforeAll(async () => {
 });
 
 afterEach(async () => {
-    for (const [name, original] of replaced.splice(0).reverse()) {
+    for (const [name, original] of replaced.splice(0).toReversed()) {
         handle.database[name] = original;
     }
     vi.restoreAllMocks();

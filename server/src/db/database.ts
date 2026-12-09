@@ -12,6 +12,7 @@ import { installEntityCacheBackfill } from '../entity-cache-backfill.ts';
 import { installFeedDedup } from '../feed-dedup.ts';
 import { installSeenAvatars } from '../seen-avatars.ts';
 import { repoRoot } from '../globals.ts';
+import { releaseLock } from '../lock.ts';
 import { log } from '../log.ts';
 import { resolveDatabasePath } from '../paths.ts';
 import { installSQLiteGlobal, SQLiteShim } from './connection.ts';
@@ -218,6 +219,64 @@ export async function shutdownDatabase(
         setFence();
     }
     await handle.close();
+}
+
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, ms)));
+
+/**
+ * For a one-shot command on the worker, before it closes: waits until no
+ * statement has been held or in flight for `quietMs`, at most `deadlineMs`.
+ * Closing stops accepting at once, so without this a write that upstream
+ * issues only after an un-awaited read (the saved credentials after a login,
+ * say) would be refused. Background work that never goes quiet is cut off
+ * at the deadline, as before.
+ *
+ * @returns Whether the database went quiet in time
+ */
+export async function settleWrites(
+    handle: DatabaseHandle,
+    { quietMs = 100, deadlineMs = 5000 }: { quietMs?: number; deadlineMs?: number } = {}
+): Promise<boolean> {
+    const sql = handle.sql;
+    if (!(sql instanceof Gateway)) {
+        return true;
+    }
+    const deadline = Date.now() + deadlineMs;
+    while (Date.now() < deadline) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each pass waits for what the last one let run
+        await Promise.race([sql.idle(), wait(deadline - Date.now())]);
+        // oxlint-disable-next-line eslint/no-await-in-loop -- the quiet window starts only once idle
+        await wait(Math.min(quietMs, deadline - Date.now()));
+        const { queueDepth, inFlight } = sql.stats();
+        if (queueDepth === 0 && inFlight === 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * For a long-running command whose start-up failed after the database opened:
+ * writes what is queued (a cookie jar cleared after a refused session, say)
+ * and closes the worker, and only then releases the write lock, so no other
+ * process opens the file while this one may still write to it. A failure to
+ * close is logged; the caller rethrows the start-up error.
+ *
+ * @param [release] For tests
+ */
+export async function closeAfterFailedStart(
+    handle: DatabaseHandle,
+    databasePath: string,
+    release: (databasePath: string) => void = releaseLock
+): Promise<void> {
+    try {
+        await shutdownDatabase(handle);
+    } catch (err) {
+        log.error('Could not close the database after a failed start', {
+            message: err instanceof Error ? err.message : String(err)
+        });
+    }
+    release(databasePath);
 }
 
 /**

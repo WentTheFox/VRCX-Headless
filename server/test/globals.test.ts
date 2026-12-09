@@ -14,7 +14,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WebSocketServer } from 'ws';
 
 import { desktopAgent } from '../src/agent.ts';
+import { ShutdownError } from '../src/db/gateway.ts';
 import { callScope, currentLane } from '../src/db/scopes.ts';
+import { log } from '../src/log.ts';
 import {
     CONNECT_ATTEMPT_TIMEOUT_MS,
     installAppApiPolyfill,
@@ -226,6 +228,16 @@ describe('installUnhandledRejectionReporting', () => {
             );
         }).not.toThrow();
     });
+
+    it('logs nothing for a statement refused because the database is shutting down', () => {
+        const error = vi.spyOn(log, 'error').mockImplementation(() => {});
+        installUnhandledRejectionReporting();
+        const handled = Promise.reject(new ShutdownError()).catch(() => {});
+        process.emit('unhandledRejection', new ShutdownError(), handled);
+        expect(error).not.toHaveBeenCalled();
+        process.emit('unhandledRejection', new Error('real'), handled);
+        expect(error).toHaveBeenCalledWith('Unhandled rejection (server continuing)', expect.any(Error));
+    });
 });
 
 describe('the pipeline socket runs its message handler in the interactive lane', () => {
@@ -251,6 +263,7 @@ describe('the pipeline socket runs its message handler in the interactive lane',
         const handler = vi.fn(function (event) {
             return { lane: currentLane(), scope: callScope.getStore(), data: event.data, self: this };
         });
+        // oxlint-disable-next-line unicorn/prefer-add-event-listener -- upstream assigns onmessage, and the wrapper hooks that setter
         socket.onmessage = handler;
         expect(socket.onmessage).toBe(handler);
         await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
@@ -259,6 +272,7 @@ describe('the pipeline socket runs its message handler in the interactive lane',
         expect(seen.self).toBe(socket);
         expect(timings).toHaveLength(1);
         expect(timings[0].startedAt).toBeGreaterThanOrEqual(timings[0].arrivedAt);
+        // oxlint-disable-next-line unicorn/prefer-add-event-listener -- the setter must also clear the handler
         socket.onmessage = null;
         expect(socket.onmessage).toBeNull();
         socket.close();

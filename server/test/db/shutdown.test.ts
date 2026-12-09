@@ -11,7 +11,13 @@ import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { openDatabase, quietShutdownErrors, shutdownDatabase } from '../../src/db/database.ts';
+import {
+    closeAfterFailedStart,
+    openDatabase,
+    quietShutdownErrors,
+    settleWrites,
+    shutdownDatabase
+} from '../../src/db/database.ts';
 import { resetFence, setFence } from '../../src/db/fence.ts';
 import { Gateway, ShutdownError } from '../../src/db/gateway.ts';
 import { runAsSeparateCaller } from '../../src/db/scopes.ts';
@@ -179,6 +185,55 @@ describe('shutdownDatabase', () => {
         expect((await Promise.all(writes)).filter((result) => result === 'ran').length).toBeLessThan(20);
         resetFence();
         expect(rowsOnDisk().length).toBeLessThan(20);
+    });
+});
+
+describe('closeAfterFailedStart', () => {
+    it('writes what is queued and closes the worker before it releases the lock', async () => {
+        const handle = await openDatabase({ databasePath, create: true, connection: 'worker' });
+        await handle.sql.ExecuteNonQuery('CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)');
+        for (let i = 0; i < 20; i += 1) {
+            void handle.sql.ExecuteNonQuery('INSERT INTO t (v) VALUES (@v)', { '@v': `s${i}` });
+        }
+        const rowsAtRelease: number[] = [];
+        await closeAfterFailedStart(handle, databasePath, (released) => {
+            expect(released).toBe(databasePath);
+            rowsAtRelease.push(rowsOnDisk().length);
+        });
+        expect(rowsAtRelease).toEqual([20]);
+        await expect(handle.sql.Execute('SELECT 1')).rejects.toBeInstanceOf(ShutdownError);
+    });
+});
+
+describe('settleWrites', () => {
+    it('lets a write issued after an un-awaited read land before the close', async () => {
+        const handle = await openDatabase({ databasePath, create: true, connection: 'worker' });
+        await handle.sql.ExecuteNonQuery('CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)');
+        // As upstream saves credentials after a login: read, then write, not awaited by the caller.
+        void (async () => {
+            await handle.sql.Execute('SELECT count(*) FROM t');
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            await handle.sql.Execute('SELECT count(*) FROM t');
+            await handle.sql.ExecuteNonQuery("INSERT INTO t (v) VALUES ('saved')");
+        })();
+        expect(await settleWrites(handle)).toBe(true);
+        await handle.close();
+        expect(rowsOnDisk()).toEqual(['saved']);
+    });
+
+    it('gives up at the deadline on work that never goes quiet', async () => {
+        const handle = await openDatabase({ databasePath, create: true, connection: 'worker' });
+        const state = { running: true };
+        const loop = (async () => {
+            while (state.running) {
+                // oxlint-disable-next-line eslint/no-await-in-loop -- one statement after another, for ever
+                await handle.sql.Execute('SELECT 1');
+            }
+        })();
+        expect(await settleWrites(handle, { quietMs: 20, deadlineMs: 200 })).toBe(false);
+        state.running = false;
+        await loop;
+        await handle.close();
     });
 });
 

@@ -232,9 +232,9 @@ describe('waitForForeignLock', () => {
     const otherContainer = { pid: 1, ns: 'old-container/pid:[4026532999]' };
 
     it('returns at once when there is no lock or it is this namespace', async () => {
-        await waitForForeignLock(databasePath, { pollMs: 5 });
+        await expect(waitForForeignLock(databasePath, { pollMs: 5 })).resolves.toBeUndefined();
         writeForeignLock({ pid: process.pid, ns: currentNamespaceId() });
-        await waitForForeignLock(databasePath, { pollMs: 5 });
+        await expect(waitForForeignLock(databasePath, { pollMs: 5 })).resolves.toBeUndefined();
     });
 
     it('returns once the holder in another namespace shows it is alive', async () => {
@@ -354,10 +354,8 @@ describe('heartbeat', () => {
     it('sets the fence from the main thread when the heartbeat thread cannot start, and says so', async () => {
         vi.resetModules();
         vi.doMock('node:worker_threads', () => ({
-            Worker: class {
-                constructor() {
-                    throw new Error('no threads here');
-                }
+            Worker: function Worker() {
+                throw new Error('no threads here');
             }
         }));
         try {

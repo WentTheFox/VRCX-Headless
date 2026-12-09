@@ -27,6 +27,7 @@
         "test": "pnpm run vrcx:stale && pnpm --dir vrcx exec vitest run",
         "test:coverage": "pnpm run vrcx:stale && pnpm --dir vrcx exec vitest run --coverage",
         "test:server": "pnpm run vrcx:stale && vitest run --config server/vitest.config.ts",
+        "test:integration": "pnpm run vrcx:stale && vitest run --config server/vitest.integration.config.ts",
         "server": "node --disable-warning=ExperimentalWarning --import ./server/register-hooks.mts server/src/cli.ts",
         "openapi": "node --disable-warning=ExperimentalWarning --import ./server/register-hooks.mts server/scripts/generate-openapi.ts",
         "upstream-changelog": "node server/scripts/upstream-changelog.ts",
@@ -35,6 +36,7 @@
         "format": "oxfmt",
         "format:check": "oxfmt --check",
         "typecheck": "tsc -p .",
+        "typecheck:upstream": "tsc -p tsconfig.upstream-contract.json",
         "typecheck:js": "pnpm --dir vrcx run typecheck:js",
         "hooks:install": "node scripts/git-hooks.mts install",
         "prepare": "node -e \"const f='scripts/git-hooks.mts';if(require('fs').existsSync(f))require('child_process').spawnSync(process.execPath,[f,'install'],{stdio:'inherit'})\""

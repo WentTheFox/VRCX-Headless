@@ -19,16 +19,16 @@ describe('assertSqliteVersion', () => {
 
     it('compares parts as numbers, not as text', () => {
         // As text, '3.9.0' sorts after '3.51.3'.
-        expect(() => assertSqliteVersion('3.9.0')).toThrow();
+        expect(() => assertSqliteVersion('3.9.0')).toThrow(/SQLite 3\.9\.0/);
         expect(() => assertSqliteVersion('3.100.0')).not.toThrow();
     });
 
     it('refuses an older patch', () => {
-        expect(() => assertSqliteVersion('3.51.2')).toThrow();
+        expect(() => assertSqliteVersion('3.51.2')).toThrow(/SQLite 3\.51\.2/);
     });
 
     it('refuses an older major', () => {
-        expect(() => assertSqliteVersion('2.99.99')).toThrow();
+        expect(() => assertSqliteVersion('2.99.99')).toThrow(/SQLite 2\.99\.99/);
     });
 
     it('names the bundled and the required version', () => {

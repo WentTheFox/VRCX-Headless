@@ -21,8 +21,10 @@ import { applyPendingImport, hasPendingImport, ImportError, IMPORT_EXIT_CODE, st
 import {
     migrate,
     openDatabase,
+    closeAfterFailedStart,
     quietShutdownErrors,
     readTargetDatabaseVersion,
+    settleWrites,
     shutdownDatabase
 } from './db/database.ts';
 import { assertSqliteVersion } from './db/sqlite-version.ts';
@@ -59,6 +61,8 @@ import { userRequest } from '../../vrcx/src/api';
 
 import { AppDebug } from '../../vrcx/src/services/appConfig.js';
 import { closeWebSocket } from '../../vrcx/src/services/websocket.js';
+
+const noop = () => {};
 
 const USAGE = `vrcx-headless server
 
@@ -279,7 +283,7 @@ async function runLogin(handle: import('./db/database.ts').DatabaseHandle, flags
  * writes alongside the new holder while it shuts down.
  */
 function lockLossSignal(): { lost: Promise<void>; report: () => void } {
-    let report: () => void = () => {};
+    let report: () => void = noop;
     const lost = new Promise<void>((resolve) => {
         report = () => {
             fenceSQLite(new Error(FENCE_MESSAGE));
@@ -295,7 +299,7 @@ function lockLossSignal(): { lost: Promise<void>; report: () => void } {
  * started again in this process could resume inside a transaction.
  */
 function writerExitSignal(): { exited: Promise<void>; report: (err: Error) => void } {
-    let report: (err: Error) => void = () => {};
+    let report: (err: Error) => void = noop;
     const exited = new Promise<void>((resolve) => {
         report = (err) => {
             log.error('The database writer stopped unexpectedly; shutting down', { message: err.message });
@@ -365,7 +369,7 @@ async function main() {
         console.log(
             `server version     : ${buildServerVersion(readForkVersion(), readVersion())} (vrcx ${readVersion()})`
         );
-        handle.close();
+        await handle.close();
         return 0;
     }
 
@@ -373,7 +377,7 @@ async function main() {
         const handle = await openDatabase(openOptions);
         const lockState = isLocked(handle.databasePath);
         if (lockState.locked && flags.force !== true) {
-            handle.close();
+            await handle.close();
             throw new Error(
                 `${handle.databasePath} is currently held by pid ${lockState.pid} (serve/pipeline). ` +
                     'Migrating a live database is the riskiest way to corrupt it — stop that process first, ' +
@@ -383,7 +387,7 @@ async function main() {
         const result = await migrate(handle, {
             userId: typeof flags.user === 'string' ? flags.user : undefined
         });
-        handle.close();
+        await handle.close();
         console.log(
             result.migrated
                 ? `Migrated ${result.fromVersion} -> ${result.toVersion}`
@@ -401,7 +405,7 @@ async function main() {
             const count = handle.sqlite.Execute(`SELECT COUNT(*) FROM "${name.replaceAll('"', '""')}"`);
             console.log(`${String(count[0]?.[0] ?? 0).padStart(9)}  ${name}`);
         }
-        handle.close();
+        await handle.close();
         return 0;
     }
 
@@ -409,7 +413,7 @@ async function main() {
         const handle = await openDatabase({ ...openOptions, create: false });
         const lockState = isLocked(handle.databasePath);
         if (lockState.locked && flags.force !== true) {
-            handle.close();
+            await handle.close();
             throw new Error(
                 `${handle.databasePath} is currently held by pid ${lockState.pid} (serve/pipeline). ` +
                     'That process caches these tables in memory and would just overwrite the reset on its next write — ' +
@@ -428,7 +432,7 @@ async function main() {
                     'the next time each dialog is opened.'
             );
         }
-        handle.close();
+        await handle.close();
         return 0;
     }
 
@@ -436,7 +440,7 @@ async function main() {
         const handle = await openDatabase({ ...openOptions, create: false });
         const lockState = isLocked(handle.databasePath);
         if (lockState.locked && flags.force !== true) {
-            handle.close();
+            await handle.close();
             throw new Error(
                 `${handle.databasePath} is currently held by pid ${lockState.pid} (serve/pipeline) — ` +
                     'stop it first, or pass --force to run anyway.'
@@ -485,7 +489,7 @@ async function main() {
         } else {
             console.log('\nNothing to delete.');
         }
-        handle.close();
+        await handle.close();
         return 0;
     }
 
@@ -499,7 +503,7 @@ async function main() {
         for (const row of handle.sqlite.Execute(sql)) {
             console.log(JSON.stringify(row));
         }
-        handle.close();
+        await handle.close();
         return 0;
     }
 
@@ -539,7 +543,7 @@ async function main() {
             console.log(JSON.stringify(result, null, 4));
             return 0;
         } finally {
-            handle.close();
+            await handle.close();
         }
     }
 
@@ -550,7 +554,9 @@ async function main() {
         try {
             return await runLogin(handle, flags);
         } finally {
-            // Writes whatever is still queued before the connection goes.
+            // Upstream saves the credentials after a read it does not await:
+            // let that land, then write whatever is still queued.
+            await settleWrites(handle);
             await handle.close();
         }
     }
@@ -569,7 +575,7 @@ async function main() {
             console.log(`endpoint : ${AppDebug.endpointDomain}`);
             return 0;
         } finally {
-            handle.close();
+            await handle.close();
         }
     }
 
@@ -581,7 +587,7 @@ async function main() {
             console.log('Logged out; saved credentials kept.');
             return 0;
         } finally {
-            handle.close();
+            await handle.close();
         }
     }
 
@@ -611,12 +617,19 @@ async function main() {
             releaseLock(databasePath);
             throw err;
         }
-        const { stores } = await bootstrapSession(handle);
-        const user = await restoreSession(stores);
-        if (!user?.id) {
-            throw new Error('Not logged in, or the stored session is no longer valid. Run `login`.');
+        let stores: Awaited<ReturnType<typeof bootstrapSession>>['stores'];
+        try {
+            ({ stores } = await bootstrapSession(handle));
+            const user = await restoreSession(stores);
+            if (!user?.id) {
+                throw new Error('Not logged in, or the stored session is no longer valid. Run `login`.');
+            }
+            await waitForPipelineConnected();
+        } catch (err) {
+            // As `serve` does: what is queued is written before the lock goes.
+            await closeAfterFailedStart(handle, databasePath);
+            throw err;
         }
-        await waitForPipelineConnected();
         // Real self-rescheduling daemon loop (phase 2b step 8): friend/group
         // refresh, DB optimize, etc. Started here rather than in
         // bootstrapSession/mountHeadlessApp, since one-shot commands
@@ -653,12 +666,14 @@ async function main() {
                 'Nothing is saved yet — enter the current code from your app below to confirm it was set up correctly.'
             );
             for (;;) {
+                // oxlint-disable-next-line eslint/no-await-in-loop -- each prompt waits for the answer to the last
                 const code = await ask('6-digit code (blank to cancel): ');
                 if (!code) {
                     console.log('Cancelled — no secret was saved.');
                     return 1;
                 }
                 if (verifyTotpCode(secret, code.trim())) {
+                    // oxlint-disable-next-line eslint/no-await-in-loop -- runs once, then returns
                     await setServerTotp(handle, secret);
                     console.log('TOTP secret saved.');
                     return 0;
@@ -666,7 +681,7 @@ async function main() {
                 console.log("That code didn't match — try again.");
             }
         } finally {
-            handle.close();
+            await handle.close();
         }
     }
 
@@ -735,21 +750,21 @@ async function main() {
         // until `markReady()`.
         const handle: import('./db/database.ts').DatabaseHandle = {
             databasePath,
-            sqlite: null as any,
-            sql: null as any,
-            database: null as any,
-            dbVars: null as any,
+            sqlite: null,
+            sql: null,
+            database: null,
+            dbVars: null,
             configRepository: null as any,
             close: () => Promise.resolve()
         };
-        let stores: Awaited<ReturnType<typeof bootstrapSession>>['stores'] | null = null;
+        let stores: Awaited<ReturnType<typeof bootstrapSession>>['stores'] = null;
         // What keeps writing on its own, stopped before the database closes.
-        let stopSupervisor: () => void = () => {};
-        let stoppingRetries: Promise<() => void> = Promise.resolve(() => {});
+        let stopSupervisor: () => void = noop;
+        let stoppingRetries: Promise<() => void> = Promise.resolve(noop);
         // `PUT /api/import` (db/import.ts) stages a database and stops the
         // server so the next start swaps it in.
         let importWasStaged = false;
-        let markImportStaged: () => void = () => {};
+        let markImportStaged: () => void = noop;
         const importStaged = new Promise<void>((resolve) => {
             markImportStaged = () => {
                 importWasStaged = true;
@@ -885,8 +900,7 @@ async function main() {
             });
         } catch (err) {
             markFailed(err);
-            await handle.close();
-            releaseLock(databasePath);
+            await closeAfterFailedStart(handle, databasePath);
             throw err;
         }
 

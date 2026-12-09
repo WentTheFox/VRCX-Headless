@@ -44,8 +44,9 @@ export function startCheckpoints(
 ): Checkpoints {
     const timers: ReturnType<typeof setInterval>[] = [];
     let stopped = false;
-    /** One at a time: a checkpoint still waiting is not joined by another. */
+    /** One at a time: the same kind still waiting is joined, not repeated. */
     let running: Promise<CheckpointOutcome> | null = null;
+    let runningMode: 'PASSIVE' | 'TRUNCATE' | null = null;
 
     const stop = () => {
         stopped = true;
@@ -61,7 +62,8 @@ export function startCheckpoints(
             return Promise.resolve('stopped');
         }
         if (running !== null) {
-            return running;
+            // A TRUNCATE also empties the log, which a PASSIVE does not: it runs after, not instead.
+            return mode === runningMode || mode === 'PASSIVE' ? running : running.then(() => run(mode));
         }
         if (mode === 'TRUNCATE' && gateway.inTransaction) {
             log.debug('Skipped a TRUNCATE checkpoint: a transaction is open');
@@ -91,10 +93,12 @@ export function startCheckpoints(
                 return 'failed';
             }
         );
+        runningMode = mode;
         const current = running;
         void current.finally(() => {
             if (running === current) {
                 running = null;
+                runningMode = null;
             }
         });
         return current;

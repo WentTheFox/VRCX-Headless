@@ -46,21 +46,21 @@ export function installPipelineRelay() {
     window.addEventListener('online', () => reconnector.retryNow());
 
     class DesktopRelayWebSocket {
-        onopen: any;
-        onclose: any;
-        onerror: any;
-        onmessage: any;
-        readyState: any;
+        onopen: any = null;
+        onclose: any = null;
+        onerror: any = null;
+        onmessage: any = null;
+        readyState: any = 0; // CONNECTING
 
+        // Any other address gets a real socket: a constructor may return a
+        // different object, and the relay stands in only for its own.
+        // oxlint-disable-next-line typescript/consistent-return
         constructor(url, protocols) {
             if (typeof url !== 'string' || !url.startsWith(RELAY_DOMAIN)) {
                 return new NativeWebSocket(url, protocols);
             }
-            this.onopen = null;
-            this.onclose = null;
-            this.onerror = null;
-            this.onmessage = null;
-            this.readyState = 0; // CONNECTING
+            // The relay tracks its one live socket.
+            // oxlint-disable-next-line typescript/no-this-alias
             activeSocket = this;
             window.vrcxDesktopAgent.streamConnect();
         }

@@ -31,8 +31,8 @@ describe('feed write deduplication', () => {
         await migrate(handle, { userId: TEST_USER_ID });
     });
 
-    afterAll(() => {
-        handle?.close();
+    afterAll(async () => {
+        await handle?.close();
         rmSync(dir, { recursive: true, force: true });
     });
 
@@ -188,7 +188,7 @@ describe('feed write deduplication', () => {
             );
 
             expect(gpsRowCount(location)).toBe(1);
-            expect((client as any).rowId).toBe((server as any).rowId);
+            expect((client as any).rowId).toBe(server.rowId);
         });
 
         it('collapses onto the server row for every client, once each', async () => {
@@ -288,8 +288,8 @@ describe('friend log history write deduplication', () => {
         await migrate(handle, { userId: TEST_USER_ID });
     });
 
-    afterAll(() => {
-        handle?.close();
+    afterAll(async () => {
+        await handle?.close();
         rmSync(dir, { recursive: true, force: true });
     });
 

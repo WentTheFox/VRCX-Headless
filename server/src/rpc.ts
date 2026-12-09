@@ -30,10 +30,11 @@
  *
  * Every reply is `{ ok, result }` or `{ ok: false, error }`, one error
  * contract, so a client-side RPC proxy only has to handle it once. Every call
- * runs in a database scope of its own, and the reply waits for every
- * statement the call issued: a failed one, even one the method did not await,
- * makes the reply an error. A client's user write (`db/user-writes.ts`) runs
- * in one transaction of its own, so it is stored whole or not at all.
+ * runs in a database scope of its own. For `db` and `config` the reply waits
+ * for every statement the call issued: a failed one, even one the method did
+ * not await, makes the reply an error. A client's user write
+ * (`db/user-writes.ts`) runs in one transaction of its own, so it is stored
+ * whole or not at all.
  */
 import { createApiKey, listApiKeys, revokeApiKey, SCOPES } from './api-keys.ts';
 import { getFreshEntity, getStoredEntity } from './entity-cache.ts';
@@ -200,17 +201,22 @@ export async function dispatchRpc(
             return { ok: true, result: null };
         }
         if (CONFIG_GETTERS.includes(method)) {
-            return settle(() => readConfigForClient(targetObject, method, key, decodedArgs[1]));
+            return settle(() => readConfigForClient(targetObject, method, key, decodedArgs[1]), {
+                waitForStatements: true
+            });
         }
         if (method === 'setString' && isSavedCredentialsKey(key)) {
             if (!isSavedCredentialsJson(decodedArgs[1])) {
                 // Merging anything else would read as "no saved logins" and delete them all.
                 return { ok: false, error: 'savedCredentials must be a JSON object' };
             }
-            return settle(async () => {
-                const stored = await targetObject.getString(key, null);
-                await targetObject.setString(key, mergeSavedCredentials(stored, decodedArgs[1]));
-            });
+            return settle(
+                async () => {
+                    const stored = await targetObject.getString(key, null);
+                    await targetObject.setString(key, mergeSavedCredentials(stored, decodedArgs[1]));
+                },
+                { waitForStatements: true }
+            );
         }
     }
     if (target === 'webapi' && method === 'Execute') {
@@ -251,23 +257,30 @@ export async function dispatchRpc(
     }
     const callArgs = target === 'db' ? limitDbArguments(method, decodedArgs) : decodedArgs;
     const call = () => fn.apply(targetObject, callArgs);
+    const waitForStatements = target === 'db' || target === 'config';
     if (target === 'db' && isWrappedUserWrite(method) && handle.sql instanceof Gateway) {
         // Stored together or not at all. Only the writer worker's gateway can
         // keep other callers out of the transaction; a direct connection
         // (tests, short commands) runs the call as it is.
         const gateway = handle.sql;
-        return settle((scope) => gateway.runInTransaction(scope, call));
+        return settle((scope) => gateway.runInTransaction(scope, call), { waitForStatements });
     }
-    return settle(call);
+    return settle(call, { waitForStatements });
 }
 
 /**
  * Runs a call in a scope of its own, in the interactive lane, and shapes its
- * outcome as a reply once every statement the call issued has settled. Many
- * facade methods do not await their statements; a failed one still makes the
- * reply an error, with the driver's text, instead of "ok".
+ * outcome as a reply. With `waitForStatements` (the `db` and `config`
+ * targets, whose methods are database writes and reads), the reply waits for
+ * every statement the call issued: many facade methods do not await theirs,
+ * and a failed one still makes the reply an error, with the driver's text,
+ * instead of "ok". The other targets' statements are side effects (a cache
+ * record, a cookie save) that must not change or delay their answer.
  */
-async function settle(run: (scope: Scope) => unknown): Promise<{ ok: boolean; result?: any; error?: string }> {
+async function settle(
+    run: (scope: Scope) => unknown,
+    { waitForStatements = false }: { waitForStatements?: boolean } = {}
+): Promise<{ ok: boolean; result?: any; error?: string }> {
     const scope = new Scope('interactive');
     let reply: { ok: boolean; result?: any; error?: string };
     try {
@@ -278,6 +291,9 @@ async function settle(run: (scope: Scope) => unknown): Promise<{ ok: boolean; re
     } finally {
         // What the call leaves running from here on is not part of it.
         scope.closed = true;
+    }
+    if (!waitForStatements) {
+        return reply;
     }
     const failed = await settled(scope);
     if (reply.ok && failed !== null) {

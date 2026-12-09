@@ -145,7 +145,7 @@ describe.skipIf(!canRunReal)('apply-update.vbs against dummy executables (Window
     });
 
     /** A dummy exe under `dir` named `name`, configured by `cfg`. */
-    function makeExe(dir, name, cfg = {}) {
+    function makeExe(dir, name, cfg: Record<string, string | number> = {}) {
         fs.mkdirSync(dir, { recursive: true });
         const file = path.join(dir, name);
         fs.copyFileSync(dummyExe, file);

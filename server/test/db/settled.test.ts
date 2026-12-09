@@ -109,7 +109,7 @@ describe.each(['worker', 'direct'] as const)('with a %s connection', (connection
         });
         const config = handle.configRepository;
         const setString = config.setString;
-        vi.spyOn(config, 'setString').mockImplementation(async function (key, value) {
+        vi.spyOn(config, 'setString').mockImplementation(function (key, value) {
             changed.value += 1;
             return setString.call(this, key, value);
         });
@@ -127,7 +127,7 @@ describe.each(['worker', 'direct'] as const)('with a %s connection', (connection
         const recorder = recordStatementScopes();
         const savedWebApi = globalThis.WebApi;
         globalThis.WebApi = {
-            // A cookie save the request does not wait for.
+            // A side write the request does not wait for.
             async Execute() {
                 void (async () => globalThis.SQLite.ExecuteNonQuery("INSERT INTO probe (v) VALUES ('cookie')"))().catch(
                     () => {}
@@ -150,10 +150,30 @@ describe.each(['worker', 'direct'] as const)('with a %s connection', (connection
             for (const scope of scopes) {
                 expect(scope.lane).toBe('interactive');
             }
-            // The webapi reply waited for the write it did not await.
-            expect(await handle.sql.Execute("SELECT v FROM probe WHERE v = 'cookie'")).toEqual([['cookie']]);
+            await vi.waitFor(async () =>
+                expect(await handle.sql.Execute("SELECT v FROM probe WHERE v = 'cookie'")).toEqual([['cookie']])
+            );
         } finally {
             recorder.restore();
+            globalThis.WebApi = savedWebApi;
+        }
+    });
+
+    it("answers a webapi call with VRChat's response even when a side write it started fails", async () => {
+        const savedWebApi = globalThis.WebApi;
+        globalThis.WebApi = {
+            async Execute() {
+                void (async () =>
+                    globalThis.SQLite.ExecuteNonQuery('INSERT INTO no_such_table (v) VALUES (1)'))().catch(() => {});
+                return { Item1: 200, Item2: '{}' };
+            }
+        };
+        try {
+            expect(await rpc('webapi', 'Execute', [{ url: 'https://example.invalid/api/1/worlds' }])).toEqual({
+                ok: true,
+                result: { Item1: 200, Item2: '{}' }
+            });
+        } finally {
             globalThis.WebApi = savedWebApi;
         }
     });

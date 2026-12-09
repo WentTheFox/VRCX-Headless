@@ -102,6 +102,29 @@ describe('CookieStore', () => {
         expect(() => store.deserialize('not base64 at all!!')).not.toThrow();
     });
 
+    it.each([
+        ['an IPv4 address', 'http://127.0.0.1:5000/api/1/auth/user'],
+        ['an IPv6 address', 'http://[::1]:5000/api/1/auth/user'],
+        ['a host name', 'http://localhost:5000/api/1/auth/user'],
+        ['a public host', 'https://api.vrchat.cloud/api/1/auth/user']
+    ])('keeps a host-only cookie set by %s through a save and reload', async (_kind, url) => {
+        const sqlite = new SQLiteShim().open(':memory:');
+        try {
+            const store = await new CookieStore().attach(sqlite);
+            store.store(['auth=kept; Path=/; HttpOnly'], url);
+            expect(store.headerFor(url)).toBe('auth=kept');
+            await store.save();
+
+            const reloaded = await (await new CookieStore().attach(sqlite)).load();
+            expect(reloaded.headerFor(url)).toBe('auth=kept');
+            expect(reloaded.jar.serializeSync().cookies[0]).toMatchObject({ hostOnly: true, httpOnly: true });
+            // Host-only stays host-only: no other host gets it.
+            expect(reloaded.headerFor('http://example.com/')).toBe('');
+        } finally {
+            sqlite.close();
+        }
+    });
+
     it('persists through the cookies table and reloads', async () => {
         const sqlite = new SQLiteShim().open(':memory:');
         try {
@@ -138,7 +161,7 @@ describe('CookieStore', () => {
         }
     });
 
-    it('keeps a cookie set while a save is in flight for the next save', async () => {
+    it('writes again when a cookie is set while a save is in flight', async () => {
         const dir = mkdtempSync(path.join(tmpdir(), 'vrcx-cookies-'));
         const writer = await startWriterWorker(path.join(dir, 'VRCX.sqlite3'), {
             fence: new Int32Array(new SharedArrayBuffer(4))
@@ -151,8 +174,6 @@ describe('CookieStore', () => {
             // The write is with the worker; this cookie is not in it.
             store.store(['twoFactorAuth=second; Path=/'], 'https://api.vrchat.cloud/');
             await saving;
-            expect(store.isDirty).toBe(true);
-            await store.save();
             expect(store.isDirty).toBe(false);
 
             const reloaded = await (await new CookieStore().attach(gateway)).load();
@@ -161,6 +182,41 @@ describe('CookieStore', () => {
             await gateway.close();
             rmSync(dir, { recursive: true, force: true });
         }
+    });
+
+    it('never lets an older save land after a newer one', async () => {
+        // A database that runs the first write last, as the priority lanes may.
+        let stored: string | null = null;
+        let releaseFirst: () => void = () => {};
+        let writes = 0;
+        const sql = {
+            Execute: async () => [],
+            ExecuteJson: async () => '[]',
+            ExecuteInsert: async () => 0,
+            ExecuteNonQuery: async (statement: string, args?: Record<string, unknown>) => {
+                if (!statement.startsWith('INSERT')) {
+                    return 0;
+                }
+                writes += 1;
+                if (writes === 1) {
+                    await new Promise<void>((resolve) => {
+                        releaseFirst = resolve;
+                    });
+                }
+                stored = String(args['@value']);
+                return 1;
+            }
+        };
+        const store = await new CookieStore().attach(sql);
+        store.store(['auth=old; Path=/'], 'https://api.vrchat.cloud/');
+        const older = store.save();
+        store.store(['auth=refreshed; Path=/'], 'https://api.vrchat.cloud/');
+        const newer = store.save();
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        releaseFirst();
+        await Promise.all([older, newer]);
+        expect(decode(stored).map((cookie) => cookie.Value)).toEqual(['refreshed']);
+        expect(store.isDirty).toBe(false);
     });
 
     it('stays dirty when a save fails, so the next one writes', async () => {

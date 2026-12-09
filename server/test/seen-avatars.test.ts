@@ -32,8 +32,8 @@ describe('seen_avatars', () => {
         await migrate(handle, { userId: USER_ID });
     });
 
-    afterAll(() => {
-        handle?.close();
+    afterAll(async () => {
+        await handle?.close();
         rmSync(dir, { recursive: true, force: true });
     });
 

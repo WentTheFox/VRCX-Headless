@@ -111,6 +111,8 @@ Spec: 0.15. Depends on: nothing.
 
 Spec: 0.7 (first half). Depends on: nothing.
 
+**As built (9 December 2026), where it departs from the list below:** oxlint 1.86 does not accept `categories` inside an override, so the categories are set at the top level, which lints only fork code (`vrcx/` and `overlay/` are ignored there and use upstream's config). `typescript/no-base-to-string` is a warning: the fork turns untyped input into strings with `String()` on purpose. `vitest/valid-expect` allows two arguments (Vitest's message), and `promise/always-return` ignores the last callback of a chain.
+
 Measured on this tree with the installed oxlint 1.86.0 over `server client-web client-desktop scripts`: the `correctness` category raises 295 findings and `suspicious` 419, but 174 and 178 of them are two type-aware rules that report once per file "requires `strictNullChecks`" (`typescript/no-useless-default-assignment`, `typescript/no-unnecessary-boolean-literal-compare`), which the loose project cannot satisfy. The promise rules raise 4 `no-floating-promises` and 12 `no-misused-promises`. The work is split in two PRs so each stays reviewable.
 
 **Changes**
@@ -138,6 +140,8 @@ Measured on this tree with the installed oxlint 1.86.0 over `server client-web c
 
 Spec: 0.7 (second half). Depends on: P0T-04.
 
+**As built (9 December 2026), where it departs from the list below:** `typescript/no-unnecessary-type-conversion` is off, not fixed: without `strictNullChecks` a value typed string or boolean can still be null or undefined, so removing `String()` or `Boolean()` would change behaviour. Test files (`server/test/**`) turn off `eslint/no-await-in-loop` and `unicorn/consistent-function-scoping` wholesale: tests step through cases in order on shared state, and keep each helper beside the cases that use it. In source, each sequential await carries a disable comment with its reason, and the functions were moved to module scope.
+
 **Changes**
 
 - `oxlint.config.mts`, the fork-paths override from P0T-04:
@@ -162,6 +166,8 @@ Spec: 0.7 (second half). Depends on: P0T-04.
 
 Spec: 0.10 (workflow half). Depends on: nothing.
 
+**Status: deferred by the owner on 9 December 2026**, with P0T-07: no new tool for now. Until it is taken up, nothing checks the workflows: the `template-injection` fixes below are not made, the workflows added since (P0T-03's `dependency-review.yaml` and `audit.yaml`, P0T-10's `integration`, P2-13's soak workflow) are reviewed by hand for `${{ … }}` in `run:` blocks and for actions not pinned by commit, and the git hook gets no entries.
+
 **Changes**
 
 - `.github/workflows/workflow-lint.yaml` (new): on `pull_request` and `push` to `main` with `paths: ['.github/**']`, plus `workflow_dispatch`. Two jobs, both blocking ([08 §5](../08-structure-and-tooling.md) row "Workflows" is not marked report-only):
@@ -184,6 +190,15 @@ Spec: 0.10 (workflow half). Depends on: nothing.
 ### P0T-07 knip and dependency-cruiser, report-only; sync commits run the server checks
 
 Spec: 0.10 (rest). Depends on: P0T-05 (the boundary rules split between the two tools), P0T-D1 for the release kind.
+
+**Status: deferred by the owner on 9 December 2026**, with P0T-06: no new tool for now. The git-hook change below goes with it, though it needs no new tool and can be split out. Until it is taken up, the later pull requests that lean on it do this instead:
+
+- **P0T-05's boundaries.** oxlint's `no-restricted-imports` enforces the two static rules: client code imports no server code except `server/src/rpc-codec.ts`, and `shared/**` imports neither `vrcx/` nor `server/`. The `node:sqlite` and `vrcx/src/**` importer allow-lists and the `shared/protocol` "only `zod`" rule are not enforced; the reviewer checks them with `git grep`.
+- **P0T-08.** Nothing reports a facade module with no importer; the first caller's pull request adds the re-export module as planned.
+- **P1-01.** There is no allow-list to shrink. The pull request checks by `git grep "node:sqlite"` and `git grep "vrcx/src/"` under `server/src` that only the expected modules import them, and says so in its description.
+- **P2-01 and P2-04.** The `shared/**` rule in oxlint already refuses imports from `vrcx/` and `server/`; P2-01 adds a `no-restricted-imports` override for `shared/protocol/**` that allows only `zod/v4`, in place of the dependency-cruiser rule.
+- **P2-05 and P3-12.** "Nothing imports them any more" and "no export left from the deleted modules" are checked with `git grep` and `pnpm run typecheck` instead of knip.
+- **P5-03.** Cannot make the two tools blocking until this pull request lands; it stays open, and phase 5's acceptance item for it with it.
 
 **Changes**
 
@@ -651,7 +666,7 @@ Phase 0's acceptance ([10 §2](../10-delivery-plan.md), phase 0 "Accept") mapped
 | Coverage reports the fork's `.ts` files (0.5)                                            | P0T-02                                                                                                                                      |
 | The lint rules run in CI (0.7)                                                           | P0T-04, P0T-05                                                                                                                              |
 | The facade check runs, its sentinel failing as expected (0.8)                            | P0T-08                                                                                                                                      |
-| knip, dependency-cruiser, actionlint and zizmor report (0.10)                            | P0T-06 (actionlint, zizmor), P0T-07 (knip, dependency-cruiser)                                                                              |
+| knip, dependency-cruiser, actionlint and zizmor report (0.10)                            | P0T-06 (actionlint, zizmor), P0T-07 (knip, dependency-cruiser); both deferred by the owner on 9 December 2026, so this item stays open      |
 | The contract tests fail closed (0.12)                                                    | P0T-19 (library, upstream functions, web native answers), P0T-20 (boot, loaded modules); phase-0a's 0.1a and 0.1c scans on the same library |
 | The release planner's test (0.14)                                                        | P0T-01                                                                                                                                      |
 | Dependency review (0.15)                                                                 | P0T-03 (and the decision records)                                                                                                           |
@@ -673,7 +688,7 @@ Phase 0's acceptance ([10 §2](../10-delivery-plan.md), phase 0 "Accept") mapped
 - **Owner's data in SP4.** The replay copies the owner's database, which holds the VRChat session and secrets. The script refuses the live path and an output inside the repository; the record holds counts only.
 - **Anonymisation is the owner's step.** Fixtures come from the owner's own play. `scripts/check-fixtures.mts` catches real-looking user ids; it cannot catch a real world name the owner forgot to list. The owner reviews each fixture before committing it.
 - **SP4 fails.** Then D12's fallback applies ([10 §8](../10-delivery-plan.md)); phase 4 changes, phase 1 does not. The owner decides before phase 1 starts.
-- **New tools need the owner's agreement** ([08 §5](../08-structure-and-tooling.md), last line; AGENTS.md "Do not install any additional software without permission"): knip and dependency-cruiser as root devDependencies; actionlint and zizmor only in CI. Ask before P0T-06 and P0T-07.
+- **New tools need the owner's agreement** ([08 §5](../08-structure-and-tooling.md), last line; AGENTS.md "Do not install any additional software without permission"): knip and dependency-cruiser as root devDependencies; actionlint and zizmor only in CI. Ask before P0T-06 and P0T-07. Asked: the owner deferred both on 9 December 2026.
 
 ## 5. Spec discrepancies
 
