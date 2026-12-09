@@ -31,6 +31,9 @@ const SHORT_SESSION = 'output_log_2026-02-21_14-30-11';
 const world = scenarioServer();
 const large = scenarioServer({ largeDatabase: true });
 
+/** A device whose game is running: its lines are a live session's. */
+const RUNNING = { state: { gameRunning: true, steamVRRunning: false } };
+
 /** VRChat's offline window for close rule 1: the device unreachable this long while the account shows offline. */
 const CLOSE_RULE_1_MS = 60_000;
 
@@ -61,14 +64,67 @@ function gameLogTotals(server: ServerUnderTest): Record<string, number> {
     return Object.fromEntries(tables.map((table) => [table, countRows(server, `SELECT 1 FROM ${table}`)]));
 }
 
-/** The rows `lines` add to each table, from a server with none of them stored. */
-function expectedRows(lines: DeviceLine[]): Record<string, number> {
+/**
+ * The rows `lines` add to each table, from a server with none of them stored, as upstream's handlers write them:
+ *
+ * - A play closes at a `location` or `location-destination` line, at `vrc-quit`, at a change of log file, and at the end
+ *   when `closeAtEnd` (the game reported stopped, or a replay that ends with it not running); players still present
+ *   then get a "left" row each;
+ * - A `player-left` line has a row only for a player still present;
+ * - A `video-play` line repeating the last video's URL since the last close writes nothing;
+ * - Resource loads are stored only with `VRCX_logResourceLoad` on, which is off by default.
+ */
+function expectedRows(lines: DeviceLine[], { closeAtEnd = false } = {}): Record<string, number> {
     const counts: Record<string, number> = Object.fromEntries(Object.values(TABLE_OF).map((table) => [table, 0]));
+    let present = new Set<string>();
+    let lastVideo = '';
+    let file: string | undefined;
+    const close = () => {
+        counts.gamelog_join_leave += present.size;
+        present = new Set();
+        lastVideo = '';
+    };
     for (const line of lines) {
-        const table = TABLE_OF[line[2]];
-        if (table) {
-            counts[table]++;
+        if (file !== undefined && line[0] !== file) {
+            close();
         }
+        file = line[0];
+        switch (line[2]) {
+            case 'location':
+                close();
+                counts.gamelog_location++;
+                break;
+            case 'location-destination':
+            case 'vrc-quit':
+                close();
+                break;
+            case 'player-joined':
+                present.add(line[4]);
+                counts.gamelog_join_leave++;
+                break;
+            case 'player-left':
+                if (present.delete(line[4])) {
+                    counts.gamelog_join_leave++;
+                }
+                break;
+            case 'portal-spawn':
+                counts.gamelog_portal_spawn++;
+                break;
+            case 'video-play': {
+                const url = decodeURI(line[3]);
+                if (url !== lastVideo) {
+                    lastVideo = url;
+                    counts.gamelog_video_play++;
+                }
+                break;
+            }
+            case 'event':
+                counts.gamelog_event++;
+                break;
+        }
+    }
+    if (closeAtEnd) {
+        close();
     }
     return counts;
 }
@@ -100,7 +156,7 @@ scenario('S7', 'The server is killed and restarted in the middle of a recorded g
     const lines = movedTo(fixtureLines(SESSION));
     const cut = lines.findIndex((line, i) => i > 10 && line[2] === 'player-left');
     const before = gameLogTotals(server);
-    const device = await startedDevice(server, lines.slice(0, cut));
+    const device = await startedDevice(server, lines.slice(0, cut), RUNNING);
 
     const restarted = await world.restart(server);
     const again = device.restart();
@@ -125,7 +181,7 @@ scenario('S8', 'The device reports game stop after a 30-second outage', async ()
     const lines = movedTo(fixtureLines(SHORT_SESSION)).filter(
         (line) => line[2] !== 'vrc-quit' && line[2] !== 'player-left'
     );
-    const device = await startedDevice(server, lines);
+    const device = await startedDevice(server, lines, RUNNING);
     const stoppedAt = Date.now() - 30_000;
     device.queueState({ gameRunning: false, at: new Date(stoppedAt).toISOString() });
     await device.flush();
@@ -141,7 +197,7 @@ scenario('S9', 'A user-location frame arrives while a device session is open', a
     const { server, fake } = await world.get();
     const lines = movedTo(fixtureLines(SHORT_SESSION)).filter((line) => line[2] !== 'vrc-quit');
     const location = lines.find((line) => line[2] === 'location')[3];
-    await startedDevice(server, lines);
+    await startedDevice(server, lines, RUNNING);
     const rows = () => countRows(server, `SELECT 1 FROM gamelog_location WHERE location = '${location}'`);
     await waitFor(() => rows() === 1, 30_000);
 
@@ -155,7 +211,7 @@ scenario('S10', 'The device vanishes mid-session; later the fake shows the accou
     const { fake } = await world.get();
     const lines = movedTo(fixtureLines(SHORT_SESSION)).filter((line) => line[2] !== 'vrc-quit');
     const location = lines.find((line) => line[2] === 'location')[3];
-    await startedDevice(server, lines);
+    await startedDevice(server, lines, RUNNING);
     const rows = () => countRows(server, `SELECT 1 FROM gamelog_location WHERE location = '${location}'`);
     await waitFor(() => rows() === 1, 30_000);
     // While the session is open, a user-location frame writes no row of its own.
@@ -204,7 +260,7 @@ scenario('S23', "A second device posts a past session while the first device's s
         (line) => line[2] !== 'vrc-quit' && line[2] !== 'player-left'
     );
     const past = movedTo(fixtureLines(SESSION), Date.now() - 3 * 60 * 60 * 1000);
-    const first = await startedDevice(server, live);
+    const first = await startedDevice(server, live, RUNNING);
     const before = gameLogTotals(server);
 
     const second = createScriptedDevice({ server, lines: past, deviceId: 'fixture-second-device', name: 'Second PC' });
@@ -246,7 +302,10 @@ scenario(
         await settle(2_000);
         // Lines after max(now − 24 h, the newest stored row): none, since the newest stored row is the latest line.
         const cursor = Math.max(now - 24 * 60 * 60 * 1000, Date.parse(`${recent.at(-1)[1]}Z`));
-        const expected = expectedRows(twoDays.filter((line) => Date.parse(`${line[1]}Z`) > cursor));
+        const expected = expectedRows(
+            twoDays.filter((line) => Date.parse(`${line[1]}Z`) > cursor),
+            { closeAtEnd: true }
+        );
         expect(added(gameLogTotals(server), before)).toEqual(expected);
     }
 );
@@ -284,23 +343,52 @@ scenario('S26', 'A desktop with a backlog for server A switches to server B, the
     const lines = movedTo(fixtureLines(SESSION));
     const beforeA = gameLogTotals(serverA);
     const beforeB = gameLogTotals(serverB);
+    const differences = (server: ServerUnderTest) => server.logs().match(/ingest dry-run difference/g)?.length ?? 0;
 
     // A's events wait in A's outbox while the desktop is pointed at B.
     const onA = createScriptedDevice({ server: serverA, deviceId: 'fixture-switching-device' });
     await onA.start();
     onA.queueLines(lines);
     const remembered = onA.remember();
+    expect(remembered.outbox.length).toBeGreaterThan(0);
     const onB = createScriptedDevice({ server: serverB, deviceId: 'fixture-switching-device' });
     await onB.start();
     await onB.flush();
-    expect(gameLogTotals(serverB)).toEqual(beforeB);
+    // B never sees A's backlog: nothing it was sent, nothing it processed.
+    expect(onB.requests.flatMap((request) => (request.body as { events?: unknown[] })?.events ?? [])).toEqual([]);
 
     const backOnA = createScriptedDevice({ server: serverA, remembered });
     await backOnA.start();
-    await backOnA.flush();
-    await settle(2_000);
-    expect(added(gameLogTotals(serverA), beforeA)).toEqual(expectedRows(lines));
+    const replies = await backOnA.flush();
+    // A processed every waiting event. This is the dry run: it computes the rows and stores none, and with no desktop
+    // writes to compare against, each row it computed is reported as a difference once the play closes.
+    expect(replies.at(-1)).toMatchObject({ acked: backOnA.lastN });
+    expect(backOnA.lastN).toBeGreaterThanOrEqual(remembered.outbox.at(-1).n);
+    await waitFor(() => differences(serverA) > 0, 30_000);
+    expect(gameLogTotals(serverA)).toEqual(beforeA);
     expect(gameLogTotals(serverB)).toEqual(beforeB);
+    expect(differences(serverB)).toBe(0);
+});
+
+scenario('S33', 'A device sends a video line with a malformed URL', async () => {
+    const { server } = await world.get();
+    const client = await world.client(server);
+    const device = createScriptedDevice({ server });
+    await device.start();
+    const at = format(Date.now() - 1_000);
+    const [malformed, after] = device.queueRawLines([
+        ['', at, 'video-play', 'https://example.invalid/%E0%A4%A', 'Player 001'],
+        ['', at, 'event', 'After the malformed line (fixture S33)']
+    ]);
+    const replies = await device.flush();
+    // Both acknowledged: the line that threw is not retried, and ingest went on to the next.
+    expect(replies.at(-1)).toMatchObject({ acked: device.lastN });
+    expect(device.lastN).toBeGreaterThanOrEqual(after.n);
+    // The line is logged with its time and counted in health. This is the dry run: it stores no game-log row.
+    expect(server.logs()).toContain(at);
+    const health = await client.health();
+    expect(JSON.stringify(health)).toMatch(/dead/i);
+    expect(malformed.n).toBeLessThan(after.n);
 });
 
 scenario('S30', 'More than 500 game-log rows since the current location, then the server restarts', async () => {
@@ -309,18 +397,19 @@ scenario('S30', 'More than 500 game-log rows since the current location, then th
     const file = 'output_log_fixture_s30.txt';
     const location = 'wrld_00000000-0000-4000-8000-0000000000c1:30001~region(eu)';
     const lines: DeviceLine[] = [[file, format(start), 'location', location, 'Fixture World']];
-    // 600 joins and leaves of passers-by, with three players who stay.
+    // Three players who join first and stay, then 600 joins and leaves of passers-by: the stayers' joins are more
+    // than 500 rows back when the server rebuilds the player list.
+    const stayers = [1, 2, 3].map((n) => [`Stayer ${n}`, `usr_00000000-0000-4000-b000-00000000000${n}`]);
+    for (const [n, [name, id]] of stayers.entries()) {
+        lines.push([file, format(start + 100 + n * 100), 'player-joined', name, id]);
+    }
     for (let i = 0; i < 300; i++) {
         const name = `Passer ${i}`;
         const id = `usr_00000000-0000-4000-a000-${String(i).padStart(12, '0')}`;
         lines.push([file, format(start + 1_000 + i * 10_000), 'player-joined', name, id]);
         lines.push([file, format(start + 6_000 + i * 10_000), 'player-left', name, id]);
     }
-    const stayers = [1, 2, 3].map((n) => [`Stayer ${n}`, `usr_00000000-0000-4000-b000-00000000000${n}`]);
-    for (const [name, id] of stayers) {
-        lines.push([file, format(start + 500), 'player-joined', name, id]);
-    }
-    const device = await startedDevice(server, lines);
+    const device = await startedDevice(server, lines, RUNNING);
 
     const restarted = await large.restart(server);
     const again = device.restart();
@@ -384,25 +473,3 @@ scenario(
         expect(countRows(server, `SELECT 1 FROM gamelog_location`)).toBe(apiRowsBefore);
     }
 );
-
-scenario('S33', 'A device sends a video line with a malformed URL', async () => {
-    const { server } = await world.get();
-    const client = await world.client(server);
-    const device = createScriptedDevice({ server });
-    await device.start();
-    const at = format(Date.now() - 1_000);
-    device.queueRawLines([
-        ['', at, 'video-play', 'https://example.invalid/%E0%A4%A', 'Player 001'],
-        ['', at, 'event', 'After the malformed line (fixture S33)']
-    ]);
-    const replies = await device.flush();
-    expect(replies.at(-1)).toMatchObject({ acked: device.lastN });
-    const health = await client.health();
-    expect(JSON.stringify(health)).toMatch(/dead/i);
-    await waitFor(
-        () =>
-            countRows(server, `SELECT 1 FROM gamelog_event WHERE data = 'After the malformed line (fixture S33)'`) ===
-            1,
-        30_000
-    );
-});
