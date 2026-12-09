@@ -1,69 +1,80 @@
 /**
- * Every scenario's phase and state. A scenario file registers its tests
- * through `scenario()` (`scenario.ts`), which reads its row here: a row in
- * `expected-failure` runs as `test.fails`, so the suite reports it without
- * failing, and the acceptance pull request of each phase turns its rows to
- * `passing`. S28 has no row: it is a release-candidate checklist in
+ * Every scenario's state, and the feature it waits for. A scenario file
+ * registers its tests through `scenario()` (`scenario.ts`), which reads its
+ * row here: a row in `expected-failure` runs as `test.fails`, so the suite
+ * reports it without failing, and the pull request that completes a feature
+ * turns its rows to `passing`. S28 has no row: it is a release-candidate checklist in
  * `docs/release.md`, not a test.
  *
  * `largeDatabase` rows need the large-database generator and run nightly
  * only, as do the expected failures.
  */
-export type ScenarioPhase = 0 | 1 | 2 | 3 | '4A' | '4B';
+/**
+ * What makes a scenario pass: the server's access checks, the database
+ * worker, the resumable sync channel, the commit gate, and device ingest,
+ * first as a dry run beside the desktop's own writes, then as the writer.
+ */
+export type ScenarioFeature =
+    | 'access-control'
+    | 'database-worker'
+    | 'sync-channel'
+    | 'commit-gate'
+    | 'device-ingest-dry-run'
+    | 'device-ingest';
 
 export type ScenarioRow = {
-    phase: ScenarioPhase;
+    waitsFor: ScenarioFeature;
     state: 'passing' | 'expected-failure';
     largeDatabase?: true;
 };
 
-const expected = (phase: ScenarioPhase): ScenarioRow => ({ phase, state: 'expected-failure' });
+const expected = (waitsFor: ScenarioFeature): ScenarioRow => ({ waitsFor, state: 'expected-failure' });
 
 export const SCENARIOS = {
-    S1: expected(3),
-    S2: expected(3),
-    S3: expected(3),
-    S4: expected(3),
-    S5: expected(3),
-    S6: expected(3),
-    S7: expected('4B'),
-    S8: expected('4B'),
-    S9: expected('4B'),
-    S10: expected('4B'),
-    S11: expected(2),
-    S12: expected(2),
+    S1: expected('commit-gate'),
+    S2: expected('commit-gate'),
+    S3: expected('commit-gate'),
+    S4: expected('commit-gate'),
+    S5: expected('commit-gate'),
+    S6: expected('commit-gate'),
+    S7: expected('device-ingest'),
+    S8: expected('device-ingest'),
+    S9: expected('device-ingest'),
+    S10: expected('device-ingest'),
+    S11: expected('sync-channel'),
+    S12: expected('sync-channel'),
     // Passes today: the time-slicer in front of `window.SQLite` covers it.
-    S13: { phase: 1, state: 'passing', largeDatabase: true },
-    S14: expected(3),
-    S15: expected(3),
-    S16: expected(3),
-    S17: expected('4B'),
-    S18: expected('4B'),
-    S19: expected(2),
-    S20: expected(2),
-    S21: expected(2),
-    S22: expected(2),
-    S23: expected('4B'),
-    S24: expected('4B'),
-    S25: expected('4A'),
-    S26: expected('4A'),
-    S27: { ...expected(1), largeDatabase: true },
-    S29: expected(2),
-    S30: { ...expected('4B'), largeDatabase: true },
-    S31: expected('4B'),
-    S32: expected('4B'),
-    S33: expected('4A'),
-    S34: expected(3),
-    S35: expected(2),
-    S36: expected(0),
-    S37: expected(0),
-    S38: expected(3),
-    S39: expected(3),
-    S40: expected(3),
-    S41: expected(3),
-    S42: expected(0),
-    S43: expected(0),
-    S44: expected(0)
+    S13: { waitsFor: 'database-worker', state: 'passing', largeDatabase: true },
+    S14: expected('commit-gate'),
+    S15: expected('commit-gate'),
+    S16: expected('commit-gate'),
+    S17: expected('device-ingest'),
+    S18: expected('device-ingest'),
+    S19: expected('sync-channel'),
+    S20: expected('sync-channel'),
+    S21: expected('sync-channel'),
+    S22: expected('sync-channel'),
+    S23: expected('device-ingest'),
+    S24: expected('device-ingest'),
+    S25: expected('device-ingest-dry-run'),
+    S26: expected('device-ingest-dry-run'),
+    S27: { ...expected('database-worker'), largeDatabase: true },
+    S29: expected('sync-channel'),
+    S30: { ...expected('device-ingest'), largeDatabase: true },
+    S31: expected('device-ingest'),
+    S32: expected('device-ingest'),
+    S33: expected('device-ingest-dry-run'),
+    S34: expected('commit-gate'),
+    S35: expected('sync-channel'),
+    S36: expected('access-control'),
+    S37: expected('access-control'),
+    S38: expected('commit-gate'),
+    S39: expected('commit-gate'),
+    S40: expected('commit-gate'),
+    S41: expected('commit-gate'),
+    S42: expected('access-control'),
+    S43: expected('access-control'),
+    S44: expected('access-control')
 } satisfies Record<string, ScenarioRow>;
 
 export type ScenarioId = keyof typeof SCENARIOS;

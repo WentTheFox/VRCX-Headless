@@ -1,20 +1,19 @@
 import { describe, expect, it } from 'vitest';
 
 import { scenarioMode, scenarioRun } from './scenario.ts';
-import { SCENARIOS, type ScenarioPhase, type ScenarioRow } from './status.ts';
+import { SCENARIOS, type ScenarioFeature, type ScenarioRow } from './status.ts';
 
 /**
- * The phase whose acceptance turns each scenario, copied from the spec's
- * acceptance table (docs/specs/single-owner-sync/09-tests.md, "Acceptance by
- * phase"). A row moving phase must change both.
+ * The feature each scenario waits for, kept here as a second copy of the
+ * plan's list: a row that moves must change both.
  */
-const ACCEPTANCE: Record<string, readonly string[]> = {
-    0: ['S36', 'S37', 'S42', 'S43', 'S44'],
-    1: ['S13', 'S27'],
-    2: ['S11', 'S12', 'S19', 'S20', 'S21', 'S22', 'S29', 'S35'],
-    3: ['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S14', 'S15', 'S16', 'S34', 'S38', 'S39', 'S40', 'S41'],
-    '4A': ['S25', 'S26', 'S33'],
-    '4B': ['S7', 'S8', 'S9', 'S10', 'S17', 'S18', 'S23', 'S24', 'S30', 'S31', 'S32']
+const WAITS_FOR: Record<string, readonly string[]> = {
+    'access-control': ['S36', 'S37', 'S42', 'S43', 'S44'],
+    'database-worker': ['S13', 'S27'],
+    'sync-channel': ['S11', 'S12', 'S19', 'S20', 'S21', 'S22', 'S29', 'S35'],
+    'commit-gate': ['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S14', 'S15', 'S16', 'S34', 'S38', 'S39', 'S40', 'S41'],
+    'device-ingest-dry-run': ['S25', 'S26', 'S33'],
+    'device-ingest': ['S7', 'S8', 'S9', 'S10', 'S17', 'S18', 'S23', 'S24', 'S30', 'S31', 'S32']
 };
 
 describe('scenario status', () => {
@@ -29,15 +28,15 @@ describe('scenario status', () => {
         expect(rows.map(([id]) => id).sort()).toEqual(expectedIds.sort());
     });
 
-    it('puts each scenario in the phase whose acceptance turns it', () => {
-        const byPhase = new Map<string, string>();
-        for (const [phase, ids] of Object.entries(ACCEPTANCE)) {
+    it('names the feature each scenario waits for', () => {
+        const byFeature = new Map<string, string>();
+        for (const [feature, ids] of Object.entries(WAITS_FOR)) {
             for (const id of ids) {
-                byPhase.set(id, phase);
+                byFeature.set(id, feature);
             }
         }
         for (const [id, row] of rows) {
-            expect(String(row.phase), id).toBe(byPhase.get(id));
+            expect(row.waitsFor, id).toBe(byFeature.get(id));
         }
     });
 
@@ -48,7 +47,7 @@ describe('scenario status', () => {
 
 describe('scenario run sets', () => {
     const row = (state: ScenarioRow['state'], largeDatabase?: true): ScenarioRow => ({
-        phase: 0 as ScenarioPhase,
+        waitsFor: 'access-control' as ScenarioFeature,
         state,
         ...(largeDatabase ? { largeDatabase } : {})
     });
