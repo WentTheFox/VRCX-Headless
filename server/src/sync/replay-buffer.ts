@@ -1,7 +1,7 @@
 /**
  * The sync hub's memory of recent messages, so a client that reconnects
  * within a minute can be sent what it missed instead of rebuilding
- * (docs/specs/single-owner-sync/04-sync-channel.md §4). Trimmed by age,
+ * (docs/specs/single-owner-sync/04-sync-channel.md). Trimmed by age,
  * count and bytes, whichever bites first. The age limit is the one that
  * matters: a replayed frame raises its alerts as if it had just arrived, and
  * upstream itself drops alerts for events older than a minute.

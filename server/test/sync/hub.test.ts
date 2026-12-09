@@ -131,6 +131,29 @@ describe('sync hub', () => {
         expect(socket.frames().at(-1)).toEqual({ t: 'resync', reason: 'pipeline' });
     });
 
+    it('makes a client that missed a resync rebuild rather than resume past it', () => {
+        const h = hub();
+        h.publish({ t: 'vrc', raw: '1' });
+        h.publish({ t: 'vrc', raw: '2' });
+        h.onResyncNeeded('pipeline');
+        h.publish({ t: 'vrc', raw: '3' });
+        expect(h.resumePlan('epoch-1', 1)).toEqual({ kind: 'resync' });
+        expect(h.resumePlan('epoch-1', 2).kind).toBe('resume');
+        expect(h.resumePlan('epoch-1', 3).kind).toBe('resume');
+    });
+
+    it('closes the sessions a predicate picks, at once', () => {
+        const h = hub();
+        const a = new FakeSocket();
+        const b = new FakeSocket();
+        h.connect(a, { client: 'client-aaaa' }, { jti: 'j1' });
+        h.connect(b, { client: 'client-bbbb' }, { jti: 'j2' });
+        h.closeWhere((session) => session.jti === 'j1', 4005);
+        expect(a.closedWith?.code).toBe(4005);
+        expect(b.closedWith).toBeNull();
+        expect(h.stats().sessions).toBe(1);
+    });
+
     it('closes every session with the given code and counts sessions per session id', () => {
         const h = hub();
         const a = new FakeSocket();

@@ -1,6 +1,6 @@
 /**
  * Publishes every frame of the server's VRChat pipeline on the sync hub as
- * a `vrc` message (docs/specs/single-owner-sync/04-sync-channel.md §3, §4.3).
+ * a `vrc` message (docs/specs/single-owner-sync/04-sync-channel.md).
  *
  * `src/services/websocket.js` makes the only `new WebSocket()` in the
  * server's closure, so subclassing the global constructor sees every
@@ -11,7 +11,7 @@
  *
  * The tap also watches the socket's closes. Upstream's own flag for an
  * unexpected close is private to `websocket.js`, so a new socket opening
- * after one that closed with anything but 1000 or 1001 is taken as the
+ * after one that closed with anything but 1000, 1001 or 1005 is taken as the
  * server's pipeline reconnecting: frames were lost in between for every
  * client, and each is told to rebuild.
  */
@@ -19,7 +19,13 @@ import { relayPolicy } from '../../../shared/protocol/relay-policy.ts';
 import { log } from '../log.ts';
 import type { SyncHub } from './hub.ts';
 
-const CLEAN_CLOSE_CODES = new Set([1000, 1001]);
+/**
+ * Closes after which nothing was lost. 1005 ("no status") is what upstream's
+ * own `closeWebSocket()` sends, on a logout or a shutdown: a sign-in after
+ * it is reported by the session supervisor, so counting it here would ask
+ * every client to rebuild twice.
+ */
+const CLEAN_CLOSE_CODES = new Set([1000, 1001, 1005]);
 
 const reportedUnknownTypes = new Set<string>();
 

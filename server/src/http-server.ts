@@ -81,6 +81,14 @@ export const SESSION_ENDED_CLOSE_CODE = 4005;
 /** How often sockets are checked for a session that has expired. */
 const SESSION_EXPIRY_SWEEP_MS = 60 * 1000;
 
+/** The session a sync connection's socket belongs to now (a refresh moves it). */
+function jtiOf(session: { socket: unknown }): string | undefined {
+    return (session.socket as { sessionJti?: string }).sessionJti;
+}
+
+/** The largest frame a sync client may send the server; it sends none of its own. */
+const SYNC_MAX_PAYLOAD_BYTES = 1024;
+
 const MAX_BODY_BYTES = 1024 * 1024; // 1 MiB: every route but a signed-in /api/rpc
 /**
  * A signed-in `/api/rpc` call carries upstream's bulk writes, which upstream
@@ -683,6 +691,8 @@ export async function createHttpServer(
     server.requestTimeout = IMPORT_REQUEST_TIMEOUT_MS;
 
     const wss = new WebSocketServer({ noServer: true });
+    // Sync clients only receive; nothing they may send (pongs, a close) comes near this, so a larger frame is an error.
+    const syncWss = new WebSocketServer({ noServer: true, maxPayload: SYNC_MAX_PAYLOAD_BYTES });
     const streamClients: Set<import('ws').WebSocket> = new Set();
 
     pipelineRelay.on('frame', (data) => {
@@ -765,7 +775,7 @@ export async function createHttpServer(
         if (url.pathname === SYNC_PATH && options.syncHub) {
             await handleSyncUpgrade(req, socket, head, {
                 handle,
-                wss,
+                wss: syncWss,
                 hub: options.syncHub,
                 originContext: originContext(req),
                 accountReady: options.accountReady ?? (() => true),
@@ -804,6 +814,11 @@ export async function createHttpServer(
                 return;
             }
             ws.clientId = normalizeClientId(url.searchParams.get('client'));
+            // Unheard, a protocol error from a client would end the server.
+            ws.on('error', (err) => {
+                log.warn('Stream client socket error; dropping it', { message: err.message });
+                ws.terminate();
+            });
             streamClients.add(ws);
             ws.on('close', () => streamClients.delete(ws));
             if (lastGroupInstancesFrame !== null) {
@@ -829,9 +844,10 @@ export async function createHttpServer(
     };
     const stopRevokedListener = onSessionRevoked((jti) => {
         closeSessionSockets((client) => client.sessionJti === jti);
+        options.syncHub?.closeWhere((session) => jtiOf(session) === jti, SESSION_ENDED_CLOSE_CODE, 'Session ended');
     });
     const stopReplacedListener = onSessionReplaced((oldJti, next) => {
-        for (const client of wss.clients) {
+        for (const client of [...wss.clients, ...syncWss.clients]) {
             if (client.sessionJti === oldJti) {
                 client.sessionJti = next.jti;
                 client.sessionExp = next.exp;
@@ -843,6 +859,14 @@ export async function createHttpServer(
     const expirySweep = setInterval(() => {
         const now = Date.now();
         closeSessionSockets((client) => typeof client.sessionExp === 'number' && client.sessionExp <= now);
+        options.syncHub?.closeWhere(
+            (session) => {
+                const exp = (session.socket as any).sessionExp;
+                return typeof exp === 'number' && exp <= now;
+            },
+            SESSION_ENDED_CLOSE_CODE,
+            'Session ended'
+        );
     }, SESSION_EXPIRY_SWEEP_MS);
     expirySweep.unref();
 
@@ -850,12 +874,17 @@ export async function createHttpServer(
         clearInterval(expirySweep);
         stopRevokedListener();
         stopReplacedListener();
+        if (force) {
+            for (const client of syncWss.clients) {
+                client.terminate();
+            }
+        } else {
+            // A sync client reconnects with back-off and resumes or rebuilds; 4003 says why it was closed.
+            options.syncHub?.closeAll(CLOSE_CODES.shuttingDown, 'Server shutting down');
+        }
         for (const client of wss.clients) {
             if (force) {
                 client.terminate();
-            } else if ((client as any).isSyncClient) {
-                // A sync client reconnects with back-off and resumes or rebuilds; 4003 says why it was closed.
-                client.close(CLOSE_CODES.shuttingDown, 'Server shutting down');
             } else {
                 // 1012 (Service Restart), not 1001: upstream's
                 // `src/services/websocket.js` reads 1000/1001 as a clean close

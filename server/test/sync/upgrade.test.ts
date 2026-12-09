@@ -188,12 +188,27 @@ describe('/api/sync upgrade', () => {
         second.socket.terminate();
     });
 
-    it('closes with 4005 when the session is logged out', async () => {
+    it('closes with 4005 when the session is logged out, and the hub drops it at once', async () => {
         const { token } = await login();
         const outcome = await connect(`protocol=${P}&client=logout-client`, bearer(token));
         await outcome.first;
+        const before = hub.stats().sessions;
         await fetch(`${origin}/api/logout`, { method: 'POST', headers: bearer(token) });
+        expect(hub.stats().sessions).toBe(before - 1);
         expect((await outcome.closed).code).toBe(4005);
+    });
+
+    it('drops a client that sends an oversized frame, and keeps serving', async () => {
+        const { token } = await login();
+        const outcome = await connect(`protocol=${P}&client=oversize-client`, bearer(token));
+        await outcome.first;
+        outcome.socket.send('x'.repeat(64 * 1024));
+        // Dropped at once: the client sees the connection end without a close frame.
+        expect([1006, 1009]).toContain((await outcome.closed).code);
+        await expect.poll(() => hub.stats().sessions).toBe(0);
+        const again = await connect(`protocol=${P}&client=oversize-client`, bearer(token));
+        expect(again.status).toBe(101);
+        again.socket.terminate();
     });
 
     it('refuses a cookie upgrade from another origin with 403, and takes one from this origin', async () => {

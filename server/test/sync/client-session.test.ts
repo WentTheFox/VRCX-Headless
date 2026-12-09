@@ -121,6 +121,23 @@ describe('client session', () => {
         expect(s.closed).toBe(true);
     });
 
+    it('drops the client on a socket error rather than leaving it unheard', () => {
+        const socket = new FakeSocket();
+        const closed = vi.fn();
+        const s = new ClientSession({
+            socket,
+            clientId: 'client-aaaa',
+            hello: '{}',
+            replay: [],
+            lastSeq: () => 0,
+            onClose: closed
+        });
+        socket.emit('error', new Error('Max payload size exceeded'));
+        expect(socket.terminated).toBe(true);
+        expect(s.closed).toBe(true);
+        expect(closed).toHaveBeenCalledTimes(1);
+    });
+
     it('sends nothing once closed', () => {
         const socket = new FakeSocket();
         const s = session(socket);

@@ -1,6 +1,6 @@
 /**
- * One `/api/sync` connection (docs/specs/single-owner-sync/04-sync-channel.md
- * §4, §5): the `hello`, a resumed client's replay with flow control, live
+ * One `/api/sync` connection (docs/specs/single-owner-sync/04-sync-channel.md):
+ * the `hello`, a resumed client's replay with flow control, live
  * messages in order behind it, the slow-consumer close, pings and idle
  * heartbeats.
  *
@@ -43,7 +43,7 @@ export type SyncSocket = {
     close(code?: number, reason?: string): void;
     terminate(): void;
     ping(): void;
-    on(event: 'close' | 'pong', listener: (...args: any[]) => void): unknown;
+    on(event: 'close' | 'pong' | 'error', listener: (...args: any[]) => void): unknown;
 };
 
 const OPEN = 1;
@@ -96,6 +96,12 @@ export class ClientSession {
         this.#lastSeq = lastSeq;
         this.#onClose = onClose;
         socket.on('close', () => this.#cleanUp());
+        // A protocol error (such as a frame over the size limit) ends the connection; unheard, it would end the server.
+        socket.on('error', (err: Error) => {
+            log.warn('Sync client socket error; dropping it', { client: this.clientId, message: err?.message });
+            this.socket.terminate();
+            this.#cleanUp();
+        });
         socket.on('pong', () => {
             if (this.#pongTimer) {
                 clearTimeout(this.#pongTimer);

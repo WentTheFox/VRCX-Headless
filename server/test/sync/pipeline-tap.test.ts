@@ -90,7 +90,8 @@ describe('pipeline tap', () => {
 
     it('does not after a clean close', () => {
         const { target, hub } = setUp();
-        for (const code of [1000, 1001]) {
+        // 1005 is upstream's own closeWebSocket(), on a logout; the sign-in after it is reported elsewhere.
+        for (const code of [1000, 1001, 1005]) {
             const socket = new target.WebSocket('wss://pipeline');
             socket.fire('open');
             socket.fire('close', { code });

@@ -1,7 +1,6 @@
 /**
  * The sync hub: the one place the server publishes what clients must see,
- * and the fan-out of `/api/sync` (docs/specs/single-owner-sync/04-sync-channel.md
- * §1-§5, §8).
+ * and the fan-out of `/api/sync` (docs/specs/single-owner-sync/04-sync-channel.md).
  *
  * Each replicated message gets the next `seq`, is serialised once and sent
  * as the same text to every session, and is kept in a replay buffer. A
@@ -13,7 +12,7 @@
 import { randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
 
-import { PROTOCOL } from '../../../shared/protocol/version.ts';
+import { CLOSE_CODES, PROTOCOL } from '../../../shared/protocol/version.ts';
 import { ClientSession, type SessionLimits, type SyncSocket } from './client-session.ts';
 import { ReplayBuffer, type ReplayEntry, type ReplayLimits } from './replay-buffer.ts';
 
@@ -53,9 +52,15 @@ export function createSyncHub({
     const buffer = new ReplayBuffer({ limits: limits.buffer, now });
     const sessions = new Set<ClientSession>();
     let lastSeq = 0;
+    /**
+     * The last `seq` published before the latest `resync`. A `resync` is not
+     * kept for replay, so a client that was away when it was sent must not
+     * resume past it: it rebuilds instead.
+     */
+    let resyncFloor = 0;
 
     function resumePlan(clientEpoch: string | undefined, after: number | undefined): ResumePlan {
-        if (clientEpoch !== epoch || after === undefined) {
+        if (clientEpoch !== epoch || after === undefined || after < resyncFloor) {
             return { kind: 'resync' };
         }
         const entries = buffer.slice(after);
@@ -105,7 +110,7 @@ export function createSyncHub({
     ): ClientSession {
         for (const existing of sessions) {
             if (existing.clientId === query.client) {
-                existing.close(4004, 'Replaced by a newer connection');
+                existing.close(CLOSE_CODES.replaced, 'Replaced by a newer connection');
             }
         }
         const plan = resumePlan(query.epoch, query.after);
@@ -136,7 +141,17 @@ export function createSyncHub({
 
     /** Tells every live session to rebuild: the server lost VRChat's pipeline, and clients missed what it missed. */
     function onResyncNeeded(reason: 'pipeline') {
+        resyncFloor = lastSeq;
         publish({ t: 'resync', reason });
+    }
+
+    /** Closes the sessions `matches` picks, such as those of a session that ended. */
+    function closeWhere(matches: (session: ClientSession) => boolean, code: number, reason = '') {
+        for (const session of sessions) {
+            if (matches(session)) {
+                session.close(code, reason);
+            }
+        }
     }
 
     function closeAll(code: number, reason = '') {
@@ -163,5 +178,5 @@ export function createSyncHub({
         };
     }
 
-    return { epoch, publish, connect, resumePlan, closeAll, stats, onResyncNeeded };
+    return { epoch, publish, connect, resumePlan, closeAll, closeWhere, stats, onResyncNeeded };
 }

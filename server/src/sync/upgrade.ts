@@ -1,6 +1,6 @@
 /**
- * The `/api/sync` upgrade (docs/specs/single-owner-sync/04-sync-channel.md
- * §4, §4.1, §5, §8): who may connect, and what a refusal looks like.
+ * The `/api/sync` upgrade (docs/specs/single-owner-sync/04-sync-channel.md):
+ * who may connect, and what a refusal looks like.
  *
  * Refusals before the upgrade are plain HTTP answers, so the link can tell
  * them apart: 403 a cookie socket from another origin, 401 no session, 400
@@ -102,7 +102,6 @@ export async function handleSyncUpgrade(
         // The session this socket lives and dies with: the server's revocation and expiry sweep close it with 4005.
         ws.sessionJti = claims.jti;
         ws.sessionExp = claims.exp;
-        ws.isSyncClient = true;
         deps.hub.connect(ws, query, { jti: claims.jti });
     });
 }
