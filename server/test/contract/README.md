@@ -16,6 +16,8 @@ A contract test compares something the fork relies on with what upstream's code 
 | Relay policy           | `relay-policy.test.ts`: every `handlePipeline` label on exactly one list of `shared/protocol/relay-policy.ts`                                                                                                                                  |
 | Router reload          | `router-reload.test.ts`: the table reload in `client-web/shims/table-reload.ts` against the Feed and Game Log loaders                                                                                                                          |
 | Headless client boot   | `../headless-client-boot.integration.test.ts`                                                                                                                                                                                                  |
+| Manifest               | `../db-manifest.test.ts`: every facade method the server runs has one class in `shared/protocol/db-manifest.ts`; `../rpc-client-calls.test.ts`: every upstream `database.*` call is in it                                                      |
+| Friend-log types       | `friend-log-types.test.ts`: the types upstream passes to `addFriendLogHistory`, and `addFriendLogHistoryArray`'s one caller                                                                                                                    |
 
 The two boot tests run in `pnpm run test:integration`; the rest in `pnpm run test:server`.
 
@@ -23,12 +25,10 @@ The two boot tests run in `pnpm run test:integration`; the rest in `pnpm run tes
 
 Each is added with the feature whose table it checks:
 
-- with the database manifest: **Manifest**;
 - with the row router: **Row router**;
 - with the pipeline relay: **Automatic requests**;
 - with REST observation: **REST observation**;
 - with server-side game-log ingest: **Game-log types**, **Ingest location**;
-- with the friend-log rules: **Friend-log types**;
 - with the resync: **Login loaders**, **Alert sinks**;
 - with shared settings: **Settings table**, **Settings watchers**, **Config keys**;
 - with the temporary auto-accept list: **Auto-accept shim**;

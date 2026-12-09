@@ -4,7 +4,7 @@
  * objects directly and are not restricted; only calls arriving over RPC are.
  *
  * - Methods: every target has an allow-list, and a method not on it gets the same `Unknown RPC method` error as a
- *   misspelt one. The `db` target keeps the rules of `http/rpc-db-policy.ts`, which refuse what only the server runs.
+ *   misspelt one. The `db` target follows the database manifest, through `http/rpc-db-policy.ts`.
  * - Config keys are compared lowercased, as `configRepository` stores them, so a case variant cannot slip past. A
  *   server-only key reads as the caller's default and cannot be written. A read-only key reads as stored (or as its
  *   override) and a write to it is ignored or refused.
@@ -89,7 +89,7 @@ export function isDoNotStore(target: string, method: string, args: unknown[], en
 /**
  * Whether a client may call `method` on `target`. For `db`, every facade
  * method is a candidate (`Object.prototype` names never are), and
- * `http/rpc-db-policy.ts` then refuses the server-only ones with its own error.
+ * `http/rpc-db-policy.ts` then refuses, with its own error, what the database manifest does not let a client call.
  */
 export function isMethodAllowed(target: string, method: string): boolean {
     if (target === 'db') {
@@ -142,6 +142,24 @@ export const PRIMARY_PASSWORD_KEY = 'enablePrimaryPassword';
  * answered ok and dropped instead.
  */
 const IGNORED_WRITE_KEYS = new Set([DATABASE_VERSION_KEY, PRIMARY_PASSWORD_KEY].map(normalizeConfigKey));
+
+/**
+ * Keys only the server writes, matched by lowercased prefix: the friend-log
+ * set-up marker, the friend-order marker and the saved group list the
+ * `groupChange` rows are derived against. A client that signed in first could
+ * otherwise mark set-up done that the server never did, or move a baseline.
+ * Clients still read them; their writes are answered ok and dropped.
+ */
+export const SERVER_WRITTEN_CONFIG_PREFIXES: readonly string[] = [
+    'friendloginit_',
+    'vrcx_laststoretime_',
+    'vrcx_currentusergroups_'
+];
+
+export function isServerWrittenKey(key: unknown): boolean {
+    const normalized = normalizeConfigKey(key);
+    return SERVER_WRITTEN_CONFIG_PREFIXES.some((prefix) => normalized.startsWith(prefix));
+}
 
 export const SAVED_CREDENTIALS_KEY = 'savedCredentials';
 const SAVED_CREDENTIALS = normalizeConfigKey(SAVED_CREDENTIALS_KEY);
@@ -234,7 +252,7 @@ export function checkConfigWrite(method: string, key: unknown): ConfigWriteDecis
         // merges into its copy; any other write could drop the passwords.
         return 'refuse';
     }
-    return IGNORED_WRITE_KEYS.has(normalized) ? 'ignore' : 'allow';
+    return IGNORED_WRITE_KEYS.has(normalized) || isServerWrittenKey(key) ? 'ignore' : 'allow';
 }
 
 /** The error a client gets for a refused write. */
@@ -252,6 +270,11 @@ const warnedIgnoredKeys = new Set<string>();
 
 /** Logs the first ignored write to each key, so a client retrying it does not flood the log. */
 export function noteIgnoredConfigWrite(method: string, key: unknown): void {
+    if (isServerWrittenKey(key)) {
+        // Every client writes these in the ordinary course of upstream's sign-in.
+        log.debug('Ignored a client write to a config key only the server writes', { key: String(key), method });
+        return;
+    }
     const normalized = normalizeConfigKey(key);
     if (warnedIgnoredKeys.has(normalized)) {
         return;

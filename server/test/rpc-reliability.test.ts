@@ -198,7 +198,7 @@ describe('one id names one call', () => {
     it('refuses a repeat with another method while the first still runs', async () => {
         const blocked = blockedMethod('addFriendLogHistory');
         const id = newId();
-        const first = send(reliability, db('addFriendLogHistory', [{}]), id);
+        const first = send(reliability, db('addFriendLogHistory', [{ type: 'FriendRequest' }]), id);
         await vi.waitFor(() => expect(blocked.calls.count).toBe(1));
         const other = await send(reliability, memo('a'), id);
         expect(other.body).toMatchObject({ ok: false, code: 'idMismatch' });
@@ -211,7 +211,7 @@ describe('a write outside one transaction', () => {
     it('is pending while it runs and done after', async () => {
         const blocked = blockedMethod('addFriendLogHistory');
         const id = newId();
-        const first = send(reliability, db('addFriendLogHistory', [{}]), id);
+        const first = send(reliability, db('addFriendLogHistory', [{ type: 'FriendRequest' }]), id);
         await vi.waitFor(() => expect(blocked.calls.count).toBe(1));
         expect(await lookup(gateway, id)).toMatchObject({ state: 'pending' });
         blocked.release();
@@ -222,11 +222,11 @@ describe('a write outside one transaction', () => {
     it('answers unknownOutcome to a repeat that finds it pending with its run gone', async () => {
         const blocked = blockedMethod('addFriendLogHistory');
         const id = newId();
-        void send(reliability, db('addFriendLogHistory', [{}]), id);
+        void send(reliability, db('addFriendLogHistory', [{ type: 'FriendRequest' }]), id);
         await vi.waitFor(() => expect(blocked.calls.count).toBe(1));
         // The server is killed: the next start has no run in memory.
         const restarted = new RpcReliability(handle, { now: () => clock });
-        const repeat = await send(restarted, db('addFriendLogHistory', [{}]), id);
+        const repeat = await send(restarted, db('addFriendLogHistory', [{ type: 'FriendRequest' }]), id);
         expect(repeat.body).toMatchObject({ ok: false, code: 'unknownOutcome' });
         expect(blocked.calls.count).toBe(1);
         expect((await status(restarted, id, 0)).body.result).toEqual({ state: 'interrupted' });
@@ -238,9 +238,9 @@ describe('a repeat while the first run is going', () => {
     it('waits for that run and gets its reply, for a write', async () => {
         const blocked = blockedMethod('addFriendLogHistory', 'first');
         const id = newId();
-        const first = send(reliability, db('addFriendLogHistory', [{}]), id);
+        const first = send(reliability, db('addFriendLogHistory', [{ type: 'FriendRequest' }]), id);
         await vi.waitFor(() => expect(blocked.calls.count).toBe(1));
-        const repeat = send(reliability, db('addFriendLogHistory', [{}]), id);
+        const repeat = send(reliability, db('addFriendLogHistory', [{ type: 'FriendRequest' }]), id);
         expect((await status(reliability, id, 0)).body.result).toEqual({ state: 'running' });
         blocked.release();
         expect((await first).body).toEqual({ ok: true, result: 'first' });
@@ -390,13 +390,13 @@ describe('when the record and the run could disagree', () => {
         // A reply JSON cannot store.
         replaceMethod('addFriendLogHistory', async () => 1n);
         const id = newId();
-        const reply = await send(reliability, db('addFriendLogHistory', [{}]), id);
+        const reply = await send(reliability, db('addFriendLogHistory', [{ type: 'FriendRequest' }]), id);
         expect(reply.body).toEqual({ ok: true, result: 1n });
         expect(warn).toHaveBeenCalledWith('Could not record a finished request', { message: expect.any(String) });
         expect(await lookup(gateway, id)).toMatchObject({ state: 'pending' });
         // Never run twice: a repeat after a restart is told the outcome is unknown.
         const restarted = new RpcReliability(handle, { now: () => clock });
-        expect((await send(restarted, db('addFriendLogHistory', [{}]), id)).body).toMatchObject({
+        expect((await send(restarted, db('addFriendLogHistory', [{ type: 'FriendRequest' }]), id)).body).toMatchObject({
             code: 'unknownOutcome'
         });
     });

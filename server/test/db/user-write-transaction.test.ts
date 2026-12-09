@@ -169,7 +169,8 @@ describe('never wrapped', () => {
 
     it.each(FEED_DEDUP_METHODS)('%s, a feed-dedup method', async (method) => {
         replaceMethod(method, probe);
-        expect(await rpc(method, [])).toEqual({ ok: true, result: false });
+        // A friend-log entry needs a type a client may write.
+        expect(await rpc(method, [{ type: 'FriendRequest' }])).toEqual({ ok: true, result: false });
     });
 
     it('vacuum', async () => {

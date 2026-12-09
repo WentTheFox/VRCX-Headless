@@ -1,12 +1,22 @@
 /**
- * Which methods a client may call on each RPC target. Plain data with no
- * imports, so the request schema (`rpc.ts`) and the server's enforcement
+ * Which methods a client may call on each RPC target. Plain data, so the
+ * request schema (`rpc.ts`) and the server's enforcement
  * (`server/src/rpc-access.ts`) read the same arrays and cannot drift.
  *
- * The `db` target has no list here yet: every facade method is callable
- * except the ones `server/src/rpc-db-policy.ts` keeps for the server, until
- * each database method is classed by who may call it.
+ * The `db` target's list comes from the database manifest (`db-manifest.ts`).
  */
+import { DB_GATE_ENFORCED, DB_MANIFEST } from './db-manifest.ts';
+
+/**
+ * The facade methods a client may call: every class but `server`, and
+ * `event` only until the server refuses those calls. A by-argument method is
+ * listed; its rule then decides each call.
+ */
+export const DB_CLIENT_METHODS: readonly string[] = Object.freeze(
+    Object.entries(DB_MANIFEST)
+        .filter(([, entry]) => (entry.class === 'event' ? !DB_GATE_ENFORCED : entry.class !== 'server'))
+        .map(([method]) => method)
+);
 
 export const WEBAPI_METHODS = ['Execute'] as const;
 

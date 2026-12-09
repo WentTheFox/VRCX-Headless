@@ -36,7 +36,7 @@ import {
     type RpcRequestRow,
     type StoredReply
 } from '../db/rpc-request.ts';
-import { isWrappedUserWrite, READ_PREFIXES } from '../db/user-writes.ts';
+import { isDbRead, isWrappedUserWrite } from '../db/user-writes.ts';
 import { log } from '../log.ts';
 import { CONFIG_GETTERS, isDoNotStore } from '../rpc-access.ts';
 import { dispatchRpc, type DispatchOptions } from '../rpc.ts';
@@ -64,7 +64,7 @@ export function recordKind(handle: DatabaseHandle, request: Request): RecordKind
     }
     switch (target) {
         case 'db':
-            if (READ_PREFIXES.some((prefix) => method.startsWith(prefix))) {
+            if (isDbRead(method)) {
                 return 'none';
             }
             return isWrappedUserWrite(method) && handle.sql instanceof Gateway ? 'transaction' : 'twoStep';

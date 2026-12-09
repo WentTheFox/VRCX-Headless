@@ -269,3 +269,67 @@ describe('the pipeline token route', () => {
         expect(policy.checkUrl('not a url')).toBe(SCHEME_REFUSAL);
     });
 });
+
+describe('config keys only the server writes', () => {
+    const USER = 'usr_11111111-2222-3333-4444-555555555555';
+    const KEYS = [
+        `friendLogInit_${USER}`,
+        `FRIENDLOGINIT_${USER}`,
+        `VRCX_lastStoreTime_${USER}`,
+        `vrcx_laststoretime_${USER}`,
+        `VRCX_currentUserGroups_${USER}`,
+        `Vrcx_CurrentUserGroups_${USER}`
+    ];
+
+    function repository(initial: Record<string, unknown>) {
+        const stored = new Map(Object.entries(initial).map(([key, value]) => [key.toLowerCase(), value]));
+        const repo: Record<string, any> = {
+            async remove(key) {
+                stored.delete(String(key).toLowerCase());
+            }
+        };
+        for (const type of ['String', 'Bool', 'Int', 'Float', 'Object', 'Array']) {
+            repo[`get${type}`] = async (key, fallback = null) => stored.get(String(key).toLowerCase()) ?? fallback;
+            repo[`set${type}`] = async (key, value) => void stored.set(String(key).toLowerCase(), value);
+        }
+        return { stored, handle: { database: {}, configRepository: repo } as any };
+    }
+
+    it.each(KEYS)('a client write or remove of %s stores nothing and publishes nothing', async (key) => {
+        const { dispatchRpc } = await import('../src/rpc.ts');
+        const { configMessage } = await import('../src/config-sync.ts');
+        const { stored, handle } = repository({ [key]: 'server' });
+        const debug = vi.spyOn(log, 'debug').mockImplementation(() => {});
+        const warn = vi.spyOn(log, 'warn');
+        for (const [method, args] of [
+            ['setString', [key, 'client']],
+            ['setInt', [key, 1]],
+            ['setObject', [key, { client: true }]],
+            ['remove', [key]]
+        ] as const) {
+            expect(checkConfigWrite(method, key)).toBe('ignore');
+            expect(await dispatchRpc(handle, { target: 'config', method, args: [...args] })).toEqual({
+                ok: true,
+                result: null
+            });
+            expect(
+                await configMessage({ target: 'config', method, args: [...args] }, 'client-1', handle.configRepository)
+            ).toBeNull();
+        }
+        expect(stored.get(key.toLowerCase())).toBe('server');
+        expect(debug).toHaveBeenCalled();
+        expect(warn).not.toHaveBeenCalled();
+        debug.mockRestore();
+        warn.mockRestore();
+    });
+
+    it.each(KEYS)('a client reads %s as stored', async (key) => {
+        const { handle } = repository({ [key]: 'server' });
+        expect(await readConfigForClient(handle.configRepository, 'getString', key, null)).toBe('server');
+    });
+
+    it('leaves a key that only shares the start of a name alone', () => {
+        expect(checkConfigWrite('setString', 'friendLogInitialised')).toBe('allow');
+        expect(checkConfigWrite('setString', `VRCX_friendNumber_${USER}`)).toBe('allow');
+    });
+});

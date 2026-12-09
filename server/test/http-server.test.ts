@@ -295,7 +295,9 @@ describe('/api/rpc — Map/Set return values survive the JSON round trip', () =>
     });
 
     it('tags a Map result with its entries, not a bare array', async () => {
-        ctx.handle.database.__testReturnsMap = async () =>
+        // Real method names, standing in: the db target runs only what the database manifest lists.
+        const original = ctx.handle.database.getMutualGraphSnapshot;
+        ctx.handle.database.getMutualGraphSnapshot = async () =>
             new Map([
                 ['alice', { displayName: 'alice', time: 42 }],
                 ['bob', { displayName: 'bob', time: 7 }]
@@ -304,7 +306,7 @@ describe('/api/rpc — Map/Set return values survive the JSON round trip', () =>
         const { status, body } = await post(
             ctx.origin,
             '/api/rpc',
-            { target: 'db', method: '__testReturnsMap', args: [] },
+            { target: 'db', method: 'getMutualGraphSnapshot', args: [] },
             { Authorization: `Bearer ${token}` }
         );
 
@@ -316,16 +318,17 @@ describe('/api/rpc — Map/Set return values survive the JSON round trip', () =>
             ['bob', { displayName: 'bob', time: 7 }]
         ]);
 
-        delete ctx.handle.database.__testReturnsMap;
+        ctx.handle.database.getMutualGraphSnapshot = original;
     });
 
     it('tags a Set result with its values, not a bare array', async () => {
-        ctx.handle.database.__testReturnsSet = async () => new Set(['alice', 'bob']);
+        const original = ctx.handle.database.getAllDistinctTags;
+        ctx.handle.database.getAllDistinctTags = async () => new Set(['alice', 'bob']);
 
         const { status, body } = await post(
             ctx.origin,
             '/api/rpc',
-            { target: 'db', method: '__testReturnsSet', args: [] },
+            { target: 'db', method: 'getAllDistinctTags', args: [] },
             { Authorization: `Bearer ${token}` }
         );
 
@@ -334,7 +337,7 @@ describe('/api/rpc — Map/Set return values survive the JSON round trip', () =>
         expect(body.result.__rpcType).toBe('Set');
         expect(body.result.values).toEqual(['alice', 'bob']);
 
-        delete ctx.handle.database.__testReturnsSet;
+        ctx.handle.database.getAllDistinctTags = original;
     });
 });
 

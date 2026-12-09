@@ -26,10 +26,10 @@
  * - `config` reads go through one read function and writes through one check (`rpc-access.ts`): server-only keys read as
  *   the caller's default and cannot be written; the schema version and primary-password flag ignore writes; the update
  *   repository refuses them unless the operator allows client choice.
- * - `db` refuses the facade methods only the server runs, clamps row limits, checks the arguments of the methods whose
- *   values reach SQL and runs `initUserTables` only for a user id the server confirms
- *   (`server/src/http/rpc-db-policy.ts`). The value sites themselves are bound parameters
- *   (`patches/security/parameterise-user-queries.patch`).
+ * - `db` accepts only the methods the database manifest lets a client call (`shared/protocol/db-manifest.ts`), applies
+ *   its by-argument rules, clamps row limits, checks the arguments of the methods whose values reach SQL and runs
+ *   `initUserTables` only for a user id the server confirms (`server/src/http/rpc-db-policy.ts`). The value sites
+ *   themselves are bound parameters (`patches/security/parameterise-user-queries.patch`).
  *
  * Every reply is `{ ok, result }` or `{ ok: false, error }`, one error
  * contract, so a client-side RPC proxy only has to handle it once. Every call
@@ -55,6 +55,7 @@ import {
     readConfigForClient
 } from './rpc-access.ts';
 import { decodeRpcValue } from '../../shared/protocol/codec.ts';
+import { classifyDbCall, dbManifestEntry, emptyDbValue } from '../../shared/protocol/db-manifest.ts';
 import { checkDbArguments, limitDbArguments, refuseDbMethod, resolveInitUserTables } from './http/rpc-db-policy.ts';
 import { isSavedCredentialsJson, mergeSavedCredentials } from './saved-credentials.ts';
 import { getUpdateInfo } from './update-release.ts';
@@ -255,7 +256,7 @@ export async function dispatchRpc(
         if (refusal) {
             return { ok: false, error: refusal };
         }
-        if (method === 'initUserTables') {
+        if (dbManifestEntry(method)?.check === 'initUserTables') {
             const decision = await resolveInitUserTables(decodedArgs[0], {
                 getCurrentUserId: () => options.getCurrentUser?.()?.id,
                 fetchJarUserId
@@ -269,6 +270,15 @@ export async function dispatchRpc(
                 });
                 return { ok: true, result: null };
             }
+        }
+        const decision = classifyDbCall(method, decodedArgs);
+        if (decision === 'refuse') {
+            return { ok: false, error: `database.${method}: a client may not make this call` };
+        }
+        if (decision === 'drop') {
+            // The server derives this row itself; the caller gets what an empty write returns.
+            const empty = emptyDbValue(method);
+            return { ok: true, result: empty === undefined ? null : empty };
         }
     }
     const callArgs = target === 'db' ? limitDbArguments(method, decodedArgs) : decodedArgs;

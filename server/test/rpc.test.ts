@@ -21,11 +21,12 @@ import { dispatchRpc } from '../src/rpc.ts';
 
 function fakeHandle(): import('../src/db/database.ts').DatabaseHandle {
     return {
+        // Real method names: the db target runs only what the database manifest lists.
         database: {
-            async echo(value) {
+            async getUserMemo(value) {
                 return value;
             },
-            async explode() {
+            async getWorldMemo() {
                 throw new Error('boom');
             }
         },
@@ -73,7 +74,7 @@ describe('dispatchRpc', () => {
     it('dispatches to the db target and returns the result', async () => {
         const result = await dispatchRpc(fakeHandle(), {
             target: 'db',
-            method: 'echo',
+            method: 'getUserMemo',
             args: ['hello']
         });
         expect(result).toEqual({ ok: true, result: 'hello' });
@@ -90,10 +91,10 @@ describe('dispatchRpc', () => {
 
     it('normalises an undefined return to null', async () => {
         const handle = fakeHandle();
-        handle.database.noop = async () => undefined;
+        handle.database.getAvatarMemoDB = async () => undefined;
         const result = await dispatchRpc(handle, {
             target: 'db',
-            method: 'noop',
+            method: 'getAvatarMemoDB',
             args: []
         });
         expect(result).toEqual({ ok: true, result: null });
@@ -102,9 +103,9 @@ describe('dispatchRpc', () => {
     it('treats a missing args array as no arguments', async () => {
         const result = await dispatchRpc(fakeHandle(), {
             target: 'db',
-            method: 'echo'
+            method: 'getUserMemo'
         });
-        // echo(undefined) returns undefined, normalised to null (see the
+        // getUserMemo(undefined) returns undefined, normalised to null (see the
         // "normalises an undefined return to null" case above).
         expect(result).toEqual({ ok: true, result: null });
     });
@@ -112,7 +113,7 @@ describe('dispatchRpc', () => {
     it('returns ok:false instead of throwing when the method throws', async () => {
         const result = await dispatchRpc(fakeHandle(), {
             target: 'db',
-            method: 'explode',
+            method: 'getWorldMemo',
             args: []
         });
         expect(result).toEqual({ ok: false, error: 'boom' });
@@ -121,7 +122,7 @@ describe('dispatchRpc', () => {
     it('rejects an unknown target', async () => {
         const result = await dispatchRpc(fakeHandle(), {
             target: 'bogus',
-            method: 'echo',
+            method: 'getUserMemo',
             args: []
         });
         expect(result.ok).toBe(false);
@@ -222,6 +223,47 @@ describe('dispatchRpc db policy', () => {
             expect(calls).toEqual([]);
         }
     );
+
+    it('refuses a facade method the manifest does not list, as an old client might call', async () => {
+        const { handle, calls } = recordingHandle();
+        handle.database.methodUpstreamAddedLater = async () => calls.push(['methodUpstreamAddedLater']);
+        const result = await dispatchRpc(handle, { target: 'db', method: 'methodUpstreamAddedLater', args: [] });
+        expect(result).toEqual({
+            ok: false,
+            error: 'database.methodUpstreamAddedLater is not in the manifest; an old client?'
+        });
+        expect(calls).toEqual([]);
+    });
+
+    it('still runs an event write from a client until the gate is enforced', async () => {
+        const { handle, calls } = recordingHandle();
+        handle.database.setFriendLogCurrent = async (...args) => calls.push(['setFriendLogCurrent', ...args]);
+        const result = await dispatchRpc(handle, {
+            target: 'db',
+            method: 'setFriendLogCurrent',
+            args: [{ userId: 'x' }]
+        });
+        expect(result.ok).toBe(true);
+        expect(calls).toEqual([['setFriendLogCurrent', { userId: 'x' }]]);
+    });
+
+    it('refuses a friend-log entry of a type no rule names', async () => {
+        const { handle, calls } = recordingHandle();
+        handle.database.addFriendLogHistory = async (...args) => calls.push(['addFriendLogHistory', ...args]);
+        const refused = await dispatchRpc(handle, {
+            target: 'db',
+            method: 'addFriendLogHistory',
+            args: [{ type: 'Invented' }]
+        });
+        expect(refused).toEqual({ ok: false, error: 'database.addFriendLogHistory: a client may not make this call' });
+        const allowed = await dispatchRpc(handle, {
+            target: 'db',
+            method: 'addFriendLogHistory',
+            args: [{ type: 'FriendRequest' }]
+        });
+        expect(allowed.ok).toBe(true);
+        expect(calls).toEqual([['addFriendLogHistory', { type: 'FriendRequest' }]]);
+    });
 
     it('still runs maintenance a user can trigger', async () => {
         const { handle, calls } = recordingHandle();
