@@ -17,7 +17,10 @@
  *   cookie methods themselves.
  * - `webapi.Execute` of upstream's pipeline token request (`GET <endpoint>/auth`) is answered here and never forwarded,
  *   and a request that reaches that route any other way (a redirect, another method) is refused, so the server's VRChat
- *   session token does not reach clients (`buildExecutePolicy`).
+ *   session token does not reach clients. A login carrying the saved-password placeholder is completed with the stored
+ *   password (`buildExecutePolicy`).
+ * - Saved logins (`savedCredentials`) read redacted, and a client's `setString` is merged into the stored copy
+ *   (`server/src/saved-credentials.ts`), so passwords never reach clients and the placeholder never replaces one.
  * - `config` reads go through one read function and writes through one check (`rpc-access.ts`): server-only keys read as
  *   the caller's default and cannot be written; the schema version and primary-password flag ignore writes; the update
  *   repository refuses them unless the operator allows client choice.
@@ -38,12 +41,14 @@ import {
     configWriteRefusal,
     isLocalAuthRequest,
     isMethodAllowed,
+    isSavedCredentialsKey,
     LOCAL_AUTH_REPLY,
     noteIgnoredConfigWrite,
     readConfigForClient
 } from './rpc-access.ts';
 import { decodeRpcValue } from './rpc-codec.ts';
 import { checkDbArguments, limitDbArguments, refuseDbMethod, resolveInitUserTables } from './rpc-db-policy.ts';
+import { isSavedCredentialsJson, mergeSavedCredentials } from './saved-credentials.ts';
 import { getUpdateInfo } from './update-release.ts';
 import { getStoredUser } from './user-cache.ts';
 import { checkForWebBundleUpdate } from './web-bundle.ts';
@@ -187,6 +192,16 @@ export async function dispatchRpc(
         if (CONFIG_GETTERS.includes(method)) {
             return settle(() => readConfigForClient(targetObject, method, key, decodedArgs[1]));
         }
+        if (method === 'setString' && isSavedCredentialsKey(key)) {
+            if (!isSavedCredentialsJson(decodedArgs[1])) {
+                // Merging anything else would read as "no saved logins" and delete them all.
+                return { ok: false, error: 'savedCredentials must be a JSON object' };
+            }
+            return settle(async () => {
+                const stored = await targetObject.getString(key, null);
+                await targetObject.setString(key, mergeSavedCredentials(stored, decodedArgs[1]));
+            });
+        }
     }
     if (target === 'webapi' && method === 'Execute') {
         // Imported here so loading the dispatcher doesn't pull in upstream's
@@ -196,7 +211,11 @@ export async function dispatchRpc(
             return { ok: true, result: LOCAL_AUTH_REPLY };
         }
         return settle(() =>
-            fn.call(targetObject, decodedArgs[0], buildExecutePolicy({ endpointDomain: AppDebug.endpointDomain }))
+            fn.call(
+                targetObject,
+                decodedArgs[0],
+                buildExecutePolicy(handle.configRepository, { endpointDomain: AppDebug.endpointDomain })
+            )
         );
     }
     if (target === 'db') {

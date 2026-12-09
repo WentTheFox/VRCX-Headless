@@ -23,6 +23,27 @@ describe('configChangeFrame', () => {
         ).toBeNull();
     });
 
+    it('sends no frame for a server-only key, in any case', () => {
+        for (const key of ['VRCX_ServerApiKeys', 'vrcx_serversessionsecret', 'SEEN_AVATARS_BACKFILL_CURSOR']) {
+            expect(configChangeFrame({ target: 'config', method: 'setString', args: [key, 'secret'] }), key).toBeNull();
+            expect(configChangeFrame({ target: 'config', method: 'remove', args: [key] }), key).toBeNull();
+        }
+    });
+
+    it('sends no frame for a write the server ignored', () => {
+        expect(
+            configChangeFrame({ target: 'config', method: 'setBool', args: ['enablePrimaryPassword', true] })
+        ).toBeNull();
+        expect(configChangeFrame({ target: 'config', method: 'setInt', args: ['VRCX_databaseVersion', 1] })).toBeNull();
+    });
+
+    it('sends a saved-login change without its value', () => {
+        const frame = JSON.parse(
+            configChangeFrame({ target: 'config', method: 'setString', args: ['savedCredentials', '{"usr_1":{}}'] })
+        );
+        expect(frame).toEqual({ type: CONFIG_CHANGED_TYPE, key: 'savedCredentials', method: 'setString' });
+    });
+
     it('describes config writes only', () => {
         expect(JSON.parse(configChangeFrame({ target: 'config', method: 'setBool', args: ['k', true] }))).toEqual({
             type: CONFIG_CHANGED_TYPE,

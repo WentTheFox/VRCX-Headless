@@ -7,8 +7,9 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import ts from 'typescript';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { log } from '../src/log.ts';
 import {
     AUTH_ROUTE_REFUSAL,
     buildExecutePolicy,
@@ -18,8 +19,10 @@ import {
     isMethodAllowed,
     readConfigForClient,
     SCHEME_REFUSAL,
-    SERVER_ONLY_CONFIG_KEYS
+    SERVER_ONLY_CONFIG_KEYS,
+    warnPrimaryPasswordStored
 } from '../src/rpc-access.ts';
+import { PASSWORD_PLACEHOLDER } from '../src/saved-credentials.ts';
 
 /** Keys the server writes that clients may also read and write. */
 const SHARED_SERVER_WRITTEN_KEYS = ['lastUserLoggedIn', 'VRCX_databaseVersion'];
@@ -67,7 +70,11 @@ describe('checkConfigWrite', () => {
         ['remove', 'enablePrimaryPassword', 'ignore'],
         ['setString', 'lastUserLoggedIn', 'allow'],
         ['remove', 'lastUserLoggedIn', 'allow'],
-        ['getString', 'VRCX_ServerTotpSecret', 'allow']
+        ['getString', 'VRCX_ServerTotpSecret', 'allow'],
+        ['setString', 'savedCredentials', 'allow'],
+        ['setObject', 'savedCredentials', 'refuse'],
+        ['setArray', 'SAVEDCREDENTIALS', 'refuse'],
+        ['remove', 'savedCredentials', 'refuse']
     ])('%s(%s): %s', (method, key, decision) => {
         expect(checkConfigWrite(method, key)).toBe(decision);
     });
@@ -92,9 +99,65 @@ describe('readConfigForClient', () => {
         ['getString', 'VRCX_ServerSessionSecret', 'dflt', 'dflt'],
         ['getString', ['VRCX_ServerApiKeys'], null, null],
         ['getBool', 'enablePrimaryPassword', true, false],
-        ['getString', 'lastUserLoggedIn', '', 'stored:lastUserLoggedIn']
+        ['getString', 'lastUserLoggedIn', '', 'stored:lastUserLoggedIn'],
+        // Not a JSON object, so nothing survives redaction.
+        ['getString', 'savedCredentials', '', '{}']
     ])('%s(%j) gives %j', async (method, key, fallback, expected) => {
         expect(await readConfigForClient(repository, method, key, fallback)).toEqual(expected);
+    });
+});
+
+describe('saved logins and the primary password', () => {
+    // A fixture value, not a real password.
+    const saved = JSON.stringify({
+        usr_a: { user: { id: 'usr_a' }, loginParams: { username: 'alpha', password: 'fixture-pw', endpoint: '' } }
+    });
+
+    function repositoryWith(primaryPassword: boolean) {
+        return {
+            async getString(key: string, fallback: unknown) {
+                return key === 'savedCredentials' ? saved : fallback;
+            },
+            async getBool(_key: string, fallback: unknown) {
+                return primaryPassword ? true : fallback;
+            }
+        };
+    }
+
+    it('completes a placeholder login only while the primary password is off', async () => {
+        expect(
+            await buildExecutePolicy(repositoryWith(false), ENDPOINT).substitutePassword(
+                'alpha',
+                'https://api.vrchat.cloud'
+            )
+        ).toEqual({ password: 'fixture-pw', userId: 'usr_a' });
+        expect(
+            await buildExecutePolicy(repositoryWith(true), ENDPOINT).substitutePassword(
+                'alpha',
+                'https://api.vrchat.cloud'
+            )
+        ).toBeNull();
+    });
+
+    it('still offers the placeholder while the primary password is on, so a click is not taken for an expired session', async () => {
+        const copy = JSON.parse(
+            String(await readConfigForClient(repositoryWith(true), 'getString', 'savedCredentials', '{}'))
+        );
+        expect(copy.usr_a.loginParams.password).toBe(PASSWORD_PLACEHOLDER);
+        expect(JSON.stringify(copy)).not.toContain('fixture-pw');
+    });
+
+    it('warns at start-up only when the primary password is stored on', async () => {
+        const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+        try {
+            await warnPrimaryPasswordStored(repositoryWith(false));
+            expect(warn).not.toHaveBeenCalled();
+            await warnPrimaryPasswordStored(repositoryWith(true));
+            expect(warn).toHaveBeenCalledTimes(1);
+            expect(JSON.stringify(warn.mock.calls)).not.toContain('fixture-pw');
+        } finally {
+            warn.mockRestore();
+        }
     });
 });
 
@@ -198,7 +261,7 @@ describe('the pipeline token route', () => {
     });
 
     it("refuses the route and non-http schemes in a client's policy, on any hop", () => {
-        const policy = buildExecutePolicy(ENDPOINT);
+        const policy = buildExecutePolicy({}, ENDPOINT);
         expect(policy.checkUrl('https://api.vrchat.cloud/api/1/%61uth/')).toBe(AUTH_ROUTE_REFUSAL);
         expect(policy.checkUrl('https://api.vrchat.cloud/api/1/auth/user')).toBeNull();
         expect(policy.checkUrl('http://192.168.1.20:8080/api/v1/avatars/search?name=x')).toBeNull();

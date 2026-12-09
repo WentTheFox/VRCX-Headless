@@ -24,6 +24,7 @@ Everything here is on top of upstream VRCX, which keeps working as before. This 
 - **Browser client** (`PLATFORM=web`): the same Vue UI, served from any device, kept in sync with the server over an event stream. Settings are shared across devices.
 - **Electron desktop client** for Linux and Windows. By default it is upstream's desktop app (local database, local VRChat login). Headless mode, where it connects to your server instead, is opt-in. A .NET sidecar provides the machine-local parts either way: game log tailing, VR overlay, Discord Rich Presence, registry access, screenshots and game launch. The CefSharp client is gone.
 - **Opt-in headless mode with a one-time transfer.** In the desktop client's status bar, "Local" offers to move your local database to a server (it replaces what that server has, after a backup there) or to join a server that already has your data. The server keeps its own login secrets and resumes your VRChat session from the imported cookies. Switching back is not built yet.
+- **Saved VRChat passwords stay on the server**; clients log in with a placeholder the server completes.
 - **TOTP login** for the server, with first-time enrollment from the browser or CLI.
 - **Optional single sign-on** (OpenID Connect, built for passkey-only providers like Pocket ID) that replaces the code login when `VRCX_OIDC_*` is set: a link in the browser, a device login in the desktop app. Details in [`server/README.md`](./server/README.md).
 - **Multiple servers** on the desktop client: a server switcher, a remembered default and a setup screen.

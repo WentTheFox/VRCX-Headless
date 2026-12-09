@@ -110,10 +110,23 @@ export class CookieStore {
     }
 
     /**
+     * @param omit Names of cookies to leave out
      * @returns Value for the `Cookie` request header
      */
-    headerFor(url: string): string {
-        return this.#jar.getCookieStringSync(url);
+    headerFor(url: string, omit: readonly string[] = []): string {
+        if (omit.length === 0) {
+            return this.#jar.getCookieStringSync(url);
+        }
+        return this.#jar
+            .getCookiesSync(url)
+            .filter((cookie) => !omit.includes(cookie.key))
+            .map((cookie) => cookie.cookieString())
+            .join('; ');
+    }
+
+    /** @returns The value the jar would send for the cookie `name` to `url`, or null */
+    valueFor(url: string, name: string): string | null {
+        return this.#jar.getCookiesSync(url).find((cookie) => cookie.key === name)?.value ?? null;
     }
 
     /**

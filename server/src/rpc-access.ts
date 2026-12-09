@@ -9,9 +9,11 @@
  *   server-only key reads as the caller's default and cannot be written. A read-only key reads as stored (or as its
  *   override) and a write to it is ignored or refused.
  * - Every config value a client reads, over a getter or in a settings-change frame, comes through
- *   {@link readConfigForClient} or the same key rules, so a secret has one place to be kept back.
+ *   {@link readConfigForClient} or the same key rules, so a secret has one place to be kept back. Saved logins are read
+ *   redacted and written by merging (`saved-credentials.ts`).
  */
 import { log } from './log.ts';
+import { findStoredLogin, redactSavedCredentials } from './saved-credentials.ts';
 import { isClientUpdateRepoAllowed, REPO_CONFIG_KEY } from './update-release.ts';
 
 export const WEBAPI_METHODS: readonly string[] = ['Execute'];
@@ -93,6 +95,52 @@ export const PRIMARY_PASSWORD_KEY = 'enablePrimaryPassword';
  */
 const IGNORED_WRITE_KEYS = new Set([DATABASE_VERSION_KEY, PRIMARY_PASSWORD_KEY].map(normalizeConfigKey));
 
+export const SAVED_CREDENTIALS_KEY = 'savedCredentials';
+const SAVED_CREDENTIALS = normalizeConfigKey(SAVED_CREDENTIALS_KEY);
+
+export function isSavedCredentialsKey(key: unknown): boolean {
+    return normalizeConfigKey(key) === SAVED_CREDENTIALS;
+}
+
+/**
+ * Whether `enablePrimaryPassword` is stored on: the saved passwords are then
+ * ciphertext the server cannot decrypt, so it does not use them.
+ */
+export async function isPrimaryPasswordStored(configRepository: Record<string, any>): Promise<boolean> {
+    return (await configRepository.getBool(PRIMARY_PASSWORD_KEY, false)) === true;
+}
+
+/**
+ * At start-up: a database with the primary password on (set in upstream's
+ * desktop app) reads as off to clients, and its saved passwords are not used.
+ */
+export async function warnPrimaryPasswordStored(configRepository: Record<string, any>): Promise<void> {
+    if (await isPrimaryPasswordStored(configRepository)) {
+        log.warn(
+            'enablePrimaryPassword is on in this database. Clients see it as off; the encrypted saved passwords are kept but not used (a saved login fails with a message that keeps it), and the server does not log in unattended. To use saved logins, turn the primary password off in the desktop app (local mode) before moving the database to the server.'
+        );
+    }
+}
+
+/**
+ * The stored saved logins, redacted, read through `method` as upstream's
+ * getter would read them: the getter runs on a view of the repository whose
+ * `getString` returns the redacted copy.
+ */
+async function readSavedCredentialsForClient(
+    configRepository: Record<string, any>,
+    method: string,
+    key: unknown,
+    defaultValue: unknown
+): Promise<unknown> {
+    const raw = await configRepository.getString(key, null);
+    const redacted = typeof raw === 'string' ? redactSavedCredentials(raw) : null;
+    const view = Object.create(configRepository, {
+        getString: { value: async (_key: unknown, fallback: unknown = null) => redacted ?? fallback }
+    });
+    return view[method](key, defaultValue);
+}
+
 /**
  * The one way a client reads a config value.
  *
@@ -110,6 +158,9 @@ export async function readConfigForClient(
     }
     if (normalized === normalizeConfigKey(PRIMARY_PASSWORD_KEY)) {
         return false;
+    }
+    if (normalized === SAVED_CREDENTIALS) {
+        return readSavedCredentialsForClient(configRepository, method, key, defaultValue);
     }
     return configRepository[method](key, defaultValue);
 }
@@ -130,6 +181,11 @@ export function checkConfigWrite(method: string, key: unknown): ConfigWriteDecis
     if (normalized === normalizeConfigKey(REPO_CONFIG_KEY) && !isClientUpdateRepoAllowed()) {
         return 'refuse';
     }
+    if (normalized === SAVED_CREDENTIALS && method !== 'setString') {
+        // Upstream writes saved logins only with setString, which the server
+        // merges into its copy; any other write could drop the passwords.
+        return 'refuse';
+    }
     return IGNORED_WRITE_KEYS.has(normalized) ? 'ignore' : 'allow';
 }
 
@@ -137,6 +193,9 @@ export function checkConfigWrite(method: string, key: unknown): ConfigWriteDecis
 export function configWriteRefusal(key: unknown): string {
     if (normalizeConfigKey(key) === normalizeConfigKey(REPO_CONFIG_KEY)) {
         return `Config key is read-only: ${REPO_CONFIG_KEY} (set VRCX_UPDATE_REPO on the server)`;
+    }
+    if (isSavedCredentialsKey(key)) {
+        return `Config key ${SAVED_CREDENTIALS_KEY} is written only with setString`;
     }
     return `Config key is server-only: ${String(key)}`;
 }
@@ -228,10 +287,19 @@ export const SCHEME_REFUSAL = 'Refused: only http and https URLs may be fetched 
 export type ExecutePolicy = {
     /** Why the request may not go to `url`, checked on every hop, or null when it may. */
     checkUrl(url: string): string | null;
+    /**
+     * The stored password, and its saved login's user id, for a login that
+     * carries the saved-password placeholder, or null when the server has none
+     * for that account there.
+     */
+    substitutePassword(username: string, origin: string): Promise<{ password: string; userId: string | null } | null>;
 };
 
 /** The policy `dispatchRpc` gives a client's `Execute`. The server's own calls run without one. */
-export function buildExecutePolicy({ endpointDomain }: { endpointDomain: string }): ExecutePolicy {
+export function buildExecutePolicy(
+    configRepository: Record<string, any>,
+    { endpointDomain }: { endpointDomain: string }
+): ExecutePolicy {
     return {
         checkUrl(url) {
             const parsed = URL.parse(url);
@@ -239,6 +307,13 @@ export function buildExecutePolicy({ endpointDomain }: { endpointDomain: string 
                 return SCHEME_REFUSAL;
             }
             return isAuthRoute(url, endpointDomain) ? AUTH_ROUTE_REFUSAL : null;
+        },
+        async substitutePassword(username, origin) {
+            if (await isPrimaryPasswordStored(configRepository)) {
+                return null;
+            }
+            const stored = await configRepository.getString(SAVED_CREDENTIALS_KEY, null);
+            return findStoredLogin(stored, username, origin);
         }
     };
 }

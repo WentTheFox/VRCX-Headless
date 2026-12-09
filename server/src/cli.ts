@@ -29,6 +29,7 @@ import { acquireLock, installLockReleaseOnExit, isLocked, releaseLock, waitForFo
 import { log } from './log.ts';
 import { resolveDatabasePath } from './paths.ts';
 import { ask, askHidden } from './prompt.ts';
+import { warnPrimaryPasswordStored } from './rpc-access.ts';
 import {
     loginWithCredentials,
     logoutSession,
@@ -759,6 +760,7 @@ async function main() {
 
             Object.assign(handle, await openDatabase({ ...openOptions, create: false }));
             await warnIgnoredUpdateRepo(handle.configRepository);
+            await warnPrimaryPasswordStored(handle.configRepository);
             // Before the stores load: a change to how sessions are counted
             // must not leave old cached numbers in place (`activity-cache.ts`).
             await resetActivityCacheIfRulesChanged(handle);

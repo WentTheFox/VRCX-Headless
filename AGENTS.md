@@ -342,7 +342,7 @@ Environment: `VRCX_DATABASE`, `VRCX_DATA_DIR`, `VRCX_LOG_LEVEL` (`debug|info|war
 
 `--user` is needed only to create tables for an account the database has never seen; `login` does it automatically.
 
-**Credentials are stored as upstream stores them:** without a primary password, `savedCredentials` holds the password in plaintext (`src/stores/auth.js`). Don't "fix" it here. Treat `VRCX.sqlite3` as a secret.
+**Credentials are stored as upstream stores them, and never sent to a client (`server/src/saved-credentials.ts`):** without a primary password, `savedCredentials` holds the password in plaintext (`src/stores/auth.js`). Don't "fix" it here. Treat `VRCX.sqlite3` as a secret.
 
 ---
 

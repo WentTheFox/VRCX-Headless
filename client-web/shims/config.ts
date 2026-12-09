@@ -17,10 +17,11 @@ import { rpcCall } from './rpc-client.ts';
 
 /**
  * Keys whose stored value the server may not take from a write (it ignores
- * writes to them), compared lowercased as the server stores keys. They are never cached, so a read
+ * writes to them, or merges saved logins into its own copy), compared
+ * lowercased as the server stores keys. They are never cached, so a read
  * after a write returns what the server kept.
  */
-const UNCACHED_KEYS = new Set(['vrcx_databaseversion', 'enableprimarypassword']);
+const UNCACHED_KEYS = new Set(['vrcx_databaseversion', 'enableprimarypassword', 'savedcredentials']);
 
 function isUncached(key: unknown): boolean {
     return UNCACHED_KEYS.has(String(key).toLowerCase());
