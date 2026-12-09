@@ -103,27 +103,34 @@ namespace VRCX.Tests
         }
 
         /// <summary>
-        /// A file that stops mid-line, as after a crash or while VRChat is writing, emits that last line as upstream
-        /// always has, and its position is the end of the file. If VRChat later finishes the line, a replay from that
-        /// position does not emit it again: the finished line starts before the position.
+        /// A file that stops mid-line, as while VRChat is writing it, holds that line back: the last position is the
+        /// end of the line before. Once VRChat finishes the line it is emitted whole, live and in a replay from that
+        /// position, rather than cut in two.
         /// </summary>
         [Fact]
-        public void A_truncated_last_line_ends_at_the_end_of_the_file()
+        public void A_line_with_no_ending_yet_is_held_back_until_it_is_finished()
         {
             var now = DateTime.Now;
             var complete = LogLine(now.AddMinutes(-3), "[Behaviour] OnPlayerJoined Player 001", "\r\n");
-            var truncated = LogLine(now.AddMinutes(-2), "[Behaviour] OnPlayerJoined Player 002", "");
-            var log = Write("output_log_truncated.txt", complete + truncated);
+            var unfinished = LogLine(now.AddMinutes(-2), "[Behaviour] OnPlayerJoined Player 002", "");
+            var log = Write("output_log_unfinished.txt", complete + unfinished);
 
-            var items = DrainFrom("output_log_truncated.txt", 0);
-            Assert.Equal(new[] { "Player 001", "Player 002" }, items.Select(item => item.Item[3]));
-            Assert.Equal(new FileInfo(log).Length, items[1].Position);
+            var watcher = Start("output_log_unfinished.txt", 0);
+            var first = Assert.Single(Drain(watcher));
+            Assert.Equal("Player 001", first.Item[3]);
+            Assert.Equal(Encoding.UTF8.GetByteCount(complete), first.Position);
 
             File.AppendAllText(log, " (usr_00000000-0000-4000-8000-000000000002)\r\n" +
                                     LogLine(now.AddMinutes(-1), "[Behaviour] OnPlayerLeft Player 001", "\r\n"));
-            var replayed = DrainFrom("output_log_truncated.txt", items[1].Position);
+            var live = Drain(watcher);
+            var replayed = DrainFrom("output_log_unfinished.txt", first.Position);
 
-            Assert.Equal("player-left", Assert.Single(replayed).Item[2]);
+            foreach (var items in new[] { live, replayed })
+            {
+                Assert.Equal(new[] { "player-joined", "player-left" }, items.Select(item => item.Item[2]));
+                Assert.Equal("usr_00000000-0000-4000-8000-000000000002", items[0].Item[4]);
+                Assert.Equal(new FileInfo(log).Length, items[1].Position);
+            }
         }
 
         /// <summary>
@@ -174,6 +181,45 @@ namespace VRCX.Tests
             Assert.Equal(
                 new[] { "output_log_2026-02-01_11-00-00.txt", "output_log_2026-02-01_12-00-00.txt" },
                 replayed.Select(item => item.Item[0]).Distinct());
+        }
+
+        /// <summary>
+        /// When summer time ends the clock goes back, so a log VRChat creates after the change can have a name that
+        /// sorts before the one created just before it. Files are taken in creation order, as upstream takes them.
+        /// </summary>
+        [Fact]
+        public void A_replay_follows_creation_order_not_names()
+        {
+            var now = DateTime.Now;
+            var first = LogLine(now.AddMinutes(-8), "[Behaviour] OnPlayerJoined Player 001", "\r\n");
+            var before = Write(
+                "output_log_2026-10-25_01-50-00.txt",
+                first + LogLine(now.AddMinutes(-7), "[Behaviour] OnPlayerJoined Player 002", "\r\n"));
+            var after = Write(
+                "output_log_2026-10-25_01-10-00.txt",
+                LogLine(now.AddMinutes(-6), "[Behaviour] OnPlayerJoined Player 003", "\r\n"));
+            File.SetCreationTimeUtc(before, DateTime.UtcNow.AddHours(-2));
+            File.SetCreationTimeUtc(after, DateTime.UtcNow.AddHours(-1));
+
+            var replayed = DrainFrom("output_log_2026-10-25_01-50-00.txt", Encoding.UTF8.GetByteCount(first));
+
+            Assert.Equal(new[] { "Player 002", "Player 003" }, replayed.Select(item => item.Item[3]));
+        }
+
+        /// <summary>
+        /// SetDateTill() after SetPosition() goes back to replaying by time, from the start of every file.
+        /// </summary>
+        [Fact]
+        public void SetDateTill_drops_the_start_position()
+        {
+            var now = DateTime.Now;
+            var first = LogLine(now.AddMinutes(-3), "[Behaviour] OnPlayerJoined Player 001", "\r\n");
+            Write("output_log_time.txt", first + LogLine(now.AddMinutes(-2), "[Behaviour] OnPlayerJoined Player 002", "\r\n"));
+
+            var watcher = Start("output_log_time.txt", Encoding.UTF8.GetByteCount(first));
+            watcher.SetDateTill(now.AddMinutes(-10).ToString("o", CultureInfo.InvariantCulture));
+
+            Assert.Equal(new[] { "Player 001", "Player 002" }, Drain(watcher).Select(item => item.Item[3]));
         }
 
         /// <summary>

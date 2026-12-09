@@ -27,21 +27,35 @@ namespace VRCX
         }
 
         /// <summary>
-        /// The byte offset in the file just after the last line returned, its line ending included.
+        /// The byte offset in the file just after the last line returned, its line ending included. After ReadLine()
+        /// returns null it is where reading should resume.
         /// </summary>
         public long Position { get; private set; }
 
         /// <summary>
+        /// The byte offset at which the last line returned starts.
+        /// </summary>
+        public long LineStart { get; private set; }
+
+        /// <summary>
         /// The next line without its ending, or null at the end of the file. A line ends at "\n", "\r\n" or a lone
-        /// "\r", as for StreamReader. A last line with no ending is returned too, and Position is then the file's end.
+        /// "\r", as for StreamReader. Unlike StreamReader, a last line with no ending yet is held back, with Position
+        /// left at its start: VRChat may be writing it, and reading it now would cut it in two.
         /// </summary>
         public string ReadLine()
         {
             _line.SetLength(0);
+            if (_start == _end && !Fill())
+                return null;
+
+            LineStart = Position;
             while (true)
             {
                 if (_start == _end && !Fill())
-                    return _line.Length == 0 ? null : Decode();
+                {
+                    Position = LineStart;
+                    return null;
+                }
 
                 var index = _buffer.AsSpan(_start, _end - _start).IndexOfAny((byte)'\n', (byte)'\r');
                 if (index < 0)
