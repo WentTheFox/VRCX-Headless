@@ -81,7 +81,7 @@ export const checks = {
     // settings.d.ts
     setLocalFavoriteFriendsGroups:
         generalSettingsStore.setLocalFavoriteFriendsGroups satisfies Settings.SetLocalFavoriteFriendsGroups,
-    updateLocalFavoriteFriends: friendStore.updateLocalFavoriteFriends satisfies Settings.UpdateLocalFavoriteFriends,
+    updateLocalFavoriteFriends: friendStore.updateLocalFavoriteFriends satisfies ExistenceOnly,
     saveDiscordOption: discordPresenceSettingsStore.saveDiscordOption satisfies ExistenceOnly,
     setNextClearVRCXCacheCheck: updateLoopStore.setNextClearVRCXCacheCheck satisfies ExistenceOnly,
     // temp-auto-accept.d.ts
@@ -89,10 +89,22 @@ export const checks = {
     setTempAutoAcceptUserIds: setTempAutoAcceptUserIds satisfies TempAutoAccept.SetTempAutoAcceptUserIds
 };
 
-// The sentinels: if inference ever falls back to `any`, for a module or
-// through Pinia for a store, the wrong facade compiles, the directive goes
-// unused, and the check fails.
+// The sentinels: each assigns a wrong facade under `@ts-expect-error`. If
+// inference ever falls back to `any`, for a module or through Pinia for a
+// store (one per store, since one bad line in a store's setup turns all its
+// members into `any`), the wrong facade compiles, the directive goes unused
+// and the check fails.
 // @ts-expect-error sentinel: fails if upstream types fall back to any
 addGameLogEntry satisfies (gameLog: number) => string;
-// @ts-expect-error sentinel: fails if store types fall back to any
+// @ts-expect-error sentinel: fails if parameters are compared both ways, which accepts a narrowed upstream parameter
+addGameLogEntry satisfies (gameLog: object, location: string | number) => Promise<void>;
+// @ts-expect-error sentinel: fails if the notification store's types fall back to any
+notificationStore.handleGameLogNotification satisfies (gameLog: number) => string;
+// @ts-expect-error sentinel: fails if the general settings store's types fall back to any
 generalSettingsStore.setLocalFavoriteFriendsGroups satisfies (value: number) => string;
+// @ts-expect-error sentinel: fails if the friend store's types fall back to any
+friendStore.updateLocalFavoriteFriends satisfies (value: number) => string;
+// @ts-expect-error sentinel: fails if the Discord presence settings store's types fall back to any
+discordPresenceSettingsStore.saveDiscordOption satisfies (value: number) => string;
+// @ts-expect-error sentinel: fails if the update loop store's types fall back to any
+updateLoopStore.setNextClearVRCXCacheCheck satisfies (value: number) => string;

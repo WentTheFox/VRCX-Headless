@@ -68,6 +68,41 @@ export const trace = {
         return sql;
     },
 
+    // On a Map, forEach's second argument is the key, not an index.
+    forEachKey(byId) {
+        const parts = [];
+        byId.forEach((value, key) => {
+            parts.push(`'${key}'`);
+        });
+        const sql = parts.join(', ');
+        return sql;
+    },
+
+    // The inner `clause` shadows the outer one declared first.
+    shadowed(search) {
+        const clause = 'name = 1';
+        if (search) {
+            const clause = `name = '${search}'`;
+            const sql = `SELECT * FROM t WHERE ${clause}`;
+            return sql;
+        }
+        return clause;
+    },
+
+    elementWrite(search) {
+        const parts = ['name = 1'];
+        parts[0] = search;
+        const sql = parts.join(' AND ');
+        return sql;
+    },
+
+    spliced(search) {
+        const parts = ['name = 1'];
+        parts.splice(0, 1, search);
+        const sql = parts.join(' AND ');
+        return sql;
+    },
+
     fromCall() {
         const sql = `SELECT * FROM ${tableName()}`;
         return sql;

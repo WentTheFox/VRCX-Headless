@@ -1,17 +1,23 @@
+import type { CurrentUser, PublicProfile, User } from 'vrchat';
+
+import type { Json, VrcxCurrentUser, VrcxUser } from '../../../vrcx/src/types/vrcx.d.ts';
+
 /**
  * Upstream's user caches, which the server fills from the REST answers it
- * observes. The arguments are VRChat's JSON; the results are upstream's
- * cached, reactive copies.
+ * observes. The arguments are VRChat's JSON, typed as upstream types them;
+ * the results are upstream's cached, reactive copies.
  */
 
 /** @upstream coordinators/userCoordinator.js applyUser */
-export type ApplyUser = (json: object) => object;
+export type ApplyUser = (json: Json<User>) => VrcxUser;
 
 /** @upstream coordinators/userCoordinator.js applyCurrentUser */
-export type ApplyCurrentUser = (json: object) => object;
+export type ApplyCurrentUser = (json: Json<CurrentUser>) => VrcxCurrentUser;
 
 /** @upstream coordinators/userCoordinator.js applyPublicProfile */
-export type ApplyPublicProfile = (json: object) => object;
+export type ApplyPublicProfile = (
+    json: Json<PublicProfile> & { $lastFetch?: number }
+) => Json<PublicProfile> & { $lastFetch?: number };
 
 /**
  * Records an incoming friend request VRChat hides from the notification list,

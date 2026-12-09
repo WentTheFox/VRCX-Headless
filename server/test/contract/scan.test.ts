@@ -150,6 +150,19 @@ describe('traceValue', () => {
         expect(traceValue(sqlOf('elementOfArgument'))).toMatchObject({ kind: 'parameter', name: 'rows' });
     });
 
+    it("traces a Map's forEach key to the Map, not to a constant index", () => {
+        expect(traceValue(sqlOf('forEachKey'))).toMatchObject({ kind: 'parameter', name: 'key' });
+    });
+
+    it('resolves a name to the block that declares it, not the first declaration in the function', () => {
+        expect(traceValue(sqlOf('shadowed'))).toMatchObject({ kind: 'parameter', name: 'search' });
+    });
+
+    it('answers unknown, not constant, for an element write or a mutating method', () => {
+        expect(traceValue(sqlOf('elementWrite')).kind).toBe('unknown');
+        expect(traceValue(sqlOf('spliced')).kind).toBe('unknown');
+    });
+
     it('stops at a call and at an import', () => {
         expect(traceValue(sqlOf('fromCall')).kind).toBe('call');
         expect(traceValue(sqlOf('fromImport')).kind).toBe('unknown');

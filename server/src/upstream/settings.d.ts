@@ -7,9 +7,11 @@
 export type SetLocalFavoriteFriendsGroups = (value: string[]) => void;
 
 /**
- * Rebuilds the local favourite friends after their groups change.
+ * Rebuilds the local favourite friends after their groups change. Upstream
+ * does not annotate it.
  *
  * @upstream stores/friend.js useFriendStore().updateLocalFavoriteFriends
+ * @contract existence-only
  */
 export type UpdateLocalFavoriteFriends = () => void;
 

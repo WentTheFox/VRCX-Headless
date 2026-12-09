@@ -72,8 +72,8 @@ const CHECKS: Check[] = [
     },
     {
         // Upstream's JSDoc types against the facades. The client shims are in
-        // it too: upstream imports them, and with upstream typed they are
-        // checked against it.
+        // it too, with the server files they import: upstream imports them,
+        // and with upstream typed they are checked against it.
         name: 'facade check (tsc)',
         cmd: 'pnpm',
         args: ['run', 'typecheck:upstream'],
@@ -84,7 +84,9 @@ const CHECKS: Check[] = [
                         f
                     ) ||
                     f === 'vrcx' ||
-                    f === 'tsconfig.upstream-contract.json'
+                    f === 'tsconfig.upstream-contract.json' ||
+                    f === 'server/globals.d.ts' ||
+                    f === 'server/src/rpc-codec.ts'
             )
     },
     {

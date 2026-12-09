@@ -16,6 +16,7 @@
         "erasableSyntaxOnly": true,
         "forceConsistentCasingInFileNames": true,
         "strict": false,
+        "strictFunctionTypes": true,
         "noImplicitAny": false,
         "paths": {
             "@/*": ["./vrcx/src/*"]

@@ -1,7 +1,13 @@
 /**
  * The parser the contract tests read source with. Every helper that returns a
  * list is meant to be used through `expectFound`, so a scan that stops seeing
- * what it looks for fails instead of passing on nothing.
+ * what it looks for fails instead of passing on nothing. Where it cannot tell
+ * where a value comes from, it answers `unknown`, never `constant`.
+ *
+ * The client RPC access-list scan (`server/test/rpc-client-calls.test.ts`)
+ * does not use it: one of its sources is page script held in a string
+ * (`server/src/api-keys-page.ts`) and others are `.vue` files, which a
+ * parser of the file would not see into.
  */
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -380,8 +386,11 @@ function combine(traces: Trace[]): Trace {
     return best;
 }
 
-/** Array methods whose callback's second parameter is the element's index. */
-const INDEXED_CALLBACKS = new Set(['map', 'flatMap', 'forEach', 'filter', 'some', 'every', 'find', 'findIndex']);
+/**
+ * Array methods whose callback's second parameter is the element's index.
+ * Not `forEach`: on a Map it is the key, which can be anything.
+ */
+const INDEXED_CALLBACKS = new Set(['map', 'flatMap', 'filter', 'some', 'every', 'find', 'findIndex']);
 /** Methods whose result is built from the receiver (and their arguments). */
 const RECEIVER_METHODS = new Set([
     'join',
@@ -394,6 +403,36 @@ const RECEIVER_METHODS = new Set([
     'toString',
     'toLowerCase',
     'toUpperCase'
+]);
+/** Methods that leave the receiver's contents as they were; `push` and `unshift` are traced. */
+const NON_MUTATING_METHODS = new Set([
+    ...RECEIVER_METHODS,
+    'map',
+    'flatMap',
+    'forEach',
+    'some',
+    'every',
+    'find',
+    'findIndex',
+    'includes',
+    'indexOf',
+    'lastIndexOf',
+    'at',
+    'keys',
+    'values',
+    'entries',
+    'has',
+    'get',
+    'reduce',
+    'startsWith',
+    'endsWith',
+    'replace',
+    'replaceAll',
+    'split',
+    'substring',
+    'padStart',
+    'padEnd',
+    'toFixed'
 ]);
 
 function isIndexParameter(parameter: ts.ParameterDeclaration): boolean {
@@ -418,9 +457,40 @@ function bindsName(name: ts.BindingName, text: string): boolean {
 
 type Binding = { parameter: ts.ParameterDeclaration } | { declaration: ts.VariableDeclaration; scope: ts.Node };
 
-/** The parameter or variable an identifier reads, searching outwards from it. */
+function isBlockScope(node: ts.Node): boolean {
+    return (
+        ts.isBlock(node) ||
+        ts.isSourceFile(node) ||
+        ts.isForStatement(node) ||
+        ts.isForOfStatement(node) ||
+        ts.isForInStatement(node) ||
+        ts.isCaseBlock(node) ||
+        ts.isCatchClause(node) ||
+        isFunctionLike(node)
+    );
+}
+
+/** The node a declaration is visible in: its block for `let` and `const`, its function for `var`. */
+function scopeOfDeclaration(declaration: ts.VariableDeclaration): ts.Node {
+    const list = declaration.parent;
+    if (ts.isCatchClause(list)) {
+        return list;
+    }
+    const isVar = ts.isVariableDeclarationList(list) && !(list.flags & ts.NodeFlags.BlockScoped);
+    for (let current: ts.Node = list.parent; current; current = current.parent) {
+        if (isVar ? isFunctionLike(current) || ts.isSourceFile(current) : isBlockScope(current)) {
+            return current;
+        }
+    }
+    return declaration.getSourceFile();
+}
+
+/** The parameter or variable an identifier reads: the nearest scope, block by block, that declares it. */
 function resolveBinding(identifier: ts.Identifier): Binding | undefined {
-    for (let scope = enclosingScope(identifier); ; scope = enclosingScope(scope)) {
+    for (let scope: ts.Node = identifier.parent; scope; scope = scope.parent) {
+        if (!isBlockScope(scope)) {
+            continue;
+        }
         if (isFunctionLike(scope)) {
             const parameter = scope.parameters.find((item) => bindsName(item.name, identifier.text));
             if (parameter) {
@@ -428,18 +498,26 @@ function resolveBinding(identifier: ts.Identifier): Binding | undefined {
             }
         }
         let declaration: ts.VariableDeclaration | undefined;
-        forEachOwnNode(scope, (node) => {
-            if (!declaration && ts.isVariableDeclaration(node) && bindsName(node.name, identifier.text)) {
-                declaration = node;
+        const visit = (node: ts.Node) => {
+            if (declaration || (node !== scope && isFunctionLike(node))) {
+                return;
             }
-        });
+            if (
+                ts.isVariableDeclaration(node) &&
+                bindsName(node.name, identifier.text) &&
+                scopeOfDeclaration(node) === scope
+            ) {
+                declaration = node;
+                return;
+            }
+            ts.forEachChild(node, visit);
+        };
+        visit(scope);
         if (declaration) {
             return { declaration, scope };
         }
-        if (ts.isSourceFile(scope)) {
-            return undefined;
-        }
     }
+    return undefined;
 }
 
 const ASSIGNMENTS = new Set([
@@ -450,31 +528,67 @@ const ASSIGNMENTS = new Set([
     ts.SyntaxKind.AmpersandAmpersandEqualsToken
 ]);
 
-/** What a variable is set to after its declaration: assignments, and `push`/`unshift` arguments. */
-function laterValues(name: string, scope: ts.Node): ts.Expression[] {
+function isNamed(node: ts.Node, name: string): boolean {
+    return ts.isIdentifier(node) && node.text === name;
+}
+
+function mentions(node: ts.Node, name: string): boolean {
+    return isNamed(node, name) || !!ts.forEachChild(node, (child) => mentions(child, name) || undefined);
+}
+
+/**
+ * What a variable is set to after its declaration: assignments, and `push`
+ * and `unshift` arguments. `mutated` is a change it cannot follow, such as
+ * an element or property write, a destructuring assignment or a mutating
+ * method (`splice`, `fill`, `set`); the value is then unknown.
+ */
+function laterValues(name: string, scope: ts.Node): { values: ts.Expression[]; mutated?: ts.Node } {
     const values: ts.Expression[] = [];
+    let mutated: ts.Node | undefined;
     const visit = (node: ts.Node) => {
         if (
             ts.isBinaryExpression(node) &&
-            ASSIGNMENTS.has(node.operatorToken.kind) &&
-            ts.isIdentifier(node.left) &&
-            node.left.text === name
+            node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+            node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
         ) {
-            values.push(node.right);
+            const left = node.left;
+            if (isNamed(left, name) && ASSIGNMENTS.has(node.operatorToken.kind)) {
+                values.push(node.right);
+            } else if (
+                (ts.isElementAccessExpression(left) || ts.isPropertyAccessExpression(left)) &&
+                isNamed(left.expression, name)
+            ) {
+                mutated ??= node;
+            } else if (
+                (ts.isArrayLiteralExpression(left) || ts.isObjectLiteralExpression(left)) &&
+                mentions(left, name)
+            ) {
+                mutated ??= node;
+            }
+        }
+        if (
+            ts.isDeleteExpression(node) &&
+            (ts.isElementAccessExpression(node.expression) || ts.isPropertyAccessExpression(node.expression)) &&
+            isNamed(node.expression.expression, name)
+        ) {
+            mutated ??= node;
         }
         if (
             ts.isCallExpression(node) &&
             ts.isPropertyAccessExpression(node.expression) &&
-            ['push', 'unshift'].includes(node.expression.name.text) &&
-            ts.isIdentifier(node.expression.expression) &&
-            node.expression.expression.text === name
+            isNamed(node.expression.expression, name)
         ) {
-            values.push(...node.arguments);
+            const method = node.expression.name.text;
+            if (method === 'push' || method === 'unshift') {
+                values.push(...node.arguments);
+            } else if (!NON_MUTATING_METHODS.has(method)) {
+                mutated ??= node;
+            }
         }
         ts.forEachChild(node, visit);
     };
     ts.forEachChild(scope, visit);
-    return values;
+    return { values, mutated };
 }
 
 function traceIdentifier(identifier: ts.Identifier, seen: Set<ts.Node>): Trace {
@@ -495,6 +609,9 @@ function traceIdentifier(identifier: ts.Identifier, seen: Set<ts.Node>): Trace {
         return { kind: 'parameter', name: identifier.text, node: binding.parameter };
     }
     const { declaration, scope } = binding;
+    if (ts.isCatchClause(declaration.parent)) {
+        return { kind: 'unknown', node: declaration };
+    }
     const sources: Trace[] = [];
     const statement = declaration.parent?.parent;
     if (statement && (ts.isForOfStatement(statement) || ts.isForInStatement(statement))) {
@@ -504,7 +621,11 @@ function traceIdentifier(identifier: ts.Identifier, seen: Set<ts.Node>): Trace {
         sources.push(traceNode(declaration.initializer, seen));
     }
     if (ts.isIdentifier(declaration.name)) {
-        for (const value of laterValues(identifier.text, scope)) {
+        const later = laterValues(identifier.text, scope);
+        if (later.mutated) {
+            return { kind: 'unknown', node: later.mutated };
+        }
+        for (const value of later.values) {
             sources.push(traceNode(value, seen));
         }
     }

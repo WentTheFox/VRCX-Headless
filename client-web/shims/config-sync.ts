@@ -13,6 +13,8 @@ import { toast } from 'vue-sonner';
 
 import configRepository from '../../vrcx/src/services/config.js';
 
+import type { ClientConfigRepository } from './config.ts';
+
 export const CONFIG_CHANGED_TYPE = 'vrcx-headless-config-changed';
 
 const TOAST_ID = 'headless-config-changed';
@@ -66,9 +68,7 @@ function promptReload() {
     }, TOAST_DEBOUNCE_MS);
 }
 
-type RemoteApplier = {
-    applyRemote?: (key: string, removed: boolean, hasValue: boolean, value: unknown) => void;
-};
+type RemoteApplier = Partial<Pick<ClientConfigRepository, 'applyRemote'>>;
 
 /**
  * @param frame A `vrcx-headless-config-changed` frame
