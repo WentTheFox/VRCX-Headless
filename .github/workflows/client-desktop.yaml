@@ -83,7 +83,7 @@ jobs:
       # scripts/check-client-bundle.js.
       - name: Check the client bundle has no native SQLite
         # A plain file scan that takes under a second; node has hung after
-        # printing its result on the Ubuntu runner, which held the job for
+        # printing its result on the Ubuntu runner (desktop job), which held it for
         # its full timeout. Fail fast instead.
         timeout-minutes: 2
         run: node scripts/check-client-bundle.js vrcx/build/html
@@ -194,7 +194,7 @@ jobs:
 
       - name: Check the client bundles have no native SQLite
         # A plain file scan that takes under a second; node has hung after
-        # printing its result on the Ubuntu runner, which held the job for
+        # printing its result on the Ubuntu runner (desktop job), which held it for
         # its full timeout. Fail fast instead.
         timeout-minutes: 2
         run: node scripts/check-client-bundle.js vrcx/build/html build/html-web
