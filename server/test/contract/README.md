@@ -14,6 +14,7 @@ A contract test compares something the fork relies on with what upstream's code 
 | Native answers         | the web client's half: `scripts/check-web-app-api.mts` on a built bundle, in CI's client bundle job. The server's half comes with the device channel's answer table.                                                                           |
 | Loaded modules         | `../boot.integration.test.ts`, on `boot-checks.ts` (unit tests in `boot-checks.test.ts`) and `../harness/one-copy.ts`: no missing module or export, no view module, declared dependencies at the lockfile's versions, one copy of each package |
 | Relay policy           | `relay-policy.test.ts`: every `handlePipeline` label on exactly one list of `shared/protocol/relay-policy.ts`                                                                                                                                  |
+| Router reload          | `router-reload.test.ts`: the table reload in `client-web/shims/table-reload.ts` against the Feed and Game Log loaders                                                                                                                          |
 | Headless client boot   | `../headless-client-boot.integration.test.ts`                                                                                                                                                                                                  |
 
 The two boot tests run in `pnpm run test:integration`; the rest in `pnpm run test:server`.
@@ -23,7 +24,7 @@ The two boot tests run in `pnpm run test:integration`; the rest in `pnpm run tes
 Each is added with the feature whose table it checks:
 
 - with the database manifest: **Manifest**;
-- with the row router and its table reload: **Row router**, **Router reload**;
+- with the row router: **Row router**;
 - with the pipeline relay: **Automatic requests**;
 - with REST observation: **REST observation**;
 - with server-side game-log ingest: **Game-log types**, **Ingest location**;
