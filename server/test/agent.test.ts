@@ -74,6 +74,23 @@ describe('desktopAgent', () => {
         expect(desktopAgent.isConnected()).toBe(true);
     });
 
+    it('reads a reply that arrives as fragments or as an ArrayBuffer', async () => {
+        const socket = new FakeSocket();
+        desktopAgent.attach(socket);
+
+        const fragmented = desktopAgent.call('AppApi', 'GetVersion', []);
+        const first = JSON.stringify({ requestId: socket.sent.at(-1).requestId, ok: true, result: 'one' });
+        socket.emit('message', [Buffer.from(first.slice(0, 10)), Buffer.from(first.slice(10))]);
+        expect(await fragmented).toBe('one');
+
+        const whole = desktopAgent.call('AppApi', 'GetVersion', []);
+        const second = Buffer.from(
+            JSON.stringify({ requestId: socket.sent.at(-1).requestId, ok: true, result: 'two' })
+        );
+        socket.emit('message', second.buffer.slice(second.byteOffset, second.byteOffset + second.byteLength));
+        expect(await whole).toBe('two');
+    });
+
     it('sends a correlated request and resolves on a matching reply', async () => {
         const socket = new FakeSocket();
         desktopAgent.attach(socket);
@@ -105,6 +122,8 @@ describe('desktopAgent', () => {
         desktopAgent.attach(socket);
 
         const promise = desktopAgent.call('Discord', 'SetActive', [true]);
+        // Attached before the clock moves, so the rejection is never unhandled; awaited below.
+        // oxlint-disable-next-line vitest/valid-expect
         const assertion = expect(promise).rejects.toThrow(/timed out/i);
         await vi.advanceTimersByTimeAsync(10_000);
         await assertion;

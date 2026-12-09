@@ -207,6 +207,13 @@ function defaultRoutes(account: FakeAccount): Record<string, FakeRoute> {
     };
 }
 
+/** `METHOD /path` as routes are stored: method upper-cased, `/api/1` dropped, as lookups drop it. */
+function routeKey(key: string): string {
+    const [method, ...rest] = key.split(' ');
+    const routePath = rest.join(' ');
+    return `${method.toUpperCase()} ${routePath.startsWith(API_PREFIX) ? routePath.slice(API_PREFIX.length) : routePath}`;
+}
+
 async function readBody(req: http.IncomingMessage): Promise<string> {
     const chunks: Buffer[] = [];
     for await (const chunk of req) {
@@ -222,12 +229,15 @@ async function readBody(req: http.IncomingMessage): Promise<string> {
  */
 export async function startFakeVRChat(script: FakeVRChatScript = {}): Promise<FakeVRChat> {
     const account: FakeAccount = { ...DEFAULT_ACCOUNT, ...script.account };
-    const routes = new Map<string, FakeRoute>(Object.entries({ ...defaultRoutes(account), ...script.routes }));
+    const routes = new Map<string, FakeRoute>(Object.entries(defaultRoutes(account)));
+    for (const [key, route] of Object.entries(script.routes ?? {})) {
+        routes.set(routeKey(key), route);
+    }
     const requests: FakeRequest[] = [];
     const unhandled: FakeRequest[] = [];
     const offLoopback: string[] = [];
 
-    const server = http.createServer(async (req, res) => {
+    const respond = async (req: http.IncomingMessage, res: http.ServerResponse) => {
         // A proxied plain-HTTP request names its absolute URL.
         if (req.url && !req.url.startsWith('/')) {
             offLoopback.push(`${req.method} ${req.url}`);
@@ -259,6 +269,14 @@ export async function startFakeVRChat(script: FakeVRChatScript = {}): Promise<Fa
         const body = reply.body === undefined ? '' : JSON.stringify(reply.body);
         res.writeHead(reply.status ?? 200, { 'Content-Type': 'application/json', ...reply.headers });
         res.end(body);
+    };
+    const server = http.createServer((req, res) => {
+        respond(req, res).catch((err) => {
+            if (!res.headersSent) {
+                res.writeHead(500);
+            }
+            res.end(err instanceof Error ? err.message : String(err));
+        });
     });
 
     // A proxied HTTPS request or WebSocket asks to tunnel to its host.
@@ -302,12 +320,7 @@ export async function startFakeVRChat(script: FakeVRChatScript = {}): Promise<Fa
         offLoopback,
         sockets: () => sockets.size,
         setRoute(key, route) {
-            const [method, ...rest] = key.split(' ');
-            const routePath = rest.join(' ');
-            routes.set(
-                `${method.toUpperCase()} ${routePath.startsWith(API_PREFIX) ? routePath.slice(API_PREFIX.length) : routePath}`,
-                route
-            );
+            routes.set(routeKey(key), route);
         },
         pushFrame(frame) {
             const data =

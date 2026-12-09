@@ -24,11 +24,16 @@ const handlers: Record<string, (frame: any) => void> = {
         } catch {
             return;
         }
-        import('../../vrcx/src/coordinators/groupCoordinator.js').then(({ handleGroupUserInstances }) => {
-            handleGroupUserInstances({ json: payload });
+        void applyGroupInstances(payload).catch((err) => {
+            console.error('Could not apply the group instances frame:', err);
         });
     }
 };
+
+async function applyGroupInstances(payload) {
+    const { handleGroupUserInstances } = await import('../../vrcx/src/coordinators/groupCoordinator.js');
+    handleGroupUserInstances({ json: payload });
+}
 
 export const INTERNAL_FRAME_TYPES = Object.keys(handlers);
 

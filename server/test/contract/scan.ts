@@ -169,7 +169,7 @@ export function findStoreSetup(source: ts.SourceFile, storeName: string): Functi
                 init.expression.text === 'defineStore'
             ) {
                 const setup = init.arguments.find((argument) => isFunctionLike(argument));
-                return setup as FunctionLike | undefined;
+                return setup;
             }
         }
     }

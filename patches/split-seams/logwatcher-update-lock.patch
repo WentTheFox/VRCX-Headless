@@ -1,0 +1,81 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: LogWatcher runs one Update() pass at a time
+
+The desktop client will read the game log by calling Reset() and then Get()
+while LogWatcher's own thread keeps polling. Get() runs Update() on the
+caller's thread and the watcher thread runs it on its own, with no lock, so
+two passes can run at once. A test that calls Reset() and Get() in a loop
+against the running watcher crashes the process within seconds:
+Dictionary.Add in Update() throws "a concurrent update was performed on
+this collection and corrupted its state" on the watcher thread, where
+nothing catches it.
+
+Both callers now take one lock. Reset() wakes the watcher with
+Thread.Interrupt(), which would also throw if it landed while the thread
+waits for that lock, so the thread's pass catches the interrupt and skips to
+the next one. Upstream's lines inside Update() and Get() stay where they are.
+
+LogWatcher is upstream's class and both call sites are inside it, so there
+is no seam for an alias or an overlay file.
+
+Patch-Topic: split-seams
+Patch-Name: logwatcher-update-lock
+---
+ Dotnet/LogWatcher.cs | 27 ++++++++++++++++++++++++++-
+ 1 file changed, 26 insertions(+), 1 deletion(-)
+
+diff --git a/Dotnet/LogWatcher.cs b/Dotnet/LogWatcher.cs
+index beb7a14781a5a6f8c18601774d7b633d456133a9..554ba74b1a035d4bbbe5b46fea9e3e5fe731202f 100644
+--- a/Dotnet/LogWatcher.cs
++++ b/Dotnet/LogWatcher.cs
+@@ -26,6 +26,7 @@ namespace VRCX
+         private DirectoryInfo m_LogDirectoryInfo;
+         private List<string[]> m_LogList;
+         private ReaderWriterLockSlim m_LogListLock;
++        private readonly object m_UpdateLock = new();
+         private bool m_FirstRun = true;
+         private bool m_ResetLog;
+         private bool threadActive;
+@@ -85,7 +86,7 @@ namespace VRCX
+             while (m_Thread != null)
+             {
+                 if (threadActive)
+-                    Update();
++                    UpdateFromThread();
+ 
+                 try
+                 {
+@@ -1464,7 +1465,31 @@ namespace VRCX
+             return true;
+         }
+ 
++        /// <summary>
++        /// Update() is not safe to run twice at once, and Get() runs it on the caller's thread while the watcher
++        /// thread runs it on its own, so both take m_UpdateLock.
++        /// </summary>
++        private void UpdateFromThread()
++        {
++            try
++            {
++                lock (m_UpdateLock)
++                    Update();
++            }
++            catch (ThreadInterruptedException)
++            {
++                // Reset() wakes the thread with an interrupt. If it lands while Get() holds the lock, this pass is
++                // skipped and the next one does the reset.
++            }
++        }
++
+         public string[][] Get()
++        {
++            lock (m_UpdateLock)
++                return GetLocked();
++        }
++
++        private string[][] GetLocked()
+         {
+             Update();
+ 

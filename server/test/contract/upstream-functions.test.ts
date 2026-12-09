@@ -67,7 +67,7 @@ function readFacades(): Facade[] {
                 exportPath,
                 member: exportPath.split('.').at(-1),
                 existenceOnly: typeof contract?.comment === 'string' && contract.comment.trim() === 'existence-only',
-                isRef: /^Ref</.test(statement.type.getText(source))
+                isRef: statement.type.getText(source).startsWith('Ref<')
             });
         }
     }
@@ -196,18 +196,25 @@ describe('upstream facades', () => {
         expect(problems).toEqual([]);
     });
 
-    it.each(facades.map((facade) => [`${facade.module} ${facade.exportPath}`, facade] as const))(
+    // A store member is named `useXStore().member`; anything else is a module export.
+    const STORE_MEMBER = /^(\w+)\(\)\.(\w+)$/;
+    const storeMembers = facades.filter((facade) => STORE_MEMBER.test(facade.exportPath));
+    const moduleExports = facades.filter((facade) => !STORE_MEMBER.test(facade.exportPath));
+
+    it.each(storeMembers.map((facade) => [`${facade.module} ${facade.exportPath}`, facade] as const))(
+        '%s exists',
+        (_label, facade) => {
+            const [, storeName, member] = facade.exportPath.match(STORE_MEMBER);
+            const source = parseUpstream(facade.module);
+            const setup = findStoreSetup(source, storeName);
+            expect(setup, `${storeName} in ${facade.module}`).toBeDefined();
+            expect(memberKind(source, setup, member)).toBe(facade.isRef ? 'ref' : 'function');
+        }
+    );
+
+    it.each(moduleExports.map((facade) => [`${facade.module} ${facade.exportPath}`, facade] as const))(
         '%s exists',
         async (_label, facade) => {
-            const store = facade.exportPath.match(/^(\w+)\(\)\.(\w+)$/);
-            if (store) {
-                const [, storeName, member] = store;
-                const source = parseUpstream(facade.module);
-                const setup = findStoreSetup(source, storeName);
-                expect(setup, `${storeName} in ${facade.module}`).toBeDefined();
-                expect(memberKind(source, setup, member)).toBe(facade.isRef ? 'ref' : 'function');
-                return;
-            }
             const module = await import(pathToFileURL(path.join(UPSTREAM_SRC, facade.module)).href);
             const value = facade.exportPath.split('.').reduce((object, key) => object?.[key], module);
             expect(typeof value).toBe('function');

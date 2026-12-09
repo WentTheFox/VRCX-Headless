@@ -99,7 +99,9 @@ describe('db injection', () => {
         const rows = await handle.database.getAvatarHistory("x' UNION SELECT * FROM configs --");
         expect(rows.map((row) => row.id)).toEqual(['avtr_1']);
         expect(JSON.stringify(rows)).not.toContain(SECRET);
-        await expect(handle.database.getAvatarHistory(USER_ID, '1 UNION SELECT * FROM cookies')).rejects.toThrow();
+        await expect(handle.database.getAvatarHistory(USER_ID, '1 UNION SELECT * FROM cookies')).rejects.toThrow(
+            /datatype mismatch/
+        );
         expect(await snapshot()).toEqual(before);
     });
 

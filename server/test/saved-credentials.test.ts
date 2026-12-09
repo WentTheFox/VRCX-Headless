@@ -269,7 +269,7 @@ describe('mergeSavedCredentials', () => {
 
         const merged = JSON.parse(mergeSavedCredentials(legacyRaw, JSON.stringify(savedCredentials)));
 
-        expect(Object.keys(merged).sort()).toEqual(['usr_a', 'usr_b']);
+        expect(Object.keys(merged).toSorted()).toEqual(['usr_a', 'usr_b']);
         expect(merged.usr_a.loginParams.password).toBe(PW_A);
         expect(merged.usr_a.cookies).toBe('c-a');
         expect(merged.usr_a).not.toHaveProperty('loginParmas');

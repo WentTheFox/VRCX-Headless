@@ -110,9 +110,9 @@ const FUNCTION_TYPES = new Set(['FunctionDeclaration', 'FunctionExpression', 'Ar
 export function appApiMembers(code: string): string[] {
     let program: Node;
     try {
-        program = parse(code, { ecmaVersion: 'latest', sourceType: 'module' }) as unknown as Node;
+        program = parse(code, { ecmaVersion: 'latest', sourceType: 'module' });
     } catch {
-        program = parse(code, { ecmaVersion: 'latest', sourceType: 'script' }) as unknown as Node;
+        program = parse(code, { ecmaVersion: 'latest', sourceType: 'script' });
     }
     const names: string[] = [];
     const walk = (node: Node, aliases: Set<string>) => {
@@ -311,7 +311,7 @@ export function checkAppApiCalls(
     }
     const problems: string[] = [];
     const refusedSet = new Set(refused);
-    for (const [method, files] of [...calls].sort(([a], [b]) => a.localeCompare(b))) {
+    for (const [method, files] of [...calls].toSorted(([a], [b]) => a.localeCompare(b))) {
         if (!provided.has(method) && !refusedSet.has(method)) {
             problems.push(
                 `AppApi.${method} (${files.join(', ')}) is neither answered by client-web/shims/app-api.ts nor listed as refused`

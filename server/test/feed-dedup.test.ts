@@ -189,7 +189,7 @@ describe('feed write deduplication', () => {
             );
 
             expect(gpsRowCount(location)).toBe(1);
-            expect((client as any).rowId).toBe((server as any).rowId);
+            expect((client as any).rowId).toBe(server.rowId);
         });
 
         it('collapses onto the server row for every client, once each', async () => {
