@@ -1,0 +1,58 @@
+name: Weekly audit
+
+# `pnpm audit` over the lockfile once a week, for advisories published after
+# a dependency was added (dependency-review.yaml checks only what a pull
+# request changes). It never gates a pull request: a finding opens, or
+# updates, one issue.
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: pnpm audit (high and above)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: ./.github/actions/install-deps
+      - name: pnpm audit
+        id: audit
+        run: |
+          set -o pipefail
+          pnpm audit --audit-level=high 2>&1 | tee audit.txt
+      - name: Open or update the audit issue
+        if: failure() && steps.audit.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title='Weekly pnpm audit'
+          {
+              echo "\`pnpm audit --audit-level=high\` found advisories on $(date -u +%Y-%m-%d) ([run]($RUN_URL))."
+              echo
+              echo '```'
+              # An issue body is limited to 65536 characters.
+              head -c 60000 audit.txt
+              echo '```'
+          } > body.md
+          existing=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+              --jq "map(select(.title == \"$title\")) | .[0].number // empty")
+          if [ -n "$existing" ]; then
+              gh issue edit "$existing" --body-file body.md
+          else
+              gh issue create --title "$title" --body-file body.md
+          fi

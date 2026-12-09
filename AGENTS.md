@@ -97,6 +97,7 @@ This is headless mode. The Electron client also has a **local mode** (`VRCX_Desk
 | `client-web/**` | ours | Browser-client shims. |
 | `client-desktop/**` | ours | Desktop-agent shims + server-connection gate. Build: `client-desktop/README.md`. |
 | `server/src/api-keys*.ts`, `public-api*.ts` | ours | Opt-in read-only external API (`VRCX_API_ENABLED`); see [`docs/external-api.md`](docs/external-api.md). |
+| `docs/decisions/` | ours | One MADR record per architectural decision, starting with the single-owner sync spec's; an open decision gets its record when taken. |
 | `.github/CODEOWNERS` | ours | Makes the `main` ruleset's code-owner review apply to everyone but the owner. |
 | `AGENTS.md` (`CLAUDE.md` imports it) | ours | This file. |
 

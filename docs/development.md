@@ -88,6 +88,7 @@ CI runs these on every pull request. A change fails `vrcx:check` if `patches/` i
 
 - Branch from `main` and open the PR against `main` (`gh repo set-default WentTheFox/VRCX-Headless` once, or `gh pr create` targets upstream).
 - When you add or change a user-visible feature, add one short bullet to "What this fork adds" in the README. New features only, not bug fixes.
+- A pull request that adds or upgrades a dependency with a known vulnerability of high severity or worse fails dependency review (`dependency-review.yaml`); `audit.yaml` runs `pnpm audit` weekly and opens an issue for what it finds.
 - Don't bump versions: the Release Plan workflow derives the next release from the changed paths ([`release.md`](release.md)).
 
 ## Syncing with upstream
