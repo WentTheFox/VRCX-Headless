@@ -246,7 +246,7 @@ In phase 0 only the first two exist, so S36 checks the getters and the relay the
 The plan adds three targets. Each gets its allow-list in the same module, `server/src/rpc-access.ts`. The method-name lists (`DB_CLIENT_METHODS`, `CONFIG_METHODS`, `WEBAPI_METHODS` and the rest) are plain data: until task 2.1 they live in `rpc-access.ts`, and from 2.1 in `shared/protocol/access.ts`, which both `rpc-access.ts` and appendix B's schemas import, so neither repeats them ([08](08-structure-and-tooling.md) §2):
 
 - `tempAutoAccept` (phase 3): `get`, `setEnabled`, `setUserIds`.
-- `request` (phase 2): `status(id)`, which answers from `rpc_request` (03 §5). A stored config reply is what the read function of §4.3 returned, so `status` repeats nothing a getter would not.
+- `request` (phase 2): `status(id, heldFor)`, which answers from `rpc_request` (03 §5). A stored config reply is what the read function of §4.3 returned, so `status` repeats nothing a getter would not.
 - `db` (phase 3): the manifest's `read`, `user` and `maintenance` methods, and the by-argument methods subject to their rule (appendix A §1; [05](05-commit-gate.md) §1), with the table-prefix rule and type checks of §4.4. The list is built from the facade the server actually runs, so it includes the methods the fork adds: those its patches add to `src/services/database` and those the server attaches at start, such as `getSeenAvatarsByOwner` (`server/src/seen-avatars.ts:233`).
 
 Replies that must never be stored in `rpc_request` (`apikeys.create`, any reply carrying a credential) are listed in the same module.

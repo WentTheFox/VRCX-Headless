@@ -28,7 +28,7 @@ A _commit_ is a database row derived from an event, or a VRChat request that cha
 
 - The server records everything it can see from VRChat with no client connected.
 - Game-log data needs a desktop client. It is kept on the device until the server confirms it is stored, and it is re-read from VRChat's log file after any gap.
-- A change a user makes in a client is applied once or not at all, and the user is told which. If that cannot be known when the retry window ends, the client says the outcome is unknown and asks the server (`request.status`) once it can reach it, then reports saved or not saved ([03-guarantees.md](03-guarantees.md) §5.1).
+- A change a user makes in a client is applied once or not at all, and the user is told which. If that cannot be known when the retry window ends, the client says the outcome is unknown and asks the server (`request.status`) once it can reach it, then reports saved or not saved, or, if the server's record of the request has already been pruned, that the outcome is still unknown ([03-guarantees.md](03-guarantees.md) §5.1).
 - A client that was away always ends up showing what the database holds, and writes nothing while catching up.
 
 What can still be lost, and why: [03-guarantees.md](03-guarantees.md) §7.

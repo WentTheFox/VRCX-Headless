@@ -472,7 +472,7 @@ No scenario changes state.
   - New: for a wrapped write (the provisional `user` allow-list, minus maintenance and `feed-dedup` methods, [07](../07-database-worker.md) §3.3), the record is added to the gateway's transaction through the hook 1.4 provides. If SP7's fallback was chosen, or the method is not wrapped (any other `db` or `config` write, the `feed-dedup` methods), `pending` before and `done` after the call's statements settle. A `webapi.Execute` whose `method` is not `GET`: `pending` before, `done` after. Reads and proxied `GET`s: not recorded.
   - Replies over 64 KiB: status and ok stored, body kept in memory for 60 s ([03](../03-guarantees.md) §5.2).
   - Do-not-store list in `server/src/rpc-access.ts` ([13](../13-access-control.md) §4.4.1): `apikeys.create`, and any reply carrying a credential.
-- `server/src/rpc.ts`: a `request` target with `status(id)` answering `RequestStatusReply`: `done` with `ok`/`status`/`error`, `running` from the in-flight map, `interrupted` for `pending` with no run, `none` (and records `refused`). Added to `server/src/rpc-access.ts`'s allow-list from `shared/protocol/access.ts`'s `REQUEST_METHODS`. Gets its scope like every target (07 §3.1).
+- `server/src/rpc.ts`: a `request` target with `status(id, heldFor)` answering `RequestStatusReply`: `done` with `ok`/`status`/`error`, `running` from the in-flight map, `interrupted` for `pending` with no run; with no row, `none` while `heldFor` is under 23 hours (`RECORD_TRUSTED_FOR_MS`, the 24-hour lifetime less an hour for clock adjustments, exported beside `prune`) and `expired` from then on, because the row may have been pruned; both record `refused` ([03](../03-guarantees.md) §5.1). Added to `server/src/rpc-access.ts`'s allow-list from `shared/protocol/access.ts`'s `REQUEST_METHODS`. Gets its scope like every target (07 §3.1).
 - `server/src/http-server.ts`: `/api/rpc` (`:1013-1025`) goes through the wrapper. While `gateState` is `pending` or the server is shutting down, `/api/rpc` answers 503 `{ ok: false, code: 'notStarted' }` at once instead of holding (`:548-595`; [04](../04-sync-channel.md) §10). Other routes keep holding.
 - `server/src/db-backup.ts`: in the start-up safety copy, `DELETE FROM rpc_request` on the copy after it is taken and before it is compressed.
 - `server/src/cli.ts` `serve`: shutdown sets the "shutting down" flag before `closeSockets`.
@@ -480,7 +480,7 @@ No scenario changes state.
 **Tests.**
 
 - `server/test/db/rpc-request.test.ts` (new, `server/test/helpers/memory-sqlite.ts`): create, record, prune at 24 hours.
-- `server/test/rpc-reliability.test.ts` (new), the list of [09](../09-tests.md) §2.2 "RPC record": each `request.status` answer, including `none` then a late arrival refused with `idMismatch`; repeat with another digest; non-UUID id gets 400; reply over 64 KiB repeated inside and after 60 s; do-not-store reply gives `doneNoBody`; a write outside the allow-list (an `addFriendLogHistory` call) is `pending` then `done`, and a repeat that lands between, with the run killed, gets `unknownOutcome`; a running repeat waits; reads are not recorded; `notStarted` before ready.
+- `server/test/rpc-reliability.test.ts` (new), the list of [09](../09-tests.md) §2.2 "RPC record": each `request.status` answer, including `none` then a late arrival refused with `idMismatch`; **after expiry**: a write that committed, its row pruned, asked about with `heldFor` of 25 hours answers `expired`, not `none`; with no row, `heldFor` just under 23 hours answers `none` and exactly 23 hours `expired`; a negative or missing `heldFor` is refused with 400; repeat with another digest; non-UUID id gets 400; reply over 64 KiB repeated inside and after 60 s; do-not-store reply gives `doneNoBody`; a write outside the allow-list (an `addFriendLogHistory` call) is `pending` then `done`, and a repeat that lands between, with the run killed, gets `unknownOutcome`; a running repeat waits; reads are not recorded; `notStarted` before ready.
 - `server/test/db-backup.test.ts`: the copy has no `rpc_request` rows.
 - Crash cases run in the harness (killed child): **S20** (killed during a wrapped write; after restart the repeat finds the row once) and **S21** (killed during a proxied `POST`; the repeat gets `unknownOutcome`; the fake saw it at most once) turn to `test`. **S19**'s server half passes here; it turns with P2-11.
 
@@ -509,7 +509,8 @@ No scenario changes state.
 
 - `shared/link/rpc.ts`: each call gets `crypto.randomUUID()` as `X-Vrcx-Request`. Per attempt 30 s timeout, none for `maintenance` methods (`vacuum`, `optimize`). Retries on `unknown`/`refused` transport results, timeouts and 5xx, for 60 s, back-off 0.5 s doubling to 5 s. Not retried: 4xx and the codes `unknownOutcome`, `doneNoBody`, `bodyUnavailable`, `idMismatch`, `staleBase`. `notStarted` counts as "did not run".
   - End of window: "not saved" if every attempt was `refused` or `notStarted`; otherwise reject with `unknownOutcome`, toast "may not be saved; checking when the server is back" once, and keep the id.
-  - On the next `hello`, `request.status` for each kept id; `done` ok: "saved"; `done` not ok: "not saved" with the error; `running`: ask again after back-off; `interrupted`: "outcome unknown"; `none`: "not saved".
+  - Each kept id keeps the `Date.now()` of its first attempt (the wall clock, which counts while the machine sleeps).
+  - On the next `hello`, `request.status(id, heldFor)` for each kept id, `heldFor` being `Date.now()` less that time; `done` ok: "saved"; `done` not ok: "not saved" with the error; `running`: ask again after back-off; `interrupted`: "outcome unknown"; `none`: "not saved"; `expired`: "outcome unknown; check whether the change is there", never "not saved".
   - `bodyUnavailable`: re-read with the read twin where there is one, else reject and toast "saved".
 - `shared/link/read-twins.ts` (new): the table of read twins, starting with `PUT users/{id}` (`saveCurrentUser`, `src/api/user.ts:120-126`) re-read by `GET auth/user`.
 - Electron: `transport-electron.ts` passes the request id; `serverConnection.js`'s `vrcx-rpc` sends it (done in P2-06).
@@ -517,10 +518,10 @@ No scenario changes state.
 
 **Tests.**
 
-- `server/test/link/rpc-retry.test.ts` (new), fake transport and timers: the retry schedule; which results retry; window end "not saved" vs "unknown"; one toast per call; `request.status` settles kept ids on reconnect; `bodyUnavailable` with and without a twin; `maintenance` has no timeout; `versionMismatch` sends nothing.
+- `server/test/link/rpc-retry.test.ts` (new), fake transport and timers: the retry schedule; which results retry; window end "not saved" vs "unknown"; one toast per call; `request.status` settles kept ids on reconnect; **reconnect after expiry**: with the clock moved on 25 hours, the kept id is asked about with `heldFor` over 23 hours and an `expired` answer gives the "outcome unknown" toast, not "not saved"; `bodyUnavailable` with and without a twin; `maintenance` has no timeout; `versionMismatch` sends nothing.
 - `server/test/link/read-twins.test.ts` (new): every twin is a `GET`.
 - **Retry property** ([09](../09-tests.md) §4): for any attempt whose reply is dropped, the scripted server sees the write applied once.
-- Harness: **S19** (reply dropped, retry gets the stored reply, row once; allow-listed methods only until 3.6) and **S22** (a) and (b) turn to `test`.
+- Harness: **S19** (reply dropped, retry gets the stored reply, row once; allow-listed methods only until 3.6) and **S22** (a), (b) and (c) turn to `test`.
 
 **Docs.**
 

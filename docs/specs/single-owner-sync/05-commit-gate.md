@@ -29,13 +29,13 @@ sequenceDiagram
 
 A fork-owned table gives every method of the `database` facade one class. Task 3.1.
 
-| Class         | A client may call it over RPC | On the server                                                                                                        |
-| ------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `read`        | yes                           | runs; a size argument can be clamped                                                                                 |
-| `user`        | yes                           | runs; a returned row is published as `row` where the method has a set (§3.1), other writes as `changed` where listed |
-| `event`       | no                            | runs; a returned row is published as `row`, other writes as `changed` where listed                                   |
-| `maintenance` | yes                           | runs off the event loop, never inside a transaction ([07](07-database-worker.md) §3.3)                               |
-| `server`      | no                            | runs: migrations and table set-up                                                                                    |
+| Class         | A client may call it over RPC | On the server                                                                                                                         |
+| ------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `read`        | yes                           | runs; a size argument can be clamped                                                                                                  |
+| `user`        | yes                           | runs; a returned row is published as `row`, once committed, where the method has a set (§3.1), other writes as `changed` where listed |
+| `event`       | no                            | runs; a returned row is published as `row` once committed, other writes as `changed` where listed                                     |
+| `maintenance` | yes                           | runs off the event loop, never inside a transaction ([07](07-database-worker.md) §3.3)                                                |
+| `server`      | no                            | runs: migrations and table set-up                                                                                                     |
 
 The starting classification is in [appendix A](appendix-a-database-methods.md).
 
@@ -120,7 +120,7 @@ The shim ships in the same release as the server's refusal of `event` calls (§1
 
 ### 3.1 On the server
 
-The gate wraps each method that has a set in the table below on the facade object the server holds, the way `feed-dedup.ts` wraps seven today (the five feed writers, `addFriendLogHistory`, and `addNotificationToDatabase` for `groupChange`). When the original returns a row, the gate publishes `{t: 'row', set, rows}`. It wraps a method by its set, not its class: the game-log writers are `user` until release 4B (§1), and their rows are pushed from phase 3 all the same, whichever process wrote them. Without that, a browser's Game Log would not update live until 4B ([02](02-model.md) §8).
+The gate wraps each method that has a set in the table below on the facade object the server holds, the way `feed-dedup.ts` wraps seven today (the five feed writers, `addFriendLogHistory`, and `addNotificationToDatabase` for `groupChange`). When the original returns a row, the gate hands `{t: 'row', set, rows}` to the gateway, which publishes it once the write has committed: at once for a write outside a transaction, after the `COMMIT` for one inside a gateway transaction, and never if that transaction rolls back ([04](04-sync-channel.md) §3, [07](07-database-worker.md) §3.3). Publishing when the method returns would be too early: for a `user` write over RPC the request record is inserted and the `COMMIT` sent after the method, and either can fail. It wraps a method by its set, not its class: the game-log writers are `user` until release 4B (§1), and their rows are pushed from phase 3 all the same, whichever process wrote them. Without that, a browser's Game Log would not update live until 4B ([02](02-model.md) §8).
 
 **Beneath `feed-dedup`.** Until task 3.6 deletes `feed-dedup`, the gate is installed before it, so it wraps the original method and `feed-dedup` wraps the gate. A duplicate `feed-dedup` collapses then never reaches the gate and publishes nothing. Wrapped the other way, the gate would publish a second `row` for the duplicate, because `feed-dedup` returns the first write's row for it (`server/src/feed-dedup.ts:278-283`).
 
@@ -215,6 +215,8 @@ Some changes cannot be pushed as rows. The server publishes `{t: 'changed', set}
 `initFriendLogHistoryTable` only reads; it writes no setting.
 
 The pause lets the client's own derivation run first, so the loader replaces the client's local entry with the stored row. If the client derives later than that, it shows the entry twice until the next load. This is display only and rare.
+
+A change counts only once its write has committed, as for a `row` (§3.1): the coalescer is fed after the `COMMIT`, so a rolled-back write publishes nothing.
 
 The server coalesces `changed` for a set to one message per second. A merged message carries `by: null` unless every change it stands for came from the same client, because a client ignores a `changed` it caused and would otherwise miss the others ([04](04-sync-channel.md) §2).
 
@@ -497,6 +499,7 @@ Which writes are published is the sync channel's rule, in [04](04-sync-channel.m
 Today only a client's write over RPC is relayed (`server/src/http-server.ts:533-547`; the frame is built in `server/src/config-sync.ts`). Today's frame already leaves out a value over 64 KiB, and the client then drops its cached copy; the `config` message keeps that rule.
 
 - A client's write is published to the other clients. A write the server ignored (§1.3) is not stored, so there is nothing to publish.
+- A write is published after it commits with its version and request record, and not at all if that transaction rolls back ([04](04-sync-channel.md) §3).
 - A write the server makes itself is published only if its key is on the publish allow-list: the table's keys and the non-setting keys listed in §8.2. The server's flows write settings too (for example `isGameNoVR`, `src/coordinators/gameCoordinator.js:40`).
 - Secrets and server-only keys are never published ([13](13-access-control.md) §4.2, §4.3). `savedCredentials` is the case that matters: the server rewrites it every hour through `updateStoredUser`, with the session cookies in it (`src/stores/auth.js:388-411`, from `src/stores/updateLoop.js:76`).
 - `VRCX_currentUserGroups_*` stays unpublished, as today (`server/src/config-sync.ts:25`).

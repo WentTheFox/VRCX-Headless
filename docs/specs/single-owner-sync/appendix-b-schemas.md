@@ -314,8 +314,9 @@ export const RpcReply = z.union([
 ### 3.1 Request status
 
 ```ts
-// target 'request', method 'status', args [id]
-export const RequestStatusArgs = z.tuple([RequestId]);
+// target 'request', method 'status', args [id, heldFor]
+// heldFor: milliseconds since the link's first attempt, by its wall clock (03 §5.1)
+export const RequestStatusArgs = z.tuple([RequestId, z.number().int().nonnegative()]);
 
 export const RequestStatusReply = z.discriminatedUnion('state', [
   z.object({
@@ -326,7 +327,8 @@ export const RequestStatusReply = z.discriminatedUnion('state', [
   }),
   z.object({ state: z.literal('running') }),
   z.object({ state: z.literal('interrupted') }), // pending, no run in progress: a request to VRChat or a write outside one transaction
-  z.object({ state: z.literal('none') }) // no record; the id is now refused if it arrives later
+  z.object({ state: z.literal('none') }), // no record, and heldFor < 23 h, so none was pruned; the id is now refused if it arrives later
+  z.object({ state: z.literal('expired') }) // no record, but heldFor >= 23 h: it may have been pruned; outcome unknown; the id is now refused
 ]);
 ```
 
@@ -409,4 +411,4 @@ The rows of the tables the plan adds. [07](07-database-worker.md) §7 lists them
 | `config_version`      | `key` (lowercased, as stored), `version`; raised in the same transaction as each write that changes the key's value, a removal included                                                                                                                                                 | as long as the key, and after its removal, so the snapshot can list it as a tombstone (§1, P5-D1) | [05](05-commit-gate.md) §8.4; [04](04-sync-channel.md) §7.1                   |
 | `revoked_session`     | `jti` (primary key), `exp` (the token's expiry); written when a session is revoked, read into memory at start-up                                                                                                                                                                        | until `exp`, then pruned                                                                          | [04](04-sync-channel.md) §8; [13](13-access-control.md) §4.7; task 0.4        |
 
-`state` holds only what outlives a run: the record of a write the gateway wraps is written in the write's own transaction, so it is `done` or absent; a request to VRChat, and a write outside one transaction ([03](03-guarantees.md) §5), is `pending` until its reply. `running` in [§3.1](#31-request-status) comes from the server's memory. `refused` is written when `request.status` answers `none`.
+`state` holds only what outlives a run: the record of a write the gateway wraps is written in the write's own transaction, so it is `done` or absent; a request to VRChat, and a write outside one transaction ([03](03-guarantees.md) §5), is `pending` until its reply. `running` in [§3.1](#31-request-status) comes from the server's memory. `refused` is written when `request.status` answers `none` or `expired`. A missing row means "never arrived" only for an id held less than 23 hours, the 24-hour lifetime less an hour for clock adjustments; past that, it answers `expired` ([03](03-guarantees.md) §5.1).
