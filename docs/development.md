@@ -73,7 +73,7 @@ node scripts/check-upstream-format.mts   # the fork's lines inside vrcx/ follow 
 node scripts/dotnet-format.mts --check   # the fork's C# files (never run a bare `dotnet format`)
 dotnet test tests/dotnet/VRCX.Tests
 pnpm run vrcx:check                 # the pin is upstream, every patch applies, patches/ is what export writes
-node scripts/coverage.mts --base=main    # coverage floors, and 70% of the fork lines you add
+node scripts/coverage.mts --base=main    # coverage floors (upstream's src/ and the fork's TypeScript), and 70% of the fork lines you add
 ```
 
 Formatters never touch upstream's code, only the fork's lines in it. Lines you add to an upstream file are held to upstream's style; the files upstream ships keep theirs.

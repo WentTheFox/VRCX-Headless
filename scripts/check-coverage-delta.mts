@@ -15,6 +15,8 @@
  * - The reports are Istanbul JSON (`--coverage.reporter=json`) from any number of suites; a line is covered if any suite
  *   ran it. A file counts only if a report lists it, so run the suites with `--coverage.include` covering the source
  *   folders, or a new file no test loads would not count at all.
+ * - The suites' `include` patterns must name every extension the fork writes (`.ts`, `.mts`): a file whose extension is
+ *   missing there is skipped here without a word.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';

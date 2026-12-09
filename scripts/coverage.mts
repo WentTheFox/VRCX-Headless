@@ -21,9 +21,11 @@ import { join } from 'node:path';
 
 /**
  * Floors, set on 2026-12-09 about 1.5 points under the measured numbers
- * (root 23.65/23.44/20.31/18.80, server 57.63/56.96/59.35/51.04 for
- * lines/statements/branches/functions). Raise them as coverage grows; lower
- * one only with a reason in the commit.
+ * (root 24.41/24.18/21.07/19.32, server 60.89/60.32/61.10/56.34 for
+ * lines/statements/branches/functions), the server suite's measured over the
+ * fork's TypeScript (the lower of two runs: it moves by about a point between
+ * runs). Raise them as coverage grows; lower one only with a
+ * reason in the commit.
  */
 const suites = [
     {
@@ -38,15 +40,22 @@ const suites = [
         cwd: '.',
         config: 'server/vitest.config.ts',
         include: [
-            'server/src/**/*.js',
-            'server/scripts/**/*.js',
-            'client-web/**/*.js',
-            'client-desktop/**/*.js',
+            'server/src/**/*.ts',
+            'server/scripts/**/*.ts',
+            'server/*.ts',
+            'server/*.mts',
+            'client-web/**/*.ts',
+            'client-desktop/**/*.ts',
+            'scripts/**/*.{ts,mts}',
+            // TODO: add 'shared/**/*.ts' when the shared protocol folder is created.
             // Its fork branches (WEB, Electron) are compiled out of the root
             // suite, which defines WINDOWS as true: server/test/interop-api.test.ts.
             'vrcx/src/plugins/interopApi.js'
         ],
-        thresholds: { lines: 56, statements: 55, branches: 57, functions: 49 }
+        // Passing an exclude list replaces Vitest's defaults, so this one is
+        // complete on its own. This script runs the suites, so no suite can run it.
+        exclude: ['**/*.test.ts', 'server/test/**', '**/*.d.ts', 'server/vitest*.config.ts', 'scripts/coverage.mts'],
+        thresholds: { lines: 59, statements: 58, branches: 59, functions: 54 }
     }
 ];
 
@@ -76,6 +85,7 @@ for (const suite of suites) {
             '--coverage.reporter=json',
             '--coverage.reporter=text-summary',
             ...suite.include.map((pattern) => `--coverage.include=${pattern}`),
+            ...(suite.exclude ?? []).map((pattern) => `--coverage.exclude=${pattern}`),
             ...Object.entries(suite.thresholds).map(([metric, min]) => `--coverage.thresholds.${metric}=${min}`)
         ],
         join(root, suite.cwd)
