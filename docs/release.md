@@ -58,7 +58,9 @@ every push to `main`.
    `server/scripts/release-plan.js` and are pinned by
    `server/test/release-plan.test.js`. A change confined to docs, tests or
    release tooling produces no release PR at all.
-2. **Merge it.** `.github/workflows/release-publish.yaml` tags the merge commit
+2. **Mark it ready for review, then merge it.** It is opened as a draft so the
+   code-owner review request (and its notifications) waits until then.
+   `.github/workflows/release-publish.yaml` tags the merge commit
    and dispatches `server-docker.yaml` and `desktop-release.yaml` on that tag —
    a tag pushed with `GITHUB_TOKEN` starts no workflows, so it dispatches
    explicitly, the same way Release Tag below does. The tag points at the

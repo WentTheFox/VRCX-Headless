@@ -121,11 +121,14 @@ jobs:
               echo "Merging this PR tags the merge commit and starts the server container and desktop client release builds."
           } > pr-body.md
 
+          # Opened as a draft: GitHub skips the CODEOWNERS review request
+          # for drafts, and that request subscribes the owner to every
+          # later force-push of this branch. Mark it ready to merge it.
           existing="$(gh pr list --state open --head release/next --json number --jq '.[0].number // empty')"
           if [ -n "$existing" ]; then
               gh pr edit "$existing" --title "Release $tag" --body-file pr-body.md
           else
-              gh pr create --base main --head release/next --title "Release $tag" --body-file pr-body.md
+              gh pr create --draft --base main --head release/next --title "Release $tag" --body-file pr-body.md
           fi
 
       # A push made with GITHUB_TOKEN creates the pull_request runs but
