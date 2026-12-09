@@ -57,7 +57,7 @@ function isTrustedServerConnection(serverUrl) {
 /**
  * The file-name suffix of the release asset this client installs, or null
  * where self-update isn't supported. Mirrors the suffixes main.js's
- * pre-window updater and src/stores/vrcxUpdater.js's getForkAssetOfInterest
+ * pre-window updater and src/stores/vrcxUpdaterFork.js's getForkAssetOfInterest
  * pick.
  *
  * @param {string} platform Process.platform

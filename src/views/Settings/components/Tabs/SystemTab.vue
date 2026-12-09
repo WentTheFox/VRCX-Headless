@@ -49,7 +49,7 @@
 
         <!--
             Fork addition (VRCX-Headless): the server-driven desktop updater
-            (src/stores/vrcxUpdater.js's checkForForkUpdate). There is no
+            (src/stores/vrcxUpdaterFork.js's checkForForkUpdate). There is no
             upstream "VRCX Updater" group any more: `.no-updater` makes every
             build permanent and upstream's api0.vrcx.app channel is not this
             fork's, so it only ever said "automatic updates aren't available

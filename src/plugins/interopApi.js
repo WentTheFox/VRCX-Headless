@@ -152,7 +152,7 @@ export async function initInteropApi(isVrOverlay = false) {
             window.AssetBundleManager = InteropApi.AssetBundleManager;
             window.AppApiVrElectron = InteropApi.AppApiVrElectron;
             // Fork addition: the server-driven desktop updater
-            // (src/stores/vrcxUpdater.js's checkForForkUpdate) — not part of
+            // (src/stores/vrcxUpdaterFork.js's checkForForkUpdate) — not part of
             // InteropApi at all, a new RPC-backed capability rather than a
             // real .NET object, see update-service.js's own doc comment.
             window.updateService = updateService;
