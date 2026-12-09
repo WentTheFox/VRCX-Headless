@@ -20,12 +20,12 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 
 /**
- * Floors, set on 2026-12-09 about 1.5 points under the measured numbers
- * (root 24.41/24.18/21.07/19.32, server 60.89/60.32/61.10/56.34 for
- * lines/statements/branches/functions), the server suite's measured over the
- * fork's TypeScript (the lower of two runs: it moves by about a point between
- * runs). Raise them as coverage grows; lower one only with a
- * reason in the commit.
+ * Floors, set on 2026-12-09 under the measured numbers (root
+ * 24.41/24.18/21.07/19.32, server 70.52/70.09/68.04/64.71 for
+ * lines/statements/branches/functions): about 1.5 points for the root suite,
+ * and about 2.5 for the server suite over the fork's TypeScript, which moves
+ * by about a point between runs. Raise them as coverage grows; lower one only
+ * with a reason in the commit.
  */
 const suites = [
     {
@@ -53,9 +53,28 @@ const suites = [
             'vrcx/src/plugins/interopApi.js'
         ],
         // Passing an exclude list replaces Vitest's defaults, so this one is
-        // complete on its own. This script runs the suites, so no suite can run it.
-        exclude: ['**/*.test.ts', 'server/test/**', '**/*.d.ts', 'server/vitest*.config.ts', 'scripts/coverage.mts'],
-        thresholds: { lines: 59, statements: 58, branches: 59, functions: 54 }
+        // complete on its own.
+        exclude: [
+            '**/*.test.ts',
+            'server/test/**',
+            '**/*.d.ts',
+            'server/vitest*.config.ts',
+            // Command-line scripts that run only as their own process (from
+            // package.json, the git hooks or CI), never imported by a test:
+            // in-process coverage cannot see them, so an edit to one would
+            // fail the changed-line check however it was tested. A script a
+            // test imports stays measured.
+            'scripts/check-client-bundle.ts',
+            'scripts/check-coverage-delta.mts',
+            'scripts/check-upstream-format.mts',
+            'scripts/coverage.mts',
+            'scripts/dotnet-format.mts',
+            'scripts/git-hooks.mts',
+            'scripts/vrcx-patches.mts',
+            'server/scripts/check-update-tests.ts',
+            'server/scripts/generate-openapi.ts'
+        ],
+        thresholds: { lines: 68, statements: 68, branches: 66, functions: 63 }
     }
 ];
 
