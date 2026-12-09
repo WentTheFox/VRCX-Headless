@@ -898,7 +898,8 @@ async function main() {
                     create: false,
                     connection: 'worker',
                     onWriterExit: writerExit.report,
-                    checkpoints: true
+                    checkpoints: true,
+                    publish: syncHub.publish
                 })
             );
             await warnIgnoredUpdateRepo(handle.configRepository);

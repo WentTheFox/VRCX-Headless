@@ -1,0 +1,125 @@
+/**
+ * The server half of the commit gate: every database write whose result
+ * clients must see is announced on the sync channel once it is stored.
+ *
+ * - A method the database manifest gives a `set` and `returnsRow` publishes the row it returns as `{t: 'row', set,
+ *   rows}`, whatever its class: the game-log writers are still a client's own writes, and their rows are pushed all the
+ *   same, so a browser's Game Log updates live. The bulk join/leave writer publishes its array as one message, and the
+ *   single writes it makes on the way publish nothing of their own. Outside a transaction, one of those writes failing
+ *   publishes nothing, though the others were stored: a client reaches the bulk writer only over RPC, inside its call's
+ *   own transaction, where the write is all or nothing.
+ * - A method with a `changed` set feeds the `changed` coalescer (`changed.ts`): a friend-log entry, a game-log row
+ *   updated by id.
+ *
+ * Neither is published when the method returns. A client's write over RPC
+ * inserts its request record and sends its `COMMIT` after the method, and
+ * either can fail; a row announced on return could be one that was rolled
+ * back. Both go through `afterCommit`, which the gateway runs once the write
+ * is committed and never if it is not.
+ *
+ * Installed beneath `feed-dedup`: a duplicate it collapses never reaches the
+ * method, so it publishes nothing. Wrapped the other way, the gate would
+ * publish the first write's row again for every duplicate.
+ */
+import { AsyncLocalStorage } from 'node:async_hooks';
+
+import { DB_MANIFEST } from '../../../shared/protocol/db-manifest.ts';
+import type { RowSetType } from '../../../shared/protocol/messages.ts';
+import { storedRow } from '../../../shared/protocol/row-sets.ts';
+import { currentCaller, SERVER_CALLER } from '../rpc-caller.ts';
+import { createChangedPublisher, type ChangedPublisher, type ChangedSet } from './changed.ts';
+
+export type GateMessage =
+    | { t: 'row'; set: RowSetType; rows: Record<string, unknown>[] }
+    | { t: 'changed'; set: ChangedSet; by: string | null };
+
+export type GatePublish = (message: GateMessage) => unknown;
+
+/** Runs a callback once the current call's writes are committed, and never if they are not. */
+export type AfterCommit = (fn: () => void) => void;
+
+/** Set inside a gated method, so the gated methods it calls itself publish nothing of their own. */
+const insideGatedCall = new AsyncLocalStorage<true>();
+
+/**
+ * The context of the device log line being ingested, which the gate will read
+ * once the server ingests the desktop's game log: a world-join row written
+ * outside it comes from the API path and is recorded so a replay of the same
+ * visit can delete it (docs/specs/single-owner-sync/05-commit-gate.md, "The
+ * ingest context"). Nothing is ingested yet, so there is never one.
+ */
+export function currentIngestContext(): null {
+    return null;
+}
+
+/** The client a write was made for, as a `changed` message's `by`; null for the server's own. */
+export function changedBy(caller: string = currentCaller()): string | null {
+    const prefix = 'client:';
+    return caller !== SERVER_CALLER && caller.startsWith(prefix) ? caller.slice(prefix.length) : null;
+}
+
+function isRow(value: unknown): value is Record<string, unknown> {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+    return value !== null && typeof (value as PromiseLike<unknown>)?.then === 'function';
+}
+
+/**
+ * Wraps the gated methods of `database` in place.
+ *
+ * @param afterCommit The gateway's `afterCommit`; with a direct connection,
+ *   whose statements are stored as they run, a function that calls at once
+ * @returns `stop` drops `changed` messages still waiting for their window
+ */
+export function installCommitGate(
+    database: Record<string, Function>,
+    publish: GatePublish,
+    { afterCommit, changedWindowMs }: { afterCommit: AfterCommit; changedWindowMs?: number }
+): { stop(): void } {
+    const changed: ChangedPublisher = createChangedPublisher(publish, { windowMs: changedWindowMs });
+
+    for (const [method, entry] of Object.entries(DB_MANIFEST)) {
+        const rowSet = entry.set !== undefined && entry.returnsRow === true ? entry.set : undefined;
+        const changedSet = entry.changed;
+        const original = database[method];
+        if ((rowSet === undefined && changedSet === undefined) || typeof original !== 'function') {
+            continue;
+        }
+
+        const announce = (result: unknown) => {
+            if (rowSet !== undefined) {
+                // Only what the table stores: a client's write returns the object the client sent.
+                const rows = (Array.isArray(result) ? result : [result])
+                    .filter(isRow)
+                    .map((row) => storedRow(rowSet, row));
+                if (rows.length > 0) {
+                    afterCommit(() => publish({ t: 'row', set: rowSet, rows }));
+                }
+            }
+            if (changedSet !== undefined) {
+                const by = changedBy();
+                afterCommit(() => changed.publishChanged(changedSet, by));
+            }
+        };
+
+        database[method] = function commitGate(this: unknown, ...args: unknown[]) {
+            if (insideGatedCall.getStore() === true) {
+                return original.apply(this, args);
+            }
+            const result = insideGatedCall.run(true, () => original.apply(this, args));
+            // Kept synchronous for a synchronous method: some callers never await it.
+            if (!isThenable(result)) {
+                announce(result);
+                return result;
+            }
+            return Promise.resolve(result).then((value) => {
+                announce(value);
+                return value;
+            });
+        };
+    }
+
+    return { stop: () => changed.stop() };
+}

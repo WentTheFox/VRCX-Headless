@@ -63,6 +63,10 @@
  * stored every event twice once they were more than 10 s apart. Each caller
  * can be matched to a write once, so a real repeat (A to B, back, A to B
  * again) still gets its own row from every caller.
+ *
+ * It sits above the commit gate (`commit/gate.ts`), so a duplicate collapsed
+ * here is never announced to clients. It goes once clients stop writing
+ * these rows themselves and the server is their only writer.
  */
 
 import { currentCaller } from './rpc-caller.ts';

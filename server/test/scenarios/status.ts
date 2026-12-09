@@ -33,7 +33,7 @@ const expected = (waitsFor: ScenarioFeature): ScenarioRow => ({ waitsFor, state:
 const passing = (waitsFor: ScenarioFeature): ScenarioRow => ({ waitsFor, state: 'passing' });
 
 export const SCENARIOS = {
-    S1: expected('commit-gate'),
+    S1: passing('commit-gate'),
     S2: expected('commit-gate'),
     S3: expected('commit-gate'),
     S4: passing('commit-gate'),
