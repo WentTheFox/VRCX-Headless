@@ -207,6 +207,13 @@ function defaultRoutes(account: FakeAccount): Record<string, FakeRoute> {
     };
 }
 
+/** `METHOD /path` as routes are stored: method upper-cased, `/api/1` dropped, as lookups drop it. */
+function routeKey(key: string): string {
+    const [method, ...rest] = key.split(' ');
+    const routePath = rest.join(' ');
+    return `${method.toUpperCase()} ${routePath.startsWith(API_PREFIX) ? routePath.slice(API_PREFIX.length) : routePath}`;
+}
+
 async function readBody(req: http.IncomingMessage): Promise<string> {
     const chunks: Buffer[] = [];
     for await (const chunk of req) {
@@ -222,7 +229,10 @@ async function readBody(req: http.IncomingMessage): Promise<string> {
  */
 export async function startFakeVRChat(script: FakeVRChatScript = {}): Promise<FakeVRChat> {
     const account: FakeAccount = { ...DEFAULT_ACCOUNT, ...script.account };
-    const routes = new Map<string, FakeRoute>(Object.entries({ ...defaultRoutes(account), ...script.routes }));
+    const routes = new Map<string, FakeRoute>(Object.entries(defaultRoutes(account)));
+    for (const [key, route] of Object.entries(script.routes ?? {})) {
+        routes.set(routeKey(key), route);
+    }
     const requests: FakeRequest[] = [];
     const unhandled: FakeRequest[] = [];
     const offLoopback: string[] = [];
@@ -302,12 +312,7 @@ export async function startFakeVRChat(script: FakeVRChatScript = {}): Promise<Fa
         offLoopback,
         sockets: () => sockets.size,
         setRoute(key, route) {
-            const [method, ...rest] = key.split(' ');
-            const routePath = rest.join(' ');
-            routes.set(
-                `${method.toUpperCase()} ${routePath.startsWith(API_PREFIX) ? routePath.slice(API_PREFIX.length) : routePath}`,
-                route
-            );
+            routes.set(routeKey(key), route);
         },
         pushFrame(frame) {
             const data =
