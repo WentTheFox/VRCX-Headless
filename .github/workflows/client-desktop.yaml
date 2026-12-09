@@ -19,6 +19,7 @@ on:
     paths:
       - 'client-desktop/**'
       - 'client-web/**'
+      - 'shared/**'
       - 'vrcx'
       - 'patches/**'
       - 'overlay/**'
@@ -32,6 +33,7 @@ on:
     paths:
       - 'client-desktop/**'
       - 'client-web/**'
+      - 'shared/**'
       - 'vrcx'
       - 'patches/**'
       - 'overlay/**'

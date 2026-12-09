@@ -1,8 +1,10 @@
 /**
  * The wire encoding of `/api/rpc` arguments and results, shared by the
- * server (`http-server.ts`, `rpc.ts`) and both client transports
- * (`client-web/shims/rpc-client.ts`, `client-desktop/shims/agent-rpc.ts`).
- * Pure JavaScript with no imports, so the client builds can bundle it.
+ * server (`server/src/http-server.ts`, `rpc.ts`, `config-sync.ts`) and both
+ * client transports (`client-web/shims/rpc-client.ts`,
+ * `client-desktop/shims/agent-rpc.ts`). It has no imports, so either client
+ * build bundles it, and changing it changes the wire: a client and a server
+ * of different MINOR releases must still read each other's tags.
  *
  * Upstream calls `database.*` and `configRepository.*` in-process, so a
  * `Map`, a `Set` or an `undefined` argument reaches the method as itself.
@@ -23,10 +25,8 @@
  * `JSON.stringify` replacer. A plain `function`, because it reads `this` (the
  * holder) to tell an array slot, which JSON would turn into `null`, from an
  * object property, which JSON drops.
- *
- * @this {any}
  */
-export function rpcReplacer(_key: string, value: any): any {
+export function rpcReplacer(this: unknown, _key: string, value: any): any {
     if (value instanceof Map) {
         return { __rpcType: 'Map', entries: Array.from(value.entries()) };
     }
@@ -63,7 +63,7 @@ export function decodeRpcValue(value: any): any {
     }
     if (value && typeof value === 'object') {
         if (value.__rpcType === 'Map' && Array.isArray(value.entries)) {
-            return new Map(value.entries.map(([k, v]) => [decodeRpcValue(k), decodeRpcValue(v)]));
+            return new Map(value.entries.map(([k, v]: [unknown, unknown]) => [decodeRpcValue(k), decodeRpcValue(v)]));
         }
         if (value.__rpcType === 'Set' && Array.isArray(value.values)) {
             return new Set(value.values.map(decodeRpcValue));
@@ -71,7 +71,7 @@ export function decodeRpcValue(value: any): any {
         if (value.__rpcType === 'undefined' && Object.keys(value).length === 1) {
             return undefined;
         }
-        const result = {};
+        const result: Record<string, unknown> = {};
         for (const key of Object.keys(value)) {
             result[key] = decodeRpcValue(value[key]);
         }

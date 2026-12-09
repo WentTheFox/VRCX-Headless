@@ -5,7 +5,7 @@
  * project's phase 4 decision: the server serves the built client itself, so
  * there is no cross-origin case to handle here — see `client-web/bootstrap.ts`).
  *
- * Arguments and results go through `server/src/rpc-codec.ts`, so a `Map`,
+ * Arguments and results go through `shared/protocol/codec.ts`, so a `Map`,
  * `Set` or `undefined` arrives as itself on both sides (see that file).
  */
 

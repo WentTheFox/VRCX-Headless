@@ -20,7 +20,7 @@
  * (`src-electron/main.js`) does the actual authenticated fetch and hands
  * that body straight back.
  *
- * Arguments and results go through `server/src/rpc-codec.ts`, the same
+ * Arguments and results go through `shared/protocol/codec.ts`, the same
  * encoding the web client uses, so a `Map`, `Set` or `undefined` arrives as
  * itself on both sides.
  */

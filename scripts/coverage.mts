@@ -48,7 +48,7 @@ const suites = [
             'client-web/**/*.ts',
             'client-desktop/**/*.ts',
             'scripts/**/*.{ts,mts}',
-            // TODO: add 'shared/**/*.ts' when the shared protocol folder is created.
+            'shared/**/*.ts',
             // Its fork branches (WEB, Electron) are compiled out of the root
             // suite, which defines WINDOWS as true: server/test/interop-api.test.ts.
             'vrcx/src/plugins/interopApi.js'
@@ -78,7 +78,11 @@ const suites = [
         thresholds: { lines: 68, statements: 68, branches: 66, functions: 63 },
         // Per-folder floors, checked from the JSON report after the run:
         // Vitest's command line cannot carry a glob key reliably.
-        folderFloors: [{ folder: 'server/src/db/', lines: 80, branches: 80 }]
+        folderFloors: [
+            { folder: 'server/src/db/', lines: 80, branches: 80 },
+            // The wire contract: both clients and the server depend on every line of it.
+            { folder: 'shared/protocol/', lines: 90, branches: 90 }
+        ]
     }
 ];
 

@@ -1,6 +1,6 @@
 import { configDefaults, defineConfig } from 'vitest/config';
 
-import base from './vitest.config.ts';
+import { baseConfig as base } from './vitest.config.ts';
 
 /**
  * The tests that start the real `serve` (scenarios, boot tests), with the

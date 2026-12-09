@@ -12,30 +12,33 @@
  *   {@link readConfigForClient} or the same key rules, so a secret has one place to be kept back. Saved logins are read
  *   redacted and written by merging (`saved-credentials.ts`).
  */
+import * as access from '../../shared/protocol/access.ts';
 import { log } from './log.ts';
 import { findStoredLogin, redactSavedCredentials } from './saved-credentials.ts';
 import { isClientUpdateRepoAllowed, REPO_CONFIG_KEY } from './update-release.ts';
 
-export const WEBAPI_METHODS: readonly string[] = ['Execute'];
+// The shared lists themselves, typed as plain strings for the checks below.
+export const WEBAPI_METHODS: readonly string[] = access.WEBAPI_METHODS;
+export const CONFIG_GETTERS: readonly string[] = access.CONFIG_GETTERS;
+export const CONFIG_SETTERS: readonly string[] = access.CONFIG_SETTERS;
+export const CONFIG_METHODS: readonly string[] = access.CONFIG_METHODS;
+export const UPDATE_METHODS: readonly string[] = access.UPDATE_METHODS;
+export const USERCACHE_METHODS: readonly string[] = access.USERCACHE_METHODS;
+export const ENTITYCACHE_METHODS: readonly string[] = access.ENTITYCACHE_METHODS;
+export const APIKEYS_METHODS: readonly string[] = access.APIKEYS_METHODS;
 
-const CONFIG_TYPES = ['String', 'Bool', 'Int', 'Float', 'Object', 'Array'];
-export const CONFIG_GETTERS: readonly string[] = CONFIG_TYPES.map((type) => `get${type}`);
-export const CONFIG_SETTERS: readonly string[] = CONFIG_TYPES.map((type) => `set${type}`);
-export const CONFIG_METHODS: readonly string[] = ['init', 'remove', ...CONFIG_GETTERS, ...CONFIG_SETTERS];
-
-export const UPDATE_METHODS: readonly string[] = ['getUpdateInfo'];
-export const USERCACHE_METHODS: readonly string[] = ['get'];
-export const ENTITYCACHE_METHODS: readonly string[] = ['get', 'getFresh'];
-export const APIKEYS_METHODS: readonly string[] = ['list', 'create', 'revoke'];
-
-/** Per target, the methods a client may call; `db` is decided by `rpc-db-policy.ts` instead. */
-const TARGET_METHODS: Record<string, ReadonlySet<string>> = {
-    webapi: new Set(WEBAPI_METHODS),
-    config: new Set(CONFIG_METHODS),
-    update: new Set(UPDATE_METHODS),
-    usercache: new Set(USERCACHE_METHODS),
-    entitycache: new Set(ENTITYCACHE_METHODS),
-    apikeys: new Set(APIKEYS_METHODS)
+/**
+ * Per target, the methods a client may call: the shared lists themselves, so
+ * the request schema and this check read one array. `db` is decided by
+ * `rpc-db-policy.ts` instead.
+ */
+export const CLIENT_TARGET_METHODS: Readonly<Record<string, readonly string[]>> = {
+    webapi: WEBAPI_METHODS,
+    config: CONFIG_METHODS,
+    update: UPDATE_METHODS,
+    usercache: USERCACHE_METHODS,
+    entitycache: ENTITYCACHE_METHODS,
+    apikeys: APIKEYS_METHODS
 };
 
 /**
@@ -47,7 +50,7 @@ export function isMethodAllowed(target: string, method: string): boolean {
     if (target === 'db') {
         return !(method in Object.prototype);
     }
-    return Object.hasOwn(TARGET_METHODS, target) && TARGET_METHODS[target].has(method);
+    return Object.hasOwn(CLIENT_TARGET_METHODS, target) && CLIENT_TARGET_METHODS[target].includes(method);
 }
 
 /** The form `configRepository` stores a key in (`src/services/config.js`). */

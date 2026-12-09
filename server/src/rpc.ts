@@ -188,7 +188,7 @@ export async function dispatchRpc(
             return { ok: false, error: refusal };
         }
     }
-    // Undo the client's Map/Set/undefined tags (`rpc-codec.ts`).
+    // Undo the client's Map/Set/undefined tags (`shared/protocol/codec.ts`).
     const decodedArgs = Array.isArray(args) ? decodeRpcValue(args) : [];
     if (target === 'config') {
         const key = decodedArgs[0];

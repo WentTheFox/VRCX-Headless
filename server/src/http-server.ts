@@ -284,7 +284,7 @@ function readJsonBody(req: http.IncomingMessage, limit: number = MAX_BODY_BYTES)
  * instead of patching one more call site the next time this shape of bug
  * resurfaces. See `client-web/shims/rpc-client.ts` and
  * `client-desktop/shims/agent-rpc.ts` for the matching client-side revival.
- * The tagging itself lives in `rpc-codec.ts`, which the clients also use for
+ * The tagging itself lives in `shared/protocol/codec.ts`, which the clients also use for
  * the arguments they send.
  */
 const jsonReplacer = rpcReplacer;

@@ -9,6 +9,7 @@ on:
       - 'v*'
     paths:
       - 'server/**'
+      - 'shared/**'
       # Upstream's code: the pin, the fork's patches and overlay.
       - 'vrcx'
       - 'patches/**'

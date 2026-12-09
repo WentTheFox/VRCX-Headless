@@ -41,11 +41,11 @@ export function normalizeClientId(value: unknown): string | null {
 }
 
 /**
- * @param request A _successful_ RPC
- *   request, as it came off the wire: its arguments still carry the `rpc-codec.ts` tags, and are decoded here as
- *   `dispatchRpc` decodes them, so the frame holds the value the method was called with. An `undefined` value is left
- *   out, as a too-large one is: `config.js` stores it as the string `'undefined'` (`String(value)`), which no inline
- *   value would match, so other clients drop their cached copy and read back what the server actually stored
+ * @param request A _successful_ RPC request, as it came off the wire: its arguments still carry the
+ *   `shared/protocol/codec.ts` tags, and are decoded here as `dispatchRpc` decodes them, so the frame holds the value
+ *   the method was called with. An `undefined` value is left out, as a too-large one is: `config.js` stores it as the
+ *   string `'undefined'` (`String(value)`), which no inline value would match, so other clients drop their cached copy
+ *   and read back what the server actually stored
  * @returns The frame to broadcast, or null when the call was not a config write
  */
 export function configChangeFrame(
