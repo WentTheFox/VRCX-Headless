@@ -24,6 +24,7 @@ import {
     closeAfterFailedStart,
     quietShutdownErrors,
     readTargetDatabaseVersion,
+    settleWrites,
     shutdownDatabase
 } from './db/database.ts';
 import { assertSqliteVersion } from './db/sqlite-version.ts';
@@ -553,7 +554,9 @@ async function main() {
         try {
             return await runLogin(handle, flags);
         } finally {
-            // Writes whatever is still queued before the connection goes.
+            // Upstream saves the credentials after a read it does not await:
+            // let that land, then write whatever is still queued.
+            await settleWrites(handle);
             await handle.close();
         }
     }
