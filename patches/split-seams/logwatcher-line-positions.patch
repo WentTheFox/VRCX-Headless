@@ -1,0 +1,93 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: LogWatcher reports where each line ends, and can replay from there
+
+The desktop client will forward game-log lines to the server and, after a
+restart or a lost connection, replay the log from the last line the server
+has. Today the only way to say where to start is a time: SetDateTill()
+skips every line at or before it. A time cannot name a line exactly. When
+summer time ends the log's local times repeat for an hour, so lines after
+the change sort before the cursor and are lost or sent twice; several lines
+share one second; and the lines before the cursor are skipped unparsed, so
+a line after it can come out differently (a location with no world name,
+because its "Entering Room" line came before the cursor).
+
+LogWatcher becomes partial, and a fork-owned half (overlay
+Dotnet/LogWatcher.Positions.cs) gives each item the byte offset just after
+its line and replays from a file and an offset: the file's earlier lines
+are parsed for context but not emitted, and earlier files, in creation
+order, are skipped. Lines are read by a fork reader (overlay
+Dotnet/LogLineReader.cs) that knows where each line ends, which
+StreamReader cannot say, and that holds back a last line with no ending
+until VRChat finishes it rather than emitting it cut in two. Get() and
+SetDateTill() otherwise behave as before.
+
+The edits here are the hooks the fork half needs: the reader in the read
+loop, where the next pass resumes, the file skip, the position record in
+AppendLog, and SetDateTill() dropping a start position. They sit inside
+upstream's methods, so they cannot be an alias or an overlay file.
+
+Patch-Topic: split-seams
+Patch-Name: logwatcher-line-positions
+---
+ Dotnet/LogWatcher.cs | 13 ++++++++++---
+ 1 file changed, 10 insertions(+), 3 deletions(-)
+
+diff --git a/Dotnet/LogWatcher.cs b/Dotnet/LogWatcher.cs
+index 554ba74b1a035d4bbbe5b46fea9e3e5fe731202f..4122846513141e0f6c5fdd72eac1b58be3cb90a6 100644
+--- a/Dotnet/LogWatcher.cs
++++ b/Dotnet/LogWatcher.cs
+@@ -18,7 +18,7 @@ namespace VRCX
+     /// <summary>
+     /// Monitors the VRChat log files for changes and provides access to the log data.
+     /// </summary>
+-    public class LogWatcher
++    public partial class LogWatcher
+     {
+         public static readonly LogWatcher Instance;
+         private static readonly Logger logger = LogManager.GetCurrentClassLogger();
+@@ -77,6 +77,7 @@ namespace VRCX
+         public void SetDateTill(string date)
+         {
+             tillDate = DateTime.Parse(date, CultureInfo.InvariantCulture, DateTimeStyles.None).ToUniversalTime();
++            ClearStartPosition();
+             threadActive = true;
+             logger.Info("SetDateTill: {0}", tillDate.ToLocalTime());
+         }
+@@ -138,6 +139,9 @@ namespace VRCX
+                     if (DateTime.Compare(fileInfo.LastWriteTimeUtc, tillDate) < 0)
+                         continue;
+ 
++                    if (IsBeforeStartFile(fileInfos, fileInfo))
++                        continue;
++
+                     if (m_LogContextMap.TryGetValue(fileInfo.Name, out var logContext))
+                     {
+                         deletedNameSet.Remove(fileInfo.Name);
+@@ -176,13 +180,13 @@ namespace VRCX
+             {
+                 using var stream = new FileStream(fileInfo.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 65536, FileOptions.SequentialScan);
+                 stream.Position = logContext.Position;
+-                using var streamReader = new StreamReader(stream, Encoding.UTF8);
++                var streamReader = m_LineReader = new LogLineReader(stream);
+                 while (true)
+                 {
+                     line = streamReader.ReadLine();
+                     if (line == null)
+                     {
+-                        logContext.Position = stream.Position;
++                        logContext.Position = streamReader.Position;
+                         break;
+                     }
+ 
+@@ -287,6 +291,9 @@ namespace VRCX
+ 
+         private void AppendLog(string[] item)
+         {
++            if (!RecordPosition(item))
++                return;
++
+             m_LogListLock.EnterWriteLock();
+             try
+             {

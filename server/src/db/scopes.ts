@@ -27,14 +27,38 @@ export class Scope {
     /** Set once the work it stands for has settled */
     closed = false;
     /**
-     * One entry per statement issued while the scope was open, resolving to
-     * the statement's error or null: never rejecting, so a statement whose
-     * caller dropped its promise is still accounted for here.
+     * The statements issued while the scope was open that have not settled
+     * yet, each resolving to its error or null: never rejecting, so a
+     * statement whose caller dropped its promise is still accounted for. A
+     * statement leaves the set when it settles, so a scope that lives long
+     * (a backfill's batch loop) does not keep every one it ever issued.
      */
     readonly statements: Set<Promise<unknown>> = new Set();
+    /** How many statements the scope has tracked, settled or not */
+    tracked = 0;
+    /** The first failure, in the order the statements were issued */
+    #firstError: { order: number; err: unknown } | null = null;
 
     constructor(lane: Lane = currentLane()) {
         this.lane = lane;
+    }
+
+    /** The first tracked statement to fail, in issue order, or null. */
+    get firstError(): unknown {
+        return this.#firstError?.err ?? null;
+    }
+
+    /** Tracks one statement's outcome: its error, or null. */
+    track(outcome: Promise<unknown>) {
+        const order = this.tracked++;
+        const entry = outcome.then((err) => {
+            this.statements.delete(entry);
+            if (err !== null && (this.#firstError === null || order < this.#firstError.order)) {
+                this.#firstError = { order, err };
+            }
+            return err;
+        });
+        this.statements.add(entry);
     }
 }
 
@@ -52,7 +76,7 @@ export function trackStatement<T>(outcome: T): T {
         return outcome;
     }
     if (outcome !== null && typeof (outcome as PromiseLike<unknown>)?.then === 'function') {
-        scope.statements.add(
+        scope.track(
             Promise.resolve(outcome).then(
                 () => null,
                 (err) => err ?? new Error('A statement failed')
@@ -68,8 +92,8 @@ export function trackStatement<T>(outcome: T): T {
  * @returns The first of them to fail (in the order they were issued), or null
  */
 export async function settled(scope: Scope): Promise<unknown> {
-    const outcomes = await Promise.all(scope.statements);
-    return outcomes.find((outcome) => outcome !== null) ?? null;
+    await Promise.all(scope.statements);
+    return scope.firstError;
 }
 
 /** Runs `fn`, and everything it starts, in `scope`, leaving any scope the caller was in. */

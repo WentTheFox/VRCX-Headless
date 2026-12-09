@@ -231,7 +231,7 @@ describe('WebApiShim', () => {
         await vi.waitUntil(() => savedIn.length > 0);
         expect(savedIn[0]).toBeDefined();
         expect(savedIn[0]).not.toBe(request);
-        expect(request.statements.size).toBe(0);
+        expect(request.tracked).toBe(0);
     });
 
     it('follows redirects and keeps cookies across the hop', async () => {

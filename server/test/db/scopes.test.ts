@@ -9,8 +9,11 @@ import {
     currentLane,
     runAsSeparateCaller,
     runInLane,
+    runInScope,
     Scope,
-    scopeDatabaseCalls
+    scopeDatabaseCalls,
+    settled,
+    trackStatement
 } from '../../src/db/scopes.ts';
 
 const nextTurn = () => new Promise((resolve) => setImmediate(resolve));
@@ -146,5 +149,35 @@ describe('scopeDatabaseCalls', () => {
         const scope = new Scope();
         await callScope.run(scope, () => database.inner());
         expect(scope.closed).toBe(false);
+    });
+});
+
+describe('statement tracking', () => {
+    it('keeps a long-lived scope bounded by what is still pending', async () => {
+        const scope = new Scope('background');
+        await runInScope(scope, async () => {
+            for (let i = 0; i < 500; i += 1) {
+                // oxlint-disable-next-line eslint/no-await-in-loop -- a batch loop, one statement after another
+                await trackStatement(Promise.resolve(i));
+            }
+        });
+        await nextTurn();
+        expect(scope.tracked).toBe(500);
+        expect(scope.statements.size).toBe(0);
+    });
+
+    it('reports the first failure in issue order, after its statement has left the set', async () => {
+        const scope = new Scope('interactive');
+        const first = new Error('first');
+        let failLater: (err: Error) => void = () => {};
+        runInScope(scope, () => {
+            void trackStatement(new Promise((_resolve, reject) => (failLater = reject))).catch(() => {});
+            void trackStatement(Promise.reject(new Error('second'))).catch(() => {});
+        });
+        await nextTurn();
+        expect(scope.statements.size).toBe(1);
+        failLater(first);
+        expect(await settled(scope)).toBe(first);
+        expect(scope.statements.size).toBe(0);
     });
 });

@@ -167,13 +167,37 @@ describe('CookieStore', () => {
             fence: new Int32Array(new SharedArrayBuffer(4))
         });
         const gateway = new Gateway(writer, { monitor: false });
+        // The gateway, with the first cookie write held once it has its value.
+        const written: string[] = [];
+        let releaseFirst: () => void = () => {};
+        const held = new Promise<void>((resolve) => {
+            releaseFirst = resolve;
+        });
+        const sql = {
+            Execute: (statement: string, args?: Record<string, unknown>) => gateway.Execute(statement, args),
+            ExecuteJson: (statement: string, args?: Record<string, unknown>) => gateway.ExecuteJson(statement, args),
+            ExecuteInsert: (statement: string, args?: Record<string, unknown>) =>
+                gateway.ExecuteInsert(statement, args),
+            ExecuteNonQuery: async (statement: string, args?: Record<string, unknown>) => {
+                if (statement.startsWith('INSERT')) {
+                    written.push(String(args['@value']));
+                    if (written.length === 1) {
+                        await held;
+                    }
+                }
+                return gateway.ExecuteNonQuery(statement, args);
+            }
+        };
         try {
-            const store = await new CookieStore().attach(gateway);
+            const store = await new CookieStore().attach(sql);
             store.store(['auth=first; Path=/'], 'https://api.vrchat.cloud/');
             const saving = store.save();
-            // The write is with the worker; this cookie is not in it.
+            await vi.waitUntil(() => written.length === 1);
+            // The first write has its copy of the jar; this cookie is not in it.
             store.store(['twoFactorAuth=second; Path=/'], 'https://api.vrchat.cloud/');
+            releaseFirst();
             await saving;
+            expect(decode(written[0]).map((cookie) => cookie.Name)).toEqual(['auth']);
             expect(store.isDirty).toBe(false);
 
             const reloaded = await (await new CookieStore().attach(gateway)).load();
@@ -185,10 +209,10 @@ describe('CookieStore', () => {
     });
 
     it('never lets an older save land after a newer one', async () => {
-        // A database that runs the first write last, as the priority lanes may.
-        let stored: string | null = null;
+        // A database that would run the first write last, as the priority lanes may.
+        const issued: string[] = [];
+        const landed: string[] = [];
         let releaseFirst: () => void = () => {};
-        let writes = 0;
         const sql = {
             Execute: async () => [],
             ExecuteJson: async () => '[]',
@@ -197,25 +221,30 @@ describe('CookieStore', () => {
                 if (!statement.startsWith('INSERT')) {
                     return 0;
                 }
-                writes += 1;
-                if (writes === 1) {
+                const value = String(args['@value']);
+                issued.push(value);
+                if (issued.length === 1) {
                     await new Promise<void>((resolve) => {
                         releaseFirst = resolve;
                     });
                 }
-                stored = String(args['@value']);
+                landed.push(value);
                 return 1;
             }
         };
+        const values = (encoded: string) => decode(encoded).map((cookie) => cookie.Value);
         const store = await new CookieStore().attach(sql);
         store.store(['auth=old; Path=/'], 'https://api.vrchat.cloud/');
         const older = store.save();
+        await vi.waitUntil(() => issued.length === 1);
+        // The older write holds its snapshot; the jar changes while it is pending.
         store.store(['auth=refreshed; Path=/'], 'https://api.vrchat.cloud/');
         const newer = store.save();
         await new Promise((resolve) => setTimeout(resolve, 10));
         releaseFirst();
         await Promise.all([older, newer]);
-        expect(decode(stored).map((cookie) => cookie.Value)).toEqual(['refreshed']);
+        expect(values(issued[0])).toEqual(['old']);
+        expect(landed.map(values)).toEqual([['old'], ['refreshed']]);
         expect(store.isDirty).toBe(false);
     });
 
