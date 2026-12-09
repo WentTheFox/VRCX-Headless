@@ -59,6 +59,10 @@ jobs:
           cache: pnpm
       - uses: ./.github/actions/install-deps
       - run: pnpm run typecheck
+      # Upstream's JSDoc types against the fork's facades of the upstream
+      # functions it calls; its own project, since the root one types every
+      # upstream export as `any`.
+      - run: pnpm run typecheck:upstream
 
   test_js:
     # The main ruleset requires this name; the suite now runs in vrcx/.

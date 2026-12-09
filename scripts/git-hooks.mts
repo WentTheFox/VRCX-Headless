@@ -71,6 +71,25 @@ const CHECKS: Check[] = [
             files.some((f) => /^(server|client-web|client-desktop|scripts)\/.*\.m?ts$/.test(f) || f === 'tsconfig.json')
     },
     {
+        // Upstream's JSDoc types against the facades. The client shims are in
+        // it too, with the server files they import: upstream imports them,
+        // and with upstream typed they are checked against it.
+        name: 'facade check (tsc)',
+        cmd: 'pnpm',
+        args: ['run', 'typecheck:upstream'],
+        when: (files) =>
+            files.some(
+                (f) =>
+                    /^(overlay|patches|server\/src\/upstream|server\/test\/contract|client-web|client-desktop)\//.test(
+                        f
+                    ) ||
+                    f === 'vrcx' ||
+                    f === 'tsconfig.upstream-contract.json' ||
+                    f === 'server/globals.d.ts' ||
+                    f === 'server/src/rpc-codec.ts'
+            )
+    },
+    {
         name: 'fork lines in upstream files (oxfmt)',
         cmd: 'node',
         args: ['scripts/check-upstream-format.mts'],
