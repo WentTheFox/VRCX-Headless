@@ -60,7 +60,7 @@ describe('server harness', () => {
 
     it("relays the fake's pipeline frames to a scripted client, past the origin check", async () => {
         const client = await connect(server);
-        expect(await client.rpc('config', 'getString', ['lastUserLoggedIn', ''])).toBe(fake.account.id);
+        expect((await client.rpc('config', 'getString', ['lastUserLoggedIn', ''])).value).toBe(fake.account.id);
         await waitFor(() => fake.sockets() > 0, 30_000);
         // Refused with 503 until the server's account is ready.
         let sync = null;

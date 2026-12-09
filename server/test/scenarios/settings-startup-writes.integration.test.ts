@@ -139,7 +139,9 @@ test('a starting client writes only the listed init-time config keys', async () 
         ['setString', ['VRCX_avatarRemoteDatabaseProvider', 'https://avatars.invalid/search']]
     ];
     for (const [method, args] of seed) {
-        await owner.rpc('config', method, args);
+        // A whole-value key's write names the version it was read at.
+        const { version } = await owner.rpc('config', 'getString', [args[0], null]);
+        await owner.rpc('config', method, args, { base: version });
     }
 
     const beforeFirst = storedConfig(server);

@@ -99,7 +99,7 @@ export type ScriptedClient = {
         target: RpcTarget,
         method: string,
         args?: unknown[],
-        options?: { dropReply?: boolean; requestId?: string }
+        options?: { dropReply?: boolean; requestId?: string; base?: number }
     ) => Promise<any>;
     /** The server's record of a request id: `request.status`, with how long the caller has held the id. */
     requestStatus: (requestId: string, heldForMs?: number) => Promise<any>;
@@ -240,14 +240,19 @@ export async function connect(
             body: body === undefined ? undefined : JSON.stringify(body)
         });
 
-    const rpc: ScriptedClient['rpc'] = async (target, method, args = [], { dropReply = false, requestId } = {}) => {
+    const rpc: ScriptedClient['rpc'] = async (
+        target,
+        method,
+        args = [],
+        { dropReply = false, requestId, base } = {}
+    ) => {
         const reply = await send(new URL('/api/rpc', origin), 'POST', {
             headers: {
                 ...sameOriginHeaders(origin, cookie),
                 'X-Vrcx-Client': clientId,
                 ...(requestId ? { 'X-Vrcx-Request': requestId } : {})
             },
-            body: JSON.stringify({ target, method, args }, rpcReplacer),
+            body: JSON.stringify({ target, method, args, ...(base === undefined ? {} : { base }) }, rpcReplacer),
             dropReply
         });
         if (reply === null) {
@@ -255,7 +260,11 @@ export async function connect(
         }
         const parsed = JSON.parse(reply.body || '{}');
         if (reply.status !== 200 || !parsed.ok) {
-            throw new Error(`RPC ${target}.${method} failed: ${reply.status} ${parsed.error ?? reply.body}`);
+            const code = parsed.code ? ` (${parsed.code})` : '';
+            throw Object.assign(
+                new Error(`RPC ${target}.${method} failed${code}: ${reply.status} ${parsed.error ?? reply.body}`),
+                { code: parsed.code, current: parsed.current }
+            );
         }
         return decodeRpcValue(parsed.result);
     };

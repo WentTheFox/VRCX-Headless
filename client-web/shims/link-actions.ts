@@ -67,10 +67,11 @@ export function buildWebLinkActions({
     return {
         applyVrcFrame: (raw) => standIn.deliver(raw),
         applyConfig: (message) => {
-            // Unversioned settings (version 0) apply in the order they arrive.
+            // Applied only when newer than the version this client holds.
             handleConfigFrame({
                 key: message.key,
                 method: message.removed ? 'remove' : 'set',
+                version: message.version,
                 ...('value' in message ? { value: message.value } : {})
             });
         },

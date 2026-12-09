@@ -377,14 +377,23 @@ export function createLink({
         catchUp();
     }
 
-    async function rpc(target: RpcTarget, method: string, args: unknown[] = []): Promise<any> {
+    /**
+     * @param extra Fields of the request beside its arguments: `base`, the version a whole-value setting was read at
+     * @throws An error with the reply's `code`, and `current` with `staleBase`, when the server gave them
+     */
+    async function rpc(
+        target: RpcTarget,
+        method: string,
+        args: unknown[] = [],
+        extra: { base?: number } = {}
+    ): Promise<any> {
         if (state === 'versionMismatch') {
             throw new Error('versionMismatch: this client and the server speak different protocols');
         }
         if (state === 'stopped') {
             throw new Error('The sync link has stopped; reload to reconnect to the VRCX server');
         }
-        const body = JSON.stringify({ target, method, args }, rpcReplacer);
+        const body = JSON.stringify({ target, method, args, ...extra }, rpcReplacer);
         const result = await transport.rpc(
             body,
             { 'X-Vrcx-Client': clientId },
@@ -402,14 +411,21 @@ export function createLink({
         if (result.status === 413) {
             throw new Error(`RPC request too large: ${target}.${method}`);
         }
-        let reply: { ok?: boolean; result?: unknown; error?: string };
+        let reply: { ok?: boolean; result?: unknown; error?: string; code?: string; current?: unknown };
         try {
             reply = JSON.parse(result.body);
         } catch {
             throw new Error(`RPC ${target}.${method} answered ${result.status} without JSON`);
         }
         if (!reply?.ok) {
-            throw new Error(reply?.error ?? 'RPC call failed');
+            const err = new Error(reply?.error ?? 'RPC call failed') as Error & { code?: string; current?: unknown };
+            if (typeof reply?.code === 'string') {
+                err.code = reply.code;
+            }
+            if (reply?.current !== undefined) {
+                err.current = reply.current;
+            }
+            throw err;
         }
         return decodeRpcValue(reply.result);
     }

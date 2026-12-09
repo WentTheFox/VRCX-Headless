@@ -22,15 +22,17 @@ async function startServer(
     options: import('../src/http-server.ts').HttpServerOptions = {}
 ): Promise<{ dir: string; handle: any; server: import('node:http').Server; origin: string; secret: string }> {
     const dir = mkdtempSync(path.join(tmpdir(), `vrcx-headless-http-server-${suffix}-`));
+    const syncHub = options.syncHub ?? createSyncHub();
     const handle = await openDatabase({
         databasePath: path.join(dir, 'VRCX.sqlite3'),
-        create: true
+        create: true,
+        publish: syncHub.publish
     });
     await handle.configRepository.init();
     const secret = generateTotpSecret();
     await setServerTotp(handle, secret);
 
-    const { server } = await createHttpServer(handle, { syncHub: createSyncHub(), ...options });
+    const { server } = await createHttpServer(handle, { ...options, syncHub });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
     const origin = `http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}`;
     return { dir, handle, server, origin, secret };
@@ -649,14 +651,15 @@ describe('/api/rpc — saved logins stay on the server', () => {
         try {
             const read = await rpc('getString', ['savedCredentials', '{}'], 'write-cred-0002');
             expect(read.ok).toBe(true);
-            const clientCopy = JSON.parse(read.result);
+            const clientCopy = JSON.parse(read.result.value);
             expect(clientCopy.usr_a.loginParams.password).toBe(PASSWORD_PLACEHOLDER);
             expect(clientCopy.usr_a).not.toHaveProperty('cookies');
 
             const asObject = await rpc('getObject', ['savedCredentials', {}], 'write-cred-0002');
-            expect(asObject.result.usr_a.loginParams.password).toBe(PASSWORD_PLACEHOLDER);
+            expect(asObject.result.value.usr_a.loginParams.password).toBe(PASSWORD_PLACEHOLDER);
 
-            // What upstream writes back after a login: the copy it read.
+            // What upstream writes back after a login: the copy it read, with what the login changed.
+            clientCopy.usr_a.user.displayName = 'Alpha';
             const write = await rpc('setString', ['savedCredentials', JSON.stringify(clientCopy)], 'write-cred-0002');
             expect(write.ok).toBe(true);
             await new Promise((resolve) => setTimeout(resolve, 150));

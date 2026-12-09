@@ -70,13 +70,13 @@ describe('web link actions', () => {
         await vi.waitFor(() => expect(upstream.wsState.connected).toBe(false));
     });
 
-    it('applies a config message as a set or a remove', () => {
+    it('applies a config message as a set or a remove, with its version', () => {
         const { actions } = build();
-        actions.applyConfig({ t: 'config', seq: 1, key: 'a', value: 2, removed: false, version: 0, by: null } as any);
-        actions.applyConfig({ t: 'config', seq: 2, key: 'b', removed: true, version: 0, by: null } as any);
+        actions.applyConfig({ t: 'config', seq: 1, key: 'a', value: 2, removed: false, version: 3, by: null } as any);
+        actions.applyConfig({ t: 'config', seq: 2, key: 'b', removed: true, version: 4, by: null } as any);
         expect(upstream.handleConfigFrame.mock.calls).toEqual([
-            [{ key: 'a', method: 'set', value: 2 }],
-            [{ key: 'b', method: 'remove' }]
+            [{ key: 'a', method: 'set', value: 2, version: 3 }],
+            [{ key: 'b', method: 'remove', version: 4 }]
         ]);
     });
 

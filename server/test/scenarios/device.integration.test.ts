@@ -331,7 +331,7 @@ scenario(
         expect(reads).toHaveLength(1);
         // The backup is the desktop's: the server stores none and keeps its date.
         expect(await client.rpc('config', 'getString', ['VRCX_VRChatRegistryBackups', '[]'])).toBe(serverBackups);
-        expect(await client.rpc('config', 'getString', ['VRCX_VRChatRegistryLastBackupDate', ''])).toBe(
+        expect((await client.rpc('config', 'getString', ['VRCX_VRChatRegistryLastBackupDate', ''])).value).toBe(
             new Date(0).toJSON()
         );
     }

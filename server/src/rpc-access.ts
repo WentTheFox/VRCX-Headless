@@ -258,6 +258,54 @@ export function checkConfigWrite(method: string, key: unknown): ConfigWriteDecis
     return IGNORED_WRITE_KEYS.has(normalized) || isServerWrittenKey(key) ? 'ignore' : 'allow';
 }
 
+/** Property names a stored JSON value may not hold at any depth: assigned into a store, they could reach a prototype. */
+const PROTOTYPE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function prototypeKeyIn(value: unknown, depth = 0): string | null {
+    if (value === null || typeof value !== 'object' || depth > 64) {
+        return null;
+    }
+    for (const name of Object.keys(value)) {
+        if (PROTOTYPE_KEYS.has(name)) {
+            return name;
+        }
+        const nested = prototypeKeyIn((value as Record<string, unknown>)[name], depth + 1);
+        if (nested !== null) {
+            return nested;
+        }
+    }
+    return null;
+}
+
+/** A string value as the JSON document it holds, or undefined when it holds none. */
+function parsedJson(value: string): unknown {
+    const text = value.trimStart();
+    if (!text.startsWith('{') && !text.startsWith('[')) {
+        return undefined;
+    }
+    try {
+        return JSON.parse(value);
+    } catch {
+        return undefined;
+    }
+}
+
+/**
+ * Why a client's config write may not store `value`, or null when it may: a
+ * JSON value, as an object or as a string holding one, may not name
+ * `__proto__`, `constructor` or `prototype` at any depth.
+ *
+ * @param method A setter from {@link CONFIG_SETTERS}, or `remove`
+ */
+export function checkConfigValue(method: string, key: unknown, value: unknown): string | null {
+    if (method === 'remove') {
+        return null;
+    }
+    const document = typeof value === 'string' ? parsedJson(value) : value;
+    const found = prototypeKeyIn(document);
+    return found === null ? null : `Config value for ${String(key)} may not hold the property ${found}`;
+}
+
 /** The error a client gets for a refused write. */
 export function configWriteRefusal(key: unknown): string {
     if (normalizeConfigKey(key) === normalizeConfigKey(REPO_CONFIG_KEY)) {

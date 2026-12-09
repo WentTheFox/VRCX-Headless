@@ -23,7 +23,7 @@ import {
     type ServerUnderTest
 } from '../harness/index.ts';
 import { scenario } from './scenario.ts';
-import { countRows, scenarioServer, settle, userTable, waitForSignedIn } from './setup.ts';
+import { countRows, queryDatabase, scenarioServer, settle, userTable, waitForSignedIn } from './setup.ts';
 
 const FRIENDS = [1, 2, 3, 4].map((n) => fakeFriend(n, { location: `wrld_00000000-0000-4000-8000-00000000000${n}:1` }));
 const [ALICE, BOB, CAROL, DAVE] = FRIENDS;
@@ -298,14 +298,25 @@ scenario('S34', 'Clients change the same whole-value setting from stale copies',
     const readA = await a.rpc('config', 'getString', [key, '[]']);
     const readB = await b.rpc('config', 'getString', [key, '[]']);
     expect(readA).toMatchObject({ version: expect.any(Number) });
-    await a.rpc('config', 'setString', [key, '["a"]', { base: readA.version }]);
-    await expect(b.rpc('config', 'setString', [key, '["b"]', { base: readB.version }])).rejects.toThrow(/staleBase/);
+    // A value no earlier run left stored, so A's write is a real change.
+    const written = JSON.stringify([`grp_s34_${Date.now()}`]);
+    const accepted = await a.rpc('config', 'setString', [key, written], { base: readA.version });
+    expect(accepted).toEqual({ version: readA.version + 1 });
+    const stale = await b.rpc('config', 'setString', [key, '["b"]'], { base: readB.version }).catch((err) => err);
+    expect(stale.code).toBe('staleBase');
+    expect(stale.current).toEqual({ value: written, version: accepted.version });
     await expect(c.rpc('config', 'setString', [key, '["c"]'])).rejects.toThrow(/staleBase/);
     const current = await d.rpc('config', 'getString', [key, '[]']);
-    await d.rpc('config', 'setString', [key, current.value, { base: current.version }]);
-    const after = await d.rpc('config', 'getString', [key, '[]']);
-    expect(after).toEqual({ value: '["a"]', version: current.version });
+    expect(current).toEqual({ value: written, version: accepted.version });
+    // The value already stored: accepted, and it raises nothing.
+    expect(await d.rpc('config', 'setString', [key, current.value], { base: current.version })).toEqual({
+        version: current.version
+    });
+    expect(await d.rpc('config', 'getString', [key, '[]'])).toEqual({ value: written, version: current.version });
+    await settle(1_000);
     expect(stream.messages.filter((m) => m.t === 'config' && m.key === key)).toHaveLength(1);
+    const stored = queryDatabase(server, `SELECT value FROM configs WHERE key = 'config:${key.toLowerCase()}'`);
+    expect(stored).toEqual([{ value: written }]);
 });
 
 scenario('S38', 'A client opens the profile of a friend whose bio changed', async () => {

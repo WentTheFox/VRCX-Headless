@@ -120,7 +120,10 @@ describe.each(['worker', 'direct'] as const)('with a %s connection', (connection
             return setString.call(this, key, value);
         });
         try {
-            expect(await rpc('config', 'setString', ['VRCX_settledTest', 'on'])).toEqual({ ok: true, result: null });
+            expect(await rpc('config', 'setString', ['VRCX_settledTest', 'on'])).toEqual({
+                ok: true,
+                result: { version: expect.any(Number) }
+            });
             await vi.waitUntil(() => watcherWrite !== null);
             expect(await watcherWrite).toBe('failed');
             expect(watcherScope?.closed).toBe(true);

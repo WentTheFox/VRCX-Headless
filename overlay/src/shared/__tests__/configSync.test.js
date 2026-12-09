@@ -21,8 +21,8 @@ afterEach(() => vi.useRealTimers());
 
 describe('handleConfigFrame', () => {
     it('refreshes the config cache and asks for a reload', () => {
-        handleConfigFrame({ key: 'VRCX_a', method: 'setBool', value: true });
-        expect(configRepository.applyRemote).toHaveBeenCalledWith('VRCX_a', false, true, true);
+        handleConfigFrame({ key: 'VRCX_a', method: 'setBool', value: true, version: 2 });
+        expect(configRepository.applyRemote).toHaveBeenCalledWith('VRCX_a', false, true, true, 2);
         vi.advanceTimersByTime(500);
         expect(toast.info).toHaveBeenCalledTimes(1);
         const [, options] = toast.info.mock.calls[0];
@@ -40,9 +40,16 @@ describe('handleConfigFrame', () => {
 
     it('treats a removal and an omitted value as "forget the cached value"', () => {
         handleConfigFrame({ key: 'k', method: 'remove' });
-        expect(configRepository.applyRemote).toHaveBeenLastCalledWith('k', true, false, undefined);
+        expect(configRepository.applyRemote).toHaveBeenLastCalledWith('k', true, false, undefined, undefined);
         handleConfigFrame({ key: 'big', method: 'setString' });
-        expect(configRepository.applyRemote).toHaveBeenLastCalledWith('big', false, false, undefined);
+        expect(configRepository.applyRemote).toHaveBeenLastCalledWith('big', false, false, undefined, undefined);
+    });
+
+    it('does nothing more for a message no newer than the version the cache holds', () => {
+        configRepository.applyRemote.mockReturnValueOnce(false);
+        handleConfigFrame({ key: 'VRCX_old', method: 'setString', value: 'x', version: 1 });
+        vi.advanceTimersByTime(500);
+        expect(toast.info).not.toHaveBeenCalled();
     });
 
     it('ignores malformed frames', () => {

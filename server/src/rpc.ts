@@ -44,6 +44,7 @@ import { getFreshEntity, getStoredEntity } from './entity-cache.ts';
 import { log } from './log.ts';
 import {
     buildExecutePolicy,
+    checkConfigValue,
     checkConfigWrite,
     CONFIG_GETTERS,
     configWriteRefusal,
@@ -60,6 +61,7 @@ import { checkDbArguments, limitDbArguments, refuseDbMethod, resolveInitUserTabl
 import { isSavedCredentialsJson, mergeSavedCredentials } from './saved-credentials.ts';
 import { getUpdateInfo } from './update-release.ts';
 import { getStoredUser } from './user-cache.ts';
+import { checkBase, isConfigWrite, StaleBaseError, type ConfigVersionReader } from './db/config-versions.ts';
 import { Gateway } from './db/gateway.ts';
 import { runInScope, Scope, settled } from './db/scopes.ts';
 import { isWrappedUserWrite } from './db/user-writes.ts';
@@ -164,11 +166,28 @@ async function fetchJarUserId(): Promise<string | null> {
     }
 }
 
+/** A reply: `code` and `current` come with a refused whole-value write (`staleBase`). */
+export type RpcDispatchReply = {
+    ok: boolean;
+    result?: any;
+    error?: string;
+    code?: 'staleBase';
+    current?: { value: unknown; version: number };
+};
+
+/** Versions for a handle opened read-only, which has none: every key reads as version 0. */
+function unversioned(configRepository: Record<string, any>): ConfigVersionReader {
+    return {
+        getVersion: async () => 0,
+        readStored: async (key) => (await configRepository.getString?.(key, null)) ?? null
+    };
+}
+
 export async function dispatchRpc(
     handle: import('./db/database.ts').DatabaseHandle,
     request: { target?: unknown; method?: unknown; args?: unknown },
     options: DispatchOptions = {}
-): Promise<{ ok: boolean; result?: any; error?: string }> {
+): Promise<RpcDispatchReply> {
     const { target, method, args } = request ?? {};
 
     // Own keys only: `target in targets` is also true for every name on
@@ -213,27 +232,53 @@ export async function dispatchRpc(
         if (decision === 'refuse') {
             return { ok: false, error: configWriteRefusal(key) };
         }
+        const versions = handle.configVersions ?? unversioned(targetObject);
         if (decision === 'ignore') {
             noteIgnoredConfigWrite(method, key);
-            return { ok: true, result: null };
+            return settle(async () => ({ version: await versions.getVersion(key) }), { waitForStatements: true });
         }
         if (CONFIG_GETTERS.includes(method)) {
-            return settle(() => readConfigForClient(targetObject, method, key, decodedArgs[1]), {
-                waitForStatements: true
-            });
+            // The version beside the value, so the client has a base for any write it bases on what it read.
+            return settle(
+                async () => ({
+                    value: await readConfigForClient(targetObject, method, key, decodedArgs[1]),
+                    version: await versions.getVersion(key)
+                }),
+                { waitForStatements: true }
+            );
         }
-        if (method === 'setString' && isSavedCredentialsKey(key)) {
-            if (!isSavedCredentialsJson(decodedArgs[1])) {
+        if (isConfigWrite(method)) {
+            // As sent: decoding builds new objects, on which a `__proto__` key is no longer an own property.
+            const refusal = checkConfigValue(method, key, Array.isArray(args) ? args[1] : undefined);
+            if (refusal) {
+                return { ok: false, error: refusal };
+            }
+            if (method === 'setString' && isSavedCredentialsKey(key) && !isSavedCredentialsJson(decodedArgs[1])) {
                 // Merging anything else would read as "no saved logins" and delete them all.
                 return { ok: false, error: 'savedCredentials must be a JSON object' };
             }
-            return settle(
-                async () => {
+            const write = async () => {
+                await checkBase(versions, targetObject, method, decodedArgs, (request as { base?: unknown }).base);
+                if (method === 'setString' && isSavedCredentialsKey(key)) {
                     const stored = await targetObject.getString(key, null);
                     await targetObject.setString(key, mergeSavedCredentials(stored, decodedArgs[1]));
-                },
-                { waitForStatements: true }
-            );
+                } else {
+                    await fn.apply(targetObject, decodedArgs);
+                }
+                return { version: await versions.getVersion(key) };
+            };
+            if (handle.sql instanceof Gateway) {
+                // The value, its version and the request's record are stored together or not at all.
+                const gateway = handle.sql;
+                const record = options.recordInTransaction;
+                const beforeCommit =
+                    record === undefined ? undefined : (result: unknown) => record({ ok: true, result });
+                return settle((scope) => gateway.runInTransaction(scope, write, { beforeCommit }), {
+                    waitForStatements: true,
+                    committed: true
+                });
+            }
+            return settle(write, { waitForStatements: true });
         }
     }
     if (target === 'webapi' && method === 'Execute') {
@@ -316,14 +361,17 @@ export async function dispatchRpc(
 async function settle(
     run: (scope: Scope) => unknown,
     { waitForStatements = false, committed = false }: { waitForStatements?: boolean; committed?: boolean } = {}
-): Promise<{ ok: boolean; result?: any; error?: string }> {
+): Promise<RpcDispatchReply> {
     const scope = new Scope('interactive');
-    let reply: { ok: boolean; result?: any; error?: string };
+    let reply: RpcDispatchReply;
     try {
         const result = await runInScope(scope, () => run(scope));
         reply = { ok: true, result: result === undefined ? null : result };
     } catch (err) {
-        reply = { ok: false, error: errorText(err) };
+        reply =
+            err instanceof StaleBaseError
+                ? { ok: false, error: errorText(err), code: err.code, current: err.current }
+                : { ok: false, error: errorText(err) };
     } finally {
         // What the call leaves running from here on is not part of it.
         scope.closed = true;

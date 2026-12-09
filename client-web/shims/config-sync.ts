@@ -14,6 +14,7 @@ import { toast } from 'vue-sonner';
 import configRepository from '../../vrcx/src/services/config.js';
 
 import type { ClientConfigRepository } from './config.ts';
+import { setStaleBaseHandler } from './config-repository.ts';
 
 const TOAST_ID = 'headless-config-changed';
 const TOAST_DEBOUNCE_MS = 400;
@@ -97,30 +98,59 @@ export async function revalidateConfigCache(): Promise<string[]> {
     return [...changed];
 }
 
-/**
- * @param frame A `config` message, as a set or a remove
- */
-export function handleConfigFrame(frame: { key?: unknown; method?: unknown; value?: unknown }) {
-    if (typeof frame?.key !== 'string' || typeof frame.method !== 'string') {
-        return;
-    }
-    const removed = frame.method === 'remove';
-    const hasValue = !removed && 'value' in frame;
-    // Only the client shims' repository has `applyRemote`; upstream's, which
-    // this import names before the client build aliases it, does not.
-    (configRepository as RemoteApplier).applyRemote?.(frame.key, removed, hasValue, frame.value);
-    const live = liveSettings.filter((entry) => entry.matches(frame.key as string));
+/** Runs the live settings registered for `key`; false when none handled it and the page needs a reload. */
+function applyLive(key: string, value: unknown, removed: boolean): boolean {
+    const live = liveSettings.filter((entry) => entry.matches(key));
     let handled = live.length > 0;
     for (const entry of live) {
         try {
-            if (entry.apply(frame.key, frame.value, removed) === false) {
+            if (entry.apply(key, value, removed) === false) {
                 handled = false;
             }
         } catch {
             handled = false;
         }
     }
-    if (!handled) {
+    return handled;
+}
+
+/**
+ * @param frame A `config` message, as a set or a remove, with the key's version after it
+ */
+export function handleConfigFrame(frame: { key?: unknown; method?: unknown; value?: unknown; version?: unknown }) {
+    if (typeof frame?.key !== 'string' || typeof frame.method !== 'string') {
+        return;
+    }
+    const removed = frame.method === 'remove';
+    const hasValue = !removed && 'value' in frame;
+    const version = typeof frame.version === 'number' ? frame.version : undefined;
+    // Only the client shims' repository has `applyRemote`; upstream's, which
+    // this import names before the client build aliases it, does not.
+    const applied = (configRepository as RemoteApplier).applyRemote?.(
+        frame.key,
+        removed,
+        hasValue,
+        frame.value,
+        version
+    );
+    if (applied === false) {
+        // A late message: this client already holds this version or a newer one.
+        return;
+    }
+    if (!applyLive(frame.key, frame.value, removed)) {
         promptReload();
     }
 }
+
+/**
+ * A whole-value write this client made was refused because another client
+ * changed the key first. The repository has put the server's value in its
+ * cache; this shows it.
+ */
+export function handleStaleBase(key: string, current: { value: unknown; version: number }) {
+    if (!applyLive(key, current.value, false)) {
+        promptReload();
+    }
+}
+
+setStaleBaseHandler(handleStaleBase);

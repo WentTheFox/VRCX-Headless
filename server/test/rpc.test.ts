@@ -86,7 +86,7 @@ describe('dispatchRpc', () => {
             method: 'getString',
             args: ['known', '']
         });
-        expect(result).toEqual({ ok: true, result: 'value' });
+        expect(result).toEqual({ ok: true, result: { value: 'value', version: 0 } });
     });
 
     it('normalises an undefined return to null', async () => {
@@ -530,7 +530,7 @@ describe('dispatchRpc update repository key', () => {
             method: 'getString',
             args: ['VRCX_forkUpdateRepo', '']
         });
-        expect(result).toEqual({ ok: true, result: 'me/my-fork' });
+        expect(result).toEqual({ ok: true, result: { value: 'me/my-fork', version: 0 } });
     });
 
     it('lets the write through when the operator allows clients to choose', async () => {
@@ -672,14 +672,14 @@ describe('dispatchRpc config keys', () => {
         for (const method of ['getString', 'getObject', 'getArray']) {
             expect(await dispatchRpc(handle, { target: 'config', method, args: [key, 'fallback'] })).toEqual({
                 ok: true,
-                result: 'fallback'
+                result: { value: 'fallback', version: 0 }
             });
         }
         // An array key stores under the same name (`String(['k'])`).
         expect(await dispatchRpc(handle, { target: 'config', method: 'getString', args: [[key], 'fallback'] })).toEqual(
             {
                 ok: true,
-                result: 'fallback'
+                result: { value: 'fallback', version: 0 }
             }
         );
     });
@@ -719,7 +719,7 @@ describe('dispatchRpc config keys', () => {
             method,
             args: value === undefined ? [key] : [key, value]
         });
-        expect(result).toEqual({ ok: true, result: null });
+        expect(result).toEqual({ ok: true, result: { version: 0 } });
         expect(stored.get('vrcx_databaseversion')).toBe(16);
         expect(stored.get('enableprimarypassword')).toBe(false);
     });
@@ -730,7 +730,7 @@ describe('dispatchRpc config keys', () => {
             await dispatchRpc(handle, { target: 'config', method: 'getBool', args: ['enablePrimaryPassword', false] })
         ).toEqual({
             ok: true,
-            result: false
+            result: { value: false, version: 0 }
         });
     });
 
@@ -763,7 +763,7 @@ describe('dispatchRpc config keys', () => {
             await dispatchRpc(handle, { target: 'config', method: 'getString', args: ['lastUserLoggedIn', ''] })
         ).toEqual({
             ok: true,
-            result: 'usr_1'
+            result: { value: 'usr_1', version: 0 }
         });
         expect((await dispatchRpc(handle, { target: 'config', method: 'remove', args: ['lastUserLoggedIn'] })).ok).toBe(
             true

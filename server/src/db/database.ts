@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { installCommitGate, type GatePublish } from '../commit/gate.ts';
+import type { ConfigMessageBody } from '../config-sync.ts';
 import { loadDiscordIds } from '../discord-ids.ts';
 import { installEntityCacheBackfill } from '../entity-cache-backfill.ts';
 import { installFeedDedup } from '../feed-dedup.ts';
@@ -17,6 +18,7 @@ import { releaseLock } from '../lock.ts';
 import { log } from '../log.ts';
 import { resolveDatabasePath } from '../paths.ts';
 import { installSQLiteGlobal, SQLiteShim } from './connection.ts';
+import { createConfigVersionTable, installConfigVersions, type ConfigVersionReader } from './config-versions.ts';
 import { setFence } from './fence.ts';
 import { Gateway, ShutdownError } from './gateway.ts';
 import { startCheckpoints } from './maintenance.ts';
@@ -66,6 +68,8 @@ export type DatabaseHandle = {
     database: Record<string, Function>;
     dbVars: { userId: string; userPrefix: string; maxTableSize: number; searchTableSize: number };
     configRepository: any;
+    /** Each config key's version and stored string; absent for a read-only open */
+    configVersions?: ConfigVersionReader;
     /**
      * With a direct connection, closes it at once. With the worker: stops
      * accepting statements, waits for those queued (at most `deadlineMs`),
@@ -83,7 +87,8 @@ export type DatabaseHandle = {
  *   `checkpoints` (worker only) checkpoints the write-ahead log on a timer, for
  *   a process that keeps the database open (`maintenance.ts`). `publish`
  *   installs the commit gate (`commit/gate.ts`), which hands it each stored
- *   row and changed set the sync channel announces.
+ *   row and changed set the sync channel announces, and each committed config
+ *   write that changes a value (`config-versions.ts`).
  */
 export async function openDatabase(
     options: {
@@ -93,7 +98,7 @@ export async function openDatabase(
         connection?: 'direct' | 'worker';
         onWriterExit?: (err: Error) => void;
         checkpoints?: boolean;
-        publish?: GatePublish;
+        publish?: GatePublish & ((message: ConfigMessageBody) => unknown);
     } = {}
 ): Promise<DatabaseHandle> {
     const resolved = resolveDatabasePath();
@@ -158,6 +163,11 @@ export async function openDatabase(
             return closeDatabase(closeOptions);
         };
     }
+    let configVersions: ConfigVersionReader | undefined;
+    if (options.readOnly !== true) {
+        await createConfigVersionTable(sql);
+        configVersions = installConfigVersions(configRepository, { sql, publish: options.publish });
+    }
     installFeedDedup(database, dbVars);
     // After the dedup wrapper, so a collapsed duplicate event still upserts once.
     installSeenAvatars(database, dbVars);
@@ -176,6 +186,7 @@ export async function openDatabase(
         database,
         dbVars,
         configRepository,
+        configVersions,
         close
     };
 }
