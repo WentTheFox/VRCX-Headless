@@ -351,11 +351,11 @@ function startApp() {
 }
 
 void (async () => {
-    if (await refreshSession()) {
-        startApp();
-        return;
-    }
     try {
+        if (await refreshSession()) {
+            startApp();
+            return;
+        }
         const status = await checkTotpSetupNeeded();
         if (status.needed) {
             renderSetupForm(status.secret, status.uri);
