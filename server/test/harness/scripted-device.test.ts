@@ -5,6 +5,7 @@
  * with `restart`. The real routes are tested by the device scenarios.
  */
 import http from 'node:http';
+import net from 'node:net';
 import type { AddressInfo } from 'node:net';
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -295,4 +296,77 @@ describe('scripted device', () => {
             rmSync(dir, { recursive: true, force: true });
         }
     });
+
+    describe('the types the reader forwards', () => {
+        // The device-only types, from the reader's rules; `vrc-quit` among them is still forwarded.
+        const DEVICE_ONLY = new Set([
+            'screenshot',
+            'api-request',
+            'sticker-spawn',
+            'udon-exception',
+            'video-sync',
+            'avatar-change',
+            'photon-id'
+        ]);
+
+        it('numbers a fixture as the reader would: device-only lines take no number, vrc-quit does', () => {
+            const lines = fixtureLines('output_log_2026-02-14_19-58-02');
+            const forwarded = lines.filter((item) => !DEVICE_ONLY.has(item[2]));
+            // The fixture has lines of both kinds, or this test proves nothing.
+            expect(forwarded.length).toBeLessThan(lines.length);
+            expect(lines.some((item) => item[2] === 'avatar-change')).toBe(true);
+
+            const device = createScriptedDevice({ server: { origin, totpSecret } });
+            const events = device.queueLines(lines, { replay: true });
+            expect(events.map((event) => (event.kind === 'log' ? event.item : null))).toEqual(forwarded);
+            expect(events.map((event) => event.n)).toEqual(forwarded.map((_, i) => i + 1));
+        });
+
+        it('forwards vrc-quit and drops the other device-only types', () => {
+            const device = createScriptedDevice({ server: { origin, totpSecret } });
+            const typed = (type: string, second: number) => [...line(second).slice(0, 2), type];
+            const events = device.queueLines([
+                typed('screenshot', 1),
+                typed('vrc-quit', 2),
+                typed('avatar-change', 3),
+                typed('location', 4)
+            ]);
+            expect(events.map((event) => event.kind === 'log' && event.item[2])).toEqual(['vrc-quit', 'location']);
+            expect(events.map((event) => event.n)).toEqual([1, 2]);
+        });
+
+        it('drops device-only lines from a replay at start', async () => {
+            const lines = [line(20), [...line(30).slice(0, 2), 'screenshot', 'x.png'], line(40)];
+            const device = createScriptedDevice({ server: { origin, totpSecret }, lines });
+            await device.start();
+            const logs = device.outbox.filter((event) => event.kind === 'log');
+            expect(logs.map((event) => event.item[1])).toEqual([line(20)[1], line(40)[1]]);
+        });
+
+        it('queues raw lines exactly as given, for tests of what the server refuses', () => {
+            const device = createScriptedDevice({ server: { origin, totpSecret } });
+            const events = device.queueRawLines([[...line(1).slice(0, 2), 'avatar-change'], ['not a line']]);
+            expect(events.map((event) => event.kind === 'log' && event.item)).toEqual([
+                [...line(1).slice(0, 2), 'avatar-change'],
+                ['not a line']
+            ]);
+        });
+    });
+
+    it('fails a request whose reply it means to drop when the connection is refused', async () => {
+        const closed = await new Promise<number>((resolve) => {
+            const probe = net.createServer();
+            probe.listen(0, '127.0.0.1', () => {
+                const { port } = probe.address() as AddressInfo;
+                probe.close(() => resolve(port));
+            });
+        });
+        const device = createScriptedDevice({
+            server: { origin: `http://127.0.0.1:${closed}`, totpSecret },
+            token: TOKEN
+        });
+        device.queueLines([line(1)]);
+        await expect(device.sendBatch({ dropReply: true })).rejects.toMatchObject({ code: 'ECONNREFUSED' });
+        await expect(device.sendBatch()).rejects.toMatchObject({ code: 'ECONNREFUSED' });
+    }, 10_000);
 });

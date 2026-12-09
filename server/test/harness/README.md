@@ -67,6 +67,7 @@ await device.start({ carried }); // replayed lines, then the carried events (a s
 ```
 
 - Input lines are LogWatcher's own output: `fixtureLines(name)` reads a fixture's `.expected.json` (`tests/fixtures/vrchat-logs/`), and `readLogDump(file)` reads the output of `tests/dotnet/LogDump` for any log directory.
+- `queueLines` drops the types only the desktop needs (all but `vrc-quit`) before they take a number, as the reader does; `queueRawLines` queues lines exactly as given, for tests of what the server does with a device-only or malformed line.
 - `device.requests` lists every device request with its status and reply. A route that answers anything but a 200 with JSON throws a `DeviceRequestError`: until the server has the device routes, every call does, which is what the device scenarios' expected failures rely on.
 - The message types are local (`device-types.ts`) until the protocol's shared schemas exist.
 
@@ -82,7 +83,7 @@ await device.start({ carried }); // replayed lines, then the carried events (a s
 node server/test/harness/large-db.ts --out=<path> [--seed=1] [--friends=3000] [--years=4]
 ```
 
-The integration workflow caches the file between runs (keyed on the generator, the seed and upstream's schema) and passes its path to the large-database scenarios in `VRCX_LARGE_DATABASE`.
+A scenario or benchmark gets it with `largeDatabase()`, which returns the file in `VRCX_LARGE_DATABASE` or generates one, and starts a server on a copy with `prepareTemplateDatabase(fake, { database })`; S13 checks the server has it open. The integration workflow caches the file between runs (keyed on the generator, the seed and upstream's schema) and passes its path to the large-database scenarios in `VRCX_LARGE_DATABASE`.
 
 ## Benchmarks
 

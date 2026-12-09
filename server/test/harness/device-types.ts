@@ -62,6 +62,26 @@ export type DeviceBatchReply = DeviceBatchAcked | DeviceBatchRestart;
 export const READER_BATCH_MAX = 500;
 export const SERVER_BATCH_MAX = 1000;
 
+/**
+ * Log line types only the desktop needs. The reader drops them before they reach the outbox, so they take no number,
+ * except `vrc-quit`, which it forwards because it ends a past session in a replay.
+ */
+export const DEVICE_ONLY_TYPES: ReadonlySet<string> = new Set([
+    'screenshot',
+    'api-request',
+    'sticker-spawn',
+    'vrc-quit',
+    'udon-exception',
+    'video-sync',
+    'avatar-change',
+    'photon-id'
+]);
+
+/** Whether the reader forwards a line of this type to the server. */
+export function isForwardedType(type: string): boolean {
+    return type === 'vrc-quit' || !DEVICE_ONLY_TYPES.has(type);
+}
+
 export const DEVICE_ROUTES = {
     hello: '/api/device/hello',
     events: '/api/device/events',

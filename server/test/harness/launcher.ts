@@ -335,6 +335,28 @@ async function startServerIn(
     };
 }
 
+/**
+ * Waits until a server started with `LOOP_MONITOR` has gone a whole `quietMs` with no event-loop block of
+ * `thresholdMs` or more, so a measurement that follows is not mixed with boot's own work.
+ */
+export async function waitForQuietLoop(
+    server: ServerUnderTest,
+    { quietMs = 1_000, thresholdMs = 20, timeoutMs = 120_000 } = {}
+): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+        const mark = server.logs().length;
+        await new Promise((resolve) => setTimeout(resolve, quietMs));
+        const longest = longestLoopBlock(server.logs().slice(mark));
+        if (longest !== null && longest < thresholdMs) {
+            return;
+        }
+        if (Date.now() > deadline) {
+            throw new Error(`The server's event loop was not quiet for ${quietMs} ms within ${timeoutMs} ms`);
+        }
+    }
+}
+
 /** The preload that reports event-loop blocks; pass it in `startServer`'s `preloads`. */
 export const LOOP_MONITOR = './server/test/harness/loop-monitor.mts';
 

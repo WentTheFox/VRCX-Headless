@@ -25,7 +25,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { parseArgs } from 'node:util';
 
 import { DEFAULT_ACCOUNT } from './fake-vrchat.ts';
-import { clientEnv, runCli } from './launcher.ts';
+import { clientEnv, makeScratchDir, runCli } from './launcher.ts';
 
 /** The seed the workflows cache their file under. Change it and every cached file is rebuilt. */
 export const LARGE_DATABASE_SEED = 1;
@@ -613,6 +613,28 @@ export async function generateLargeDatabase(options: LargeDatabaseOptions): Prom
         db.close();
     }
     return { path: file, userId, userPrefix: prefix, rows };
+}
+
+/**
+ * The large database for a scenario or benchmark: the file in `VRCX_LARGE_DATABASE` (the workflows' cached copy),
+ * else one generated now into a temporary directory, which `remove` deletes. Callers copy it before writing.
+ */
+export async function largeDatabase(): Promise<{ path: string; remove: () => void }> {
+    const cached = process.env.VRCX_LARGE_DATABASE;
+    if (cached) {
+        if (!existsSync(cached)) {
+            throw new Error(`VRCX_LARGE_DATABASE names ${cached}, which does not exist`);
+        }
+        return { path: cached, remove: () => {} };
+    }
+    const scratch = makeScratchDir('vrcx-large-db-');
+    try {
+        const summary = await generateLargeDatabase({ seed: LARGE_DATABASE_SEED, path: scratch.databasePath });
+        return { path: summary.path, remove: scratch.remove };
+    } catch (err) {
+        scratch.remove();
+        throw err;
+    }
 }
 
 /** SHA-256 of a file, hex. */

@@ -23,20 +23,18 @@
  *     node server/test/benchmarks/frame-delay.bench.ts [--db=<large database>] [--out=<results.json>] [--statement-ms=2000]
  */
 import { writeFileSync } from 'node:fs';
-import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 import {
     connect,
-    generateLargeDatabase,
-    LARGE_DATABASE_SEED,
-    makeScratchDir,
+    largeDatabase,
     LOOP_MONITOR,
     longestLoopBlock,
     prepareTemplateDatabase,
     startFakeVRChat,
     startServer,
-    waitFor
+    waitFor,
+    waitForQuietLoop
 } from '../harness/index.ts';
 import { calibrateLongStatement } from '../harness/long-statement.ts';
 import { environment, type BenchmarkResult } from './environment.ts';
@@ -78,13 +76,8 @@ function summarise(delays: number[]) {
 const count = calibrateLongStatement(statementMs);
 console.log(`A recursive count to ${count} takes about ${statementMs} ms here`);
 
-let database = values.db ?? process.env.VRCX_LARGE_DATABASE;
-const generated = database ? null : makeScratchDir('vrcx-bench-frames-');
-if (generated) {
-    console.log('Generating the large database...');
-    database = path.join(generated.dir, 'VRCX.sqlite3');
-    await generateLargeDatabase({ seed: LARGE_DATABASE_SEED, path: database });
-}
+const generated = values.db ? null : await largeDatabase();
+const database = values.db ?? generated.path;
 
 const fake = await startFakeVRChat();
 const template = await prepareTemplateDatabase(fake, { database });
@@ -96,12 +89,7 @@ try {
     await fake.waitForSocket(60_000);
     // Let boot's own work settle first: on the large database, the friend list the fake reports differs from the one
     // stored, and the server reconciles them. Wait for a quiet second, as the event-loop monitor reports it.
-    await waitFor(async () => {
-        const mark = server.logs().length;
-        await idle(1_000);
-        const longest = longestLoopBlock(server.logs().slice(mark));
-        return longest !== null && longest < 20;
-    }, 120_000);
+    await waitForQuietLoop(server);
 
     const sentAt = new Map<string, number>();
     const receivedAt = new Map<string, number>();

@@ -24,6 +24,7 @@ import path from 'node:path';
 import { generateTotpCode } from '../../src/totp.ts';
 import {
     DEVICE_ROUTES,
+    isForwardedType,
     READER_BATCH_MAX,
     type DeviceBatch,
     type DeviceBatchReply,
@@ -126,7 +127,13 @@ export type ScriptedDevice = {
      * lines are always kept.
      */
     start: (options?: { carried?: CarriedEvent[] }) => Promise<DeviceHelloReply>;
+    /**
+     * Queues log lines as the reader does: device-only types (all but `vrc-quit`) are dropped before they take a
+     * number.
+     */
     queueLines: (lines: DeviceLine[], options?: { replay?: boolean }) => DeviceEvent[];
+    /** Queues log lines exactly as given, device-only or malformed, for tests of what the server does with them. */
+    queueRawLines: (lines: DeviceLine[], options?: { replay?: boolean }) => DeviceEvent[];
     queueNotifications: (lines: DeviceLine[]) => DeviceEvent[];
     /** A game-state change: updates the device's state and queues a `state` event. */
     queueState: (state: Partial<GameState> & { at?: string; initial?: boolean }) => DeviceStateEvent;
@@ -201,11 +208,19 @@ function post(url: URL, headers: Record<string, string>, body: string, dropReply
             }
         });
         if (dropReply) {
+            // The request is cut on purpose once written; only the error that cut causes is expected. A failure
+            // before then (a refused connection, a reset) means the server never got the request.
+            let cut = false;
             req.once('finish', () => {
+                cut = true;
                 req.destroy();
                 resolve(null);
             });
-            req.once('error', () => {});
+            req.on('error', (err) => {
+                if (!cut) {
+                    reject(err);
+                }
+            });
         } else {
             req.once('error', reject);
             req.once('response', (res) => {
@@ -302,7 +317,14 @@ export function createScriptedDevice(options: ScriptedDeviceOptions): ScriptedDe
         return number({ kind: 'state', at: at ?? new Date().toISOString(), initial, ...state }) as DeviceStateEvent;
     }
 
-    function queueLines(items: DeviceLine[], { replay = false }: { replay?: boolean } = {}) {
+    function queueLines(items: DeviceLine[], queueOptions: { replay?: boolean } = {}) {
+        return queueRawLines(
+            items.filter((item) => isForwardedType(item[2])),
+            queueOptions
+        );
+    }
+
+    function queueRawLines(items: DeviceLine[], { replay = false }: { replay?: boolean } = {}) {
         for (const item of items) {
             newestLine = Math.max(newestLine, lineTime(item));
         }
@@ -381,7 +403,7 @@ export function createScriptedDevice(options: ScriptedDeviceOptions): ScriptedDe
             // LogWatcher is started a second before the cursor and skips lines at or before that time; the reader then
             // drops what it has already forwarded.
             const from = Math.max(Date.parse(reply.cursor) - 1000, newestLine);
-            const replayed = lines.filter((line) => lineTime(line) > from);
+            const replayed = lines.filter((line) => lineTime(line) > from && isForwardedType(line[2]));
             queueLines(replayed, { replay: true });
             const replayEnd = Math.max(Number.NEGATIVE_INFINITY, ...replayed.map(lineTime));
             for (const event of carried) {
@@ -395,6 +417,7 @@ export function createScriptedDevice(options: ScriptedDeviceOptions): ScriptedDe
             return reply;
         },
         queueLines,
+        queueRawLines,
         queueCrashRelaunch,
         queueNotifications: (items) => queueEvents(items.map((item) => ({ kind: 'notification-log', item }))),
         queueState,
