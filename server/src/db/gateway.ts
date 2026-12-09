@@ -39,7 +39,7 @@ import { log } from '../log.ts';
 import { normaliseArgs, type BindValue, type SQLiteArgs, type StatementMethod } from './driver.ts';
 import { FENCE_MESSAGE, isFenced } from './fence.ts';
 import { GatewayStats, type GatewayFigures } from './gateway-stats.ts';
-import { callScope, currentLane, type Lane, type Scope } from './scopes.ts';
+import { callScope, currentLane, trackStatement, type Lane, type Scope } from './scopes.ts';
 import type { CheckpointMode, WriterReply } from './worker-protocol.ts';
 import { replyError, type WriterCall, type WriterClient } from './writer-client.ts';
 
@@ -286,13 +286,24 @@ export class Gateway {
         await this.#writer.close(closeDeadlineMs);
     }
 
+    /** Holds a statement, counted as part of the caller's scope (`trackStatement`). */
     #submit(
         kind: Held['kind'],
         method: StatementMethod | undefined,
         sql: string,
         args: SQLiteArgs,
         checkpoint: { mode?: CheckpointMode; busyTimeoutMs?: number } = {}
-    ) {
+    ): Promise<unknown> {
+        return trackStatement(this.#hold(kind, method, sql, args, checkpoint));
+    }
+
+    #hold(
+        kind: Held['kind'],
+        method: StatementMethod | undefined,
+        sql: string,
+        args: SQLiteArgs,
+        checkpoint: { mode?: CheckpointMode; busyTimeoutMs?: number }
+    ): Promise<unknown> {
         if (this.#dead !== null) {
             return Promise.reject(this.#dead);
         }

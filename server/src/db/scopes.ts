@@ -26,10 +26,62 @@ export class Scope {
     readonly lane: Lane;
     /** Set once the work it stands for has settled */
     closed = false;
+    /**
+     * One entry per statement issued while the scope was open, resolving to
+     * the statement's error or null: never rejecting, so a statement whose
+     * caller dropped its promise is still accounted for here.
+     */
+    readonly statements: Set<Promise<unknown>> = new Set();
 
     constructor(lane: Lane = currentLane()) {
         this.lane = lane;
     }
+}
+
+/**
+ * Counts a statement as part of the current scope's work, if a scope is open.
+ * Both kinds of `window.SQLite` call this for every statement they are given.
+ *
+ * @param outcome The statement's result: a value, or a promise of one
+ * @returns `outcome`, unchanged
+ */
+export function trackStatement<T>(outcome: T): T {
+    const scope = callScope.getStore();
+    if (scope === undefined || scope.closed) {
+        return outcome;
+    }
+    if (outcome !== null && typeof (outcome as PromiseLike<unknown>)?.then === 'function') {
+        scope.statements.add(
+            Promise.resolve(outcome).then(
+                () => null,
+                (err) => err ?? new Error('A statement failed')
+            )
+        );
+    }
+    return outcome;
+}
+
+/** Counts a statement that failed before it returned anything. */
+export function trackFailedStatement(err: unknown) {
+    const scope = callScope.getStore();
+    if (scope !== undefined && !scope.closed) {
+        scope.statements.add(Promise.resolve(err ?? new Error('A statement failed')));
+    }
+}
+
+/**
+ * Resolves once every statement `scope` issued has settled.
+ *
+ * @returns The first of them to fail (in the order they were issued), or null
+ */
+export async function settled(scope: Scope): Promise<unknown> {
+    const outcomes = await Promise.all(scope.statements);
+    return outcomes.find((outcome) => outcome !== null) ?? null;
+}
+
+/** Runs `fn`, and everything it starts, in `scope`, leaving any scope the caller was in. */
+export function runInScope<T>(scope: Scope, fn: () => T): T {
+    return callScope.exit(() => laneStore.run(scope.lane, () => callScope.run(scope, fn)));
 }
 
 /** The current `database` call scope; undefined outside the facade. */
@@ -54,7 +106,7 @@ export function runInLane<T>(lane: Lane, fn: () => T): T {
  * after `initUserTables`); the tests also use it to play several callers.
  */
 export function runAsSeparateCaller<T>(fn: () => T, { lane = 'background' }: { lane?: Lane } = {}): T {
-    return callScope.exit(() => laneStore.run(lane, () => callScope.run(new Scope(lane), fn)));
+    return runInScope(new Scope(lane), fn);
 }
 
 function closeWhenSettled(scope: Scope, result: unknown) {

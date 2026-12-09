@@ -29,7 +29,10 @@
  *   The value sites themselves are bound parameters (`patches/security/parameterise-user-queries.patch`).
  *
  * Every reply is `{ ok, result }` or `{ ok: false, error }`, one error
- * contract, so a client-side RPC proxy only has to handle it once.
+ * contract, so a client-side RPC proxy only has to handle it once. Every call
+ * runs in a database scope of its own, and the reply waits for every
+ * statement the call issued: a failed one, even one the method did not await,
+ * makes the reply an error.
  */
 import { createApiKey, listApiKeys, revokeApiKey, SCOPES } from './api-keys.ts';
 import { getFreshEntity, getStoredEntity } from './entity-cache.ts';
@@ -51,6 +54,8 @@ import { checkDbArguments, limitDbArguments, refuseDbMethod, resolveInitUserTabl
 import { isSavedCredentialsJson, mergeSavedCredentials } from './saved-credentials.ts';
 import { getUpdateInfo } from './update-release.ts';
 import { getStoredUser } from './user-cache.ts';
+import { runInScope, Scope, settled } from './db/scopes.ts';
+import { isWrappedUserWrite } from './db/user-writes.ts';
 import { checkForWebBundleUpdate } from './web-bundle.ts';
 
 const targets: Record<
@@ -242,19 +247,39 @@ export async function dispatchRpc(
             }
         }
     }
+    if (target === 'db' && isWrappedUserWrite(method)) {
+        // Once each user write runs in one transaction, these are the calls it applies to.
+        log.debug('RPC user write', { method });
+    }
     const callArgs = target === 'db' ? limitDbArguments(method, decodedArgs) : decodedArgs;
     return settle(() => fn.apply(targetObject, callArgs));
 }
 
-/** Runs a call and shapes its outcome as a reply. */
+/**
+ * Runs a call in a scope of its own, in the interactive lane, and shapes its
+ * outcome as a reply once every statement the call issued has settled. Many
+ * facade methods do not await their statements; a failed one still makes the
+ * reply an error, with the driver's text, instead of "ok".
+ */
 async function settle(run: () => unknown): Promise<{ ok: boolean; result?: any; error?: string }> {
+    const scope = new Scope('interactive');
+    let reply: { ok: boolean; result?: any; error?: string };
     try {
-        const result = await run();
-        return { ok: true, result: result === undefined ? null : result };
+        const result = await runInScope(scope, run);
+        reply = { ok: true, result: result === undefined ? null : result };
     } catch (err) {
-        return {
-            ok: false,
-            error: err instanceof Error ? err.message : String(err)
-        };
+        reply = { ok: false, error: errorText(err) };
+    } finally {
+        // What the call leaves running from here on is not part of it.
+        scope.closed = true;
     }
+    const failed = await settled(scope);
+    if (reply.ok && failed !== null) {
+        return { ok: false, error: errorText(failed) };
+    }
+    return reply;
+}
+
+function errorText(err: unknown): string {
+    return err instanceof Error ? err.message : String(err);
 }
