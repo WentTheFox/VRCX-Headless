@@ -112,11 +112,11 @@ async function readMeta(key) {
  * holds more than one batch in memory. Safe to run while new events arrive:
  * upserts are idempotent and order-independent.
  *
- * Every SQLite call here is synchronous (`node:sqlite`), and `await`ing one
- * only yields to other promises, not to timers or sockets. So one batch is one
- * uninterrupted stretch of the event loop, and it has to stay short: each
- * batch is a single read, a single write statement and the cursor update, then
- * a real yield.
+ * On the long-running server its statements run off the main thread, on the
+ * writer worker, but the rows are still mapped here, and with a direct
+ * connection (the short commands) every call is synchronous. So each batch is
+ * a single read, a single write statement and the cursor update, then a real
+ * yield.
  *
  * Found live (2026-12-05): this used to write one row per statement, 5000 feed
  * rows per batch. Each statement is its own commit and WAL sync, so on a

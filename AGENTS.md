@@ -97,7 +97,7 @@ This is headless mode. The Electron client also has a **local mode** (`VRCX_Desk
 | `server/**` | ours | The headless server. Setup: `server/README.md`. |
 | `client-web/**` | ours | Browser-client shims. |
 | `client-desktop/**` | ours | Desktop-agent shims + server-connection gate. Build: `client-desktop/README.md`. |
-| `server/src/db/**` | ours | The only fork code that opens a SQLite connection (`node:sqlite`, enforced by lint outside tests): the `window.SQLite` shim, the writer worker and its gateway, the time-slicer, `openDatabase`/`migrate`, the start-up backup, the database import and the SQLite version floor. |
+| `server/src/db/**` | ours | The only fork code that opens a SQLite connection (`node:sqlite`, enforced by lint outside tests): the `window.SQLite` shim, the writer worker and its gateway, `openDatabase`/`migrate`, the start-up backup, the database import and the SQLite version floor. |
 | `server/src/api-keys*.ts`, `public-api*.ts` | ours | Opt-in read-only external API (`VRCX_API_ENABLED`); see [`docs/external-api.md`](docs/external-api.md). |
 | `.github/CODEOWNERS` | ours | Makes the `main` ruleset's code-owner review apply to everyone but the owner. |
 | `AGENTS.md` (`CLAUDE.md` imports it) | ours | This file. |
@@ -153,7 +153,7 @@ Parameters are coerced (`undefined`→null, `boolean`→0/1, `Date`→`toJSON()`
 
 The writer adds `journal_size_limit` (64 MiB) to the pragmas above, and `serve` checkpoints the write-ahead log on timers (`server/src/db/maintenance.ts`): `PASSIVE` every 5 minutes, `TRUNCATE` every hour, skipped while a transaction is open or when it would wait more than 1 s for another connection. SQLite's own `wal_autocheckpoint` still runs. Shutdown goes in this order: close the listeners and sockets; stop what writes on its own (the pipeline, the session watchers; upstream's update loop has no stop, so from here its statements are refused with a `ShutdownError`, which the wrapped `console.error` drops); drain the gateway for at most 5 s (then fail what is held and roll back an open transaction; nothing waits once fenced); close the worker, terminating it after 2 s; then release the lock (`shutdownDatabase` in `server/src/db/database.ts`).
 
-The short commands (`info`, `migrate`, `tables`, `query`, …) keep a direct connection on the main thread (`handle.sqlite`, synchronous), with `window.SQLite` behind a time-slicer (`server/src/db/sqlite-pacer.ts`) that runs statements in 50 ms slices under the same transaction rules.
+The short commands (`info`, `migrate`, `tables`, `query`, …) keep a direct connection on the main thread: `window.SQLite` is the shim itself (`handle.sqlite`), and statements run synchronously where they are made. `server/src/db/gateway.ts`'s header is the reference for the rules the long-running commands follow.
 
 ### 3.4 Database location (`server/src/paths.ts`)
 

@@ -74,7 +74,7 @@ export type DatabaseHandle = {
 
 /**
  * @param [options] `connection`: `'direct'` (the default) opens the file on
- *   this thread, behind the time-slicer; `'worker'` starts the writer worker
+ *   this thread, its statements run synchronously; `'worker'` starts the writer worker
  *   and installs a gateway to it as `window.SQLite`. `onWriterExit` is called
  *   if that worker dies while the database is open: the process must then
  *   exit, since a writer started again could resume inside a transaction.
@@ -144,7 +144,7 @@ export async function openDatabase(
     installSeenAvatars(database, dbVars);
     installEntityCacheBackfill(database, dbVars);
     // Outermost: a transaction belongs to the facade call that began it
-    // (`sqlite-pacer.ts`), so the wrappers above run inside that call too.
+    // (`scopes.ts`), so the wrappers above run inside that call too.
     scopeDatabaseCalls(database);
     if (options.readOnly !== true) {
         await loadDiscordIds();

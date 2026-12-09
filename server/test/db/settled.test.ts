@@ -43,18 +43,22 @@ describe.each(['worker', 'direct'] as const)('with a %s connection', (connection
     const rpc = (target: string, method: string, args: unknown[] = [], options = {}) =>
         dispatchRpc(handle, { target, method, args }, { getCurrentUser: () => ({ id: USER_ID }), ...options });
 
-    it("replies with the driver's error when a statement the method dropped fails", async () => {
-        handle.database.dropsAFailingStatement = function () {
-            // Not awaited, as many upstream facade methods do.
-            void (async () => globalThis.SQLite.ExecuteNonQuery('INSERT INTO no_such_table (v) VALUES (1)'))().catch(
-                () => {}
-            );
-        };
-        expect(await rpc('db', 'dropsAFailingStatement')).toEqual({
-            ok: false,
-            error: 'no such table: no_such_table'
-        });
-    });
+    // A direct connection runs a statement where it is made, so a failure the method drops never reaches the
+    // reply; only `serve` answers RPC, and it uses the worker.
+    it.skipIf(connection === 'direct')(
+        "replies with the driver's error when a statement the method dropped fails",
+        async () => {
+            handle.database.dropsAFailingStatement = function () {
+                // Not awaited, as many upstream facade methods do.
+                void (async () =>
+                    globalThis.SQLite.ExecuteNonQuery('INSERT INTO no_such_table (v) VALUES (1)'))().catch(() => {});
+            };
+            expect(await rpc('db', 'dropsAFailingStatement')).toEqual({
+                ok: false,
+                error: 'no such table: no_such_table'
+            });
+        }
+    );
 
     it('replies only once a dropped statement has written its row', async () => {
         await handle.sql.ExecuteNonQuery('DELETE FROM favorite_friend');

@@ -47,7 +47,7 @@ import {
     waitForPipelineConnected,
     wsState
 } from './session.ts';
-import { fenceSQLite, flushPacedSQLite } from './db/connection.ts';
+import { fenceSQLite } from './db/connection.ts';
 import { FENCE_MESSAGE, fenceFlag } from './db/fence.ts';
 import { generateTotpSecret, totpProvisioningUri, verifyTotpCode } from './totp.ts';
 import { checkForUpdate } from './update-check.ts';
@@ -569,8 +569,6 @@ async function main() {
             console.log(`endpoint : ${AppDebug.endpointDomain}`);
             return 0;
         } finally {
-            // The cookie jar saves through the time-slicer, which may still hold the write.
-            await flushPacedSQLite();
             handle.close();
         }
     }
@@ -583,7 +581,6 @@ async function main() {
             console.log('Logged out; saved credentials kept.');
             return 0;
         } finally {
-            await flushPacedSQLite();
             handle.close();
         }
     }

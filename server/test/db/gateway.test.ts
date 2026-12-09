@@ -141,7 +141,7 @@ describe('transaction ownership', () => {
     it('lets every caller into a transaction whose owner is not known', async () => {
         await asCaller(() => gateway.ExecuteNonQuery('SAVEPOINT s1'));
         expect(gateway.inTransaction).toBe(true);
-        // Joins it, as with the time-slicer, instead of waiting.
+        // Joins it instead of waiting: nobody is known to own it.
         expect(await asCaller(() => insert('inside'))).toBe(1);
         await asCaller(() => gateway.ExecuteNonQuery('ROLLBACK TO s1'));
         await asCaller(() => gateway.ExecuteNonQuery('RELEASE s1'));
