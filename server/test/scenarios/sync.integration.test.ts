@@ -1,0 +1,218 @@
+/**
+ * The resumable sync channel and the reliable RPC: a slow client is cut off
+ * rather than buffered without end (S11), clients resume or resync across a
+ * restart (S12, S29), a write whose reply is lost is answered from the
+ * server's record (S19, S20), a request to VRChat cut by a crash is reported
+ * as unknown (S21), the link settles a write it could not confirm (S22), and
+ * a resume too large to replay is refused (S35).
+ *
+ * The sync channel, `request.status` and `/api/health` are reached through
+ * the scripted client, which throws until the server has them. S12, S20, S21
+ * and S29 kill their own server.
+ */
+import { randomUUID } from 'node:crypto';
+
+import { expect } from 'vitest';
+
+import { DEFAULT_ACCOUNT, fakeFriend, waitFor, type ServerUnderTest } from '../harness/index.ts';
+import { scenario } from './scenario.ts';
+import { countRows, scenarioServer, settle, userTable, waitForSignedIn } from './setup.ts';
+
+const FRIEND = fakeFriend(1);
+
+const world = scenarioServer({ fake: { friends: [FRIEND] } });
+
+/** A user write that appends a row each time it runs, named by `note` so a duplicate shows. */
+function userWrite(note: string) {
+    const row = { created_at: new Date().toJSON(), type: 'Unfriend', userId: FRIEND.id, displayName: note };
+    return ['db', 'addFriendLogHistoryArray', [[row]]] as const;
+}
+
+function writtenRows(server: ServerUnderTest, note: string): number {
+    return countRows(
+        server,
+        `SELECT 1 FROM ${userTable({ account: DEFAULT_ACCOUNT }, 'friend_log_history')} WHERE display_name = '${note}'`
+    );
+}
+
+/** A large frame, to fill a client's send buffer quickly. */
+const BULK = 'x'.repeat(256 * 1024);
+
+scenario('S11', 'A client stops reading', async () => {
+    const { server, fake } = await world.get();
+    const client = await world.client(server);
+    await waitForSignedIn(client);
+    const before = await client.health();
+    const stream = await client.sync();
+    stream.socket.pause();
+
+    // Past the 8 MiB send limit: the server closes the connection instead of buffering on.
+    for (let i = 0; i < 64; i++) {
+        fake.pushFrame({ type: 'see-notification', content: JSON.stringify(`${BULK}${i}`) });
+    }
+    stream.socket.resume();
+    expect(await stream.closed).toBe(4001);
+    const after = await client.health();
+    expect(after.memory.rss - before.memory.rss).toBeLessThan(64 * 1024 * 1024);
+});
+
+scenario('S12', 'The server is stopped and started', async () => {
+    const server = await world.own();
+    const client = await world.client(server);
+    await waitForSignedIn(client);
+    const stream = await client.sync();
+    const app = await world.headless(server);
+    await app.waitForState('watchState.isLoggedIn', (value) => value === true, 120_000);
+
+    const restarted = await world.restart(server);
+    // A new epoch: the scripted client is told to resync, and the app's link resyncs on its own.
+    const again = await client.sync({ epoch: stream.hello.epoch, after: stream.hello.seq });
+    expect(again.hello.resumed).toBe(false);
+    expect(again.hello.epoch).not.toBe(stream.hello.epoch);
+    await app.waitForState('wsState.connected', (value) => value === true, 60_000);
+    await settle(6_000);
+    // Upstream's close handler never ran: no reconnect after an unexpected closure, no catch-up refresh.
+    expect(app.logs()).not.toMatch(/WebSocket closed|WebSocket reconnected after unexpected closure/);
+    expect(await app.getState('watchState.isLoggedIn')).toBe(true);
+    await world.client(restarted);
+});
+
+scenario('S19', "A client's write is stored and its reply is dropped", async () => {
+    const { server } = await world.get();
+    const client = await world.client(server);
+    await waitForSignedIn(client);
+    const requestId = randomUUID();
+    const [target, method, args] = userWrite('fixture S19');
+
+    await client.rpc(target, method, [...args], { requestId, dropReply: true });
+    await waitFor(() => writtenRows(server, 'fixture S19') === 1, 30_000);
+    // The retry gets the stored reply; the write is not run again.
+    const status = await client.requestStatus(requestId);
+    expect(status).toMatchObject({ state: 'done' });
+    await client.rpc(target, method, [...args], { requestId });
+    expect(writtenRows(server, 'fixture S19')).toBe(1);
+});
+
+scenario('S20', "The server is killed during a client's write", async () => {
+    const server = await world.own();
+    const client = await world.client(server);
+    await waitForSignedIn(client);
+    const requestId = randomUUID();
+    const [target, method, args] = userWrite('fixture S20');
+
+    await client.rpc(target, method, [...args], { requestId, dropReply: true });
+    const restarted = await world.restart(server);
+    const again = await world.client(restarted);
+    await waitForSignedIn(again);
+    await again.requestStatus(requestId, 1_000);
+    await again.rpc(target, method, [...args], { requestId });
+    expect(writtenRows(restarted, 'fixture S20')).toBe(1);
+});
+
+scenario('S21', 'The server is killed during a proxied request to VRChat that is not a GET', async () => {
+    const server = await world.own();
+    const { fake } = await world.get();
+    const client = await world.client(server);
+    await waitForSignedIn(client);
+    const requestId = randomUUID();
+    // VRChat holds the request until the server is gone.
+    let arrived = 0;
+    fake.setRoute('POST /invite/' + FRIEND.id, async () => {
+        arrived++;
+        await new Promise((resolve) => setTimeout(resolve, 5_000));
+        return { body: {} };
+    });
+
+    const call = client
+        .rpc('webapi', 'Execute', [{ url: `${fake.apiBase}/invite/${FRIEND.id}`, method: 'POST', body: '{}' }], {
+            requestId
+        })
+        .then(
+            () => 'answered',
+            () => 'failed'
+        );
+    await waitFor(() => arrived === 1, 30_000);
+    const restarted = await world.restart(server);
+    expect(await call).toBe('failed');
+    const again = await world.client(restarted);
+    expect(await again.requestStatus(requestId, 1_000)).toMatchObject({ state: 'unknown' });
+    await settle(2_000);
+    expect(arrived).toBeLessThanOrEqual(1);
+});
+
+scenario('S22', 'The server stays unreachable past the retry window', async () => {
+    const server = await world.own();
+    const client = await world.client(server);
+    await waitForSignedIn(client);
+    // The link's answers to a write it could not confirm come from `request.status`: (a) no record, no attempt
+    // arrived: "not saved"; (b) a record: "saved"; (c) no record and the id held past the record's lifetime:
+    // "expired", which the link reports as unknown, never "not saved".
+    const neverArrived = randomUUID();
+    expect(await client.requestStatus(neverArrived, 1_000)).toMatchObject({ state: 'none' });
+
+    const [target, method, args] = userWrite('fixture S22');
+    const lostReply = randomUUID();
+    await client.rpc(target, method, [...args], { requestId: lostReply, dropReply: true });
+    await waitFor(() => writtenRows(server, 'fixture S22') === 1, 30_000);
+    expect(await client.requestStatus(lostReply, 1_000)).toMatchObject({ state: 'done' });
+
+    const pruned = randomUUID();
+    expect(await client.requestStatus(pruned, 25 * 60 * 60 * 1000)).toMatchObject({ state: 'expired' });
+
+    // The app raises "not saved" once, for the write that never arrived, while the server is down.
+    const app = await world.headless(server);
+    await app.waitForState('watchState.isLoggedIn', (value) => value === true, 120_000);
+    await server.kill();
+    await app.callAction('generalSettings', 'setAutoAcceptInviteRequests', ['All']).catch(() => {});
+    await waitFor(
+        async () => (await app.getRecords()).some((r) => r.kind === 'toast' && /not saved/i.test(r.text ?? '')),
+        90_000
+    );
+    const notSaved = (await app.getRecords()).filter((r) => r.kind === 'toast' && /not saved/i.test(r.text ?? ''));
+    expect(notSaved).toHaveLength(1);
+});
+
+scenario('S29', "The server restarts while a desktop's game is running, and a request in flight is lost", async () => {
+    const server = await world.own();
+    const client = await world.client(server);
+    await waitForSignedIn(client);
+    await client.sync();
+    const desktop = await world.headless(server, 'desktop');
+    await desktop.waitForState('watchState.isLoggedIn', (value) => value === true, 120_000);
+    const read = async () => ({
+        players: await desktop.getState('stores.location.lastLocation.playerList'),
+        photonLobby: await desktop.getState('stores.photon.photonLobby'),
+        lastAvatar: await desktop.getState('stores.gameLog.lastAvatar')
+    });
+    const before = await read();
+
+    // A request in flight when the server goes: its reply is lost.
+    const lost = desktop.callAction('user', 'getCurrentUser').catch(() => {});
+    await world.restart(server);
+    await lost;
+    await desktop.waitForState('wsState.connected', (value) => value === true, 60_000);
+    await settle(6_000);
+    expect(await read()).toEqual(before);
+    expect(await desktop.getState('watchState.isLoggedIn')).toBe(true);
+});
+
+scenario('S35', 'A client resumes after a gap whose replay exceeds half the send limit', async () => {
+    const { server, fake } = await world.get();
+    const client = await world.client(server);
+    await waitForSignedIn(client);
+    const stream = await client.sync();
+    const { epoch } = stream.hello;
+    const after = stream.messages.at(-1)?.seq ?? stream.hello.seq;
+    await stream.close();
+
+    // More than 4 MiB published while the client is away.
+    for (let i = 0; i < 24; i++) {
+        fake.pushFrame({ type: 'see-notification', content: JSON.stringify(`${BULK}${i}`) });
+    }
+    await settle(2_000);
+    const again = await client.sync({ epoch, after });
+    expect(again.hello.resumed).toBe(false);
+    // One resync, no loop: the connection stays open.
+    await settle(3_000);
+    expect(again.socket.readyState).toBe(again.socket.OPEN);
+});

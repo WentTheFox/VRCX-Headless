@@ -1,3 +1,8 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 import { scenarioMode, scenarioRun } from './scenario.ts';
@@ -42,6 +47,48 @@ describe('scenario status', () => {
 
     it('marks the large-database scenarios', () => {
         expect(rows.filter(([, row]) => row.largeDatabase).map(([id]) => id)).toEqual(['S13', 'S27', 'S30']);
+    });
+});
+
+const SCENARIO_DIR = path.dirname(fileURLToPath(import.meta.url));
+
+/** Every `scenario('S…', …)` call in the scenario files, as [id, file], read with TypeScript's parser. */
+function registeredScenarios(): [string, string][] {
+    const files = readdirSync(SCENARIO_DIR).filter((name) => name.endsWith('.integration.test.ts'));
+    const found: [string, string][] = [];
+    for (const file of files) {
+        const source = ts.createSourceFile(
+            file,
+            readFileSync(path.join(SCENARIO_DIR, file), 'utf8'),
+            ts.ScriptTarget.Latest
+        );
+        const visit = (node: ts.Node) => {
+            if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'scenario') {
+                const [id] = node.arguments;
+                if (!id || !ts.isStringLiteralLike(id)) {
+                    throw new Error(`${file}: a scenario() call whose id is not a string literal`);
+                }
+                found.push([id.text, file]);
+            }
+            ts.forEachChild(node, visit);
+        };
+        visit(source);
+    }
+    return found;
+}
+
+describe('scenario files', () => {
+    it('register each scenario of status.ts exactly once, in one file', () => {
+        const found = registeredScenarios();
+        expect(found.length).toBeGreaterThan(0);
+        const filesById = new Map<string, string[]>();
+        for (const [id, file] of found) {
+            filesById.set(id, [...(filesById.get(id) ?? []), file]);
+        }
+        for (const id of Object.keys(SCENARIOS)) {
+            expect(filesById.get(id), id).toHaveLength(1);
+        }
+        expect([...filesById.keys()].filter((id) => !Object.hasOwn(SCENARIOS, id))).toEqual([]);
     });
 });
 

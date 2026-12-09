@@ -1,0 +1,401 @@
+/**
+ * Device ingest: the desktop sends its game log to the server over the
+ * device channel, and the server writes the game-log rows. First as a dry run
+ * beside the desktop's own writes (S25, S26, S33), then as the one writer
+ * (the rest): across server restarts, outages, crashes and resends, every
+ * line has its row once.
+ *
+ * The scripted device's calls fail with a `DeviceRequestError` until the
+ * server has the device routes, so these fail fast until then. Log lines are
+ * LogWatcher's output for a recorded fixture, moved to the last hour, since
+ * an unseen device's lines older than a day are not processed.
+ */
+import { DatabaseSync } from 'node:sqlite';
+
+import { expect } from 'vitest';
+
+import {
+    createScriptedDevice,
+    fixtureLines,
+    waitFor,
+    type DeviceLine,
+    type ScriptedDevice,
+    type ServerUnderTest
+} from '../harness/index.ts';
+import { scenario } from './scenario.ts';
+import { countRows, scenarioServer, settle } from './setup.ts';
+
+const SESSION = 'output_log_2026-02-14_19-58-02';
+const SHORT_SESSION = 'output_log_2026-02-21_14-30-11';
+
+const world = scenarioServer();
+const large = scenarioServer({ largeDatabase: true });
+
+/** VRChat's offline window for close rule 1: the device unreachable this long while the account shows offline. */
+const CLOSE_RULE_1_MS = 60_000;
+
+function format(ms: number): string {
+    return new Date(ms).toISOString().slice(0, 19);
+}
+
+/** The lines moved so the last is at `endAt`, keeping their spacing; their times carry no zone, as LogWatcher's. */
+function movedTo(lines: DeviceLine[], endAt = Date.now() - 60_000): DeviceLine[] {
+    const last = Date.parse(`${lines.at(-1)[1]}Z`);
+    return lines.map((line) => [line[0], format(Date.parse(`${line[1]}Z`) - last + endAt), ...line.slice(2)]);
+}
+
+/** The game-log table each line type is stored in. */
+const TABLE_OF: Record<string, string> = {
+    location: 'gamelog_location',
+    'player-joined': 'gamelog_join_leave',
+    'player-left': 'gamelog_join_leave',
+    'portal-spawn': 'gamelog_portal_spawn',
+    'video-play': 'gamelog_video_play',
+    'resource-load-string': 'gamelog_resource_load',
+    'resource-load-image': 'gamelog_resource_load',
+    event: 'gamelog_event'
+};
+
+function gameLogTotals(server: ServerUnderTest): Record<string, number> {
+    const tables = [...new Set(Object.values(TABLE_OF))];
+    return Object.fromEntries(tables.map((table) => [table, countRows(server, `SELECT 1 FROM ${table}`)]));
+}
+
+/** The rows `lines` add to each table, from a server with none of them stored. */
+function expectedRows(lines: DeviceLine[]): Record<string, number> {
+    const counts: Record<string, number> = Object.fromEntries(Object.values(TABLE_OF).map((table) => [table, 0]));
+    for (const line of lines) {
+        const table = TABLE_OF[line[2]];
+        if (table) {
+            counts[table]++;
+        }
+    }
+    return counts;
+}
+
+function added(after: Record<string, number>, before: Record<string, number>): Record<string, number> {
+    return Object.fromEntries(Object.keys(after).map((table) => [table, after[table] - (before[table] ?? 0)]));
+}
+
+function leftRows(server: ServerUnderTest, displayName: string): any[] {
+    const db = new DatabaseSync(server.scratch.databasePath, { readOnly: true });
+    try {
+        return db
+            .prepare(`SELECT created_at FROM gamelog_join_leave WHERE type = 'OnPlayerLeft' AND display_name = ?`)
+            .all(displayName);
+    } finally {
+        db.close();
+    }
+}
+
+async function startedDevice(server: ServerUnderTest, lines: DeviceLine[] = [], options = {}): Promise<ScriptedDevice> {
+    const device = createScriptedDevice({ server, lines, ...options });
+    await device.start();
+    await device.flush();
+    return device;
+}
+
+scenario('S7', 'The server is killed and restarted in the middle of a recorded game session', async () => {
+    const server = await world.own();
+    const lines = movedTo(fixtureLines(SESSION));
+    const cut = lines.findIndex((line, i) => i > 10 && line[2] === 'player-left');
+    const before = gameLogTotals(server);
+    const device = await startedDevice(server, lines.slice(0, cut));
+
+    const restarted = await world.restart(server);
+    const again = device.restart();
+    await again.start();
+    again.queueLines(lines.slice(cut));
+    await again.flush();
+
+    await waitFor(
+        () => added(gameLogTotals(restarted), before).gamelog_join_leave >= expectedRows(lines).gamelog_join_leave,
+        30_000
+    );
+    await settle();
+    expect(added(gameLogTotals(restarted), before)).toEqual(expectedRows(lines));
+    // The player list was rebuilt: the players who left after the restart have their rows.
+    for (const line of lines.slice(cut).filter((l) => l[2] === 'player-left')) {
+        expect(leftRows(restarted, line[3])).toHaveLength(1);
+    }
+});
+
+scenario('S8', 'The device reports game stop after a 30-second outage', async () => {
+    const { server } = await world.get();
+    const lines = movedTo(fixtureLines(SHORT_SESSION)).filter(
+        (line) => line[2] !== 'vrc-quit' && line[2] !== 'player-left'
+    );
+    const device = await startedDevice(server, lines);
+    const stoppedAt = Date.now() - 30_000;
+    device.queueState({ gameRunning: false, at: new Date(stoppedAt).toISOString() });
+    await device.flush();
+
+    for (const name of lines.filter((line) => line[2] === 'player-joined').map((line) => line[3])) {
+        await waitFor(() => leftRows(server, name).length > 0, 30_000);
+        const [row] = leftRows(server, name);
+        expect(Math.abs(Date.parse(row.created_at) - stoppedAt)).toBeLessThan(1_000);
+    }
+});
+
+scenario('S9', 'A user-location frame arrives while a device session is open', async () => {
+    const { server, fake } = await world.get();
+    const lines = movedTo(fixtureLines(SHORT_SESSION)).filter((line) => line[2] !== 'vrc-quit');
+    const location = lines.find((line) => line[2] === 'location')[3];
+    await startedDevice(server, lines);
+    const rows = () => countRows(server, `SELECT 1 FROM gamelog_location WHERE location = '${location}'`);
+    await waitFor(() => rows() === 1, 30_000);
+
+    fake.pushFrame({ type: 'user-location', content: { userId: fake.account.id, location, travelingToLocation: '' } });
+    await settle(2_000);
+    expect(rows()).toBe(1);
+});
+
+scenario('S10', 'The device vanishes mid-session; later the fake shows the account offline', async () => {
+    const server = await world.own();
+    const { fake } = await world.get();
+    const lines = movedTo(fixtureLines(SHORT_SESSION)).filter((line) => line[2] !== 'vrc-quit');
+    await startedDevice(server, lines);
+
+    // The device is gone; VRChat shows the account offline for longer than close rule 1 needs.
+    fake.pushFrame({ type: 'user-location', content: { userId: fake.account.id, location: 'offline' } });
+    await settle(CLOSE_RULE_1_MS + 5_000);
+    const later = 'wrld_00000000-0000-4000-8000-0000000000b1:20001';
+    fake.pushFrame({ type: 'user-location', content: { userId: fake.account.id, location: later } });
+    await waitFor(() => countRows(server, `SELECT 1 FROM gamelog_location WHERE location = '${later}'`) === 1, 30_000);
+});
+
+scenario('S17', 'The device reports a crash-relaunch event', async () => {
+    const { server } = await world.get();
+    const device = await startedDevice(server, movedTo(fixtureLines(SHORT_SESSION)).slice(0, 3));
+    const text = 'VRChat crashed and was relaunched by VRCX (fixture S17)';
+    device.queueCrashRelaunch(['', format(Date.now()), 'event', text]);
+    await device.flush();
+    await waitFor(() => countRows(server, `SELECT 1 FROM gamelog_event WHERE data = '${text}'`) > 0, 30_000);
+    await settle();
+    expect(countRows(server, `SELECT 1 FROM gamelog_event WHERE data = '${text}'`)).toBe(1);
+});
+
+scenario('S18', 'The scripted device restarts with events still unacknowledged', async () => {
+    const server = await world.own();
+    const lines = movedTo(fixtureLines(SESSION));
+    const before = gameLogTotals(server);
+    const device = createScriptedDevice({ server, lines, batchSize: 5 });
+    await device.start();
+    await device.sendBatch();
+    // The server stores this batch but the device never hears so.
+    await device.sendBatch({ dropReply: true });
+    const again = device.restart();
+    await again.start();
+    await again.flush();
+    await settle(2_000);
+    expect(added(gameLogTotals(server), before)).toEqual(expectedRows(lines));
+});
+
+scenario('S23', "A second device posts a past session while the first device's session is open", async () => {
+    const server = await world.own();
+    const live = movedTo(fixtureLines(SHORT_SESSION)).filter(
+        (line) => line[2] !== 'vrc-quit' && line[2] !== 'player-left'
+    );
+    const past = movedTo(fixtureLines(SESSION), Date.now() - 3 * 60 * 60 * 1000);
+    const first = await startedDevice(server, live);
+    const before = gameLogTotals(server);
+
+    const second = createScriptedDevice({ server, lines: past, deviceId: 'fixture-second-device', name: 'Second PC' });
+    await second.start();
+    const replies = await second.flush();
+    expect(replies.at(-1)).toMatchObject({ wait: true });
+    expect(gameLogTotals(server)).toEqual(before);
+
+    // The first session ends; the second device's rows are stored once.
+    first.queueLines(
+        movedTo(fixtureLines(SHORT_SESSION)).filter((line) => line[2] === 'player-left' || line[2] === 'vrc-quit')
+    );
+    first.queueState({ gameRunning: false });
+    await first.flush();
+    await second.flush();
+    await second.flush();
+    await settle(2_000);
+    const after = added(gameLogTotals(server), before);
+    expect(after.gamelog_location).toBe(expectedRows(past).gamelog_location);
+});
+
+scenario(
+    'S24',
+    'A device the server has not seen connects with two days of log, part of it already stored',
+    async () => {
+        const server = await world.own();
+        const now = Date.now();
+        const twoDays = [
+            ...movedTo(fixtureLines(SESSION), now - 40 * 60 * 60 * 1000),
+            ...movedTo(fixtureLines(SHORT_SESSION).slice(0, -1), now - 6 * 60 * 60 * 1000),
+            ...movedTo(fixtureLines('output_log_2026-02-17_21-03-40'), now - 60_000)
+        ];
+        // Another device already stored the most recent session.
+        const recent = twoDays.filter((line) => Date.parse(`${line[1]}Z`) > now - 2 * 60 * 60 * 1000);
+        await startedDevice(server, recent, { deviceId: 'fixture-first-device' });
+        const before = gameLogTotals(server);
+
+        await startedDevice(server, twoDays, { deviceId: 'fixture-unseen-device' });
+        await settle(2_000);
+        // Lines after max(now − 24 h, the newest stored row): none, since the newest stored row is the latest line.
+        const cursor = Math.max(now - 24 * 60 * 60 * 1000, Date.parse(`${recent.at(-1)[1]}Z`));
+        const expected = expectedRows(twoDays.filter((line) => Date.parse(`${line[1]}Z`) > cursor));
+        expect(added(gameLogTotals(server), before)).toEqual(expected);
+    }
+);
+
+scenario(
+    'S25',
+    'A desktop with the VRChat registry is connected when an automatic settings backup is due',
+    async () => {
+        const { server } = await world.get();
+        // The desktop ran the game recently.
+        await startedDevice(server, movedTo(fixtureLines(SHORT_SESSION)));
+        const client = await world.client(server);
+        await client.rpc('config', 'setString', ['VRCX_VRChatRegistryLastBackupDate', new Date(0).toJSON()]);
+        const serverBackups = await client.rpc('config', 'getString', ['VRCX_VRChatRegistryBackups', '[]']);
+
+        const desktop = await world.headless(server, 'desktop');
+        await desktop.waitForState('watchState.isLoggedIn', (value) => value === true, 120_000);
+        await desktop.callAction('vrcx', 'tryAutoBackupVrcRegistry');
+        await settle(2_000);
+        const reads = (await desktop.getRecords()).filter(
+            (r) => r.kind === 'action' && /GetVRChatRegistry\b/.test(r.variant ?? '')
+        );
+        expect(reads).toHaveLength(1);
+        // The backup is the desktop's: the server stores none and keeps its date.
+        expect(await client.rpc('config', 'getString', ['VRCX_VRChatRegistryBackups', '[]'])).toBe(serverBackups);
+        expect(await client.rpc('config', 'getString', ['VRCX_VRChatRegistryLastBackupDate', ''])).toBe(
+            new Date(0).toJSON()
+        );
+    }
+);
+
+scenario('S26', 'A desktop with a backlog for server A switches to server B, then back', async () => {
+    const serverA = await world.own();
+    const serverB = await world.own();
+    const lines = movedTo(fixtureLines(SESSION));
+    const beforeA = gameLogTotals(serverA);
+    const beforeB = gameLogTotals(serverB);
+
+    // A's events wait in A's outbox while the desktop is pointed at B.
+    const onA = createScriptedDevice({ server: serverA, deviceId: 'fixture-switching-device' });
+    await onA.start();
+    onA.queueLines(lines);
+    const remembered = onA.remember();
+    const onB = createScriptedDevice({ server: serverB, deviceId: 'fixture-switching-device' });
+    await onB.start();
+    await onB.flush();
+    expect(gameLogTotals(serverB)).toEqual(beforeB);
+
+    const backOnA = createScriptedDevice({ server: serverA, remembered });
+    await backOnA.start();
+    await backOnA.flush();
+    await settle(2_000);
+    expect(added(gameLogTotals(serverA), beforeA)).toEqual(expectedRows(lines));
+    expect(gameLogTotals(serverB)).toEqual(beforeB);
+});
+
+scenario('S30', 'More than 500 game-log rows since the current location, then the server restarts', async () => {
+    const server = await large.own();
+    const start = Date.now() - 2 * 60 * 60 * 1000;
+    const file = 'output_log_fixture_s30.txt';
+    const location = 'wrld_00000000-0000-4000-8000-0000000000c1:30001~region(eu)';
+    const lines: DeviceLine[] = [[file, format(start), 'location', location, 'Fixture World']];
+    // 600 joins and leaves of passers-by, with three players who stay.
+    for (let i = 0; i < 300; i++) {
+        const name = `Passer ${i}`;
+        const id = `usr_00000000-0000-4000-a000-${String(i).padStart(12, '0')}`;
+        lines.push([file, format(start + 1_000 + i * 10_000), 'player-joined', name, id]);
+        lines.push([file, format(start + 6_000 + i * 10_000), 'player-left', name, id]);
+    }
+    const stayers = [1, 2, 3].map((n) => [`Stayer ${n}`, `usr_00000000-0000-4000-b000-00000000000${n}`]);
+    for (const [name, id] of stayers) {
+        lines.push([file, format(start + 500), 'player-joined', name, id]);
+    }
+    const device = await startedDevice(server, lines);
+
+    const restarted = await large.restart(server);
+    const again = device.restart();
+    await again.start();
+    again.queueLines(stayers.map(([name, id]) => [file, format(Date.now() - 1_000), 'player-left', name, id]));
+    await again.flush();
+    for (const [name] of stayers) {
+        await waitFor(() => leftRows(restarted, name).length === 1, 30_000);
+    }
+});
+
+scenario('S31', 'A device the server has not seen connects for the first time with the game running', async () => {
+    const server = await world.own();
+    const lines = movedTo(fixtureLines(SHORT_SESSION)).filter((line) => line[2] !== 'vrc-quit');
+    // Local mode already stored the first part of this play.
+    await server.stop();
+    const local = new DatabaseSync(server.scratch.databasePath);
+    try {
+        const location = lines.find((line) => line[2] === 'location');
+        local
+            .prepare(
+                `INSERT INTO gamelog_location (created_at, location, world_id, world_name, time, group_name) VALUES (?, ?, ?, ?, 0, '')`
+            )
+            .run(`${location[1]}.000Z`, location[3], location[3].split(':')[0], location[4]);
+    } finally {
+        local.close();
+    }
+    const restarted = await world.restart(server);
+    const before = countRows(restarted, `SELECT 1 FROM gamelog_join_leave WHERE type = 'OnPlayerLeft'`);
+    await startedDevice(restarted, lines, { state: { gameRunning: true, steamVRRunning: false } });
+    await settle(2_000);
+    expect(countRows(restarted, `SELECT 1 FROM gamelog_join_leave WHERE type = 'OnPlayerLeft'`)).toBe(
+        before + lines.filter((line) => line[2] === 'player-left').length
+    );
+    expect(countRows(restarted, `SELECT 1 FROM gamelog_location WHERE time < 0`)).toBe(0);
+    expect(countRows(restarted, `SELECT 1 FROM gamelog_join_leave WHERE time < 0`)).toBe(0);
+});
+
+scenario(
+    'S32',
+    'The network drops long enough for close rule 1, then returns with the game still running',
+    async () => {
+        const server = await world.own();
+        const { fake } = await world.get();
+        const lines = movedTo(fixtureLines(SHORT_SESSION)).filter(
+            (line) => line[2] !== 'vrc-quit' && line[2] !== 'player-left'
+        );
+        const device = await startedDevice(server, lines, { state: { gameRunning: true, steamVRRunning: false } });
+
+        fake.pushFrame({ type: 'user-location', content: { userId: fake.account.id, location: 'offline' } });
+        await settle(CLOSE_RULE_1_MS + 5_000);
+        const apiRowsBefore = countRows(server, `SELECT 1 FROM gamelog_location`);
+
+        // The device returns: a new hello and its initial state reopen the session, and live lines are the session's.
+        const again = device.restart();
+        await again.start();
+        const left = movedTo(fixtureLines(SHORT_SESSION)).filter((line) => line[2] === 'player-left');
+        again.queueLines(left.map((line) => [line[0], format(Date.now()), ...line.slice(2)]));
+        await again.flush();
+        await waitFor(() => leftRows(server, left[0][3]).length === 1, 30_000);
+        expect(countRows(server, `SELECT 1 FROM gamelog_location`)).toBe(apiRowsBefore);
+    }
+);
+
+scenario('S33', 'A device sends a video line with a malformed URL', async () => {
+    const { server } = await world.get();
+    const client = await world.client(server);
+    const device = createScriptedDevice({ server });
+    await device.start();
+    const at = format(Date.now() - 1_000);
+    device.queueRawLines([
+        ['', at, 'video-play', 'https://example.invalid/%E0%A4%A', 'Player 001'],
+        ['', at, 'event', 'After the malformed line (fixture S33)']
+    ]);
+    const replies = await device.flush();
+    expect(replies.at(-1)).toMatchObject({ acked: device.lastN });
+    const health = await client.health();
+    expect(JSON.stringify(health)).toMatch(/dead/i);
+    await waitFor(
+        () =>
+            countRows(server, `SELECT 1 FROM gamelog_event WHERE data = 'After the malformed line (fixture S33)'`) ===
+            1,
+        30_000
+    );
+});

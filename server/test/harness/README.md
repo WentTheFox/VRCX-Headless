@@ -27,6 +27,10 @@ await fake.close();
 - The scripted client always sends `Origin` (the server's) and `Sec-Fetch-Site: same-origin`, as a browser does from a page the server served. A test of a foreign-origin or header-less request builds that request itself.
 - `startServer({ preloads: [LOOP_MONITOR] })` adds a test-only preload that reports the server's longest event-loop block per quarter second, and runs `burst <n>` (written to the child's stdin) as n un-awaited inserts through `window.SQLite` in one turn, and `statement <n>` as one statement that runs for as long as a recursive count to n takes (`long-statement.ts` sizes n for a given time); `longestLoopBlock(server.logs())` reads the reports.
 - `startServer({ preloads: [MODULE_RECORDER], env: { VRCX_MODULE_RECORD: file } })` (`one-copy.ts`) records every module the server resolves, one JSON line each; `assertOneCopy` and `assertNoSplitCopies` check the record for a second copy of a package. `node server/test/harness/one-copy.ts <file>` runs the same check in the server image.
+- `startFakeVRChat({ friends: [fakeFriend(1), …] })` gives the account friends: the current user lists their ids, the friend list answers them by page and state, and each has `users/{id}` and `friendStatus` routes. `fake.addFriend` and `fake.updateFriend` change them later (send the pipeline frame separately), and `fake.dropSockets()` cuts the pipeline as a dropped connection does.
+- `restartServer(server)` kills a server and starts `serve` again on its database, port and TOTP secret, so clients keep their address and sessions.
+- `startServer({ preloads: [CALLER_RECORDER] })` (`caller-recorder.mts`) records which caller made each request the server sends to VRChat, the server itself or a client over RPC, as `server/src/rpc-caller.ts` knows it; `readCallerRecord(server.logs())` reads it.
+- The scripted client also reaches what the server does not have yet, and throws until it does: `client.sync({ epoch, after })` opens the sync channel and resolves on its `hello`, `client.rpc(…, { requestId })` sends `X-Vrcx-Request`, `client.requestStatus(id, heldForMs)` asks the `request` target, and `client.health()` reads `/api/health`. `rawRequest` sends a request with exactly the headers given, for a refusal.
 - `serve` takes about 2 s to boot here against the fake, and up to two minutes on a busy CI runner; `startServer` waits up to 150 s.
 
 ## The headless client
@@ -38,6 +42,7 @@ const client = await startHeadlessClient(server, { kind: 'web' });
 await client.waitForState('watchState.isLoggedIn', (value) => value === true);
 await client.getState('stores.user.currentUser.id');
 await client.callAction('friend', 'someAction', [args]);
+await client.setState('stores.auth.loginForm.username', 'name'); // as typing into a form does
 await client.getRecords(); // every dialog, toast, greeting and UI action, in order
 await client.stop();
 ```
@@ -45,6 +50,14 @@ await client.stop();
 - The web variant holds the session cookie, and its `fetch` and `WebSocket` send it with `Origin` and `Sec-Fetch-Site: same-origin`, as a page the server served does. A caller cannot change them.
 - The desktop variant gets a fake preload (`fake-preload.ts`): `window.vrcxDesktopAgent` in headless mode, carrying RPC and the stream with a bearer token as the main process does, and inert native objects that record their calls.
 - Dialogs are declined, and toasts, greetings and UI actions are recorded instead of shown (`stubs/`).
+
+## Scenarios
+
+`server/test/scenarios/` holds S1 to S44 (S28 is a release-candidate checklist in `docs/release.md`, not a test), grouped by what they test: `access-control`, `database`, `sync`, `gate` and `device`. Each file calls `scenario(id, title, body)`; `setup.ts`'s `scenarioServer()` starts the file's fake, template and server when a scenario first asks, so a file whose scenarios are all skipped starts nothing.
+
+`status.ts` gives each scenario the feature it waits for and its state. A scenario whose feature is not built yet is `expected-failure` and runs as `test.fails`: its body asserts what the feature must do, and a step that needs the feature (the sync channel, `request.status`, `/api/health`, the device routes) throws until it exists, so the scenario fails fast. `status.test.ts` checks every row is registered once, in one file.
+
+The pull request that completes a feature turns its scenarios: it flips their rows in `status.ts` to `passing` and carries the `scenarios:all` label, so the integration workflow runs every scenario. A `test.fails` whose body passes is reported as a failure, so a feature that makes a scenario pass early is noticed. Scenarios that need a long wait use the feature's own times (close rule 1's 60 s); anything longer belongs in the soak or the benchmarks, not here.
 
 ## The scripted device
 
