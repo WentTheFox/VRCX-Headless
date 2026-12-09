@@ -18,6 +18,7 @@ import { log } from '../src/log.ts';
 import {
     accountReady,
     loginWithCredentials,
+    restoreAsCatchUp,
     restoreNow,
     scheduleSessionRestoreRetries,
     startUpdateLoopOnce,
@@ -307,37 +308,11 @@ describe('superviseSession', () => {
 
         watchState.isLoggedIn = false;
         await vi.waitFor(() => expect(scheduleFn).toHaveBeenCalledTimes(1));
-        expect(scheduleFn.mock.calls[0][2]).toEqual({ resumeUserId: 'usr_a' });
+        expect(scheduleFn.mock.calls[0][2]).toEqual({ resumeUserId: 'usr_a', restoreSessionFn: restoreAsCatchUp });
 
         watchState.isLoggedIn = true;
         await vi.waitFor(() => expect(stopRetries).toHaveBeenCalledTimes(1));
         stop();
-    });
-
-    it('reports a sign-in again once the friends list has loaded, and not the first sign-in', async () => {
-        const scheduleFn = vi.fn().mockResolvedValue(vi.fn());
-        const onReSignIn = vi.fn();
-        const stores = { user: { currentUser: { id: 'usr_a' } } };
-        watchState.isFriendsLoaded = false;
-        const stop = superviseSession(stores, {} as any, { scheduleFn, onReSignIn });
-        try {
-            watchState.isLoggedIn = true;
-            watchState.isFriendsLoaded = true;
-            await new Promise((r) => setTimeout(r, 20));
-            expect(onReSignIn).not.toHaveBeenCalled();
-
-            watchState.isLoggedIn = false;
-            watchState.isFriendsLoaded = false;
-            await vi.waitFor(() => expect(scheduleFn).toHaveBeenCalledTimes(1));
-            watchState.isLoggedIn = true;
-            await new Promise((r) => setTimeout(r, 20));
-            expect(onReSignIn).not.toHaveBeenCalled();
-            watchState.isFriendsLoaded = true;
-            await vi.waitFor(() => expect(onReSignIn).toHaveBeenCalledTimes(1));
-        } finally {
-            watchState.isFriendsLoaded = false;
-            stop();
-        }
     });
 
     it('does nothing when it was never logged in', async () => {

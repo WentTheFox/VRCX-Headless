@@ -345,18 +345,29 @@ scenario('S40', 'A signed-out client sees the server publish the current user', 
     const { server, fake } = await world.get();
     const [probe] = await signedInClients(server, 1);
     await probe.sync();
+    // Both sign in first: a logout removes the shared lastUserLoggedIn, which a client started later signs in from.
     const signedOut = await world.headless(server);
-    await signedOut.waitForState('watchState.isLoggedIn', (value) => value === true, 120_000);
-    await signedOut.callAction('auth', 'handleLogoutEvent');
-    await signedOut.waitForState('watchState.isLoggedIn', (value) => value === false);
     const signedIn = await world.headless(server);
-    await signedIn.waitForState('watchState.isLoggedIn', (value) => value === true, 120_000);
+    for (const client of [signedOut, signedIn]) {
+        await client.waitForState('watchState.isLoggedIn', (value) => value === true, 120_000);
+    }
+    // A logout while the client's sign-in is still finishing is undone by its last steps: log out until it stays out.
+    for (let attempt = 0; attempt < 5; attempt++) {
+        await signedOut.callAction('auth', 'handleLogoutEvent');
+        await settle(2_000);
+        if ((await signedOut.getState('watchState.isLoggedIn')) === false) {
+            break;
+        }
+    }
+    await signedOut.waitForState('watchState.isLoggedIn', (value) => value === false);
 
     const ownName = await signedIn.getState('stores.user.currentUser.displayName');
 
-    // The server's poll of the current user.
+    // Another client fetches the current user: every other client is sent it as observed.
     const stream = await probe.sync();
-    fake.pushFrame({ type: 'user-update', content: { userId: fake.account.id, user: { id: fake.account.id } } });
+    const fetchCurrentUser = () =>
+        probe.rpc('webapi', 'Execute', [{ url: `${fake.apiBase}/auth/user`, method: 'GET' }]);
+    expect((await fetchCurrentUser()).Item1).toBe(200);
     await stream.waitForMessage('observed', (m) => m.kind === 'currentUser');
     await settle(2_000);
     expect(await signedOut.getState('watchState.isLoggedIn')).toBe(false);
@@ -364,15 +375,21 @@ scenario('S40', 'A signed-out client sees the server publish the current user', 
 
     // A current user for another id: the signed-in client ignores it.
     const other = { id: 'usr_00000000-0000-4000-9000-000000000040', displayName: 'Someone Else' };
-    fake.pushFrame({ type: 'user-update', content: { userId: other.id, user: other } });
-    await stream.waitForMessage('observed', (m) => m.kind === 'currentUser' && JSON.stringify(m).includes(other.id));
+    const ownRoute = fake.route('GET /auth/user');
+    fake.setRoute('GET /auth/user', { body: other });
+    try {
+        expect((await fetchCurrentUser()).Item1).toBe(200);
+        await stream.waitForMessage(
+            'observed',
+            (m) => m.kind === 'currentUser' && JSON.stringify(m).includes(other.id)
+        );
+    } finally {
+        fake.setRoute('GET /auth/user', ownRoute);
+    }
     await settle(2_000);
     expect(await signedIn.getState('stores.user.currentUser.id')).toBe(fake.account.id);
     expect(await signedIn.getState('stores.user.currentUser.displayName')).toBe(ownName);
     expect(await signedOut.getState('watchState.isLoggedIn')).toBe(false);
-    // The server's own current user is put back for the scenarios after this one.
-    fake.pushFrame({ type: 'user-update', content: { userId: fake.account.id, user: { id: fake.account.id } } });
-    await settle(2_000);
 });
 
 scenario('S41', "The server's pipeline drops and reconnects while three friends change state", async () => {

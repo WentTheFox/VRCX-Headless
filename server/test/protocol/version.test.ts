@@ -41,8 +41,8 @@ describe('compareMajorMinor', () => {
 });
 
 describe('protocol constants', () => {
-    it('starts at protocol 1', () => {
-        expect(PROTOCOL).toBe(1);
+    it('is protocol 2, raised when observed objects replaced the resync message', () => {
+        expect(PROTOCOL).toBe(2);
     });
 
     it('keeps every close code distinct and in the application range', () => {

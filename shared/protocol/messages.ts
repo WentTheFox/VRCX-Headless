@@ -125,12 +125,6 @@ export const Config = z.object({
     by: clientId.nullable()
 });
 
-/** Sent to a live connection when the server lost VRChat's pipeline and the client must catch up. */
-export const Resync = z.object({
-    t: z.literal('resync'),
-    reason: z.literal('pipeline')
-});
-
 export const Heartbeat = z.object({ t: z.literal('hb'), seq: z.number().int().nonnegative() });
 
 /** 0 for a key never versioned. */
@@ -165,7 +159,6 @@ export const ServerMessage = z.union([
     Notification,
     Notice,
     Config,
-    Resync,
     Heartbeat
 ]);
 
@@ -185,7 +178,6 @@ export type ChangedType = z.infer<typeof Changed>;
 export type NotificationType = z.infer<typeof Notification>;
 export type NoticeType = z.infer<typeof Notice>;
 export type ConfigType = z.infer<typeof Config>;
-export type ResyncType = z.infer<typeof Resync>;
 export type HeartbeatType = z.infer<typeof Heartbeat>;
 export type ConfigSnapshotType = z.infer<typeof ConfigSnapshot>;
 export type ServerMessageType = z.infer<typeof ServerMessage>;

@@ -14,7 +14,6 @@ import { configMessage } from '../src/config-sync.ts';
 import { openDatabase } from '../src/db/database.ts';
 import { setServerTotp } from '../src/http-auth.ts';
 import { createHttpServer } from '../src/http-server.ts';
-import { groupInstanceRelay } from '../src/group-instance-relay.ts';
 import { SERVER_ONLY_CONFIG_KEYS } from '../src/rpc-access.ts';
 import { PASSWORD_PLACEHOLDER } from '../src/saved-credentials.ts';
 import { createSyncHub } from '../src/sync/hub.ts';
@@ -178,11 +177,5 @@ describe('publishing on the sync hub', () => {
                 version: 0,
                 by: 'writer-aaaa-0001'
             });
-    });
-
-    it('publishes the group instances the server fetched as an observed message', () => {
-        const payload = { instances: [{ instanceId: 'wrld_1:1' }] };
-        groupInstanceRelay.emit('update', payload);
-        expect(published.at(-1)).toEqual({ t: 'observed', kind: 'groupInstances', items: [payload], by: null });
     });
 });

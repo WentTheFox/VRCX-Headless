@@ -24,7 +24,6 @@ import { desktopAgent } from './agent.ts';
 import { API_KEYS_PAGE } from './api-keys-page.ts';
 import { createApiKey, listApiKeys, revokeApiKey, SCOPES } from './api-keys.ts';
 import { ImportError, receiveImport } from './db/import.ts';
-import { groupInstanceRelay } from './group-instance-relay.ts';
 import {
     checkTotpCode,
     createSession,
@@ -724,10 +723,6 @@ export async function createHttpServer(
     const wss = new WebSocketServer({ noServer: true });
     // Sync clients only receive; nothing they may send (pongs, a close) comes near this, so a larger frame is an error.
     const syncWss = new WebSocketServer({ noServer: true, maxPayload: SYNC_MAX_PAYLOAD_BYTES });
-    // The server polls group instances (src/stores/updateLoop.js); clients get each result as it lands.
-    groupInstanceRelay.on('update', (payload) => {
-        options.syncHub?.publish({ t: 'observed', kind: 'groupInstances', items: [payload], by: null });
-    });
 
     const dispatchUpgrade = (req, socket, head) => {
         handleUpgrade(req, socket, head).catch((err) => {

@@ -20,8 +20,16 @@ const upstream = vi.hoisted(() => ({
 vi.mock('../../../vrcx/src/services/watchState.js', () => ({ watchState: upstream.watchState }));
 vi.mock('../../../vrcx/src/services/websocket.js', () => ({ wsState: upstream.wsState }));
 vi.mock('../../../vrcx/src/coordinators/groupCoordinator.js', () => ({
-    handleGroupUserInstances: upstream.handleGroupUserInstances
+    handleGroupUserInstances: upstream.handleGroupUserInstances,
+    applyGroup: vi.fn(),
+    handleGroupList: vi.fn()
 }));
+vi.mock('../../../vrcx/src/coordinators/userCoordinator.js', () => ({
+    applyUser: vi.fn(),
+    applyCurrentUser: vi.fn(),
+    applyPublicProfile: vi.fn()
+}));
+vi.mock('../../../vrcx/src/stores/user.js', () => ({ useUserStore: () => ({ currentUser: { id: 'usr_me' } }) }));
 vi.mock('../../../vrcx/src/api/index.ts', () => ({
     groupRequest: { getUsersGroupInstances: upstream.getUsersGroupInstances }
 }));
@@ -36,7 +44,7 @@ vi.mock('../../../client-web/shims/config-sync.ts', () => ({
     revalidateConfigCache: upstream.revalidateConfigCache
 }));
 vi.mock('vue-sonner', () => ({ toast: upstream.toast }));
-vi.mock('../../../client-web/shims/rpc-client.ts', () => ({ rpcCall: upstream.rpcCall }));
+vi.mock('../../../client-web/shims/rpc-client.ts', () => ({ rpcCall: upstream.rpcCall, clientId: 'web-client-0001' }));
 
 const { buildWebLinkActions, interimCatchUp } = await import('../../../client-web/shims/link-actions.ts');
 const { webApiTarget } = await import('../../../client-web/shims/webapi-target.ts');

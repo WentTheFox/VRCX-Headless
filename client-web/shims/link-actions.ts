@@ -10,9 +10,13 @@
 import { toast } from 'vue-sonner';
 
 import type { LinkActions, LinkState } from '../../shared/link/actions.ts';
+import { applyObserved, type ObservedActions, type ObservedAppliers } from '../../shared/link/observed.ts';
 import type { PipelineStandIn } from '../../shared/link/stand-in.ts';
 import { watchState } from '../../vrcx/src/services/watchState.js';
+import { setResyncing } from '../../vrcx/src/shared/utils/resyncState.js';
 import { handleConfigFrame, revalidateConfigCache } from './config-sync.ts';
+import { withServerWrittenNotifications } from './notification-write-scope.ts';
+import { clientId as webClientId } from './rpc-client.ts';
 
 const signedInWithFriends = () => watchState.isLoggedIn && watchState.isFriendsLoaded;
 
@@ -53,17 +57,67 @@ export async function setPipelineConnected(connected: boolean) {
     wsState.connected = connected;
 }
 
+let appliers: Promise<ObservedAppliers> | null = null;
+/** Set once the appliers have loaded; the rules read the current user only after that. */
+let userStore: { currentUser?: { id?: unknown } } | null = null;
+
+/** Upstream's apply functions, loaded once the app's Pinia exists. */
+function loadObservedAppliers(): Promise<ObservedAppliers> {
+    appliers ??= Promise.all([
+        import('../../vrcx/src/coordinators/userCoordinator.js'),
+        import('../../vrcx/src/coordinators/groupCoordinator.js'),
+        import('../../vrcx/src/stores/notification/index.js'),
+        import('../../vrcx/src/stores/user.js')
+    ]).then(([users, groups, notifications, user]) => {
+        const notificationStore = notifications.useNotificationStore();
+        userStore = user.useUserStore();
+        return {
+            applyUser: users.applyUser,
+            applyCurrentUser: users.applyCurrentUser,
+            applyPublicProfile: users.applyPublicProfile,
+            applyGroup: groups.applyGroup,
+            handleGroupList: groups.handleGroupList,
+            handleNotification: (args) => notificationStore.handleNotification(args),
+            handleNotificationV2: (args) => notificationStore.handleNotificationV2(args),
+            handleGroupUserInstances: groups.handleGroupUserInstances
+        };
+    });
+    appliers.catch(() => {
+        appliers = null;
+    });
+    return appliers;
+}
+
+/** What the link's `observed` rules need from this client (`shared/link/observed.ts`). */
+export function buildObservedActions(clientId: string): ObservedActions {
+    return {
+        clientId,
+        isSignedIn: () => watchState.isLoggedIn,
+        currentUserId: () => {
+            const id = userStore?.currentUser?.id;
+            return typeof id === 'string' ? id : null;
+        },
+        appliers: loadObservedAppliers,
+        withServerWrittenNotifications,
+        setResyncMute: (muted) => setResyncing(muted)
+    };
+}
+
 export function buildWebLinkActions({
     standIn,
     onProtocolMismatch,
     onSessionEnded,
-    onStateChange = () => {}
+    onStateChange = () => {},
+    clientId = webClientId
 }: {
     standIn: PipelineStandIn;
+    /** The id this client names itself with, so it can ignore what it fetched itself. */
+    clientId?: string;
     onProtocolMismatch: LinkActions['onProtocolMismatch'];
     onSessionEnded: () => void;
     onStateChange?: (state: LinkState) => void;
 }): LinkActions {
+    const observed = buildObservedActions(clientId);
     return {
         applyVrcFrame: (raw) => standIn.deliver(raw),
         applyConfig: (message) => {
@@ -75,17 +129,9 @@ export function buildWebLinkActions({
             });
         },
         applyObserved: (message) => {
-            // A client that is not signed in loads the same state when it signs in.
-            if (!watchState.isLoggedIn) {
-                return;
-            }
-            if (message.kind === 'groupInstances' && message.items.length > 0) {
-                void import('../../vrcx/src/coordinators/groupCoordinator.js')
-                    .then(({ handleGroupUserInstances }) => handleGroupUserInstances({ json: message.items[0] }))
-                    .catch((err) => console.error('Could not apply group instances:', err));
-                return;
-            }
-            console.warn('Sync: no handler for observed kind', message.kind);
+            void applyObserved(message, observed).catch((err) =>
+                console.error('Could not apply observed objects:', err)
+            );
         },
         applyNotification: () => {
             console.warn('Sync: notification message received, but the server does not send them yet');

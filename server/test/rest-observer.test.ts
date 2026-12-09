@@ -4,6 +4,7 @@
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { runAsCatchUp } from '../src/ingest/catch-up-scope.ts';
 import type { RestApplyFunctions } from '../src/ingest/rest-apply.ts';
 import { classifyResponse, installRestObserver, observeResponse } from '../src/ingest/rest-observer.ts';
 import { runAsRpcClient } from '../src/rpc-caller.ts';
@@ -186,5 +187,43 @@ describe('observeResponse', () => {
             observeResponse({ method: 'GET' }, `${API}/users/${OTHER}`, ok(user), true)
         );
         expect(observed?.kind).toBe('user');
+    });
+});
+
+describe('observeResponse publishing', () => {
+    let published: any[];
+    let uninstall: () => void;
+    const ok = (body: unknown) => ({ Item1: 200, Item2: JSON.stringify(body) });
+
+    beforeEach(() => {
+        published = [];
+        uninstall = installRestObserver({ currentUserId: () => ME, publish: (message) => published.push(message) });
+    });
+    afterEach(() => uninstall());
+
+    it("publishes a client's answer by that client, and the server's by no one", () => {
+        runAsRpcClient('desk-0001', () =>
+            observeResponse({ method: 'GET' }, `${API}/groups/${GROUP}`, ok({ id: GROUP }), true)
+        );
+        observeResponse({ method: 'GET' }, `${API}/users/${ME}/instances/groups`, ok({ instances: [] }), true);
+        expect(published).toEqual([
+            { t: 'observed', kind: 'group', items: [{ id: GROUP }], by: 'desk-0001' },
+            { t: 'observed', kind: 'groupInstances', items: [{ instances: [] }], by: null }
+        ]);
+    });
+
+    it('tags what the catch-up fetched', () => {
+        runAsCatchUp(() =>
+            observeResponse({ method: 'GET' }, `${API}/auth/user/notifications`, ok([{ id: 'not_1' }]), true)
+        );
+        expect(published).toEqual([
+            { t: 'observed', kind: 'notification', items: [{ id: 'not_1' }], by: null, catchUp: true }
+        ]);
+    });
+
+    it('publishes nothing for an answer it does not follow, or a favourites change', () => {
+        observeResponse({ method: 'GET' }, `${API}/users/${OTHER}/groups`, ok([]), true);
+        observeResponse({ method: 'POST' }, `${API}/favorites`, ok({}), true);
+        expect(published).toEqual([]);
     });
 });

@@ -29,7 +29,6 @@ import {
 } from './db/database.ts';
 import { assertSqliteVersion } from './db/sqlite-version.ts';
 import { buildServerVersion, buildUserAgent, readForkVersion, readVersion } from './globals.ts';
-import { installGroupInstanceRelay } from './group-instance-relay.ts';
 import {
     createFavouritesRefresh,
     installFavouritesRefresh,
@@ -245,8 +244,12 @@ async function bootstrapSession(
  * Lets the server apply what clients fetch through it to its own stores, and
  * reload its favourites when a client changes them.
  */
-async function installRestObservation(stores: Awaited<ReturnType<typeof mountHeadlessApp>>['stores']) {
+async function installRestObservation(
+    stores: Awaited<ReturnType<typeof mountHeadlessApp>>['stores'],
+    publish: (message: { t: string; [key: string]: unknown }) => void
+) {
     installRestObserver({
+        publish,
         currentUserId: () => (watchState.isLoggedIn ? (stores.user.currentUser?.id ?? null) : null),
         apply: await loadRestApplyFunctions()
     });
@@ -905,8 +908,7 @@ async function main() {
             await resetActivityCacheIfRulesChanged(handle);
             const bootstrapped = await bootstrapSession(handle);
             stores = bootstrapped.stores;
-            installGroupInstanceRelay(globalThis.WebApi);
-            await installRestObservation(stores);
+            await installRestObservation(stores, (message) => syncHub.publish(message));
 
             // Must be attached *before* restoreSession(): the login can succeed
             // and the app then log itself out while we wait for the pipeline
@@ -916,9 +918,7 @@ async function main() {
             // never armed, and the boot retry loop is skipped when the login
             // itself succeeded, so nothing ever retried. Watching from the start
             // sees the false -> true -> false transitions.
-            stopSupervisor = superviseSession(stores, handle, {
-                onReSignIn: () => syncHub.onResyncNeeded('pipeline')
-            });
+            stopSupervisor = superviseSession(stores, handle);
 
             const user = await restoreSession(stores).catch(() => null);
             if (user?.id) {

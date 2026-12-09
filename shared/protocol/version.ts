@@ -8,7 +8,7 @@
  * The sync channel's protocol number. Raised with every MINOR release that
  * changes a message, so a client and a server that differ can tell at once.
  */
-export const PROTOCOL = 1;
+export const PROTOCOL = 2;
 
 /** Close codes of a sync connection, in the 4000-4999 range kept for applications. */
 export const CLOSE_CODES = {

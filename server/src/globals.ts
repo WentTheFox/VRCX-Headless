@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { desktopAgent } from './agent.ts';
 import { ShutdownError } from './db/gateway.ts';
 import { runInLane } from './db/scopes.ts';
+import { runAsCatchUp } from './ingest/catch-up-scope.ts';
 import { log } from './log.ts';
 import { NATIVE_ANSWERS, type NativeClass } from './native-answers.ts';
 
@@ -173,6 +174,10 @@ export function observePipelineFrames(observer: ((timing: PipelineFrameTiming) =
  * work. Upstream assigns its handler once, as `socket.onmessage`
  * (`src/services/websocket.js`); a handler added with `addEventListener`
  * would not be in the lane, which a test of upstream's source guards.
+ *
+ * The `onopen` handler runs as the server's catch-up (`ingest/catch-up-scope.ts`):
+ * after an unexpected close, upstream's handler refreshes notifications and
+ * friends, and what that learns reaches clients tagged as catch-up.
  */
 export function installWebSocketUserAgentPolyfill() {
     if ((globalThis.WebSocket as any)?.__vrcxUserAgentPatched) {
@@ -182,6 +187,18 @@ export function installWebSocketUserAgentPolyfill() {
     const userAgent = buildUserAgent(readVersion());
     class UserAgentWebSocket extends NativeWebSocket {
         #onmessage: ((event: MessageEvent) => unknown) | null = null;
+        #onopen: ((event: Event) => unknown) | null = null;
+
+        get onopen() {
+            return this.#onopen;
+        }
+
+        set onopen(handler: ((event: Event) => unknown) | null) {
+            this.#onopen = typeof handler === 'function' ? handler : null;
+            // oxlint-disable-next-line unicorn/prefer-add-event-listener -- upstream assigns onopen; this setter is what wraps it
+            super.onopen =
+                typeof handler === 'function' ? (event: Event) => runAsCatchUp(() => handler.call(this, event)) : null;
+        }
 
         constructor(url: string | URL, options?: any) {
             super(url, options === undefined ? { headers: { 'User-Agent': userAgent } } : options);

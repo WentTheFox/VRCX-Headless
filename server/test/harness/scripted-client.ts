@@ -15,6 +15,7 @@ import http from 'node:http';
 import { WebSocket } from 'ws';
 
 import { decodeRpcValue, rpcReplacer } from '../../../shared/protocol/codec.ts';
+import { PROTOCOL } from '../../../shared/protocol/version.ts';
 import { generateTotpCode } from '../../src/totp.ts';
 
 export type RpcTarget = 'db' | 'config' | 'webapi' | 'usercache' | 'entitycache' | 'update' | 'apikeys' | 'request';
@@ -38,7 +39,7 @@ export class NotBuiltYet extends Error {
 export const UNSENT_SYNC_TYPES = new Set(['row', 'changed', 'notification', 'notice']);
 
 /** The sync channel's protocol number a scripted client asks for. */
-export const SYNC_PROTOCOL = 1;
+export const SYNC_PROTOCOL = PROTOCOL;
 
 /** A message on the sync channel: one JSON object with its type in `t`. */
 export type SyncMessage = { t: string; seq?: number; [field: string]: any };
@@ -357,7 +358,7 @@ export async function connect(
             });
             return reply === null ? null : { status: reply.status, body: JSON.parse(reply.body || '{}') };
         },
-        async connectSync({ protocol = 1, client = clientId, epoch, after } = {}) {
+        async connectSync({ protocol = SYNC_PROTOCOL, client = clientId, epoch, after } = {}) {
             const url = new URL('/api/sync', origin);
             url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
             url.searchParams.set('protocol', String(protocol));

@@ -9,6 +9,7 @@ import type { LinkActions, LinkState } from '../../shared/link/actions.ts';
 import type { PipelineStandIn } from '../../shared/link/stand-in.ts';
 import type { ProtocolCloseReasonType } from '../../shared/protocol/messages.ts';
 import { buildWebLinkActions } from '../../client-web/shims/link-actions.ts';
+import { clientId } from './agent-rpc.ts';
 
 const MISMATCH_TOAST_ID = 'vrcx-sync-version-mismatch';
 
@@ -51,6 +52,7 @@ export function buildDesktopLinkActions({
     return buildWebLinkActions({
         standIn,
         onStateChange,
+        clientId,
         onProtocolMismatch: (reason) => {
             void onDesktopProtocolMismatch(reason).catch((err) =>
                 console.error('Version mismatch handling failed:', err)

@@ -9,6 +9,11 @@
  * user's VRChat favourites is not applied as objects: it re-runs the
  * server's favourites refresh (`favourites-refresh.ts`).
  *
+ * Every classified answer is published as one `observed` message: `by` the
+ * client that fetched it, which applied it already and ignores the message,
+ * or `null` for the server's own fetch, which every client applies. What the
+ * server's catch-up fetches is tagged `catchUp` (`catch-up-scope.ts`).
+ *
  * Only VRChat's own answers count: the final URL must be on the API origin,
  * reached without leaving it, as for the server's caches. A client can send
  * a request anywhere, and a planted "user" from another host must not reach
@@ -19,6 +24,7 @@ import { currentCaller, runAsServer, SERVER_CALLER } from '../rpc-caller.ts';
 import { runAsSeparateCaller } from '../db/scopes.ts';
 import { vrchatApiBasePath, vrchatApiOrigin } from '../vrchat-origin.ts';
 import { noteFavouritesRemoteChange } from './favourites-refresh.ts';
+import { isCatchUp } from './catch-up-scope.ts';
 import { applyRestItems, type ObservedKind, type RestApplyFunctions } from './rest-apply.ts';
 
 export type { ObservedKind } from './rest-apply.ts';
@@ -151,12 +157,23 @@ type ObserverContext = {
     apply: RestApplyFunctions | null;
     /** A client changed the user's VRChat favourites. */
     onFavouritesChanged: () => void;
+    /** The sync hub's publish; until it is given nothing is sent. */
+    publish:
+        | ((message: {
+              t: 'observed';
+              kind: ObservedKind;
+              items: unknown[];
+              by: string | null;
+              catchUp?: true;
+          }) => void)
+        | null;
 };
 
 const NO_CONTEXT: ObserverContext = {
     currentUserId: () => null,
     apply: null,
-    onFavouritesChanged: noteFavouritesRemoteChange
+    onFavouritesChanged: noteFavouritesRemoteChange,
+    publish: null
 };
 
 let context: ObserverContext = NO_CONTEXT;
@@ -212,11 +229,23 @@ export function observeResponse(
         if (fromClient) {
             applyForClient(kind, items, currentUserId);
         }
+        context.publish?.({
+            t: 'observed',
+            kind,
+            items,
+            by: clientIdOf(currentCaller()),
+            ...(isCatchUp() ? { catchUp: true as const } : {})
+        });
         return { kind, items };
     } catch (err) {
         log.warn('Could not observe a VRChat answer', { message: err instanceof Error ? err.message : String(err) });
         return null;
     }
+}
+
+/** The client id a caller names, or null for the server or a client that did not name itself. */
+function clientIdOf(caller: string): string | null {
+    return caller.startsWith('client:') ? caller.slice('client:'.length) : null;
 }
 
 function applyForClient(kind: ObservedKind, items: unknown[], currentUserId: string | null) {

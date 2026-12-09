@@ -40,7 +40,7 @@ let syncClients = 0;
 /** A `/api/sync` address, each with its own client id so no connection replaces another. */
 function syncUrl(origin: string): string {
     syncClients += 1;
-    return `${origin.replace('http', 'ws')}/api/sync?protocol=1&client=test-client-${String(syncClients).padStart(4, '0')}`;
+    return `${origin.replace('http', 'ws')}/api/sync?protocol=2&client=test-client-${String(syncClients).padStart(4, '0')}`;
 }
 
 async function post(origin: string, route: string, body: any, headers: Record<string, string> = {}) {

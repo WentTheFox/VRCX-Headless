@@ -16,7 +16,7 @@ import { CLOSE_CODES, PROTOCOL } from '../../../shared/protocol/version.ts';
 import { ClientSession, type SessionLimits, type SyncSocket } from './client-session.ts';
 import { ReplayBuffer, type ReplayEntry, type ReplayLimits } from './replay-buffer.ts';
 
-/** Message types that carry a `seq` and are kept for replay; `resync` and `hb` are neither. */
+/** Message types that carry a `seq` and are kept for replay; `hb` is neither. */
 const REPLICATED = new Set(['vrc', 'observed', 'row', 'changed', 'notification', 'notice', 'config']);
 
 export type HubLimits = {
@@ -52,19 +52,13 @@ export function createSyncHub({
     const buffer = new ReplayBuffer({ limits: limits.buffer, now });
     const sessions = new Set<ClientSession>();
     let lastSeq = 0;
-    /**
-     * The last `seq` published before the latest `resync`, or -1 before any.
-     * A `resync` is not kept for replay, so a client whose last message is at
-     * or before it may have missed it, and rebuilds instead of resuming.
-     */
-    let resyncFloor = -1;
     /** Resumes answered with a rebuild because the replay was over `maxResumeBytes`. */
     let resumesRefusedForSize = 0;
     /** When the server's VRChat pipeline last sent a frame (`now()`), or null before the first. */
     let lastPipelineFrameAt: number | null = null;
 
     function resumePlan(clientEpoch: string | undefined, after: number | undefined): ResumePlan {
-        if (clientEpoch !== epoch || after === undefined || after <= resyncFloor) {
+        if (clientEpoch !== epoch || after === undefined) {
             return { kind: 'resync' };
         }
         const entries = buffer.slice(after);
@@ -147,12 +141,6 @@ export function createSyncHub({
         return clientSession;
     }
 
-    /** Tells every live session to rebuild: the server lost VRChat's pipeline, and clients missed what it missed. */
-    function onResyncNeeded(reason: 'pipeline') {
-        resyncFloor = lastSeq;
-        publish({ t: 'resync', reason });
-    }
-
     /** Closes the sessions `matches` picks, such as those of a session that ended. */
     function closeWhere(matches: (session: ClientSession) => boolean, code: number, reason = '') {
         for (const session of sessions) {
@@ -210,7 +198,6 @@ export function createSyncHub({
         closeAll,
         closeWhere,
         stats,
-        onResyncNeeded,
         notePipelineFrame
     };
 }

@@ -322,8 +322,6 @@ export function createLink({
                     log.warn('Sync heartbeat shows missed messages; reconnecting to fetch them');
                     reconnectForMissed();
                 }
-            } else if (message.t === 'resync') {
-                catchUp();
             } else if (REPLICATED.has(message.t)) {
                 if (message.seq <= lastSeq) {
                     // Already applied.
