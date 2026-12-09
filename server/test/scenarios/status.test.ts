@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
-import { scenarioMode, scenarioRun } from './scenario.ts';
+import { DeviceRequestError } from '../harness/scripted-device.ts';
+import { expectingNotBuilt, isNotBuiltYet, scenarioMode, scenarioRun } from './scenario.ts';
 import { SCENARIOS, type ScenarioFeature, type ScenarioRow } from './status.ts';
 
 /**
@@ -122,5 +123,39 @@ describe('scenario run sets', () => {
         expect(scenarioRun({})).toBe('pr');
         expect(scenarioRun({ VRCX_SCENARIO_RUN: 'nightly' })).toBe('nightly');
         expect(() => scenarioRun({ VRCX_SCENARIO_RUN: 'weekly' })).toThrow(/pr, nightly or all/);
+    });
+});
+
+describe('expected failures', () => {
+    it('count only the errors of a feature the server does not have yet', () => {
+        expect(isNotBuiltYet(new DeviceRequestError('/api/device/hello', 404, '{"ok":false}'))).toBe(true);
+        expect(isNotBuiltYet(new Error('Sync channel upgrade refused: socket hang up'))).toBe(true);
+        expect(isNotBuiltYet(new Error('Sync channel upgrade refused: 404'))).toBe(true);
+        expect(isNotBuiltYet(new Error('RPC request.status failed: 200 Unknown RPC target: "request"'))).toBe(true);
+        expect(isNotBuiltYet(new Error('GET /api/health answered 404: {"ok":false}'))).toBe(true);
+    });
+
+    it('do not count anything else', () => {
+        expect(isNotBuiltYet(new DeviceRequestError('/api/device/events', 500, 'boom'))).toBe(false);
+        expect(isNotBuiltYet(new TypeError("Cannot read properties of undefined (reading 'id')"))).toBe(false);
+        expect(isNotBuiltYet(new Error('expected 2 to be 1'))).toBe(false);
+        expect(isNotBuiltYet(new Error('Condition not met within 30000 ms'))).toBe(false);
+        expect(isNotBuiltYet(new Error('RPC db.addGPSToDatabase failed: 200 Unknown RPC target: "db"'))).toBe(false);
+        expect(isNotBuiltYet(new Error('Sync channel closed before hello: 1006'))).toBe(false);
+        expect(isNotBuiltYet('Sync channel upgrade refused')).toBe(false);
+    });
+
+    it('pass when the body stops at a missing feature, and fail on any other error or a pass', async () => {
+        await expect(
+            expectingNotBuilt(() => {
+                throw new Error('GET /api/health answered 404: x');
+            })()
+        ).resolves.toBeUndefined();
+        await expect(
+            expectingNotBuilt(() => {
+                throw new TypeError('not a function');
+            })()
+        ).rejects.toThrow(TypeError);
+        await expect(expectingNotBuilt(() => {})()).rejects.toThrow(/turn its row in status.ts to passing/);
     });
 });

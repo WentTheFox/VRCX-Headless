@@ -197,32 +197,34 @@ export async function connect(
             body: body === undefined ? undefined : JSON.stringify(body)
         });
 
+    const rpc: ScriptedClient['rpc'] = async (target, method, args = [], { dropReply = false, requestId } = {}) => {
+        const reply = await send(new URL('/api/rpc', origin), 'POST', {
+            headers: {
+                ...sameOriginHeaders(origin, cookie),
+                'X-Vrcx-Client': clientId,
+                ...(requestId ? { 'X-Vrcx-Request': requestId } : {})
+            },
+            body: JSON.stringify({ target, method, args }, rpcReplacer),
+            dropReply
+        });
+        if (reply === null) {
+            return undefined;
+        }
+        const parsed = JSON.parse(reply.body || '{}');
+        if (reply.status !== 200 || !parsed.ok) {
+            throw new Error(`RPC ${target}.${method} failed: ${reply.status} ${parsed.error ?? reply.body}`);
+        }
+        return decodeRpcValue(parsed.result);
+    };
+
     return {
         origin,
         clientId,
         cookie,
         request,
-        async rpc(target, method, args = [], { dropReply = false, requestId } = {}) {
-            const reply = await send(new URL('/api/rpc', origin), 'POST', {
-                headers: {
-                    ...sameOriginHeaders(origin, cookie),
-                    'X-Vrcx-Client': clientId,
-                    ...(requestId ? { 'X-Vrcx-Request': requestId } : {})
-                },
-                body: JSON.stringify({ target, method, args }, rpcReplacer),
-                dropReply
-            });
-            if (reply === null) {
-                return undefined;
-            }
-            const parsed = JSON.parse(reply.body || '{}');
-            if (reply.status !== 200 || !parsed.ok) {
-                throw new Error(`RPC ${target}.${method} failed: ${reply.status} ${parsed.error ?? reply.body}`);
-            }
-            return decodeRpcValue(parsed.result);
-        },
+        rpc,
         requestStatus(requestId, heldForMs = 0) {
-            return this.rpc('request', 'status', [requestId, heldForMs]);
+            return rpc('request', 'status', [requestId, heldForMs]);
         },
         async health() {
             const reply = await request('GET', '/api/health');
@@ -251,10 +253,14 @@ export async function connect(
                         resolve(message);
                     }
                 });
-                socket.once('unexpected-response', (_req, res) =>
-                    reject(new Error(`Sync channel upgrade refused: ${res.statusCode}`))
+                socket.once('unexpected-response', (req, res) => {
+                    req.destroy();
+                    reject(new Error(`Sync channel upgrade refused: ${res.statusCode}`));
+                });
+                // A server with no sync channel cuts the upgrade without an answer.
+                socket.once('error', (err) =>
+                    reject(new Error(`Sync channel upgrade refused: ${err.message}`, { cause: err }))
                 );
-                socket.once('error', reject);
                 void closed.then((code) => reject(new Error(`Sync channel closed before hello: ${code}`)));
             });
             const hello = await first;

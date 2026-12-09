@@ -140,6 +140,8 @@ scenario('S2', 'A client is offline while three friends change state, then recon
 scenario('S3', 'A client calls an event method over RPC', async () => {
     const { server, fake } = await world.get();
     const [client] = await signedInClients(server, 1);
+    // Event methods are refused once clients learn of rows over the sync channel instead of writing them.
+    await (await client.sync()).close();
     const before = rowsFor(server, fake, 'feed_gps', DAVE.id);
     await expect(
         client.rpc('db', 'addGPSToDatabase', [

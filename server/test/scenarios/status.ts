@@ -1,9 +1,10 @@
 /**
  * Every scenario's state, and the feature it waits for. A scenario file
  * registers its tests through `scenario()` (`scenario.ts`), which reads its
- * row here: a row in `expected-failure` runs as `test.fails`, so the suite
- * reports it without failing, and the pull request that completes a feature
- * turns its rows to `passing`. S28 has no row: it is a release-candidate checklist in
+ * row here: a row in `expected-failure` passes only when its body stops at a
+ * step whose feature is not built yet, so the suite reports it without
+ * failing, and the pull request that completes a feature turns its rows to
+ * `passing`. S28 has no row: it is a release-candidate checklist in
  * `docs/release.md`, not a test.
  *
  * `largeDatabase` rows need the large-database generator and run nightly
