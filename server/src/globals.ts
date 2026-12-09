@@ -13,6 +13,7 @@ import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 
 import { desktopAgent } from './agent.ts';
+import { ShutdownError } from './db/gateway.ts';
 import { runInLane } from './db/scopes.ts';
 import { log } from './log.ts';
 import { installPipelineRelayPolyfill } from './pipeline-relay.ts';
@@ -743,6 +744,11 @@ export function installNarrowWindowPolyfill() {
  */
 export function installUnhandledRejectionReporting() {
     process.on('unhandledRejection', (reason) => {
+        // A statement refused because the database is closing: expected
+        // until the process exits, from work that cannot be stopped.
+        if (reason instanceof ShutdownError) {
+            return;
+        }
         log.error('Unhandled rejection (server continuing)', reason);
     });
 }

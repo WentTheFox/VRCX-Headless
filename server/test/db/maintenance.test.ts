@@ -116,6 +116,28 @@ describe('startCheckpoints', () => {
         }
     });
 
+    it('runs a TRUNCATE asked for while a PASSIVE is under way after it, not instead of it', async () => {
+        const spy = vi.spyOn(gateway, 'checkpoint');
+        checkpoints = startCheckpoints(gateway, { passiveMs: 60_000, truncateMs: 60_000 });
+        let commit: () => void;
+        const owner = runAsSeparateCaller(async () => {
+            await gateway.ExecuteNonQuery('BEGIN');
+            await insert('holds the passive back');
+            await new Promise<void>((resolve) => {
+                commit = resolve;
+            });
+            await gateway.ExecuteNonQuery('COMMIT');
+        });
+        await vi.waitUntil(() => commit !== undefined);
+        const passive = checkpoints.passive();
+        const truncate = checkpoints.truncate();
+        commit();
+        await owner;
+        expect(await passive).toBe('done');
+        expect(await truncate).toBe('done');
+        expect(spy.mock.calls.map(([mode]) => mode)).toEqual(['PASSIVE', 'TRUNCATE']);
+    });
+
     it('stops once the gateway stops accepting statements', async () => {
         checkpoints = startCheckpoints(gateway, { passiveMs: 60_000, truncateMs: 60_000 });
         gateway.stopAccepting();
