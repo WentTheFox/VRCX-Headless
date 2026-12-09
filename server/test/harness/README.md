@@ -25,7 +25,7 @@ await fake.close();
 
 - `fake.requests` lists every request the fake received, `fake.unhandled` those no route answered (a 404), and `fake.setRoute('GET /api/1/…', reply)` scripts one. The default routes are what a login and a `serve` boot of an empty account ask for. When upstream adds a login request, it shows up in `unhandled`: add it to `defaultRoutes` in `fake-vrchat.ts`.
 - The scripted client always sends `Origin` (the server's) and `Sec-Fetch-Site: same-origin`, as a browser does from a page the server served. A test of a foreign-origin or header-less request builds that request itself.
-- `startServer({ preloads: [LOOP_MONITOR] })` adds a test-only preload that reports the server's longest event-loop block per quarter second, and runs `burst <n>` (written to the child's stdin) as n un-awaited inserts through `window.SQLite` in one turn; `longestLoopBlock(server.logs())` reads the reports.
+- `startServer({ preloads: [LOOP_MONITOR] })` adds a test-only preload that reports the server's longest event-loop block per quarter second, and runs `burst <n>` (written to the child's stdin) as n un-awaited inserts through `window.SQLite` in one turn, and `statement <n>` as one statement that runs for as long as a recursive count to n takes (`long-statement.ts` sizes n for a given time); `longestLoopBlock(server.logs())` reads the reports.
 - `serve` takes about 2 s to boot here against the fake, and up to two minutes on a busy CI runner; `startServer` waits up to 150 s.
 
 ## The headless client
@@ -79,6 +79,17 @@ node server/test/harness/large-db.ts --out=<path> [--seed=1] [--friends=3000] [-
 ```
 
 The integration workflow caches the file between runs (keyed on the generator, the seed and upstream's schema) and passes its path to the large-database scenarios in `VRCX_LARGE_DATABASE`.
+
+## Benchmarks
+
+`server/test/benchmarks/*.bench.ts` measure what the database path costs the server's event loop: the longest single block of each heavy operation against the large database (`event-loop-blocks`), and how long pipeline frames wait while one statement runs for about 2 s (`frame-delay`). They are not tests and fail on nothing; the `Benchmarks` workflow runs each three times, weekly or on demand, and uploads the JSON. Locally:
+
+```sh
+node --import ./server/register-hooks.mts server/test/benchmarks/event-loop-blocks.bench.ts [--db=<large database>] --out=blocks.json
+node --import ./server/register-hooks.mts server/test/benchmarks/frame-delay.bench.ts --out=frames.json
+```
+
+On Windows the event-loop monitor cannot see a block shorter than the system timer's tick, about 15.6 ms, so smaller figures read as that.
 
 ## The guards
 

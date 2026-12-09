@@ -7,9 +7,14 @@
  * - Runs a burst on request: the line `burst <n>` on stdin issues n inserts through `window.SQLite`, the way upstream's
  *   loops do, all in one turn and without awaiting each, then writes `loop-monitor burst-done statements=<n>` once
  *   every one has finished. That is the load the time-slicer in front of `window.SQLite` exists for.
+ * - Runs one long statement on request: the line `statement <n>` runs a recursive count to n through `window.SQLite`, one
+ *   statement that holds SQLite (and, while SQLite runs on the event loop, the server) for as long as n takes, then
+ *   writes `loop-monitor statement-done ms=<t>`.
  */
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { createInterface } from 'node:readline';
+
+import { longStatementSql } from './long-statement.ts';
 
 const histogram = monitorEventLoopDelay({ resolution: 10 });
 histogram.enable();
@@ -41,11 +46,29 @@ async function burst(count: number) {
     process.stderr.write(`loop-monitor burst-done statements=${count}\n`);
 }
 
+async function statement(count: number) {
+    const sqlite = (globalThis as any).SQLite;
+    if (!sqlite) {
+        process.stderr.write('loop-monitor statement-failed no window.SQLite yet\n');
+        return;
+    }
+    const started = performance.now();
+    await sqlite.Execute(longStatementSql(count));
+    process.stderr.write(`loop-monitor statement-done ms=${(performance.now() - started).toFixed(1)}\n`);
+}
+
 const lines = createInterface({ input: process.stdin });
 lines.on('line', (line) => {
-    const match = /^burst (\d+)$/.exec(line.trim());
-    if (match) {
-        burst(Number(match[1])).catch((err) => process.stderr.write(`loop-monitor burst-failed ${err}\n`));
+    const command = line.trim();
+    const burstMatch = /^burst (\d+)$/.exec(command);
+    if (burstMatch) {
+        burst(Number(burstMatch[1])).catch((err) => process.stderr.write(`loop-monitor burst-failed ${err}\n`));
+    }
+    const statementMatch = /^statement (\d+)$/.exec(command);
+    if (statementMatch) {
+        statement(Number(statementMatch[1])).catch((err) =>
+            process.stderr.write(`loop-monitor statement-failed ${err}\n`)
+        );
     }
 });
 // Stdin must not keep a stopping server alive.

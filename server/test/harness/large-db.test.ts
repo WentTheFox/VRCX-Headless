@@ -72,9 +72,12 @@ describe('large-database generator', () => {
     });
 });
 
-describe('the integration workflow', () => {
-    it('caches the large database under the generator seed', () => {
-        const workflow = readFileSync(path.join(repoRoot, '.github', 'workflows', 'integration.yaml'), 'utf8');
-        expect(workflow).toMatch(new RegExp(`^\\s+LARGE_DATABASE_SEED: ${LARGE_DATABASE_SEED}$`, 'm'));
-    });
+describe('the workflows', () => {
+    it.each(['integration.yaml', 'benchmarks.yaml'])(
+        '%s caches the large database under the generator seed',
+        (name) => {
+            const workflow = readFileSync(path.join(repoRoot, '.github', 'workflows', name), 'utf8');
+            expect(workflow).toMatch(new RegExp(`^\\s+LARGE_DATABASE_SEED: ${LARGE_DATABASE_SEED}$`, 'm'));
+        }
+    );
 });
