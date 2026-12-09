@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Expose the identity-provider sign-in to the move-to-a-server panel
+
+A server that has switched to an OpenID Connect provider no longer takes
+the 6-digit code the local-mode panel (LocalModeStatus.vue) asks for, so
+the panel needs its own way in: a device login that ends in the same two
+actions, moving the database or joining a server that has it. The handlers
+live in the fork's headlessTransfer.js; the contextBridge is upstream's
+file, so exposing them to the renderer is this two-line edit. The token
+stays in the main process.
+
+Patch-Topic: split-seams
+Patch-Name: preload-oidc-mode-move
+---
+ src-electron/preload.js | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/src-electron/preload.js b/src-electron/preload.js
+index 312ad063ad66e1f7d14c2907e467a0a893b5322c..25b1dfea298b1abe49a0dd44b888324a33fdd15c 100644
+--- a/src-electron/preload.js
++++ b/src-electron/preload.js
+@@ -50,6 +50,8 @@ contextBridge.exposeInMainWorld('vrcxDesktopAgent', {
+     // Local -> headless: send the local database to a server, or join one that already has its data.
+     transferToServer: (url, code) => ipcRenderer.invoke('vrcx-mode-transfer', url, code),
+     useExistingServer: (url, code) => ipcRenderer.invoke('vrcx-mode-use-server', url, code),
++    modeOidcStart: (url, action) => ipcRenderer.invoke('vrcx-mode-oidc-start', url, action),
++    modeOidcPoll: (url, deviceCode, action) => ipcRenderer.invoke('vrcx-mode-oidc-poll', url, deviceCode, action),
+     getTransferState: () => ipcRenderer.invoke('vrcx-transfer-state'),
+     abortTransfer: () => ipcRenderer.invoke('vrcx-transfer-abort'),
+     getLocalUpdateInfo: () => ipcRenderer.invoke('vrcx-local-update-info'),

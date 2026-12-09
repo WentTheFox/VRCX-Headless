@@ -124,6 +124,15 @@ describe('the move to a server', () => {
         storage = fakeStorage();
         connection = {
             requestLoginToken: vi.fn().mockResolvedValue({ ok: true, url: origin, token: 'tok' }),
+            oidcDeviceStart: vi.fn().mockResolvedValue({
+                ok: true,
+                deviceCode: 'dev',
+                userCode: 'AB-12',
+                link: 'https://id.example/device',
+                interval: 5,
+                expiresIn: 600
+            }),
+            oidcDevicePoll: vi.fn().mockResolvedValue({ ok: true, status: 'ok', url: origin, token: 'tok' }),
             upsertServer: vi.fn()
         };
         host = {
@@ -206,6 +215,77 @@ describe('the move to a server', () => {
         expect(connection.upsertServer).toHaveBeenCalledWith(origin, 'tok', { isDefault: true });
         expect(storage.values.get('VRCX_DesktopMode')).toBe('headless');
         expect(host.restartApp).toHaveBeenCalled();
+    });
+
+    describe('with a server that signs in through an identity provider', () => {
+        it('moves the data after the approval, and never hands the token to the page', async () => {
+            const started = await handlers.get('vrcx-mode-oidc-start')({}, origin, 'transfer');
+            expect(started).toMatchObject({ ok: true, deviceCode: 'dev', userCode: 'AB-12' });
+            expect(connection.oidcDeviceStart).toHaveBeenCalledWith(origin);
+
+            connection.oidcDevicePoll.mockResolvedValueOnce({ ok: true, status: 'pending' });
+            const waiting = await handlers.get('vrcx-mode-oidc-poll')({}, origin, 'dev', 'transfer');
+            expect(waiting).toEqual({ ok: true, status: 'pending' });
+            expect(host.callDotNetMethodChecked).not.toHaveBeenCalled();
+            expect(received).toBeNull();
+
+            const approved = await handlers.get('vrcx-mode-oidc-poll')({}, origin, 'dev', 'transfer');
+            expect(approved).toEqual({ ok: true, status: 'ok' });
+            expect(JSON.stringify(approved)).not.toContain('tok');
+            await vi.waitFor(() => expect(host.restartApp).toHaveBeenCalled());
+
+            expect(connection.oidcDevicePoll).toHaveBeenCalledWith(origin, 'dev');
+            expect(received.headers.authorization).toBe('Bearer tok');
+            expect(received.headers['x-vrcx-sha256']).toBe(createHash('sha256').update(received.body).digest('hex'));
+            expect(connection.upsertServer).toHaveBeenCalledWith(origin, 'tok', { isDefault: true });
+            expect(storage.values.get('VRCX_DesktopMode')).toBe('headless');
+            expect(connection.requestLoginToken).not.toHaveBeenCalled();
+        });
+
+        it('joins a server that has its data, sending nothing', async () => {
+            expect(await handlers.get('vrcx-mode-oidc-poll')({}, origin, 'dev', 'use-server')).toEqual({
+                ok: true,
+                status: 'ok'
+            });
+            expect(received).toBeNull();
+            expect(connection.upsertServer).toHaveBeenCalledWith(origin, 'tok', { isDefault: true });
+            expect(storage.values.get('VRCX_DesktopMode')).toBe('headless');
+            expect(host.restartApp).toHaveBeenCalled();
+        });
+
+        it('changes nothing when the approval is refused', async () => {
+            connection.oidcDevicePoll.mockResolvedValue({ ok: false, error: 'Sign-in was denied' });
+            expect(await handlers.get('vrcx-mode-oidc-poll')({}, origin, 'dev', 'transfer')).toEqual({
+                ok: false,
+                error: 'Sign-in was denied'
+            });
+            expect(host.callDotNetMethodChecked).not.toHaveBeenCalled();
+            expect(connection.upsertServer).not.toHaveBeenCalled();
+            expect(storage.values.has('VRCX_DesktopMode')).toBe(false);
+            expect(host.restartApp).not.toHaveBeenCalled();
+        });
+
+        it('passes a server that cannot start a login through', async () => {
+            connection.oidcDeviceStart.mockResolvedValue({ ok: false, error: 'Could not reach the server' });
+            expect(await handlers.get('vrcx-mode-oidc-start')({}, origin, 'use-server')).toEqual({
+                ok: false,
+                error: 'Could not reach the server'
+            });
+        });
+
+        it('refuses once headless, and an action it does not know', async () => {
+            expect(await handlers.get('vrcx-mode-oidc-start')({}, origin, 'wipe')).toMatchObject({ ok: false });
+            expect(await handlers.get('vrcx-mode-oidc-poll')({}, origin, 'dev', 'wipe')).toMatchObject({ ok: false });
+            expect(connection.oidcDevicePoll).not.toHaveBeenCalled();
+
+            storage.Set('VRCX_DesktopMode', 'headless');
+            expect(await handlers.get('vrcx-mode-oidc-start')({}, origin, 'transfer')).toMatchObject({ ok: false });
+            expect(await handlers.get('vrcx-mode-oidc-poll')({}, origin, 'dev', 'use-server')).toMatchObject({
+                ok: false
+            });
+            expect(connection.oidcDeviceStart).not.toHaveBeenCalled();
+            expect(connection.oidcDevicePoll).not.toHaveBeenCalled();
+        });
     });
 
     it('refuses to run again once headless', async () => {

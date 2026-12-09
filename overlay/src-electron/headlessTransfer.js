@@ -8,6 +8,9 @@
  * - `vrcx-mode-use-server`: join a server that already has its data (a second machine) without sending anything. The
  *   local database is left alone.
  *
+ * Both sign in with a 6-digit code, or with the server's identity provider when that has replaced the code
+ * (`vrcx-mode-oidc-start` / `-poll`, a device login).
+ *
  * Neither goes through `serverConnection.js`'s `connectToServer`: that opens
  * the agent channel and loads the app, and this install is still local.
  *
@@ -162,6 +165,45 @@ async function runTransfer(login) {
 }
 
 /**
+ * Why a move to a server cannot start now, or null when it can.
+ *
+ * @param {'transfer' | 'use-server'} action
+ * @returns {{ ok: false; error: string } | null}
+ */
+function refusal(action) {
+    if (getDesktopMode(host.getVRCXStorage()) !== 'local') {
+        return { ok: false, error: 'Already in headless mode.' };
+    }
+    if (action === 'transfer' && (state.phase === 'snapshot' || state.phase === 'upload')) {
+        return { ok: false, error: 'A transfer is already running.' };
+    }
+    return null;
+}
+
+/**
+ * Send this computer's database to the server `login` is for.
+ *
+ * @param {{ url: string; token: string }} login
+ */
+function beginTransfer(login) {
+    state = { phase: 'snapshot', sent: 0, total: 0, error: null };
+    host.getMainWindow().loadFile(path.join(host.rootDir, 'client-desktop/transfer.html'));
+    // Not awaited: the page that asked is replaced; transfer.html follows `vrcx-transfer-state`.
+    void runTransfer(login);
+}
+
+/**
+ * Become a client of a server that already has the data; nothing is sent.
+ *
+ * @param {{ url: string; token: string }} login
+ */
+function joinServer(login) {
+    serverConnection.upsertServer(login.url, login.token, { isDefault: true });
+    setDesktopMode(host.getVRCXStorage(), 'headless');
+    host.restartApp();
+}
+
+/**
  * @param {typeof host} hostDeps `getMainWindow`, `getVRCXStorage`, `loadRealApp`, `restartApp`,
  *   `callDotNetMethodChecked`, `rootDir`
  * @param {any} connection The object `serverConnection.install()` returned
@@ -170,36 +212,63 @@ function install(hostDeps, connection) {
     host = hostDeps;
     serverConnection = connection;
 
+    // With a 6-digit code (a server that uses TOTP).
     ipcMain.handle('vrcx-mode-transfer', async (_event, url, code) => {
-        if (getDesktopMode(host.getVRCXStorage()) !== 'local') {
-            return { ok: false, error: 'Already in headless mode.' };
-        }
-        if (state.phase === 'snapshot' || state.phase === 'upload') {
-            return { ok: false, error: 'A transfer is already running.' };
+        const refused = refusal('transfer');
+        if (refused) {
+            return refused;
         }
         const login = await serverConnection.requestLoginToken(url, code);
         if (!login.ok) {
             return login;
         }
-        state = { phase: 'snapshot', sent: 0, total: 0, error: null };
-        host.getMainWindow().loadFile(path.join(host.rootDir, 'client-desktop/transfer.html'));
-        // Not awaited: the page that asked is replaced; transfer.html follows `vrcx-transfer-state`.
-        void runTransfer(login);
+        beginTransfer(login);
         return { ok: true };
     });
 
     ipcMain.handle('vrcx-mode-use-server', async (_event, url, code) => {
-        if (getDesktopMode(host.getVRCXStorage()) !== 'local') {
-            return { ok: false, error: 'Already in headless mode.' };
+        const refused = refusal('use-server');
+        if (refused) {
+            return refused;
         }
         const login = await serverConnection.requestLoginToken(url, code);
         if (!login.ok) {
             return login;
         }
-        serverConnection.upsertServer(login.url, login.token, { isDefault: true });
-        setDesktopMode(host.getVRCXStorage(), 'headless');
-        host.restartApp();
+        joinServer(login);
         return { ok: true };
+    });
+
+    // With the server's identity provider (VRCX_OIDC_*), which has replaced
+    // the code there: a device login. `start` hands back the code and link to
+    // show; `poll` asks whether it has been approved and, once it has, does
+    // what the code handlers above do. The token stays in this process.
+    ipcMain.handle('vrcx-mode-oidc-start', async (_event, url, action) => {
+        if (action !== 'transfer' && action !== 'use-server') {
+            return { ok: false, error: 'Unknown action.' };
+        }
+        return refusal(action) ?? (await serverConnection.oidcDeviceStart(url));
+    });
+
+    ipcMain.handle('vrcx-mode-oidc-poll', async (_event, url, deviceCode, action) => {
+        if (action !== 'transfer' && action !== 'use-server') {
+            return { ok: false, error: 'Unknown action.' };
+        }
+        const refused = refusal(action);
+        if (refused) {
+            return refused;
+        }
+        const result = await serverConnection.oidcDevicePoll(url, deviceCode);
+        if (!result.ok || result.status !== 'ok') {
+            return result.ok ? { ok: true, status: result.status } : result;
+        }
+        const login = { url: result.url, token: result.token };
+        if (action === 'transfer') {
+            beginTransfer(login);
+        } else {
+            joinServer(login);
+        }
+        return { ok: true, status: 'ok' };
     });
 
     ipcMain.handle('vrcx-transfer-state', () => state);

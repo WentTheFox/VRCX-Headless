@@ -722,7 +722,17 @@ ipcMain.handle('vrcx-oidc-config', async (_event, url) => {
     }
 });
 
-ipcMain.handle('vrcx-oidc-device-start', async (_event, url) => {
+/**
+ * Step one of a device login: ask the server for a code and a link, and open
+ * the link in the user's browser (only ever an http(s) one).
+ *
+ * @param {string} url
+ * @returns {Promise<
+ *     | { ok: true; deviceCode: string; userCode: string; link: string; interval: number; expiresIn: number }
+ *     | { ok: false; error: string }
+ * >}
+ */
+async function oidcDeviceStart(url) {
     const normalizedUrl = String(url).replace(/\/+$/, '');
     let response;
     try {
@@ -734,15 +744,26 @@ ipcMain.handle('vrcx-oidc-device-start', async (_event, url) => {
         return { ok: false, error: response.body?.error ?? `Sign-in failed (${response.status})` };
     }
     const { deviceCode, userCode, verificationUri, verificationUriComplete, interval, expiresIn } = response.body;
-    // Open the approval page ourselves, but only ever an http(s) link.
     const link = verificationUriComplete ?? verificationUri;
     if (/^https?:\/\//i.test(link ?? '')) {
         shell.openExternal(link).catch(() => {});
     }
     return { ok: true, deviceCode, userCode, link, interval, expiresIn };
-});
+}
 
-ipcMain.handle('vrcx-oidc-device-poll', async (_event, url, deviceCode) => {
+/**
+ * Step two: has the user approved it yet? The token comes back to the caller
+ * in the main process only; no IPC handler passes it on to a page.
+ *
+ * @param {string} url
+ * @param {string} deviceCode
+ * @returns {Promise<
+ *     | { ok: true; status: 'ok'; url: string; token: string }
+ *     | { ok: true; status: string }
+ *     | { ok: false; error: string }
+ * >}
+ */
+async function oidcDevicePoll(url, deviceCode) {
     const normalizedUrl = String(url).replace(/\/+$/, '');
     let response;
     try {
@@ -758,11 +779,22 @@ ipcMain.handle('vrcx-oidc-device-poll', async (_event, url, deviceCode) => {
         return { ok: false, error: response.body?.error ?? `Sign-in failed (${response.status})` };
     }
     if (response.body.status === 'ok' && response.body.token) {
-        completeSession(normalizedUrl, response.body.token);
+        return { ok: true, status: 'ok', url: normalizedUrl, token: response.body.token };
+    }
+    return { ok: true, status: response.body.status };
+}
+
+ipcMain.handle('vrcx-oidc-device-start', (_event, url) => oidcDeviceStart(url));
+
+// The sign-in screen: an approved login becomes this app's session.
+ipcMain.handle('vrcx-oidc-device-poll', async (_event, url, deviceCode) => {
+    const result = await oidcDevicePoll(url, deviceCode);
+    if (result.ok && result.status === 'ok') {
+        completeSession(result.url, result.token);
         host.loadRealApp();
         return { ok: true, status: 'ok' };
     }
-    return { ok: true, status: response.body.status };
+    return result;
 });
 
 // #endregion
@@ -928,6 +960,8 @@ function install(hostDeps) {
         getServerToken: () => serverToken,
         fetchJson,
         requestLoginToken,
+        oidcDeviceStart,
+        oidcDevicePoll,
         upsertServer,
         loadServers,
         getDefaultServer,
