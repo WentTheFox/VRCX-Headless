@@ -15,7 +15,16 @@ export type StatementRequest = {
     method: StatementMethod;
     sql: string;
     args?: Record<string, BindValue>;
+    /**
+     * Refuse to run it unless a transaction is open, with
+     * {@link TRANSACTION_ENDED_CODE}: a statement of a call whose transaction
+     * an error has ended, already posted, must not be committed on its own.
+     */
+    inTransactionOnly?: boolean;
 };
+
+/** The `code` of a statement refused because its transaction had ended. */
+export const TRANSACTION_ENDED_CODE = 'VRCX_TRANSACTION_ENDED';
 
 /** SQL the server itself runs, not through the contract: a `ROLLBACK`, a checkpoint, a pragma. */
 export type ExecRequest = { id: number; kind: 'exec'; sql: string };

@@ -13,7 +13,13 @@
 import { BUSY_TIMEOUT_MS, openConnection, runStatement } from './driver.ts';
 import { FENCE_MESSAGE, isFenced } from './fence.ts';
 import { StatementCache } from './statement-cache.ts';
-import type { CheckpointRequest, WriterReply, WriterRequest, WriterWorkerData } from './worker-protocol.ts';
+import {
+    TRANSACTION_ENDED_CODE,
+    type CheckpointRequest,
+    type WriterReply,
+    type WriterRequest,
+    type WriterWorkerData
+} from './worker-protocol.ts';
 
 /**
  * The most the write-ahead log keeps on disk after a checkpoint, in bytes.
@@ -102,6 +108,11 @@ export function openWriter({ databasePath, readOnly, fence, cacheSize }: WriterW
         }
         if (request.kind === 'checkpoint') {
             return checkpoint(request);
+        }
+        if (request.inTransactionOnly === true && !inTransaction()) {
+            throw Object.assign(new Error('The transaction this statement belongs to has ended'), {
+                code: TRANSACTION_ENDED_CODE
+            });
         }
         const params = request.args && Object.keys(request.args).length > 0 ? request.args : undefined;
         const statement = cache.prepare(request.sql, params !== undefined);

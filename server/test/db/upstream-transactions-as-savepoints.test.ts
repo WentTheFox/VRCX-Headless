@@ -1,9 +1,9 @@
 /**
  * Upstream's three methods that issue their own `BEGIN`/`COMMIT`
  * (`replaceActivitySessionsV2`, `appendActivitySessionsV2`,
- * `saveMutualGraphSnapshot`) run unmodified inside an outer
- * `BEGIN IMMEDIATE` owned by the call, through the real gateway and writer
- * worker. Their transaction statements become a savepoint:
+ * `saveMutualGraphSnapshot`) run unmodified inside the transaction
+ * `Gateway.runInTransaction` opens for a call, through the real gateway and
+ * writer worker. Their transaction statements become a savepoint:
  *
  * | upstream   | sent                              |
  * | ---------- | --------------------------------- |
@@ -11,110 +11,32 @@
  * | `COMMIT`   | `RELEASE x`                       |
  * | `ROLLBACK` | `ROLLBACK TO x`, then `RELEASE x` |
  *
- * `ROLLBACK TO` and `RELEASE` are two statements because the worker prepares
- * one statement at a time. When an error has already ended the outer
- * transaction, upstream's `ROLLBACK` is not sent at all: `ROLLBACK TO` would
- * fail with "no such savepoint", and upstream would throw that instead of the
- * error that caused it. One savepoint is open at a time: see
- * `savepointSQLite`.
+ * When an error has already ended the outer transaction, upstream's
+ * `ROLLBACK` is not sent at all: `ROLLBACK TO` would fail with "no such
+ * savepoint", and upstream would throw that instead of the error that caused
+ * it. One savepoint is open at a time.
  *
- * The rewrite is a helper here until the gateway runs every user write in one
- * transaction; these tests then move to the production version.
+ * A call whose statements failed is rolled back as a whole, so what a
+ * savepoint's `ROLLBACK` kept is checked inside the transaction, before it
+ * ends.
  */
-import { AsyncLocalStorage } from 'node:async_hooks';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { migrate, openDatabase, type DatabaseHandle, type SQLiteContract } from '../../src/db/database.ts';
+import { migrate, openDatabase, type DatabaseHandle } from '../../src/db/database.ts';
 import { openConnection } from '../../src/db/driver.ts';
 import { Gateway } from '../../src/db/gateway.ts';
-import { runAsSeparateCaller } from '../../src/db/scopes.ts';
+import { rewriteForSavepoint, transactionStatement } from '../../src/db/savepoint.ts';
+import { runAsSeparateCaller, Scope } from '../../src/db/scopes.ts';
+import { startWriterWorker, type WriterClient } from '../../src/db/writer-client.ts';
 
 const USER_ID = 'usr_12345678-1234-1234-1234-123456789abc';
 const FRIEND = 'usr_aaaaaaaa-0000-0000-0000-000000000001';
 
-const BEGIN = /^\s*BEGIN\b/i;
-const COMMIT = /^\s*(COMMIT|END)\b/i;
-const ROLLBACK = /^\s*ROLLBACK\s*;?\s*$/i;
-
-/** The savepoint upstream has open inside the current outer transaction, if any. */
-const outerTransaction: AsyncLocalStorage<{ savepoint: string | null }> = new AsyncLocalStorage();
-let nextSavepoint = 1;
-
-/**
- * `window.SQLite` over the gateway, rewriting upstream's transaction
- * statements while an outer transaction is open in the calling context.
- *
- * One savepoint at a time per outer transaction. A savepoint stack would be
- * shared by every upstream method running concurrently in the call, so one
- * method's `COMMIT` could release another's savepoint and its `ROLLBACK` undo
- * another's work. A second `BEGIN` while a savepoint is open fails as SQLite
- * fails a `BEGIN` inside a transaction, loudly, as it does today without the
- * outer transaction. A `COMMIT` or `ROLLBACK` with no savepoint open fails the
- * same way, and never ends the outer transaction.
- *
- * @param options.sent Receives every transaction statement the rewrite sends
- */
-function savepointSQLite(gateway: Gateway, { reportOriginalError = true, sent = [] as string[] } = {}): SQLiteContract {
-    const send = (sql: string) => {
-        sent.push(sql);
-        return gateway.ExecuteNonQuery(sql);
-    };
-    const rewrite = async (sql: string, run: () => Promise<any>): Promise<any> => {
-        const outer = outerTransaction.getStore();
-        if (outer === undefined) {
-            return run();
-        }
-        if (BEGIN.test(sql)) {
-            if (outer.savepoint !== null) {
-                throw new Error('cannot start a transaction within a transaction');
-            }
-            // Taken before the await, so a concurrent BEGIN sees it.
-            const name = `upstream_${nextSavepoint++}`;
-            outer.savepoint = name;
-            try {
-                return await send(`SAVEPOINT ${name}`);
-            } catch (err) {
-                outer.savepoint = null;
-                throw err;
-            }
-        }
-        if (COMMIT.test(sql)) {
-            const name = outer.savepoint;
-            if (name === null) {
-                throw new Error('cannot commit - no transaction is active');
-            }
-            const result = await send(`RELEASE ${name}`);
-            outer.savepoint = null;
-            return result;
-        }
-        if (ROLLBACK.test(sql)) {
-            const name = outer.savepoint;
-            // An error ended the outer transaction: let upstream rethrow it.
-            if (reportOriginalError && !gateway.inTransaction) {
-                outer.savepoint = null;
-                return 0;
-            }
-            if (name === null) {
-                throw new Error('cannot rollback - no transaction is active');
-            }
-            await send(`ROLLBACK TO ${name}`);
-            const result = await send(`RELEASE ${name}`);
-            outer.savepoint = null;
-            return result;
-        }
-        return run();
-    };
-    return {
-        Execute: (sql, args) => rewrite(sql, () => gateway.Execute(sql, args as any)),
-        ExecuteJson: (sql, args) => rewrite(sql, () => gateway.ExecuteJson(sql, args as any)),
-        ExecuteNonQuery: (sql, args) => rewrite(sql, () => gateway.ExecuteNonQuery(sql, args as any)),
-        ExecuteInsert: (sql, args) => rewrite(sql, () => gateway.ExecuteInsert(sql, args as any))
-    };
-}
+const TRANSACTION_SQL = /^\s*(SAVEPOINT|RELEASE|ROLLBACK|BEGIN|COMMIT)\b/i;
 
 let dir: string;
 let databasePath: string;
@@ -122,28 +44,16 @@ let handle: DatabaseHandle;
 let gateway: Gateway;
 let prefix: string;
 
+/** The transaction statements the gateway posted to the worker, in order. */
+let sent: string[];
+let writer: WriterClient;
+
 /**
- * Runs `fn` as one call that owns an outer `BEGIN IMMEDIATE`: committed when
- * `fn` resolves, rolled back when it throws. The caller always gets `fn`'s
- * own error.
+ * Runs `fn` as one call in a transaction of its own: committed when `fn`
+ * resolves and none of its statements failed, rolled back otherwise.
  */
 function inOuterTransaction<T>(fn: () => Promise<T>): Promise<T> {
-    return runAsSeparateCaller(() =>
-        outerTransaction.run({ savepoint: null }, async () => {
-            await gateway.ExecuteNonQuery('BEGIN IMMEDIATE');
-            let result: T;
-            try {
-                result = await fn();
-                await gateway.ExecuteNonQuery('COMMIT');
-            } catch (err) {
-                if (gateway.inTransaction) {
-                    await gateway.ExecuteNonQuery('ROLLBACK');
-                }
-                throw err;
-            }
-            return result;
-        })
-    );
+    return gateway.runInTransaction(new Scope('interactive'), fn);
 }
 
 const sessionsTable = () => `${prefix}_activity_sessions_v2`;
@@ -170,20 +80,53 @@ beforeEach(async () => {
     dir = mkdtempSync(path.join(tmpdir(), 'vrcx-savepoints-'));
     databasePath = path.join(dir, 'VRCX.sqlite3');
     handle = await openDatabase({ databasePath, create: true, connection: 'worker' });
-    gateway = handle.sql as Gateway;
     await migrate(handle, { userId: USER_ID });
     prefix = handle.dbVars.userPrefix;
+    await handle.close();
+    // A gateway of the test's own, over a worker whose posts are recorded.
+    sent = [];
+    const worker = await startWriterWorker(databasePath);
+    writer = {
+        post(call) {
+            if (call.kind === 'statement' && TRANSACTION_SQL.test(call.sql)) {
+                sent.push(call.sql);
+            }
+            return worker.post(call);
+        },
+        close: (deadlineMs) => worker.close(deadlineMs),
+        onExit: (callback) => worker.onExit(callback),
+        get pending() {
+            return worker.pending;
+        }
+    };
+    gateway = new Gateway(writer, { monitor: false });
+    globalThis.SQLite = gateway;
     await gateway.exec('CREATE TABLE outer_marker (v TEXT NOT NULL)');
     // Committed before each test, outside any outer transaction.
     await handle.database.replaceActivitySessionsV2(USER_ID, [session(100), session(200)]);
     await handle.database.saveMutualGraphSnapshot(new Map([[FRIEND, ['usr_old']]]));
-    globalThis.SQLite = savepointSQLite(gateway);
+    sent.length = 0;
 });
 
 afterEach(async () => {
-    await handle?.close().catch(() => {});
+    await gateway?.close().catch(() => {});
+    gateway = undefined;
     handle = undefined;
     rmSync(dir, { recursive: true, force: true });
+});
+
+describe('rewriteForSavepoint', () => {
+    it('rewrites exact transaction statements only', () => {
+        expect(rewriteForSavepoint('BEGIN', 'x')).toEqual(['SAVEPOINT x']);
+        expect(rewriteForSavepoint(' begin immediate transaction; ', 'x')).toEqual(['SAVEPOINT x']);
+        expect(rewriteForSavepoint('COMMIT', 'x')).toEqual(['RELEASE x']);
+        expect(rewriteForSavepoint('END TRANSACTION', 'x')).toEqual(['RELEASE x']);
+        expect(rewriteForSavepoint('ROLLBACK', 'x')).toEqual(['ROLLBACK TO x', 'RELEASE x']);
+        for (const sql of ['ROLLBACK TO y', 'BEGIN; DELETE FROM t', 'SELECT 1', 'BEGINNING', 'COMMITTED']) {
+            expect(rewriteForSavepoint(sql, 'x')).toEqual([sql]);
+            expect(transactionStatement(sql)).toBeNull();
+        }
+    });
 });
 
 describe('the three methods inside an outer transaction', () => {
@@ -239,8 +182,9 @@ describe('the three methods inside an outer transaction', () => {
 });
 
 describe("upstream's own ROLLBACK", () => {
+    // Inside the transaction: the call is then rolled back as a whole, since one of its statements failed.
     it('undoes only replaceActivitySessionsV2, and the outer transaction keeps what came before', async () => {
-        await inOuterTransaction(async () => {
+        const outcome = inOuterTransaction(async () => {
             await mark('before');
             // start_at is NOT NULL: the insert fails after the method's DELETE ran.
             await expect(
@@ -248,16 +192,19 @@ describe("upstream's own ROLLBACK", () => {
             ).rejects.toThrow(/NOT NULL constraint failed/);
             expect(gateway.inTransaction).toBe(true);
             await mark('after');
+            expect(await markers()).toEqual(['before', 'after']);
+            expect(await sessions()).toEqual([
+                [100, 110],
+                [200, 210]
+            ]);
         });
-        expect(await markers()).toEqual(['before', 'after']);
-        expect(await sessions()).toEqual([
-            [100, 110],
-            [200, 210]
-        ]);
+        await expect(outcome).rejects.toThrow(/NOT NULL constraint failed/);
+        expect(gateway.inTransaction).toBe(false);
+        expect(await markers()).toEqual([]);
     });
 
     it('undoes only appendActivitySessionsV2', async () => {
-        await inOuterTransaction(async () => {
+        const outcome = inOuterTransaction(async () => {
             await mark('before');
             await expect(
                 handle.database.appendActivitySessionsV2({
@@ -266,12 +213,13 @@ describe("upstream's own ROLLBACK", () => {
                     replaceFromStartAt: 150
                 })
             ).rejects.toThrow(/NOT NULL constraint failed/);
+            expect(await markers()).toEqual(['before']);
+            expect(await sessions()).toEqual([
+                [100, 110],
+                [200, 210]
+            ]);
         });
-        expect(await markers()).toEqual(['before']);
-        expect(await sessions()).toEqual([
-            [100, 110],
-            [200, 210]
-        ]);
+        await expect(outcome).rejects.toThrow(/NOT NULL constraint failed/);
     });
 
     it('undoes only saveMutualGraphSnapshot', async () => {
@@ -280,14 +228,16 @@ describe("upstream's own ROLLBACK", () => {
             `CREATE TRIGGER refuse_link BEFORE INSERT ON ${prefix}_mutual_graph_links ` +
                 `WHEN NEW.mutual_id = 'usr_refused' BEGIN SELECT RAISE(ABORT, 'refused by the test'); END`
         );
-        await inOuterTransaction(async () => {
+        const outcome = inOuterTransaction(async () => {
             await mark('before');
             await expect(
                 handle.database.saveMutualGraphSnapshot(new Map([[FRIEND, ['usr_new', 'usr_refused']]]))
             ).rejects.toThrow(/refused by the test/);
             expect(gateway.inTransaction).toBe(true);
+            expect(await markers()).toEqual(['before']);
+            expect(await mutualLinks()).toEqual([[FRIEND, 'usr_old']]);
         });
-        expect(await markers()).toEqual(['before']);
+        await expect(outcome).rejects.toThrow(/refused by the test/);
         expect(await mutualLinks()).toEqual([[FRIEND, 'usr_old']]);
     });
 });
@@ -344,25 +294,17 @@ describe('an error that ends the transaction', () => {
         await expect(outcome).rejects.toThrow(/^the transaction ended under the method$/);
         expect(gateway.inTransaction).toBe(false);
         expect(await markers()).toEqual([]);
-
-        // Without the rule, upstream's ROLLBACK replaces the cause with the savepoint's error.
-        globalThis.SQLite = savepointSQLite(gateway, { reportOriginalError: false });
-        await expect(
-            inOuterTransaction(() =>
-                handle.database.appendActivitySessionsV2({ userId: USER_ID, sessions: [session(666)] })
-            )
-        ).rejects.toThrow(/no such savepoint/);
+        // Upstream's ROLLBACK sent nothing: a ROLLBACK TO would have failed with "no such savepoint".
+        expect(sent.map((sql) => sql.replace(/upstream_\d+/, 'x'))).toEqual(['BEGIN IMMEDIATE', 'SAVEPOINT x']);
     });
 });
 
 describe('the rewrite', () => {
     it('sends SAVEPOINT and RELEASE for a commit, and ROLLBACK TO then RELEASE for a rollback', async () => {
-        const sent: string[] = [];
-        globalThis.SQLite = savepointSQLite(gateway, { sent });
-        await inOuterTransaction(async () => {
+        const outcome = inOuterTransaction(async () => {
             await handle.database.replaceActivitySessionsV2(USER_ID, [session(300)]);
-            const [committed] = sent[0].match(/upstream_\d+/);
-            expect(sent).toEqual([`SAVEPOINT ${committed}`, `RELEASE ${committed}`]);
+            const [committed] = sent[1].match(/upstream_\d+/);
+            expect(sent).toEqual(['BEGIN IMMEDIATE', `SAVEPOINT ${committed}`, `RELEASE ${committed}`]);
 
             sent.length = 0;
             await expect(
@@ -375,8 +317,10 @@ describe('the rewrite', () => {
                 await expect(gateway.ExecuteNonQuery(`RELEASE ${name}`)).rejects.toThrow(/no such savepoint/);
             }
             expect(gateway.inTransaction).toBe(true);
+            expect(await sessions()).toEqual([[300, 310]]);
         });
-        expect(await sessions()).toEqual([[300, 310]]);
+        await expect(outcome).rejects.toThrow(/NOT NULL constraint failed/);
+        expect(sent.at(-1)).toBe('ROLLBACK');
     });
 
     it("refuses a concurrent method's BEGIN while another's savepoint is open, and loses no work", async () => {
@@ -384,46 +328,56 @@ describe('the rewrite', () => {
             `CREATE TRIGGER refuse_link BEFORE INSERT ON ${prefix}_mutual_graph_links ` +
                 `WHEN NEW.mutual_id = 'usr_refused' BEGIN SELECT RAISE(ABORT, 'refused by the test'); END`
         );
-        const [replaced, saved] = await inOuterTransaction(() =>
-            Promise.allSettled([
+        const outcome = inOuterTransaction(async () => {
+            const [replaced, saved] = await Promise.allSettled([
                 handle.database.replaceActivitySessionsV2(USER_ID, [session(300)]),
                 handle.database.saveMutualGraphSnapshot(new Map([[FRIEND, ['usr_new', 'usr_refused']]]))
-            ])
-        );
-        expect(replaced.status).toBe('fulfilled');
-        expect(saved).toMatchObject({
-            status: 'rejected',
-            reason: { message: 'cannot start a transaction within a transaction' }
+            ]);
+            expect(replaced.status).toBe('fulfilled');
+            expect(saved).toMatchObject({
+                status: 'rejected',
+                reason: { message: 'cannot start a transaction within a transaction' }
+            });
+            expect(await sessions()).toEqual([[300, 310]]);
+            expect(await mutualLinks()).toEqual([[FRIEND, 'usr_old']]);
+        });
+        await expect(outcome).rejects.toThrow(/^cannot start a transaction within a transaction$/);
+    });
+
+    it('commits two of the methods run one after the other', async () => {
+        await inOuterTransaction(async () => {
+            await handle.database.replaceActivitySessionsV2(USER_ID, [session(300)]);
+            await handle.database.saveMutualGraphSnapshot(new Map([[FRIEND, ['usr_new']]]));
         });
         expect(await sessions()).toEqual([[300, 310]]);
-        expect(await mutualLinks()).toEqual([[FRIEND, 'usr_old']]);
+        expect(await mutualLinks()).toEqual([[FRIEND, 'usr_new']]);
     });
 
     it('fails a COMMIT with no savepoint open, and leaves the outer transaction open', async () => {
-        const abandoned = new Error('the outer transaction is abandoned');
-        await expect(
-            inOuterTransaction(async () => {
-                await mark('before');
-                await expect(globalThis.SQLite.ExecuteNonQuery('COMMIT')).rejects.toThrow(
-                    /^cannot commit - no transaction is active$/
-                );
-                expect(gateway.inTransaction).toBe(true);
-                throw abandoned;
-            })
-        ).rejects.toBe(abandoned);
+        const outcome = inOuterTransaction(async () => {
+            await mark('before');
+            await expect(globalThis.SQLite.ExecuteNonQuery('COMMIT')).rejects.toThrow(
+                /^cannot commit - no transaction is active$/
+            );
+            expect(gateway.inTransaction).toBe(true);
+            expect(await markers()).toEqual(['before']);
+        });
+        await expect(outcome).rejects.toThrow(/^cannot commit - no transaction is active$/);
         // The stray COMMIT committed nothing.
         expect(await markers()).toEqual([]);
     });
 
     it('fails a ROLLBACK with no savepoint open, and leaves the outer transaction open', async () => {
-        await inOuterTransaction(async () => {
+        const outcome = inOuterTransaction(async () => {
             await mark('before');
             await expect(globalThis.SQLite.ExecuteNonQuery('ROLLBACK')).rejects.toThrow(
                 /^cannot rollback - no transaction is active$/
             );
             expect(gateway.inTransaction).toBe(true);
+            expect(await markers()).toEqual(['before']);
         });
-        expect(await markers()).toEqual(['before']);
+        await expect(outcome).rejects.toThrow(/^cannot rollback - no transaction is active$/);
+        expect(sent).not.toContain('ROLLBACK TO');
     });
 });
 
