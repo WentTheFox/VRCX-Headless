@@ -18,6 +18,7 @@ vi.mock('../../../shared/utils/gameLogNotification', () => ({
 }));
 
 const { useGameLogNotifications } = await import('../gameLogNotifications.js');
+const { setResyncing } = await import('../../../shared/utils/resyncState.js');
 
 const MINUTE = 60 * 1000;
 
@@ -150,6 +151,18 @@ describe('useGameLogNotifications', () => {
             store.unseenNotifications.value.push('not_1');
             await handleGameLogNotification(logEntry(invite, 10 * MINUTE));
             expect(store.unseenNotifications.value).toEqual(['not_1']);
+        });
+
+        it('does not replay the logs while the client resyncs', async () => {
+            globalThis.LogWatcher = { GetNotificationLog: vi.fn().mockResolvedValue([]) };
+            setResyncing(true);
+            try {
+                const { backfillNotificationsFromGameLog } = setup();
+                await backfillNotificationsFromGameLog();
+            } finally {
+                setResyncing(false);
+            }
+            expect(globalThis.LogWatcher.GetNotificationLog).not.toHaveBeenCalled();
         });
 
         it('logs a failure instead of throwing', async () => {
