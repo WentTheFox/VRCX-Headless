@@ -26,6 +26,7 @@ await fake.close();
 - `fake.requests` lists every request the fake received, `fake.unhandled` those no route answered (a 404), and `fake.setRoute('GET /api/1/…', reply)` scripts one. The default routes are what a login and a `serve` boot of an empty account ask for. When upstream adds a login request, it shows up in `unhandled`: add it to `defaultRoutes` in `fake-vrchat.ts`.
 - The scripted client always sends `Origin` (the server's) and `Sec-Fetch-Site: same-origin`, as a browser does from a page the server served. A test of a foreign-origin or header-less request builds that request itself.
 - `startServer({ preloads: [LOOP_MONITOR] })` adds a test-only preload that reports the server's longest event-loop block per quarter second, and runs `burst <n>` (written to the child's stdin) as n un-awaited inserts through `window.SQLite` in one turn, and `statement <n>` as one statement that runs for as long as a recursive count to n takes (`long-statement.ts` sizes n for a given time); `longestLoopBlock(server.logs())` reads the reports.
+- `startServer({ preloads: [MODULE_RECORDER], env: { VRCX_MODULE_RECORD: file } })` (`one-copy.ts`) records every module the server resolves, one JSON line each; `assertOneCopy` and `assertNoSplitCopies` check the record for a second copy of a package. `node server/test/harness/one-copy.ts <file>` runs the same check in the server image.
 - `serve` takes about 2 s to boot here against the fake, and up to two minutes on a busy CI runner; `startServer` waits up to 150 s.
 
 ## The headless client
