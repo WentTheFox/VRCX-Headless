@@ -60,7 +60,7 @@ import { log } from './log.ts';
 import { verifyTotpCode } from './totp.ts';
 
 const TOTP_CONFIG_KEY = 'VRCX_ServerTotpSecret';
-const SESSION_SECRET_CONFIG_KEY = 'VRCX_ServerSessionSecret';
+export const SESSION_SECRET_CONFIG_KEY = 'VRCX_ServerSessionSecret';
 // Exported so http-server.ts's session cookie's Max-Age can match this
 // exactly — see that file's sessionCookieHeader() for why that matters.
 export const SESSION_TTL_MS = 180 * 24 * 60 * 60 * 1000; // 180 days

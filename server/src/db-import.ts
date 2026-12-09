@@ -20,7 +20,11 @@
  * database being replaced. Without them every signed-in client token and API
  * key stops working and the TOTP secret has to be enrolled again. The
  * revoked sessions (`revoked_session`) go with them, or the import would
- * make logged-out tokens valid again.
+ * make logged-out tokens valid again. Once the server's session secret is
+ * carried over, its revocation list is the only one that describes tokens
+ * that secret signed, so it replaces the imported database's list outright:
+ * an imported row for the same token (say one already marked expired) must
+ * not win and get the revocation pruned at startup.
  */
 
 import { createHash } from 'node:crypto';
@@ -30,7 +34,7 @@ import { pipeline } from 'node:stream/promises';
 
 import { backupDatabaseBeforeStartup } from './db-backup.ts';
 import { readTargetDatabaseVersion } from './db.ts';
-import { CREATE_REVOKED_SESSION_TABLE } from './http-auth.ts';
+import { CREATE_REVOKED_SESSION_TABLE, SESSION_SECRET_CONFIG_KEY } from './http-auth.ts';
 import { log } from './log.ts';
 import { SERVER_SECRET_CONFIG_KEYS } from './rpc-access.ts';
 import { SQLiteShim } from './shims/sqlite.ts';
@@ -270,8 +274,17 @@ function readRevokedSessions(file: string): [string, number][] {
     }
 }
 
-function writeServerState(file: string, values: Map<string, string>, revoked: [string, number][]) {
-    if (values.size === 0 && revoked.length === 0) {
+/**
+ * @param replaceRevoked Clear the imported `revoked_session` first, because the server's own list is the authority for
+ *   the session secret being carried over. Otherwise the server's rows are merged in, each keeping the later expiry.
+ */
+function writeServerState(
+    file: string,
+    values: Map<string, string>,
+    revoked: [string, number][],
+    { replaceRevoked }: { replaceRevoked: boolean }
+) {
+    if (values.size === 0 && revoked.length === 0 && !replaceRevoked) {
         return;
     }
     const sqlite = new SQLiteShim();
@@ -281,13 +294,17 @@ function writeServerState(file: string, values: Map<string, string>, revoked: [s
         // to carry over, and a failure part-way leaves none of it written.
         sqlite.ExecuteNonQuery('BEGIN');
         try {
-            if (revoked.length > 0) {
+            if (revoked.length > 0 || replaceRevoked) {
                 sqlite.ExecuteNonQuery(CREATE_REVOKED_SESSION_TABLE);
+                if (replaceRevoked) {
+                    sqlite.ExecuteNonQuery('DELETE FROM revoked_session');
+                }
                 for (const [jti, exp] of revoked) {
-                    sqlite.ExecuteNonQuery('INSERT OR IGNORE INTO revoked_session (jti, exp) VALUES (@jti, @exp)', {
-                        '@jti': jti,
-                        '@exp': exp
-                    });
+                    sqlite.ExecuteNonQuery(
+                        'INSERT INTO revoked_session (jti, exp) VALUES (@jti, @exp) ' +
+                            'ON CONFLICT (jti) DO UPDATE SET exp = max(coalesce(exp, 0), coalesce(excluded.exp, 0))',
+                        { '@jti': jti, '@exp': exp }
+                    );
                 }
             }
             for (const [key, value] of values) {
@@ -354,7 +371,7 @@ export async function applyPendingImport(databasePath: string, { keep = 1 }: { k
         await backupDatabaseBeforeStartup(databasePath, { keep: Math.max(1, keep) });
     }
 
-    writeServerState(pending, owned, revoked);
+    writeServerState(pending, owned, revoked, { replaceRevoked: owned.has(SESSION_SECRET_CONFIG_KEY) });
 
     rmSync(`${databasePath}-wal`, { force: true });
     rmSync(`${databasePath}-shm`, { force: true });
