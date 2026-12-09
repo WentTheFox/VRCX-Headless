@@ -298,6 +298,7 @@ These break the split *without* a patch conflict. Check every one. Run them in `
 pnpm install --frozen-lockfile
 pnpm run vrcx:check                      # the pin is upstream, every patch applies, patches/ is canonical
 pnpm run test:server
+pnpm run test:integration                # real `serve` against a fake VRChat (server/test/harness/)
 pnpm test
 pnpm run lint && pnpm run format:check
 node scripts/check-upstream-format.mts   # the fork's lines in vrcx/

@@ -284,3 +284,19 @@ export async function startServer({
         stop: () => kill(process.platform === 'win32' ? 'SIGKILL' : 'SIGTERM')
     };
 }
+
+/** The preload that reports event-loop blocks; pass it in `startServer`'s `preloads`. */
+export const LOOP_MONITOR = './server/test/harness/loop-monitor.mts';
+
+/**
+ * The longest event-loop block `LOOP_MONITOR` reported in `logs`.
+ *
+ * @returns Milliseconds, or null when it reported nothing
+ */
+export function longestLoopBlock(logs: string): number | null {
+    let longest: number | null = null;
+    for (const match of logs.matchAll(/^loop-monitor window-max-ms=([\d.]+)$/gm)) {
+        longest = Math.max(longest ?? 0, Number(match[1]));
+    }
+    return longest;
+}

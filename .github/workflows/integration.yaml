@@ -1,0 +1,123 @@
+# The tests that start the real `serve` against a fake VRChat: the scenarios
+# (server/test/scenarios/) and the harness and boot checks. Each test file
+# boots a server, which can take two minutes on a runner, so they run here,
+# sharded, and not in the ten-minute "Server tests" job.
+#
+# Which scenarios run (server/test/scenarios/scenario.ts):
+#   pr       the scenarios that pass and need no large database (pull requests, pushes)
+#   nightly  the expected failures and the large-database scenarios (the schedule)
+#   all      both: a pull request labelled `scenarios:all` (each phase's
+#            acceptance), or a manual run that asks for it
+#
+# Locally: `pnpm run test:integration`, with VRCX_SCENARIO_RUN=all for everything.
+#
+# If a shard outgrows its 30 minutes, move test files to the nightly run one
+# at a time, slowest first, and record each move here.
+name: Integration
+
+on:
+  pull_request:
+    branches:
+      - main
+    types: [opened, synchronize, reopened, labeled]
+    paths:
+      - 'server/**'
+      - 'shared/**'
+      - 'client-web/**'
+      - 'client-desktop/**'
+      - 'scripts/**'
+      - 'vrcx'
+      - 'patches/**'
+      - 'overlay/**'
+      - 'tests/**'
+      - '.github/workflows/integration.yaml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'server/**'
+      - 'shared/**'
+      - 'client-web/**'
+      - 'client-desktop/**'
+      - 'scripts/**'
+      - 'vrcx'
+      - 'patches/**'
+      - 'overlay/**'
+      - 'tests/**'
+      - '.github/workflows/integration.yaml'
+  schedule:
+    - cron: '30 2 * * *'
+  workflow_dispatch:
+    inputs:
+      run:
+        description: Which scenarios to run
+        type: choice
+        options: [pr, nightly, all]
+        default: pr
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integration-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scenarios:
+    name: Scenarios (shard ${{ matrix.shard }}/3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    env:
+      VRCX_SCENARIO_RUN: >-
+        ${{
+          github.event_name == 'schedule' && 'nightly'
+          || github.event_name == 'workflow_dispatch' && inputs.run
+          || github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'scenarios:all') && 'all'
+          || 'pr'
+        }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: ./.github/actions/install-deps
+      - name: Run shard ${{ matrix.shard }} (${{ env.VRCX_SCENARIO_RUN }})
+        run: >-
+          pnpm exec vitest run --config server/vitest.integration.config.ts
+          --shard=${{ matrix.shard }}/3 --passWithNoTests
+          --reporter=default --reporter=junit
+          --outputFile.junit=scenarios-${{ matrix.shard }}.xml
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: always()
+        with:
+          name: scenarios-${{ matrix.shard }}
+          path: scenarios-${{ matrix.shard }}.xml
+          if-no-files-found: warn
+
+  report:
+    name: Scenario report
+    needs: scenarios
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          sparse-checkout: server/test/scenarios
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          pattern: scenarios-*
+          merge-multiple: true
+      - name: Write the job summary
+        run: |
+          shopt -s nullglob
+          node server/test/scenarios/report.ts scenarios-*.xml >> "$GITHUB_STEP_SUMMARY"
