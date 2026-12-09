@@ -24,7 +24,8 @@ export default defineConfig({
     },
     // vrcx/ (upstream, the patches and the overlay copies) is linted with its
     // own config: `pnpm --dir vrcx exec oxlint`.
-    ignorePatterns: ['build/**', 'vrcx/**', 'overlay/**'],
+    // The scan fixtures are deliberately odd code for the contract scanners to read.
+    ignorePatterns: ['build/**', 'vrcx/**', 'overlay/**', 'server/test/contract/fixtures/**'],
     env: {
         // specified in overrides
     },
@@ -130,7 +131,10 @@ export default defineConfig({
                 'typescript/no-misused-promises': 'error',
                 'promise/always-return': ['error', { ignoreLastCallback: true }],
                 'promise/no-promise-in-callback': 'warn',
-                'import/no-cycle': 'error'
+                'import/no-cycle': 'error',
+                // The upstream facades name the function each declaration
+                // mirrors, and the contract it is held to.
+                'jsdoc/check-tag-names': ['error', { definedTags: ['upstream', 'contract'] }]
             }
         },
         {
