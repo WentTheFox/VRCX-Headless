@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { PacedSQLite } from '../src/db/sqlite-pacer.ts';
 import { fenceSQLite, resetSQLiteFence, SQLiteShim } from '../src/db/connection.ts';
+import { FENCE_MESSAGE, fenceFlag, isFenced, setFence } from '../src/db/fence.ts';
 
 describe('SQLiteShim', () => {
     let sqlite: SQLiteShim;
@@ -161,5 +162,25 @@ describe('fenceSQLite', () => {
         resetSQLiteFence();
         expect(shim.Execute('SELECT COUNT(*) FROM t')[0][0]).toBe(0);
         shim.close();
+    });
+
+    it('sets the shared fence flag the writer worker and the heartbeat thread see', () => {
+        expect(isFenced()).toBe(false);
+        fenceSQLite(new Error('lock lost'));
+        expect(Atomics.load(fenceFlag, 0)).toBe(1);
+        resetSQLiteFence();
+        expect(isFenced()).toBe(false);
+    });
+
+    it('stops this connection too when only the shared flag is set', () => {
+        const shim = new SQLiteShim().open(':memory:');
+        setFence();
+        try {
+            expect(() => shim.Execute('SELECT 1')).toThrow(FENCE_MESSAGE);
+            expect(() => new SQLiteShim().open(':memory:')).toThrow(FENCE_MESSAGE);
+        } finally {
+            resetSQLiteFence();
+            shim.close();
+        }
     });
 });

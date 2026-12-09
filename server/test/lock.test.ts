@@ -329,6 +329,56 @@ describe('heartbeat', () => {
         }
     });
 
+    it('sets the database fence when the lock is lost, before telling its owner', async () => {
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const fence = new Int32Array(new SharedArrayBuffer(4));
+        let fencedAtLoss: number | null = null;
+        const onLost = vi.fn(() => {
+            fencedAtLoss = Atomics.load(fence, 0);
+        });
+        acquireLock(databasePath, { heartbeatMs: 20, onLost, fence });
+        writeForeignLock({ pid: 1, ns: 'other' });
+        await vi.waitFor(() => expect(onLost).toHaveBeenCalledTimes(1), { timeout: 5000 });
+        expect(fencedAtLoss).toBe(1);
+        expect(errors).toHaveBeenCalledWith(expect.stringMatching(/Lost the write lock/));
+    });
+
+    it('leaves the fence alone while the lock is held', async () => {
+        const fence = new Int32Array(new SharedArrayBuffer(4));
+        acquireLock(databasePath, { heartbeatMs: 5, fence });
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(Atomics.load(fence, 0)).toBe(0);
+        releaseLock(databasePath);
+    });
+
+    it('sets the fence from the main thread when the heartbeat thread cannot start, and says so', async () => {
+        vi.resetModules();
+        vi.doMock('node:worker_threads', () => ({
+            Worker: class {
+                constructor() {
+                    throw new Error('no threads here');
+                }
+            }
+        }));
+        try {
+            const lock = await import('../src/lock.ts');
+            // `log.warn` and `log.error` both write to stderr.
+            const stderr = vi.spyOn(console, 'error').mockImplementation(() => {});
+            const fence = new Int32Array(new SharedArrayBuffer(4));
+            const onLost = vi.fn();
+            lock.acquireLock(databasePath, { heartbeatMs: 20, onLost, fence });
+            const logged = stderr.mock.calls.map((call) => String(call[0])).join('\n');
+            expect(logged).toMatch(/refreshing the lock from the main thread/);
+            expect(logged).toMatch(/fence is now set from the main thread/);
+            writeForeignLock({ pid: 1, ns: 'other' });
+            await vi.waitFor(() => expect(onLost).toHaveBeenCalledTimes(1), { timeout: 5000 });
+            expect(Atomics.load(fence, 0)).toBe(1);
+        } finally {
+            vi.doUnmock('node:worker_threads');
+            vi.resetModules();
+        }
+    });
+
     it('does not keep a finished process alive', () => {
         const script = [
             `import { acquireLock } from ${JSON.stringify(pathToFileURL(path.join(import.meta.dirname, '../src/lock.ts')).href)};`,

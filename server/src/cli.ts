@@ -42,6 +42,7 @@ import {
     wsState
 } from './session.ts';
 import { fenceSQLite, flushPacedSQLite } from './db/connection.ts';
+import { FENCE_MESSAGE } from './db/fence.ts';
 import { generateTotpSecret, totpProvisioningUri, verifyTotpCode } from './totp.ts';
 import { checkForUpdate } from './update-check.ts';
 import { publicOriginFromEnv } from './request-origin.ts';
@@ -274,7 +275,7 @@ function lockLossSignal(): { lost: Promise<void>; report: () => void } {
     let report: () => void = () => {};
     const lost = new Promise<void>((resolve) => {
         report = () => {
-            fenceSQLite(new Error('This process lost the database write lock to another one; it no longer writes'));
+            fenceSQLite(new Error(FENCE_MESSAGE));
             resolve(undefined);
         };
     });
