@@ -171,7 +171,10 @@ function stampPath() {
 function inputsHash(pinSha) {
     const h = createHash('sha256');
     h.update(`pin ${pinSha}\n`);
-    for (const f of walk(patchesDir).sort()) {
+    // Only what apply reads: the series and the patches, not README.md.
+    for (const f of walk(patchesDir)
+        .filter((p) => p.endsWith('.patch') || p === seriesFile)
+        .sort()) {
         h.update(`patch ${toPosix(relative(patchesDir, f))}\n`).update(readFileSync(f));
     }
     for (const f of overlayFiles().sort()) {

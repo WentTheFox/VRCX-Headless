@@ -6,7 +6,7 @@
  * -7..8, so the page zoom factor stays within Chromium's 0.25x-5x. These
  * constants are that range in the field's own unit.
  *
- * Fork-owned (VRCX-Headless); see `docs/patch-inventory/other-features.md`.
+ * Fork-owned (VRCX-Headless); see `patches/other-features/electron-zoom.patch`.
  */
 export const ZOOM_PERCENT_MIN = 30;
 export const ZOOM_PERCENT_MAX = 180;

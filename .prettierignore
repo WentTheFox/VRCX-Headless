@@ -18,3 +18,7 @@
 /CHANGELOG.md
 /UPSTREAM_CHANGELOG.md
 /docs/openapi.json
+
+# Was skipped through .gitignore (upstream ignores AI guidance files) before
+# the submodule split; kept unformatted rather than restyled wholesale.
+/AGENTS.md

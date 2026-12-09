@@ -71,7 +71,7 @@
     // can't drift apart: upstream used to keep this markup inline in
     // UserDialogInfoTab.vue, and a hand-copied version of it elsewhere silently
     // fell behind when upstream restyled the card. When upstream next changes
-    // the card, port that change into this file (docs/patch-inventory.md).
+    // the card, port that change into this file (AGENTS.md §6.2).
     import { computed } from 'vue';
     import { useI18n } from 'vue-i18n';
 

@@ -1,34 +1,34 @@
 # Building the desktop client
 
-The Electron desktop client (`client-desktop/**` + `src-electron/**`) never opens `VRCX.sqlite3` or talks to VRChat's API itself: it always connects to a `serve` instance running elsewhere ([`server/README.md`](../server/README.md)). Releases are built by CI ([`docs/release.md`](../docs/release.md)); this is the manual sequence.
+The Electron desktop client (`client-desktop/**` + `vrcx/src-electron/**`, with the fork's patches) never opens `VRCX.sqlite3` or talks to VRChat's API itself: it always connects to a `serve` instance running elsewhere ([`server/README.md`](../server/README.md)). Releases are built by CI ([`docs/release.md`](../docs/release.md)); this is the manual sequence.
 
 ## Prerequisites
 
 - .NET 10 SDK
-- Node ≥ 24.15, with `pnpm install --frozen-lockfile` run at the repo root
+- Node ≥ 24.15, with `pnpm run vrcx:apply` and then `pnpm install --frozen-lockfile` run at the repo root (README's "Building from source")
 
 ## 1. Build the .NET side
 
-Compiles the native bindings (`AppApiElectron`, `Discord`, `LogWatcher`, `AssetBundleManager`, `AppApiVrElectron`) into `build/Electron/<rid>/`. One project covers every OS and arch; the RID picks the target (`linux-x64`, `linux-arm64`, `win-x64`, `win-arm64`).
+Compiles the native bindings (`AppApiElectron`, `Discord`, `LogWatcher`, `AssetBundleManager`, `AppApiVrElectron`) into `vrcx/build/Electron/<rid>/`. One project covers every OS and arch; the RID picks the target (`linux-x64`, `linux-arm64`, `win-x64`, `win-arm64`).
 
 ```bash
-dotnet build 'Dotnet/VRCX-Electron.csproj' -p:Configuration=Release -p:WarningLevel=0 -p:Platform=x64 -t:"Restore;Clean;Build" -m -r linux-x64
+dotnet build 'vrcx/Dotnet/VRCX-Electron.csproj' -p:Configuration=Release -p:WarningLevel=0 -p:Platform=x64 -t:"Restore;Clean;Build" -m -r linux-x64
 ```
 
 ## 2. Build the Vue app and package
 
 ```bash
-pnpm run prod-linux            # build/html; "linux" means the Electron build, on every OS
+pnpm run prod-linux            # vrcx/build/html; "linux" means the Electron build, on every OS
 pnpm run build-electron        # x64; or build-electron-arm64
 ```
 
-`build-electron` first downloads a self-contained .NET runtime (needs network), then runs electron-builder. Output in `build/`: an AppImage on Linux, an NSIS installer plus `win-unpacked/` on Windows. For a quick unpackaged run: `electron .` after `prod-linux`.
+`build-electron` first downloads a self-contained .NET runtime (needs network), then runs electron-builder. Output in `vrcx/build/`: an AppImage on Linux, an NSIS installer plus `win-unpacked/` on Windows. For a quick unpackaged run: `pnpm run start-electron` after `prod-linux`.
 
 The `PLATFORM=linux`/`LINUX` naming is upstream's and means "Electron", not the host OS; see `AGENTS.md` §1 for what each OS supports.
 
 ## First run
 
-There is no bundled server. Without a valid stored session the client opens `client-desktop/setup.html`:
+There is no bundled server. Without a valid stored session the client opens its setup page (`overlay/client-desktop/setup.html`):
 
 1. Enter the URL of a running `serve` instance.
 2. Enter the current 6-digit TOTP code, or, if the server has never been enrolled, scan the QR code shown and confirm a code (the server side: `server/README.md`'s "TOTP setup").

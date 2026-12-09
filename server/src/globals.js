@@ -731,8 +731,8 @@ export function installUnhandledRejectionReporting() {
  * `ExecuteJson` too, so either value works. `WEB` was missing here entirely
  * until found live (2026-08-25): `src/stores/settings/general.js`'s
  * `initGeneralSettings()` reads it as a bare `if (!WEB)` guard around
- * `AppApi.SetStartup(...)` (CLAUDE.md's patch-inventory entry for that
- * file), and a bare reference to an undefined global throws a
+ * `AppApi.SetStartup(...)` (patches/startup-and-host-os/system-startup.patch
+ * edits that file), and a bare reference to an undefined global throws a
  * `ReferenceError` rather than evaluating falsy — caught by
  * `installUnhandledRejectionReporting()` below so it didn't crash the
  * server, but it did mean that guard's `AppApi.SetStartup` call was never

@@ -8,7 +8,7 @@
 // unit test and type check stays green. That happened on Windows builds when
 // the alias lookup compared backslash and forward-slash paths (2026-11-30).
 //
-// Usage: node build-scripts/check-client-bundle.js <dir> [<dir>...]
+// Usage: node scripts/check-client-bundle.js <dir> [<dir>...]
 const fs = require('fs');
 const path = require('path');
 
@@ -23,7 +23,7 @@ function walk(dir) {
 
 const dirs = process.argv.slice(2);
 if (!dirs.length) {
-    console.error('Usage: node build-scripts/check-client-bundle.js <dir> [<dir>...]');
+    console.error('Usage: node scripts/check-client-bundle.js <dir> [<dir>...]');
     process.exit(2);
 }
 

@@ -84,6 +84,7 @@ The **server itself never updates itself**: pull the new image and recreate the 
 The server needs Node ≥ 22.5 (`node:sqlite` with `setReturnArrays`); the repo as a whole needs Node ≥ 24.15.
 
 ```bash
+pnpm run vrcx:apply              # upstream + the fork's patches, in vrcx/ (README's "Building from source")
 pnpm install --frozen-lockfile
 pnpm run server -- info
 pnpm run server -- migrate
