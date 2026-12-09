@@ -13,6 +13,12 @@ on:
 permissions:
   contents: read
 
+# One run at a time, queued rather than cancelled, so two runs can't both
+# find no open issue and each create one.
+concurrency:
+  group: weekly-audit
+  cancel-in-progress: false
+
 jobs:
   audit:
     name: pnpm audit (high and above)
