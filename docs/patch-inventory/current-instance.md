@@ -4,7 +4,7 @@
 
 **Covers:** `src/views/CurrentInstance/**`, `InstanceCard.vue`, `InstanceInfo.vue`, `InstanceUserList.vue`, the profile tab's use of the card. Drift test: `src/components/__tests__/instanceCardDrift.test.js`.
 
-**Add an entry here when:** anything touches the instance card or the Current Instance page. Card layout changes go in `InstanceCard.vue` only (`CLAUDE.md` §6.2).
+**Add an entry here when:** anything touches the instance card or the Current Instance page. Card layout changes go in `InstanceCard.vue` only (`AGENTS.md` §6.2).
 
 Newest rows go at the bottom. Keep the four columns; the Anchor must let someone re-find the edit after upstream reformats the file.
 

@@ -2,7 +2,7 @@
 
 > Part of the §5 patch inventory; index and rules: [`../patch-inventory.md`](../patch-inventory.md).
 
-**Covers:** Settings and stores whose behaviour depends on the host OS rather than the build flag (`LINUX` means "Electron shell"), plus the start-with-Windows / start-with-SteamVR toggles. Background: `CLAUDE.md` §1 "build flags are not OS flags".
+**Covers:** Settings and stores whose behaviour depends on the host OS rather than the build flag (`LINUX` means "Electron shell"), plus the start-with-Windows / start-with-SteamVR toggles. Background: `AGENTS.md` §1 "build flags are not OS flags".
 
 **Add an entry here when:** a `LINUX`/`isLinux` check really means host OS (use `hostOs.js`), or a startup/autostart toggle changes.
 
