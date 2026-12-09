@@ -15,7 +15,13 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import { openDatabase } from '../src/db.ts';
 import { log } from '../src/log.ts';
-import { scheduleSessionRestoreRetries, startUpdateLoopOnce, superviseSession, watchState } from '../src/session.ts';
+import {
+    loginWithCredentials,
+    scheduleSessionRestoreRetries,
+    startUpdateLoopOnce,
+    superviseSession,
+    watchState
+} from '../src/session.ts';
 
 describe('scheduleSessionRestoreRetries', () => {
     let dir: string;
@@ -266,5 +272,45 @@ describe('superviseSession', () => {
         await new Promise((r) => setTimeout(r, 20));
         expect(scheduleFn).not.toHaveBeenCalled();
         stop();
+    });
+});
+
+describe('loginWithCredentials', () => {
+    afterEach(() => {
+        watchState.isLoggedIn = false;
+    });
+
+    it("fills the store's unwrapped login form, so login() sends the typed account to the typed endpoint", async () => {
+        // A Pinia setup store hands out `loginForm` unwrapped: the form's
+        // fields sit on the object itself, not under `.value`.
+        const loginForm: Record<string, any> = { username: '', password: '', endpoint: '', websocket: '' };
+        let sent: Record<string, any> | null = null;
+        const stores: Record<string, any> = {
+            auth: {
+                loginForm,
+                login: vi.fn(async () => {
+                    sent = { ...loginForm };
+                    watchState.isLoggedIn = true;
+                })
+            },
+            user: { currentUser: { id: 'usr_a' } }
+        };
+
+        const user = await loginWithCredentials(stores as any, {
+            username: 'name',
+            password: 'secret',
+            endpoint: 'http://localhost:1/api/1',
+            websocket: 'ws://localhost:1'
+        });
+
+        expect(user).toEqual({ id: 'usr_a' });
+        expect(sent).toMatchObject({
+            username: 'name',
+            password: 'secret',
+            endpoint: 'http://localhost:1/api/1',
+            websocket: 'ws://localhost:1',
+            saveCredentials: true
+        });
+        expect(loginForm).not.toHaveProperty('value');
     });
 });
