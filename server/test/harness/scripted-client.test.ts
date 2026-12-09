@@ -53,6 +53,13 @@ describe('scripted client', () => {
         wss = new WebSocketServer({ server });
         wss.on('connection', (ws, req) => {
             seen.push({ method: 'UPGRADE', path: req.url, headers: req.headers, body: '' });
+            if (req.url.startsWith('/api/sync')) {
+                ws.send(
+                    JSON.stringify(req.url.includes('protocol=0') ? { t: 'vrc' } : { t: 'hello', epoch: 'e1', seq: 3 })
+                );
+                ws.send(JSON.stringify({ t: 'row', seq: 4, rows: [1] }));
+                return;
+            }
             ws.send(JSON.stringify({ type: 'hello' }));
         });
         await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
@@ -120,6 +127,39 @@ describe('scripted client', () => {
         expectBrowserHeaders(upgrade.headers);
         expect(upgrade.path).toBe('/api/stream?client=client-b');
         await client.close();
+    });
+
+    it('rpc sends a request id when given one, and requestStatus asks the request target', async () => {
+        const client = await connect({ origin, totpSecret });
+        await client.rpc('db', 'write', [], { requestId: 'req-1' });
+        const status = await client.requestStatus('req-1', 500);
+
+        const calls = seen.filter((s) => s.path === '/api/rpc');
+        expect(calls[0].headers['x-vrcx-request']).toBe('req-1');
+        expect(JSON.parse(calls[1].body)).toEqual({ target: 'request', method: 'status', args: ['req-1', 500] });
+        expect(status.get('status')).toEqual(['req-1', 500]);
+    });
+
+    it('health throws while the server has no health route', async () => {
+        const client = await connect({ origin, totpSecret });
+        await expect(client.health()).rejects.toThrow(/GET \/api\/health answered 404/);
+    });
+
+    it('sync connects with the protocol, client, epoch and position, and resolves on hello', async () => {
+        const client = await connect({ origin, totpSecret }, { clientId: 'client-c' });
+        const sync = await client.sync({ epoch: 'e0', after: 7 });
+
+        expect(sync.hello).toEqual({ t: 'hello', epoch: 'e1', seq: 3 });
+        expect(await sync.waitForMessage('row', (m) => m.seq === 4, 5_000)).toEqual({ t: 'row', seq: 4, rows: [1] });
+        const upgrade = seen.find((s) => s.method === 'UPGRADE');
+        expectBrowserHeaders(upgrade.headers);
+        expect(upgrade.path).toBe('/api/sync?protocol=1&client=client-c&epoch=e0&after=7');
+        await client.close();
+    });
+
+    it('sync refuses a connection whose first message is not hello', async () => {
+        const client = await connect({ origin, totpSecret });
+        await expect(client.sync({ protocol: 0 })).rejects.toThrow(/first message is not hello/);
     });
 
     it('resume fails until the server has a resumable channel', async () => {

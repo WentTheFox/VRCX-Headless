@@ -21,6 +21,8 @@ export type HeadlessClient = {
     logs: () => string;
     /** A value from the client, by path from `stores`, `watchState` or `wsState` (`watchState.isLoggedIn`). */
     getState: (path: string) => Promise<any>;
+    /** Assigns a value in the client, as typing into a form does (`stores.auth.loginForm.username`). */
+    setState: (path: string, value: unknown) => Promise<void>;
     getRecords: () => Promise<ClientRecord[]>;
     callAction: (store: string, action: string, args?: unknown[]) => Promise<any>;
     waitForState: (path: string, predicate: (value: any) => boolean, timeoutMs?: number) => Promise<any>;
@@ -144,6 +146,7 @@ export async function startHeadlessClient(
         logs: () => output,
         getState,
         getRecords: () => ask('getRecords', []),
+        setState: (path, value) => ask('setState', [path, value]),
         callAction: (store, action, args = []) => ask('callAction', [store, action, args]),
         async waitForState(path, predicate, waitMs = 30_000) {
             let value: any;

@@ -16,7 +16,7 @@ import { encodeRpcValue } from '../../../src/rpc-codec.ts';
 import { installFakeDesktopPreload } from './fake-preload.ts';
 import { records } from './recorder.ts';
 
-export type ClientRequest = { id: number; op: 'getState' | 'getRecords' | 'callAction'; args: unknown[] };
+export type ClientRequest = { id: number; op: 'getState' | 'setState' | 'getRecords' | 'callAction'; args: unknown[] };
 
 const origin = process.env.VRCX_HEADLESS_SERVER_ORIGIN;
 const session = process.env.VRCX_HEADLESS_SESSION;
@@ -115,6 +115,17 @@ function readPath(path: string): unknown {
 async function answer({ op, args }: ClientRequest): Promise<unknown> {
     if (op === 'getState') {
         return readPath(String(args[0]));
+    }
+    if (op === 'setState') {
+        // As a form field the user types into: the last part is assigned on the object the rest names.
+        const path = String(args[0]);
+        const cut = path.lastIndexOf('.');
+        const target = readPath(path.slice(0, cut)) as Record<string, unknown> | null;
+        if (cut < 0 || target === null || typeof target !== 'object') {
+            throw new Error(`Cannot set ${path}`);
+        }
+        target[path.slice(cut + 1)] = args[1];
+        return undefined;
     }
     if (op === 'getRecords') {
         return records;
