@@ -1,0 +1,3 @@
+#!/bin/sh
+# Runs the CI checks locally; see scripts/git-hooks.mjs. Skip once with --no-verify.
+exec node scripts/git-hooks.mjs pre-push "$@"

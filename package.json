@@ -34,7 +34,9 @@
         "lint:fix": "oxlint --disable-nested-config --fix --fix-suggestions",
         "format": "oxfmt",
         "format:check": "oxfmt --check",
-        "typecheck:js": "pnpm --dir vrcx run typecheck:js"
+        "typecheck:js": "pnpm --dir vrcx run typecheck:js",
+        "hooks:install": "node scripts/git-hooks.mjs install",
+        "prepare": "node scripts/git-hooks.mjs install"
     },
     "engines": {
         "node": ">=24.15.0",

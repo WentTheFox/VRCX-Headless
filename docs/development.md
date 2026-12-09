@@ -21,12 +21,12 @@ Already cloned without `--recursive`? Run `git submodule update --init` before `
 
 Work down this list and stop at the first that fits.
 
-| The change is… | Put it in | Notes |
-|---|---|---|
-| The headless server, the web or desktop client shims, scripts, docs, CI | the repo's own folders: `server/`, `client-web/`, `client-desktop/`, `scripts/`, `docs/`, `.github/` | Edit and commit normally. |
-| Replacing a module the server or client imports | an alias in `server/aliases.js` or the client alias maps | An alias survives upstream refactors; a patch does not. |
-| A new file that has to live inside upstream's tree (a component, a store, a `*.fork.test.js`, a `.cs` file, an icon, a string) | `overlay/<same path as in vrcx/>` | No patch needed. Fork strings go in `overlay/src/localization/fork/en.json`. |
-| An edit to a file upstream ships | a patch | The last resort. Prefer a one-line hook that imports an overlay module. |
+| The change is…                                                                                                                 | Put it in                                                                                            | Notes                                                                        |
+| ------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| The headless server, the web or desktop client shims, scripts, docs, CI                                                        | the repo's own folders: `server/`, `client-web/`, `client-desktop/`, `scripts/`, `docs/`, `.github/` | Edit and commit normally.                                                    |
+| Replacing a module the server or client imports                                                                                | an alias in `server/aliases.js` or the client alias maps                                             | An alias survives upstream refactors; a patch does not.                      |
+| A new file that has to live inside upstream's tree (a component, a store, a `*.fork.test.js`, a `.cs` file, an icon, a string) | `overlay/<same path as in vrcx/>`                                                                    | No patch needed. Fork strings go in `overlay/src/localization/fork/en.json`. |
+| An edit to a file upstream ships                                                                                               | a patch                                                                                              | The last resort. Prefer a one-line hook that imports an overlay module.      |
 
 Check what already touches an upstream file before editing it: `pnpm run vrcx:which <path>`, e.g. `src-electron/main.js`. Read those patches' messages first; they say what each edit is for.
 
@@ -78,6 +78,10 @@ node scripts/coverage.mjs --base=main    # coverage floors, and 70% of the fork 
 Formatters never touch upstream's code, only the fork's lines in it. Lines you add to an upstream file are held to upstream's style; the files upstream ships keep theirs.
 
 CI runs these on every pull request. A change fails `vrcx:check` if `patches/` is not exactly what `vrcx:export` produces, so always run `export` after touching `vrcx/`.
+
+### Git hooks
+
+`pnpm install` switches on local hooks (`.githooks/`, run by `scripts/git-hooks.mjs`) that run the same checks before CI sees the change. `pre-commit` runs only the checks your staged files call for, such as `vrcx:stale`, `format:check`, `lint`, the upstream-lines format check and `vrcx:check` (a few seconds). `pre-push` repeats them, which also catches commits made with `--no-verify`, and adds the server tests when `server/` changed and the app tests when overlay, patch or client files changed (about a minute). `git commit --no-verify` or `git push --no-verify` skips them once; CI still runs everything. A fresh clone without `node_modules` or `vrcx/` gets a warning and skips them. `pnpm run hooks:install` sets `core.hooksPath` by hand. When CI gains a check, add it to the `CHECKS` list in `scripts/git-hooks.mjs`.
 
 ## Pull requests
 
