@@ -18,6 +18,7 @@
  * independent of any client, so there's nothing for a browser tab to do
  * here.
  */
+import { AppDebug } from '../../vrcx/src/services/appConfig.js';
 import { rpcCall } from './rpc-client.ts';
 
 /**
@@ -28,12 +29,24 @@ import { rpcCall } from './rpc-client.ts';
  */
 const LOCAL_AUTH_REPLY = { Item1: 200, Item2: '{"ok":true,"token":"headless"}' };
 
+/** A URL's origin and path, without a trailing slash, or null when it is not a URL. */
+function originAndPath(url: string): string | null {
+    try {
+        const parsed = new URL(url);
+        return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
+    } catch {
+        return null;
+    }
+}
+
+/** Whether a request is upstream's pipeline-token request: a `GET` of the API endpoint's own `/auth`. */
 export function isPipelineTokenRequest(options: { url?: unknown; method?: unknown } | null | undefined): boolean {
-    if (typeof options?.url !== 'string' || String(options.method ?? 'GET').toUpperCase() !== 'GET') {
+    const method = typeof options?.method === 'string' ? options.method : 'GET';
+    if (typeof options?.url !== 'string' || method.toUpperCase() !== 'GET') {
         return false;
     }
-    const path = URL.parse(options.url)?.pathname ?? options.url.split('?')[0];
-    return path.endsWith('/auth');
+    const target = originAndPath(options.url);
+    return target !== null && target === originAndPath(`${AppDebug.endpointDomain}/auth`);
 }
 
 export const webApiTarget = {

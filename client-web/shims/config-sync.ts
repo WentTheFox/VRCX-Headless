@@ -68,7 +68,36 @@ function promptReload() {
     }, TOAST_DEBOUNCE_MS);
 }
 
-type RemoteApplier = Partial<Pick<ClientConfigRepository, 'applyRemote'>>;
+type RemoteApplier = Partial<Pick<ClientConfigRepository, 'applyRemote' | 'clearCache'>>;
+
+/**
+ * After a gap in the sync channel, other clients' setting changes may have
+ * been missed: forgets the cached settings, reads each one again, and asks
+ * for a reload if any changed, as a relayed change would.
+ *
+ * @returns The keys whose value changed
+ */
+export async function revalidateConfigCache(): Promise<string[]> {
+    const repository = configRepository as RemoteApplier & Record<string, any>;
+    const cached = repository.clearCache?.() ?? [];
+    const changed = new Set<string>();
+    await Promise.all(
+        cached.map(async (read) => {
+            try {
+                const now = await repository[read.method](read.key, read.defaultValue);
+                if (JSON.stringify(now) !== JSON.stringify(read.value)) {
+                    changed.add(read.key);
+                }
+            } catch {
+                // Read again when next asked for.
+            }
+        })
+    );
+    if (changed.size > 0) {
+        promptReload();
+    }
+    return [...changed];
+}
 
 /**
  * @param frame A `vrcx-headless-config-changed` frame

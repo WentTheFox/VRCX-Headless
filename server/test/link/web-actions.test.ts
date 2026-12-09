@@ -12,6 +12,7 @@ const upstream = vi.hoisted(() => ({
     refreshNotifications: vi.fn(),
     refreshFriends: vi.fn(async () => {}),
     handleConfigFrame: vi.fn(),
+    revalidateConfigCache: vi.fn(async () => []),
     toast: { info: vi.fn(), success: vi.fn(), warning: vi.fn(), error: vi.fn() },
     rpcCall: vi.fn()
 }));
@@ -30,7 +31,10 @@ vi.mock('../../../vrcx/src/stores/notification/index.js', () => ({
 vi.mock('../../../vrcx/src/stores/friend.js', () => ({
     useFriendStore: () => ({ refreshFriends: upstream.refreshFriends })
 }));
-vi.mock('../../../client-web/shims/config-sync.ts', () => ({ handleConfigFrame: upstream.handleConfigFrame }));
+vi.mock('../../../client-web/shims/config-sync.ts', () => ({
+    handleConfigFrame: upstream.handleConfigFrame,
+    revalidateConfigCache: upstream.revalidateConfigCache
+}));
 vi.mock('vue-sonner', () => ({ toast: upstream.toast }));
 vi.mock('../../../client-web/shims/rpc-client.ts', () => ({ rpcCall: upstream.rpcCall }));
 
@@ -106,6 +110,7 @@ describe('interim catch-up', () => {
         expect(upstream.refreshFriends).toHaveBeenCalledOnce();
         expect(upstream.getUsersGroupInstances).toHaveBeenCalledOnce();
         expect(upstream.handleGroupUserInstances).toHaveBeenCalledWith({ json: { instances: [] } });
+        expect(upstream.revalidateConfigCache).toHaveBeenCalledOnce();
     });
 
     it('does nothing while signed out, or before the friends list has loaded', async () => {
@@ -117,6 +122,8 @@ describe('interim catch-up', () => {
         expect(upstream.refreshNotifications).not.toHaveBeenCalled();
         expect(upstream.refreshFriends).not.toHaveBeenCalled();
         expect(upstream.getUsersGroupInstances).not.toHaveBeenCalled();
+        // Settings are read again even then: the sign-in does not reload them.
+        expect(upstream.revalidateConfigCache).toHaveBeenCalledTimes(2);
     });
 });
 
@@ -129,10 +136,33 @@ describe('pipeline token', () => {
         expect(upstream.rpcCall).not.toHaveBeenCalled();
     });
 
+    it("matches the endpoint's own /auth, with a trailing slash or a query", async () => {
+        for (const url of ['https://api.vrchat.cloud/api/1/auth/', 'https://api.vrchat.cloud/api/1/auth?x=1']) {
+            expect((await webApiTarget.Execute({ url })).Item1).toBe(200);
+        }
+        expect(upstream.rpcCall).not.toHaveBeenCalled();
+    });
+
     it('leaves every other request to the server', async () => {
         upstream.rpcCall.mockResolvedValue({ Item1: 200, Item2: '{}' });
         await webApiTarget.Execute({ url: 'https://api.vrchat.cloud/api/1/auth/user', method: 'GET' });
         await webApiTarget.Execute({ url: 'https://api.vrchat.cloud/api/1/auth', method: 'POST' });
-        expect(upstream.rpcCall).toHaveBeenCalledTimes(2);
+        await webApiTarget.Execute({ url: 'https://elsewhere.example/auth', method: 'GET' });
+        await webApiTarget.Execute({ url: 'https://api.vrchat.cloud/api/1/users/auth', method: 'GET' });
+        await webApiTarget.Execute({ url: 'not a url', method: 'GET' });
+        expect(upstream.rpcCall).toHaveBeenCalledTimes(5);
+    });
+
+    it('works where URL.parse does not exist', async () => {
+        const parse: unknown = Reflect.get(URL, 'parse');
+        // Safari before 18 and Chrome or Firefox before 126.
+        (URL as any).parse = undefined;
+        try {
+            expect(
+                (await webApiTarget.Execute({ url: 'https://api.vrchat.cloud/api/1/auth', method: 'GET' })).Item1
+            ).toBe(200);
+        } finally {
+            Reflect.set(URL, 'parse', parse);
+        }
     });
 });

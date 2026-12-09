@@ -94,7 +94,14 @@ function installPage() {
 const mainProcessFetch = installPage();
 
 /** The web client's sync connection, as a test sees it: how often it was greeted, and its link. */
-const sync = { link: null as any, hellos: 0, refusedResumes: 0, blocked: false, current: null as WebSocket | null };
+const sync = {
+    link: null as any,
+    hellos: 0,
+    refusedResumes: 0,
+    catchUps: 0,
+    blocked: false,
+    current: null as WebSocket | null
+};
 
 /** The page's `WebSocket`, with each sync socket counted and a test able to drop it or refuse the next. */
 function syncSockets(PageSocket: typeof WebSocket): typeof WebSocket {
@@ -140,7 +147,17 @@ if (desktop) {
     const { installWebGlobals } = await import('../../../../client-web/shims/install-globals.ts');
     installWebGlobals();
     const { installLink } = await import('../../../../client-web/shims/install-link.ts');
-    const link = installLink({ WebSocketImpl: syncSockets(globalThis.window.WebSocket), validate: true });
+    const link = installLink({
+        WebSocketImpl: syncSockets(globalThis.window.WebSocket),
+        validate: true,
+        wrapActions: (actions) => ({
+            ...actions,
+            interimCatchUp: () => {
+                sync.catchUps += 1;
+                return actions.interimCatchUp();
+            }
+        })
+    });
     sync.link = link;
     void link.start();
 }

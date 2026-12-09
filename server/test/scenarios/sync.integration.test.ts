@@ -99,9 +99,17 @@ test('a resume over the replay limit is refused whole, not replayed in part', as
     await sync.close();
 
     // More than the 4 MiB a resume may replay, but within what the buffer keeps.
+    const watcher = await connect(server);
+    const watching = await syncWhenReady(watcher);
+    await watching.waitForFrame((frame) => frame.t === 'hello');
+    let last = '';
     for (let i = 0; i < 80; i++) {
-        fake.pushFrame(paddingFrame(64 * 1024));
+        last = paddingFrame(64 * 1024);
+        fake.pushFrame(last);
     }
+    // Every frame is on the server before the resume, or it could fit in the limit.
+    await watching.waitForFrame((frame) => frame.t === 'vrc' && frame.raw === last);
+    await watcher.close();
     const resumed = await syncWhenReady(client, { epoch: hello.epoch, after: hello.seq });
     const next = await resumed.waitForFrame((frame) => frame.t === 'hello');
     expect(next.resumed).toBe(false);
@@ -138,9 +146,11 @@ scenario('S35', 'a client resuming over the replay limit catches up once, with n
     await webClient.waitForState('sync.hellos', (value) => value === 2, 30_000);
     await webClient.waitForState('sync.link.state', (value) => value === 'connected', 10_000);
     expect(await webClient.getState('sync.refusedResumes')).toBe(1);
+    await webClient.waitForState('sync.catchUps', (value) => value === 1, 10_000);
     // No loop: still the one connection a while later, and the pipeline shows connected.
     await new Promise((resolve) => setTimeout(resolve, 3_000));
     expect(await webClient.getState('sync.hellos')).toBe(2);
+    expect(await webClient.getState('sync.catchUps')).toBe(1);
     expect(await webClient.getState('wsState.connected')).toBe(true);
     expect(webClient.logs()).not.toMatch(/Catch-up after a sync gap failed|out of sequence/);
 });

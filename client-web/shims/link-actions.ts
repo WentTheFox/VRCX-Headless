@@ -12,7 +12,7 @@ import { toast } from 'vue-sonner';
 import type { LinkActions, LinkState } from '../../shared/link/actions.ts';
 import type { PipelineStandIn } from '../../shared/link/stand-in.ts';
 import { watchState } from '../../vrcx/src/services/watchState.js';
-import { handleConfigFrame } from './config-sync.ts';
+import { handleConfigFrame, revalidateConfigCache } from './config-sync.ts';
 
 const signedInWithFriends = () => watchState.isLoggedIn && watchState.isFriendsLoaded;
 
@@ -27,11 +27,13 @@ export async function loadGroupInstances() {
 
 /**
  * The catch-up a client runs after a gap the channel could not replay:
- * upstream's own refresh after an unexpected pipeline close, plus the group
- * instances, which only the server polls. Nothing while signed out: the
- * sign-in loads all of it.
+ * the settings it has cached, read again, then upstream's own refresh after
+ * an unexpected pipeline close, plus the group instances, which only the
+ * server polls. Only the settings while signed out: the sign-in loads the
+ * rest.
  */
 export async function interimCatchUp() {
+    await revalidateConfigCache().catch((err) => console.error('Could not re-read settings:', err));
     if (!signedInWithFriends()) {
         return;
     }

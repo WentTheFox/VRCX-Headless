@@ -7,7 +7,7 @@
  * moment it's imported — there is no hook inside it to gate on. So instead,
  * this file gates *whether `src/app.js` gets imported at all*: render a
  * minimal TOTP form, and only `import('../vrcx/src/app.js')` once `/api/login`
- * (phase 3) has set a valid session cookie. Everything the real app needs
+ * has set a valid session cookie. Everything the real app needs
  * (stores, `App.vue`, the router) stays completely untouched.
  *
  * Originally a static password form; replaced with a TOTP code (RFC 6238,

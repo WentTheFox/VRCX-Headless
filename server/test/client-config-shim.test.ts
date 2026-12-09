@@ -20,6 +20,28 @@ describe.each([
     ['web', WebConfigRepository],
     ['desktop', DesktopConfigRepository]
 ])('%s config shim', (_name, Repository) => {
+    it('clears its cache, returning each read it held so it can be checked again', async () => {
+        const config = new Repository();
+        rpcCall.mockResolvedValue('old');
+        await config.getString('a', '');
+        await config.getBool('b', false);
+        await config.setInt('c', 3);
+        const reads = config.clearCache();
+        expect(reads).toEqual(
+            expect.arrayContaining([
+                { method: 'getString', key: 'a', defaultValue: '', value: 'old' },
+                { method: 'getBool', key: 'b', defaultValue: false, value: 'old' },
+                { method: 'getInt', key: 'c', defaultValue: null, value: 3 }
+            ])
+        );
+        rpcCall.mockClear();
+        rpcCall.mockResolvedValue('new');
+        expect(await config.getString('a', '')).toBe('new');
+        expect(await config.getInt('c')).toBe('new');
+        expect(rpcCall).toHaveBeenCalledTimes(2);
+        expect(config.clearCache()).toHaveLength(2);
+    });
+
     it('rethrows a refused write and asks the server on the next read', async () => {
         const config = new Repository();
         rpcCall.mockImplementation(async (_target, method) => {

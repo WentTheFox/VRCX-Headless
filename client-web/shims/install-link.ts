@@ -5,6 +5,7 @@
  * every RPC. Installed before the app loads; started once the session
  * exists, since the server refuses a socket without one.
  */
+import type { LinkActions } from '../../shared/link/actions.ts';
 import { createLink, type Link } from '../../shared/link/link.ts';
 import { createPipelineStandIn, STAND_IN_SENTINEL } from '../../shared/link/stand-in.ts';
 import { createBrowserTransport } from '../../shared/link/transport-browser.ts';
@@ -28,8 +29,14 @@ function reloadForNewBundle() {
 
 export function installLink({
     WebSocketImpl = globalThis.WebSocket,
-    validate = false
-}: { WebSocketImpl?: typeof WebSocket; validate?: boolean } = {}): Link {
+    validate = false,
+    wrapActions = (actions) => actions
+}: {
+    WebSocketImpl?: typeof WebSocket;
+    validate?: boolean;
+    /** Lets a test harness watch the actions the link calls. */
+    wrapActions?: (actions: LinkActions) => LinkActions;
+} = {}): Link {
     let link: Link | null = null;
     const standIn = createPipelineStandIn({
         NativeWebSocket: WebSocketImpl,
@@ -38,13 +45,15 @@ export function installLink({
     });
     link = createLink({
         transport: createBrowserTransport({ WebSocketImpl }),
-        actions: buildWebLinkActions({
-            standIn,
-            // The server serves the bundle of its own version, so a reload loads a matching client.
-            onProtocolMismatch: reloadForNewBundle,
-            // As a refused session does at start-up: the page asks for a code again.
-            onSessionEnded: () => globalThis.location.reload()
-        }),
+        actions: wrapActions(
+            buildWebLinkActions({
+                standIn,
+                // The server serves the bundle of its own version, so a reload loads a matching client.
+                onProtocolMismatch: reloadForNewBundle,
+                // As a refused session does at start-up: the page asks for a code again.
+                onSessionEnded: () => globalThis.location.reload()
+            })
+        ),
         clientId,
         validate
     });
