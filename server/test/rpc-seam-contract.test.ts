@@ -15,7 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { rpcCall as desktopRpcCall } from '../../client-desktop/shims/agent-rpc.ts';
 import { rpcCall as webRpcCall } from '../../client-web/shims/rpc-client.ts';
-import { migrate, openDatabase } from '../src/db.ts';
+import { migrate, openDatabase } from '../src/db/database.ts';
 import { setServerTotp } from '../src/http-auth.ts';
 import { createHttpServer } from '../src/http-server.ts';
 import { decodeRpcValue, encodeRpcValue } from '../src/rpc-codec.ts';
@@ -171,7 +171,7 @@ describe.each([
 
         const snapshot = await rpcCall('db', 'getMutualGraphSnapshot', []);
         expect(snapshot).toBeInstanceOf(Map);
-        expect(snapshot.get('usr_a')?.sort()).toEqual(['usr_x', 'usr_y']);
+        expect(snapshot.get('usr_a')?.toSorted()).toEqual(['usr_x', 'usr_y']);
         expect(snapshot.get('usr_b')).toEqual(['usr_x']);
         const meta = await rpcCall('db', 'getMutualGraphMeta', []);
         expect(meta.size).toBe(2);

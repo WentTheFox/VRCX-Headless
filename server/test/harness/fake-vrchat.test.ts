@@ -32,6 +32,19 @@ describe('fake VRChat', () => {
         ]);
     });
 
+    it('takes start-up routes written with or without /api/1, and they replace the defaults', async () => {
+        fake = await startFakeVRChat({
+            routes: {
+                'GET /api/1/auth/user': { status: 418, body: {} },
+                'get /worlds/wrld_2': { body: { id: 'wrld_2' } }
+            }
+        });
+
+        expect((await fetch(`${fake.apiBase}/auth/user`)).status).toBe(418);
+        expect(await (await fetch(`${fake.apiBase}/worlds/wrld_2`)).json()).toEqual({ id: 'wrld_2' });
+        expect(fake.unhandled).toEqual([]);
+    });
+
     it('a route set later replaces the default', async () => {
         fake = await startFakeVRChat();
         fake.setRoute('GET /api/1/config', { status: 503, body: { down: true } });

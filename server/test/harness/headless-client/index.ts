@@ -44,6 +44,42 @@ async function desktopToken(server: HarnessServer): Promise<string> {
     return body.token;
 }
 
+/**
+ * Resolves on the client's `ready` message. On a timeout it kills the client
+ * and rejects only once it has exited, since the caller gets no handle to
+ * stop it with.
+ */
+export function waitUntilLoaded(
+    child: ChildProcess,
+    exited: Promise<number | null>,
+    timeoutMs: number,
+    logs: () => string
+): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+        let timedOut = false;
+        const timer = setTimeout(() => {
+            timedOut = true;
+            child.kill('SIGKILL');
+        }, timeoutMs);
+        child.on('message', (message: any) => {
+            if (message?.ready) {
+                clearTimeout(timer);
+                resolve();
+            }
+        });
+        void exited.then((code) => {
+            clearTimeout(timer);
+            reject(
+                new Error(
+                    timedOut
+                        ? `The headless client did not load in ${timeoutMs} ms\n${logs()}`
+                        : `The headless client exited (${code}) while loading\n${logs()}`
+                )
+            );
+        });
+    });
+}
+
 export async function startHeadlessClient(
     server: HarnessServer,
     { kind = 'web', timeoutMs = 120_000 }: { kind?: HeadlessClientKind; timeoutMs?: number } = {}
@@ -91,22 +127,7 @@ export async function startHeadlessClient(
         pending.clear();
     });
 
-    await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(
-            () => reject(new Error(`The headless client did not load in ${timeoutMs} ms\n${output}`)),
-            timeoutMs
-        );
-        child.on('message', (message: any) => {
-            if (message?.ready) {
-                clearTimeout(timer);
-                resolve();
-            }
-        });
-        void exited.then((code) => {
-            clearTimeout(timer);
-            reject(new Error(`The headless client exited (${code}) while loading\n${output}`));
-        });
-    });
+    await waitUntilLoaded(child, exited, timeoutMs, () => output);
 
     const ask = (op: string, args: unknown[]) =>
         new Promise<any>((resolve, reject) => {
@@ -124,9 +145,9 @@ export async function startHeadlessClient(
         getState,
         getRecords: () => ask('getRecords', []),
         callAction: (store, action, args = []) => ask('callAction', [store, action, args]),
-        async waitForState(path, predicate, timeoutMs = 30_000) {
+        async waitForState(path, predicate, waitMs = 30_000) {
             let value: any;
-            await waitFor(async () => predicate((value = await getState(path))), timeoutMs);
+            await waitFor(async () => predicate((value = await getState(path))), waitMs);
             return value;
         },
         async stop() {

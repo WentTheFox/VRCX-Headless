@@ -11,9 +11,10 @@ import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { MIN_SPANS, type ReviewedInterpolation, scanDatabaseInterpolations } from './helpers/db-interpolation-scan.ts';
+import { MIN_SPANS, type ReviewedInterpolation, scanDatabaseInterpolations } from './contract/db-interpolation-scan.ts';
+import { UPSTREAM_SRC } from './contract/scan.ts';
 
-const FACADE_DIR = path.resolve(import.meta.dirname, '../../vrcx/src/services/database');
+const FACADE_DIR = path.join(UPSTREAM_SRC, 'services/database');
 const FIXTURE = path.resolve(import.meta.dirname, 'fixtures/db-interpolation/uncovered.js');
 const BOUND_SEARCH_FIXTURE = path.resolve(import.meta.dirname, 'fixtures/db-interpolation/bound-search.js');
 
@@ -292,10 +293,10 @@ describe('database SQL interpolation contract', () => {
     });
 
     it('gives every escaped entry the argument and where a non-string stops', () => {
-        for (const [key, entry] of Object.entries(DB_SQL_INTERPOLATIONS)) {
-            if (entry.class === 'escaped') {
-                expect(entry.note, key).toMatch(/\.js:\d+/);
-            }
+        const escaped = Object.entries(DB_SQL_INTERPOLATIONS).filter(([, entry]) => entry.class === 'escaped');
+        expect(escaped.length).toBeGreaterThan(0);
+        for (const [key, entry] of escaped) {
+            expect(entry.note, key).toMatch(/\.js:\d+/);
         }
     });
 

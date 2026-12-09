@@ -16,17 +16,17 @@
  */
 import { defineStore } from 'pinia';
 
-export const useUiStore = defineStore('Ui', () => {
-    function openDialog() {
-        return false;
-    }
-    function setDialogCrumbLabel() {}
-    function jumpBackDialogCrumb() {}
-    function clearDialogCrumbs() {}
-    function notifyMenu() {}
-    function removeNotify() {}
-    function updateTrayIconNotify() {}
+function openDialog() {
+    return false;
+}
+function setDialogCrumbLabel() {}
+function jumpBackDialogCrumb() {}
+function clearDialogCrumbs() {}
+function notifyMenu() {}
+function removeNotify() {}
+function updateTrayIconNotify() {}
 
+export const useUiStore = defineStore('Ui', () => {
     return {
         openDialog,
         setDialogCrumbLabel,

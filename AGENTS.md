@@ -21,6 +21,7 @@ Upstream declines UI PRs (`.github/CONTRIBUTING.md`), so **everything we diverge
                     ┌──────────────────────────────────────────┐
                     │  server/   (Node, headless)               │
                     │  ── sole owner of VRCX.sqlite3 ──         │
+                    │  • SQLite in a worker thread              │
                     │  • runs src/services/database/** verbatim │
                     │  • VRChat REST  (undici + tough-cookie)   │
                     │  • VRChat pipeline WebSocket              │
@@ -68,7 +69,7 @@ For host-OS checks use `src/shared/utils/hostOs.js` (`isHostWindows()`/`isHostLi
 
 ### Who owns what
 
-This is headless mode. The Electron client also has a **local mode** (`VRCX_DesktopMode`, `src-electron/desktopMode.js`), the default for a new install, in which it is upstream's desktop app: the machine owns `VRCX.sqlite3` and the VRChat session through the native `SQLite`/`WebApi`. The client picks one at startup (the main process passes `--vrcx-mode=` to the preload, `vrcxDesktopAgent.mode`), and the status bar's "Local" entry switches a local install to headless once, sending its database to the server (`server/src/db-import.ts`). Everything below the table about desktop clients talking to the server describes headless mode.
+This is headless mode. The Electron client also has a **local mode** (`VRCX_DesktopMode`, `src-electron/desktopMode.js`), the default for a new install, in which it is upstream's desktop app: the machine owns `VRCX.sqlite3` and the VRChat session through the native `SQLite`/`WebApi`. The client picks one at startup (the main process passes `--vrcx-mode=` to the preload, `vrcxDesktopAgent.mode`), and the status bar's "Local" entry switches a local install to headless once, sending its database to the server (`server/src/db/import.ts`). Everything below the table about desktop clients talking to the server describes headless mode.
 
 | Concern | Owner | Notes |
 |---|---|---|
@@ -97,7 +98,12 @@ This is headless mode. The Electron client also has a **local mode** (`VRCX_Desk
 | `server/test/harness/` | ours | Test harness: a fake VRChat, a launcher that runs the real `serve` against a scratch database, a scripted client and a headless client. Never opens a real database or reaches the internet; see its `README.md`. |
 | `client-web/**` | ours | Browser-client shims. |
 | `client-desktop/**` | ours | Desktop-agent shims + server-connection gate. Build: `client-desktop/README.md`. |
+| `server/src/db/**` | ours | The only fork code that opens a SQLite connection (`node:sqlite`, enforced by lint outside tests): the `window.SQLite` shim, the writer worker and its gateway, the time-slicer, `openDatabase`/`migrate`, the start-up backup, the database import and the SQLite version floor. |
+| `tests/fixtures/` | ours | Synthetic or anonymised recordings, such as VRChat logs for the LogWatcher test (`scripts/anonymise-vrchat-log.mts` makes them). Never real ids or names: `scripts/check-fixtures.mts` guards them in CI and the pre-commit hook. |
+| `server/src/upstream/` | ours | Typed facades (`.d.ts`) of the upstream functions the fork calls, each tagged with its module and export. `server/test/contract/upstream-functions.test.ts` checks each exists. |
+| `tsconfig.upstream-contract.json` | ours | The facade check (`pnpm run typecheck:upstream`): types upstream's JavaScript from its JSDoc, with `@/` mapped, and checks it against the facades. A separate project, because the root one types every upstream export as `any`. |
 | `server/src/api-keys*.ts`, `public-api*.ts` | ours | Opt-in read-only external API (`VRCX_API_ENABLED`); see [`docs/external-api.md`](docs/external-api.md). |
+| `docs/decisions/` | ours | One MADR record per architectural decision, starting with the single-owner sync spec's; an open decision gets its record when taken. |
 | `.github/CODEOWNERS` | ours | Makes the `main` ruleset's code-owner review apply to everyone but the owner. |
 | `AGENTS.md` (`CLAUDE.md` imports it) | ours | This file. |
 
@@ -136,7 +142,7 @@ Vitest never sees this hook; `server/vite-alias-plugin.ts` applies the same `ser
 
 Vite's `define` (`LINUX`, `WINDOWS`, `VERSION`, `NIGHTLY`) becomes real globals under Node, both platform flags **false**, plus `window` (§3.7).
 
-### 3.3 The SQLite shim (`server/src/shims/sqlite.ts`)
+### 3.3 The SQLite shim (`server/src/db/connection.ts`)
 
 A behavioural port of `Dotnet/SQLite.cs` onto `node:sqlite` (`server/test/sqlite-shim.test.ts`):
 
@@ -148,7 +154,11 @@ A behavioural port of `Dotnet/SQLite.cs` onto `node:sqlite` (`server/test/sqlite
 
 Parameters are coerced (`undefined`→null, `boolean`→0/1, `Date`→`toJSON()`, anything else throws). PRAGMAs mirror `SQLite.cs`: `locking_mode=NORMAL`, `busy_timeout=5000`, `journal_mode=WAL`; plus `synchronous=FULL`, set explicitly although it is the build's default, so an acknowledged write survives a power loss.
 
-`window.SQLite` sits behind a time-slicer (`server/src/shims/sqlite-pacer.ts`), because `node:sqlite` runs synchronously and an upstream loop of un-awaited writes would hold the event loop for seconds. Statements run at once until the current turn has used 50 ms, then queue and run in 50 ms slices. A transaction belongs to the `database` facade call that issued its `BEGIN` (an `AsyncLocalStorage` scope from `scopeDatabaseCalls`, installed in `server/src/db.ts`): its owner's statements run uncut, everyone else's wait until it closes, and an owner silent for 5 s while others wait is rolled back. Server code holding `handle.sqlite` directly stays synchronous. `serve`, `pipeline` and `login` flush the queue (`flushPacedSQLite`) before closing.
+`node:sqlite` runs synchronously, so `serve`, `pipeline` and `login` open the database on a writer worker thread (`server/src/db/writer-worker.ts`), and `window.SQLite` is a gateway to it (`server/src/db/gateway.ts`), whose methods return promises. A transaction belongs to the `database` facade call that issued its `BEGIN` (an `AsyncLocalStorage` scope from `scopeDatabaseCalls`, `server/src/db/scopes.ts`): its owner's statements go first, everyone else's wait until it closes, and an owner silent for 5 s while others wait is rolled back. Interactive work (pipeline frames, client requests) is posted before background work. Fork code reaches the database through `handle.sql` (the same object as `window.SQLite`) or upstream's `sqliteService`, never a connection of its own. Closing the handle writes everything queued first, unless the lock is lost (the shared fence in `server/src/db/fence.ts` fails it all at once); a worker that dies ends the process with exit code 1.
+
+The writer adds `journal_size_limit` (64 MiB) to the pragmas above, and `serve` checkpoints the write-ahead log on timers (`server/src/db/maintenance.ts`): `PASSIVE` every 5 minutes, `TRUNCATE` every hour, skipped while a transaction is open or when it would wait more than 1 s for another connection. SQLite's own `wal_autocheckpoint` still runs. Shutdown goes in this order: close the listeners and sockets; stop what writes on its own (the pipeline, the session watchers; upstream's update loop has no stop, so from here its statements are refused with a `ShutdownError`, which the wrapped `console.error` drops); drain the gateway for at most 5 s (then fail what is held and roll back an open transaction; nothing waits once fenced); close the worker, terminating it after 2 s; then release the lock (`shutdownDatabase` in `server/src/db/database.ts`).
+
+The short commands (`info`, `migrate`, `tables`, `query`, …) keep a direct connection on the main thread (`handle.sqlite`, synchronous), with `window.SQLite` behind a time-slicer (`server/src/db/sqlite-pacer.ts`) that runs statements in 50 ms slices under the same transaction rules.
 
 ### 3.4 Database location (`server/src/paths.ts`)
 
@@ -187,11 +197,11 @@ All in `server/src/globals.ts`:
 | `history` | vue-router reads `history.state` once the `document` polyfill makes it think it's in a browser | polyfill (`mountHeadlessApp()` uses memory history) |
 | `WebSocket` sends no `User-Agent` | Cloudflare drops the pipeline handshake (1006, endless reconnect) | wrapper adds one |
 | `window` | aliasing it to `globalThis` would defeat SSR guards in `@tanstack/query-core`/`@vueuse/core` | `Proxy`; `window.X = Y` writes mirror onto `globalThis` |
-| 250 ms per-address connect timeout | Without IPv6, both IPv4 addresses time out: `fetch failed (ETIMEDOUT … ENETUNREACH …)`. **Synchronous work holding the event loop for 250 ms causes the same error on a healthy network**, so read it as "was the server busy?" first | `installConnectAttemptTimeout` raises it to 2.5 s (a higher `NODE_OPTIONS` value is kept). Long jobs must yield, e.g. `server/src/seen-avatars.ts`'s batched backfill |
+| 250 ms per-address connect timeout | Without IPv6, both IPv4 addresses time out: `fetch failed (ETIMEDOUT … ENETUNREACH …)`. **Synchronous work holding the event loop for 250 ms causes the same error on a healthy network**, so read it as "was the server busy?" first | `installConnectAttemptTimeout` raises it to 2.5 s (a higher `NODE_OPTIONS` value is kept). Long main-thread jobs must yield, e.g. `server/src/seen-avatars.ts`'s batched backfill; database statements run on the writer worker and no longer hold the loop |
 
 ### 3.8 Schema version
 
-`server/src/db.ts` **reads the target version out of `src/stores/vrcx.js`** with a regex. If it stops matching, it warns and falls back to 16: treat that warning as a sync task.
+`server/src/db/database.ts` **reads the target version out of `src/stores/vrcx.js`** with a regex. If it stops matching, it warns and falls back to 16: treat that warning as a sync task.
 
 ---
 
@@ -201,8 +211,8 @@ Where the split happens; inspect these on every upstream sync.
 
 | Seam | Upstream file | Server | Web client | Desktop client |
 |---|---|---|---|---|
-| SQL transport | `src/services/sqlite.js` (only `window.SQLite` caller) | `node:sqlite` via `server/src/shims/sqlite.ts` | unused (DB/config are proxied) | unused |
-| DB repository | `src/services/database/index.js` (~190 methods) | unmodified; `server/src/feed-dedup.ts` wraps the feed writes, `addFriendLogHistory` and `groupChange` notifications with a near-duplicate check that tells the server's write from each client's (`X-Vrcx-Client`, `server/src/rpc-caller.ts`) | `Proxy` → `rpc('db', …)`, `client-web/shims/database.ts` | same over IPC, `client-desktop/shims/database.ts`, chosen by `database-dispatch.js` (local mode keeps upstream's module) |
+| SQL transport | `src/services/sqlite.js` (only `window.SQLite` caller) | `node:sqlite` via `server/src/db/connection.ts` | unused (DB/config are proxied) | unused |
+| DB repository | `src/services/database/index.js` (~190 methods) | unmodified; `server/src/feed-dedup.ts` wraps the feed writes, `addFriendLogHistory` and `groupChange` notifications with a near-duplicate check that tells the server's write from each client's (`X-Vrcx-Client`, `server/src/rpc-caller.ts`). Every RPC call runs in a database scope of its own, and its reply waits for every statement the call issued, the ones the method did not await included: a failed one makes the reply an error (`server/src/rpc.ts`) | `Proxy` → `rpc('db', …)`, `client-web/shims/database.ts` | same over IPC, `client-desktop/shims/database.ts`, chosen by `database-dispatch.js` (local mode keeps upstream's module) |
 | Config KV | `src/services/config.js` | unmodified | RPC + write-through cache, `client-web/shims/config.ts` | same, `client-desktop/shims/config.ts`, via `config-dispatch.js` |
 | VRChat HTTP | `src/services/webapi.js` (only `window.WebApi` caller) | `fetch` + tough-cookie | proxied via the server's `webapi` RPC target, `Execute` only, `client-web/shims/webapi-target.ts` | same, `client-desktop/shims/webapi-target.ts` |
 | Pipeline WS | `src/services/websocket.js` (`handlePipeline`) | unmodified, the account's only pipeline connection | `/api/stream` via an `AppDebug.websocketDomain` override (`client-web/bootstrap.ts`) | `client-desktop/shims/pipeline-relay.ts` swaps `window.WebSocket` for a relay; `src-electron/serverConnection.js` holds the real `/api/stream` socket (the renderer can't send its `Authorization` header). A second, direct VRChat connection would invalidate the server's session |
@@ -276,19 +286,20 @@ These break the split *without* a patch conflict. Check every one. Run them in `
 - [ ] **New or renamed `database.*` methods?** `git diff $OLD -- src/services/database/`. New ones work automatically; **renames break call sites**; new DDL needs a migration run.
 - [ ] **`initUserTables` prefixing changed?** Asserted in `server/test/db.test.ts`.
 - [ ] **`configRepository` signatures changed?** Breaks the client's cached shim (invariant 4).
-- [ ] **`window.SQLite` contract changed?** `git diff $OLD -- Dotnet/SQLite.cs src/services/sqlite.js`; mirror it in `server/src/shims/sqlite.ts`.
+- [ ] **`window.SQLite` contract changed?** `git diff $OLD -- Dotnet/SQLite.cs src/services/sqlite.js`; mirror it in `server/src/db/connection.ts`.
 - [ ] **Vite `define` block changed?** New globals go in `server/src/globals.ts` *and* `server/vitest.config.ts`.
 - [ ] **New imports in the data layer?** `grep -rn "^import" src/services/database/ src/services/config.js src/services/sqlite.js`: anything beyond `../sqlite.js`, `../database` and aliased modules needs a decision.
-- [ ] **New `AppApi` methods used from stores/views?** Need a `client-web/shims/app-api.ts` entry, or the web client throws.
+- [ ] **New `AppApi` methods used from stores/views?** For the web client, `node scripts/check-web-app-api.mts build/html-web` (CI's client bundle job) names each one the bundle calls that `client-web/shims/app-api.ts` neither answers nor lists as refused: answer it there, or add it to the script's refused list. The server's side stays a manual check.
 - [ ] **New `speechSynthesis`/`window.crypto` use** in modules the server imports.
 - [ ] **Upstream restyled the "current instance" card?** `git diff $OLD -- src/components/dialogs/UserDialog/UserDialogInfoTab.vue src/components/InstanceUserList.vue src/components/InstanceInfo.vue src/components/InstanceActionBar.vue`. Port card changes into `overlay/src/components/InstanceCard.vue` (shared by the profile tab and the Current Instance page); `instanceCardDrift.test.js` fails if a sync re-inlines it. Without this, a restyle silently skips the page.
 - [ ] **New `LINUX`/`isLinux` checks?** `git diff $OLD -G'\bLINUX\b' -- src/`. Decide "Electron shell" (fine) or "host OS" (needs `hostOs.js`, §1).
 - [ ] **`handlePipeline` gained event types?** Forward them on the client stream.
+- [ ] **Game-log processing changed?** `git diff $OLD -- src/coordinators/gameLogCoordinator.js src/services/database/gameLog.js`. If so, re-run the game-log replay (`server/scripts/gamelog-replay.ts`, [`docs/decisions/0010-server-game-log-replay.md`](docs/decisions/0010-server-game-log-replay.md)) on a copy of a desktop's database: the server must still write the rows the desktop does.
 - [ ] **`Dotnet/WebApi.cs` changed?** The cookie format, `data:` prefix, headers and `-1` sentinel are mirrored in `server/src/shims/webapi.ts` and `server/src/cookies.ts`.
-- [ ] **Aliased module gained exports, or non-erasable TypeScript?** Unit tests can't see either. Boot the server: `VRCX_DATABASE=<tmp> pnpm run server -- migrate --create`, then `serve` until `Serving on` (up to ~2 minutes; set `VRCX_SERVER_PORT` if 9000 is reserved on Windows). A shim missing a new export kills the server at import time while every test passes. `pnpm run test:integration` does both boots, the server's and the headless client's (`server/test/harness/client-aliases.ts`, whose stubs need the new exports too).
-- [ ] **New `src/plugins/index.js`/`router.js` importers** in stores? Those aliases keep the view tree out of the server.
-- [ ] **New npm dependency in the server's closure?** Add it to `server/package.json` *and* `vrcx/package.json` (a patch); `node server/scripts/check-deps.ts` catches mismatches. Then `pnpm install` and commit `pnpm-lock.yaml`.
-- [ ] **New browser global at module or store-setup scope?** Fails at import time in Node (§3.7).
+- [ ] **Aliased module gained exports, or non-erasable TypeScript?** Unit tests can't see either; a shim missing a new export kills the server at import time while every test passes. `pnpm run test:integration test/boot.integration` boots `serve` and fails on a missing module or export (`server/test/boot.integration.test.ts`). `pnpm run test:integration` also boots the headless client (`server/test/harness/client-aliases.ts`, whose stubs need the new exports too).
+- [ ] **New `src/plugins/index.js`/`router.js` importers** in stores? Those aliases keep the view tree out of the server. The boot test fails when the server loads any module under `src/components/` or `src/views/` but the game-log session builder.
+- [ ] **New npm dependency in the server's closure?** Add it to `server/package.json` *and* `vrcx/package.json` (a patch); `node server/scripts/check-deps.ts` catches mismatches, and the boot test fails on a package the server's closure imports that `server/package.json` does not declare, at a version other than the lockfile's, or loaded twice. Then `pnpm install` and commit `pnpm-lock.yaml`.
+- [ ] **New browser global at module or store-setup scope?** Fails at import time in Node (§3.7), which fails the boot test.
 - [ ] **A `database.*` method takes or returns a `Map`/`Set`, or a call passes `undefined` before another argument?** `server/src/rpc-codec.ts` tags these three (`server/test/rpc-seam-contract.test.ts`). Anything else JSON loses (a `Date`, binary, class instances) needs a decision.
 - [ ] **A new `${…}` in `src/services/database/` that reaches SQL text** fails `server/test/db-interpolation-contract.test.ts`: bind it in `patches/security/parameterise-user-queries.patch`, or, for a value the method escapes itself and no client can pass unchecked, add a reviewed entry. When upstream takes the patch, the sync drops it and the server's RPC argument checks stay.
 - [ ] **Regenerate `UPSTREAM_CHANGELOG.md`** with `pnpm run upstream-changelog` (set `GITHUB_TOKEN`) and commit it with the sync, or the Change Log dialog lacks the new upstream release.
@@ -300,8 +311,9 @@ These break the split *without* a patch conflict. Check every one. Run them in `
 pnpm install --frozen-lockfile
 pnpm run vrcx:check                      # the pin is upstream, every patch applies, patches/ is canonical
 pnpm run test:server
-pnpm run test:integration                # real `serve` against a fake VRChat (server/test/harness/)
+pnpm run test:integration                # real `serve` against a fake VRChat (server/test/harness/), the boot test included
 pnpm test
+pnpm run typecheck:upstream             # upstream's JSDoc types against server/src/upstream/
 pnpm run lint && pnpm run format:check
 node scripts/check-upstream-format.mts   # the fork's lines in vrcx/
 node scripts/dotnet-format.mts --check   # the fork's C# files
@@ -341,6 +353,8 @@ pnpm run server -- check-update              # is upstream ahead of our last syn
 ```
 
 `login`/`whoami`/`pipeline`/`serve` can only be verified against a real account outside CI (`api.vrchat.cloud` is unreachable from CI).
+
+Every command but `check-update` refuses to start on a Node whose bundled SQLite is older than 3.51.3 (`server/src/db/sqlite-version.ts`).
 
 Environment: `VRCX_DATABASE`, `VRCX_DATA_DIR`, `VRCX_LOG_LEVEL` (`debug|info|warn|error`), `VRCX_DB_BACKUPS` (startup backups to keep, default 5, `0` disables), `VRCHAT_PASSWORD`/`VRCHAT_2FA_CODE` (non-interactive login), `VRCX_SERVER_TOTP_SECRET`.
 

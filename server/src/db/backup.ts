@@ -10,7 +10,7 @@
  * what happened since the last restart".
  *
  * Why a SQLite snapshot rather than a plain file copy: the database runs in
- * WAL mode (`server/src/shims/sqlite.ts`), so `.sqlite3` on its own can be
+ * WAL mode (`server/src/db/connection.ts`), so `.sqlite3` on its own can be
  * missing everything written since the last checkpoint - exactly the recent
  * data a safety copy is most valuable for. `VACUUM INTO` reads through the
  * WAL and writes one consistent, already-compacted file, without an app-level
@@ -54,8 +54,8 @@ import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { createGzip } from 'node:zlib';
 
-import { log } from './log.ts';
-import { SQLiteShim } from './shims/sqlite.ts';
+import { log } from '../log.ts';
+import { SQLiteShim } from './connection.ts';
 
 /** Default snapshots to keep, when neither the flag nor the env var is set. */
 export const DEFAULT_BACKUP_COUNT = 5;
@@ -294,7 +294,7 @@ export const BACKUP_ANCHOR_AGE_MS = 24 * 60 * 60 * 1000;
 function rotateBackups(directory: string, keep: number, now: Date) {
     const names = readdirSync(directory)
         .filter((name) => BACKUP_MAIN.test(name))
-        .sort();
+        .toSorted();
     const kept: Set<string> = new Set();
     if (keep >= 2 && names.length > keep) {
         const cutoff = now.getTime() - BACKUP_ANCHOR_AGE_MS;

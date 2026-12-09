@@ -13,9 +13,9 @@ import path from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { migrate, openDatabase } from '../src/db.ts';
+import { migrate, openDatabase } from '../src/db/database.ts';
 import { runAsRpcClient } from '../src/rpc-caller.ts';
-import { flushPacedSQLite } from '../src/shims/sqlite.ts';
+import { flushPacedSQLite } from '../src/db/connection.ts';
 
 const TEST_USER_ID = 'usr_12345678-1234-1234-1234-123456789abc';
 
@@ -32,8 +32,8 @@ describe('feed write deduplication', () => {
         await migrate(handle, { userId: TEST_USER_ID });
     });
 
-    afterAll(() => {
-        handle?.close();
+    afterAll(async () => {
+        await handle?.close();
         rmSync(dir, { recursive: true, force: true });
     });
 
@@ -189,7 +189,7 @@ describe('feed write deduplication', () => {
             );
 
             expect(gpsRowCount(location)).toBe(1);
-            expect((client as any).rowId).toBe((server as any).rowId);
+            expect((client as any).rowId).toBe(server.rowId);
         });
 
         it('collapses onto the server row for every client, once each', async () => {
@@ -289,8 +289,8 @@ describe('friend log history write deduplication', () => {
         await migrate(handle, { userId: TEST_USER_ID });
     });
 
-    afterAll(() => {
-        handle?.close();
+    afterAll(async () => {
+        await handle?.close();
         rmSync(dir, { recursive: true, force: true });
     });
 

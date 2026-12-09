@@ -19,7 +19,7 @@ vi.mock('../src/web-bundle.ts', () => ({ checkForWebBundleUpdate }));
 
 import { dispatchRpc } from '../src/rpc.ts';
 
-function fakeHandle(): import('../src/db.ts').DatabaseHandle {
+function fakeHandle(): import('../src/db/database.ts').DatabaseHandle {
     return {
         database: {
             async echo(value) {
@@ -189,7 +189,7 @@ describe('dispatchRpc', () => {
 });
 
 describe('dispatchRpc db policy', () => {
-    function recordingHandle(): { handle: import('../src/db.ts').DatabaseHandle; calls: unknown[][] } {
+    function recordingHandle(): { handle: import('../src/db/database.ts').DatabaseHandle; calls: unknown[][] } {
         const calls: unknown[][] = [];
         const record =
             (name) =>
@@ -251,7 +251,7 @@ describe('dispatchRpc db arguments', () => {
     const SIGNED_IN = 'usr_11111111-2222-3333-4444-555555555555';
     const OTHER = 'usr_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
 
-    function recordingHandle(): { handle: import('../src/db.ts').DatabaseHandle; calls: unknown[][] } {
+    function recordingHandle(): { handle: import('../src/db/database.ts').DatabaseHandle; calls: unknown[][] } {
         const calls: unknown[][] = [];
         const record =
             (name) =>

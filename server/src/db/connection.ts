@@ -20,82 +20,45 @@
  *    disk image is malformed', 'database or disk is full', 'database is locked' and 'disk I/O error' to decide which
  *    dialog to raise.
  */
-import { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync } from 'node:sqlite';
 import { setImmediate } from 'node:timers';
 
+import { normaliseArgs, openConnection, runStatement, type SQLiteArgs } from './driver.ts';
+import { FENCE_MESSAGE, isFenced, resetFence, setFence } from './fence.ts';
 import { PacedSQLite } from './sqlite-pacer.ts';
 
-/**
- * Coerce a JS value into something node:sqlite can bind.
- *
- * Node:sqlite accepts only null / number / bigint / string / Uint8Array and
- * throws on anything else. System.Data.SQLite is more forgiving, and the data
- * layer relies on that: optional VRChat API fields arrive as `undefined`, and
- * flags are passed as booleans.
- */
-function coerceParameter(value: unknown): null | number | bigint | string | Uint8Array {
-    if (value === undefined || value === null) {
-        return null;
-    }
-    if (typeof value === 'boolean') {
-        return value ? 1 : 0;
-    }
-    if (typeof value === 'number') {
-        return Number.isFinite(value) ? value : null;
-    }
-    if (typeof value === 'string' || typeof value === 'bigint') {
-        return value;
-    }
-    if (value instanceof Uint8Array) {
-        return value;
-    }
-    if (value instanceof Date) {
-        // Matches what the data layer already does at its call sites
-        // (`new Date().toJSON()`).
-        return value.toJSON();
-    }
-    // Deliberately not stringified: an object here is a bug at the call site,
-    // and System.Data.SQLite would reject it too.
-    throw new TypeError(`Cannot bind value of type ${Object.prototype.toString.call(value)} to a SQLite parameter`);
-}
-
-/**
- * `args` arrives either as a plain object (CEF path) or a Map (Electron path);
- * `src/services/sqlite.js` builds the Map itself when `LINUX` is true.
- */
-function normaliseArgs(
-    args: Record<string, unknown> | Map<string, unknown> | null | undefined
-): Record<string, unknown> | undefined {
-    if (args === null || args === undefined) {
-        return undefined;
-    }
-    const entries = args instanceof Map ? [...args.entries()] : Object.entries(args);
-    if (entries.length === 0) {
-        return undefined;
-    }
-    const out: Record<string, unknown> = {};
-    for (const [key, value] of entries) {
-        out[key] = coerceParameter(value);
-    }
-    return out;
-}
+export { coerceParameter, normaliseArgs } from './driver.ts';
 
 /** Set by {@link fenceSQLite} */
 let fence: Error | null = null;
 
 /**
  * Stops every statement on every connection from here on, the paced queue's
- * included: each throws `reason`. For a process that has lost the write lock
- * (`lock.ts`), which must not write alongside the new holder, not even what
- * it still has queued. An open transaction is never committed.
+ * and the writer worker's included: each throws `reason`. For a process that
+ * has lost the write lock (`lock.ts`), which must not write alongside the new
+ * holder, not even what it still has queued. An open transaction is never
+ * committed.
+ *
+ * Also sets the shared fence flag (`fence.ts`), which the lock's heartbeat
+ * thread may already have set; either one stops this module's connections.
  */
 export function fenceSQLite(reason: Error) {
     fence = reason;
+    setFence();
 }
 
 /** For tests. */
 export function resetSQLiteFence() {
     fence = null;
+    resetFence();
+}
+
+/** The fence's error, or null while not fenced. */
+function currentFence(): Error | null {
+    if (fence !== null) {
+        return fence;
+    }
+    return isFenced() ? new Error(FENCE_MESSAGE) : null;
 }
 
 export class SQLiteShim {
@@ -106,27 +69,15 @@ export class SQLiteShim {
      * @param location Absolute path to the VRCX.sqlite3 file
      */
     open(location: string, options: { readOnly?: boolean } = {}) {
-        if (fence !== null) {
-            throw fence;
+        const fenced = currentFence();
+        if (fenced !== null) {
+            throw fenced;
         }
         if (this.#db) {
             throw new Error(`SQLite is already open at ${this.#location}`);
         }
         this.#location = location;
-        this.#db = new DatabaseSync(location, {
-            readOnly: options.readOnly === true
-        });
-
-        // Mirrors the connection string in Dotnet/SQLite.cs:37.
-        this.#db.exec('PRAGMA locking_mode=NORMAL');
-        this.#db.exec('PRAGMA busy_timeout=5000');
-        if (!options.readOnly) {
-            this.#db.exec('PRAGMA journal_mode=WAL');
-        }
-        // An acknowledged write must survive a power loss, which NORMAL under
-        // WAL does not guarantee. FULL is the build's default today; setting
-        // it keeps a future runtime from changing that.
-        this.#db.exec('PRAGMA synchronous=FULL');
+        this.#db = openConnection(location, { readOnly: options.readOnly === true });
         return this;
     }
 
@@ -149,8 +100,9 @@ export class SQLiteShim {
     }
 
     #require(): DatabaseSync {
-        if (fence !== null) {
-            throw fence;
+        const fenced = currentFence();
+        if (fenced !== null) {
+            throw fenced;
         }
         if (!this.#db) {
             throw new Error('SQLite connection is not open; call open() first');
@@ -158,37 +110,31 @@ export class SQLiteShim {
         return this.#db;
     }
 
+    #run(method: 'Execute' | 'ExecuteJson' | 'ExecuteNonQuery' | 'ExecuteInsert', sql: string, args: SQLiteArgs) {
+        const db = this.#require();
+        const params = normaliseArgs(args);
+        return runStatement(db.prepare(sql), method, params);
+    }
+
     /**
      * @returns Rows as positional arrays
      */
     Execute(sql: string, args: Record<string, unknown> | Map<string, unknown> | null = null): any[][] {
-        const statement = this.#require().prepare(sql);
-        statement.setReturnArrays(true);
-        statement.setAllowUnknownNamedParameters(true);
-        const params = normaliseArgs(args);
-        return (params ? statement.all(params as any) : statement.all()) as unknown as any[][];
+        return this.#run('Execute', sql, args) as any[][];
     }
 
     /**
      * @returns JSON-encoded rows
      */
     ExecuteJson(sql: string, args: Record<string, unknown> | Map<string, unknown> | null = null): string {
-        return JSON.stringify(this.Execute(sql, args));
+        return this.#run('ExecuteJson', sql, args) as string;
     }
 
     /**
      * @returns Rows affected
      */
     ExecuteNonQuery(sql: string, args: Record<string, unknown> | Map<string, unknown> | null = null): number {
-        const db = this.#require();
-        const params = normaliseArgs(args);
-
-        // `prepare()` rejects multi-statement SQL, which the migration layer
-        // does not use, but `VACUUM`/`PRAGMA` are fine either way.
-        const statement = db.prepare(sql);
-        statement.setAllowUnknownNamedParameters(true);
-        const result = params ? statement.run(params as any) : statement.run();
-        return Number(result.changes ?? 0);
+        return this.#run('ExecuteNonQuery', sql, args) as number;
     }
 
     /**
@@ -196,12 +142,7 @@ export class SQLiteShim {
      * was actually inserted, 0 when `INSERT OR IGNORE` skipped it.
      */
     ExecuteInsert(sql: string, args: Record<string, unknown> | Map<string, unknown> | null = null): number {
-        const db = this.#require();
-        const params = normaliseArgs(args);
-        const statement = db.prepare(sql);
-        statement.setAllowUnknownNamedParameters(true);
-        const result = params ? statement.run(params as any) : statement.run();
-        return Number(result.changes ?? 0) > 0 ? Number(result.lastInsertRowid) : 0;
+        return this.#run('ExecuteInsert', sql, args) as number;
     }
 }
 
@@ -242,6 +183,7 @@ export async function flushPacedSQLite(): Promise<void> {
         pacedSQLite.flush();
         // The yield runs the promise continuations of the flushed statements,
         // which is where any follow-up write is issued.
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each pass must see the writes the last one issued
         await new Promise((resolve) => setImmediate(resolve));
         if (pacedSQLite.pending === 0) {
             return;

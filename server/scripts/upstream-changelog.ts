@@ -59,7 +59,7 @@ export function renderUpstreamChangelog(
         .filter((release) => !release.draft && !release.prerelease)
         .map((release) => ({ release, version: /^v(\d{4}\.\d{2}\.\d{2})$/.exec(release.tag_name ?? '')?.[1] }))
         .filter(({ version }) => version && version <= baseVersion)
-        .sort((a, b) => (a.version < b.version ? 1 : -1))
+        .toSorted((a, b) => (a.version < b.version ? 1 : -1))
         .slice(0, limit)
         .map(({ release, version }) => {
             const date = String(release.published_at ?? '').slice(0, 10);

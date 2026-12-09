@@ -10,7 +10,7 @@ import path from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { openDatabase } from '../src/db.ts';
+import { openDatabase } from '../src/db/database.ts';
 import { SESSION_TTL_MS, setServerTotp } from '../src/http-auth.ts';
 import { createHttpServer } from '../src/http-server.ts';
 import { PASSWORD_PLACEHOLDER } from '../src/saved-credentials.ts';
@@ -35,8 +35,8 @@ async function startServer(
     return { dir, handle, server, origin, secret };
 }
 
-async function post(origin: string, path: string, body: any, headers: Record<string, string> = {}) {
-    const response = await fetch(`${origin}${path}`, {
+async function post(origin: string, route: string, body: any, headers: Record<string, string> = {}) {
+    const response = await fetch(`${origin}${route}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...headers },
         body: JSON.stringify(body)
@@ -160,7 +160,7 @@ describe('/api/totp/setup + /api/totp/confirm — first-run enrollment', () => {
 
     afterAll(async () => {
         await new Promise((resolve) => server.close(resolve));
-        handle.close();
+        await handle.close();
         rmSync(dir, { recursive: true, force: true });
     });
 
@@ -471,7 +471,7 @@ describe('Secure cookie flag — trustProxy', () => {
 
     afterAll(async () => {
         await new Promise((resolve) => server.close(resolve));
-        handle.close();
+        await handle.close();
         rmSync(dir, { recursive: true, force: true });
     });
 
@@ -691,7 +691,7 @@ describe('stream shutdown', () => {
             expect(await closed).toBe(1012);
         } finally {
             await new Promise((resolve) => server.close(resolve));
-            handle.close();
+            await handle.close();
             rmSync(dir, { recursive: true, force: true });
         }
     });
@@ -723,8 +723,8 @@ describe('cookie requests must be same-origin JSON', () => {
         return login.body.token;
     }
 
-    async function send(method: string, path: string, headers: Record<string, string>, body?: string) {
-        const response = await fetch(`${ctx.origin}${path}`, { method, headers, body });
+    async function send(method: string, route: string, headers: Record<string, string>, body?: string) {
+        const response = await fetch(`${ctx.origin}${route}`, { method, headers, body });
         return { status: response.status, body: await response.json().catch(() => null) };
     }
 

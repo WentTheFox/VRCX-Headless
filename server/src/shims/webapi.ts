@@ -26,6 +26,7 @@
 import { recordFromResponseBody } from '../discord-ids.ts';
 import { recordFromResponse as recordEntityFromResponse } from '../entity-cache.ts';
 import { recordFromResponse as recordUserFromResponse } from '../user-cache.ts';
+import { runAsSeparateCaller } from '../db/scopes.ts';
 import { log } from '../log.ts';
 import type { ExecutePolicy } from '../rpc-access.ts';
 import { NO_SAVED_PASSWORD, PASSWORD_PLACEHOLDER } from '../saved-credentials.ts';
@@ -244,12 +245,13 @@ export class WebApiShim {
 
     SetCookies(blob: string) {
         this.#cookies.deserialize(blob);
-        this.#cookies.save();
+        // Not awaited, as WebApi.cs does not wait for the write; a failed save logs itself.
+        void this.#cookies.save();
         this.#sessionUser = null;
     }
 
     ClearCookies() {
-        this.#cookies.clear();
+        void this.#cookies.clear();
         this.#sessionUser = null;
     }
 
@@ -380,6 +382,7 @@ export class WebApiShim {
                 requestHeaders.Cookie = cookieHeader;
             }
 
+            // oxlint-disable-next-line eslint/no-await-in-loop -- redirects are followed one hop at a time
             const response = await fetch(url, {
                 method,
                 headers: requestHeaders,
@@ -393,7 +396,8 @@ export class WebApiShim {
             const authBefore = this.#cookies.valueFor(url, 'auth');
             if (setCookie.length > 0) {
                 this.#cookies.store(setCookie, url);
-                this.#cookies.save();
+                // A caller of its own: the save is not part of the request that set the cookie.
+                void runAsSeparateCaller(() => this.#cookies.save());
             }
             if (this.#cookies.valueFor(url, 'auth') !== authBefore) {
                 // A new session, perhaps waiting for a second factor: its user is known once `auth/user` names it.
@@ -409,6 +413,7 @@ export class WebApiShim {
                 continue;
             }
 
+            // oxlint-disable-next-line eslint/no-await-in-loop -- redirects are followed one hop at a time
             return { result: await this.#readBody(response), finalUrl: url, stayedOnOrigin, sessionNotSent };
         }
     }
@@ -447,9 +452,12 @@ export class WebApiShim {
             return result;
         }
         const fetched = { ...options, url: finalUrl };
-        recordUserFromResponse(fetched, result);
-        recordEntityFromResponse(fetched, result);
-        recordFromResponseBody(result.Item2);
+        // Callers of their own, so the request's caller never waits for or fails on these writes.
+        runAsSeparateCaller(() => {
+            recordUserFromResponse(fetched, result);
+            recordEntityFromResponse(fetched, result);
+            recordFromResponseBody(result.Item2);
+        });
         return result;
     }
 }

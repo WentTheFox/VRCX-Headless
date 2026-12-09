@@ -6,14 +6,15 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { openDatabase } from '../src/db.ts';
+import { openDatabase } from '../src/db/database.ts';
 import { createSession, setServerTotp } from '../src/http-auth.ts';
 import { createHttpServer } from '../src/http-server.ts';
 import { generateTotpSecret } from '../src/totp.ts';
 
-describe('API keys', () => {
+// The time-together routes read through `handle.sql`, so run them on both kinds of connection.
+describe.each(['direct', 'worker'] as const)('API keys, %s connection', (connection) => {
     let dir, handle, server, origin, session;
     const user = {
         id: 'usr_me',
@@ -42,7 +43,8 @@ describe('API keys', () => {
         dir = mkdtempSync(path.join(tmpdir(), 'vrcx-headless-apikeys-'));
         handle = await openDatabase({
             databasePath: path.join(dir, 'VRCX.sqlite3'),
-            create: true
+            create: true,
+            connection
         });
         await handle.configRepository.init();
         await setServerTotp(handle, generateTotpSecret());
@@ -52,9 +54,9 @@ describe('API keys', () => {
         const now = Date.now(); // pinned: per-row Date.now() skews durations by 1ms
         const t = (daysAgo, minutes = 0) => new Date(now - daysAgo * 864e5 + minutes * 6e4).toISOString();
         const ms = (m) => m * 6e4;
-        const leave = (user, name, loc, end, minutes) =>
-            `('${end}','OnPlayerLeft','${name}','${loc}','${user}',${ms(minutes)})`;
-        handle.sqlite.ExecuteNonQuery(
+        const leave = (userId, name, loc, end, minutes) =>
+            `('${end}','OnPlayerLeft','${name}','${loc}','${userId}',${ms(minutes)})`;
+        await handle.sql.ExecuteNonQuery(
             `INSERT INTO gamelog_location (created_at, location, world_id, world_name, time, group_name) VALUES
              ('${t(2)}','wrld_a:1','wrld_a','A',${ms(60)},''),
              ('${t(1)}','wrld_a:2','wrld_a','A',${ms(30)},''),
@@ -64,7 +66,7 @@ describe('API keys', () => {
         // wrld_a:1 — Alice 1-on-1 for 20min, then Bob joins; both stay.
         // wrld_a:2 — Alice and Bob together the whole 30min.
         // wrld_a:3 — 200 days ago, outside the window.
-        handle.sqlite.ExecuteNonQuery(
+        await handle.sql.ExecuteNonQuery(
             `INSERT INTO gamelog_join_leave (created_at, type, display_name, location, user_id, time) VALUES
              ${[
                  leave('usr_00000000-0000-0000-0000-00000000000a', 'Alice', 'wrld_a:1', t(2, 50), 50),
@@ -114,7 +116,7 @@ describe('API keys', () => {
 
     afterAll(async () => {
         await new Promise((r) => server.close(r));
-        handle.close();
+        await handle.close();
         rmSync(dir, { recursive: true, force: true });
     });
 
@@ -159,10 +161,16 @@ describe('API keys', () => {
         expect(list.status).toBe(200);
         // the 200-day-old stay and the local user are absent
         const rows = list.body.results.map((r) => `${r.userId.slice(-1)}:${r.durationMs / 6e4}:${r.otherPlayerCount}`);
-        expect([...rows].sort()).toEqual(['a:20:0', 'a:30:1', 'a:50:1', 'b:20:1', 'b:30:1']);
+        expect([...rows].toSorted((a, b) => a.localeCompare(b))).toEqual([
+            'a:20:0',
+            'a:30:1',
+            'a:50:1',
+            'b:20:1',
+            'b:30:1'
+        ]);
         // newest first, with real timestamps
         const starts = list.body.results.map((r) => r.start);
-        expect(starts).toEqual([...starts].sort().reverse());
+        expect(starts).toEqual([...starts].toSorted((a, b) => b.localeCompare(a)));
         expect(list.body.results[0].end > list.body.results[0].start).toBe(true);
         expect(list.body.total).toBe(5);
         expect(list.body.results[0]).toHaveProperty('start');
@@ -226,7 +234,7 @@ describe('API keys', () => {
         const { body } = await mint(['users:read']);
         const one = await call('/api/v1/users/usr_00000000-0000-0000-0000-00000000000a', { key: body.key });
         expect(one.body.user).toMatchObject({ displayName: 'Alice', profilePictureUrl: 'https://img/a.png' });
-        expect(Object.keys(one.body.user).sort()).toEqual([
+        expect(Object.keys(one.body.user).toSorted()).toEqual([
             'avatarThumbnailUrl',
             'discordId',
             'displayName',
@@ -399,7 +407,38 @@ describe('public-only listener', () => {
             expect((await fetch(`${o}/`)).status).toBe(404);
         } finally {
             await new Promise((r) => server.close(r));
-            handle.close();
+            await handle.close();
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+});
+
+describe('public-only listener failures', () => {
+    it('logs a response that cannot be written and closes the connection', async () => {
+        const { createPublicApiServer } = await import('../src/public-api.ts');
+        const { createApiKey } = await import('../src/api-keys.ts');
+        const { log } = await import('../src/log.ts');
+        const dir = mkdtempSync(path.join(tmpdir(), 'vrcx-headless-pubapi-fail-'));
+        const handle = await openDatabase({ databasePath: path.join(dir, 'VRCX.sqlite3'), create: true });
+        await handle.configRepository.init();
+        const { key } = await createApiKey(handle, { name: 'k', scopes: ['profile:read'] });
+        // JSON.stringify throws on a BigInt, after the route has answered.
+        const server = createPublicApiServer(handle, {
+            apiEnabled: true,
+            getCurrentUser: () => ({ id: 'usr_x', displayName: 1n })
+        });
+        const errorLog = vi.spyOn(log, 'error').mockImplementation(() => {});
+        await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+        const o = `http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}`;
+        try {
+            await expect(fetch(`${o}/api/v1/me`, { headers: { Authorization: `Bearer ${key}` } })).rejects.toThrow(
+                /fetch failed/
+            );
+            expect(errorLog).toHaveBeenCalledWith('Public API response failed', expect.any(Object));
+        } finally {
+            errorLog.mockRestore();
+            await new Promise((r) => server.close(r));
+            await handle.close();
             rmSync(dir, { recursive: true, force: true });
         }
     });
@@ -427,7 +466,7 @@ describe('opt-in', () => {
             expect(await page.text()).not.toContain('id="create"');
         } finally {
             await new Promise((r) => server.close(r));
-            handle.close();
+            await handle.close();
             rmSync(dir, { recursive: true, force: true });
         }
     });
@@ -471,7 +510,7 @@ describe('apikeys RPC target', () => {
                 ).result
             ).toBe(true);
         } finally {
-            handle.close();
+            await handle.close();
             rmSync(dir, { recursive: true, force: true });
         }
     });

@@ -26,5 +26,5 @@
         "scripts/**/*.ts",
         "scripts/**/*.mts"
     ],
-    "exclude": ["**/node_modules", "vrcx"]
+    "exclude": ["**/node_modules", "vrcx", "server/test/contract/*.check.ts"]
 }

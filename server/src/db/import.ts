@@ -32,12 +32,12 @@ import { copyFileSync, createWriteStream, existsSync, renameSync, rmSync, statSy
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
-import { backupDatabaseBeforeStartup } from './db-backup.ts';
-import { readTargetDatabaseVersion } from './db.ts';
-import { CREATE_REVOKED_SESSION_TABLE, SESSION_SECRET_CONFIG_KEY } from './http-auth.ts';
-import { log } from './log.ts';
-import { SERVER_SECRET_CONFIG_KEYS } from './rpc-access.ts';
-import { SQLiteShim } from './shims/sqlite.ts';
+import { backupDatabaseBeforeStartup } from './backup.ts';
+import { readTargetDatabaseVersion } from './database.ts';
+import { CREATE_REVOKED_SESSION_TABLE, SESSION_SECRET_CONFIG_KEY } from '../http-auth.ts';
+import { log } from '../log.ts';
+import { SERVER_SECRET_CONFIG_KEYS } from '../rpc-access.ts';
+import { SQLiteShim } from './connection.ts';
 
 /** Exit code after a staged import: non-zero so `on-failure` supervisors restart too (EX_TEMPFAIL). */
 export const IMPORT_EXIT_CODE = 75;

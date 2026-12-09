@@ -28,7 +28,7 @@ const read = (relative) => readFileSync(join(repoRoot, relative), 'utf8');
 
 function serverFrameTypes() {
     const dir = join(repoRoot, 'server', 'src');
-    const found = new Set();
+    const found = new Set<string>();
     for (const file of readdirSync(dir).filter((name) => name.endsWith('.ts'))) {
         const text = readFileSync(join(dir, file), 'utf8');
         // `type: 'vrcx-headless-x'` (a frame literal) or `FOO_TYPE = 'vrcx-headless-x'`
@@ -73,6 +73,17 @@ describe('group instances frame', () => {
         await vi.waitFor(() =>
             expect(groupCoordinator.handleGroupUserInstances).toHaveBeenCalledWith({ json: content })
         );
+    });
+
+    it('logs a group coordinator failure instead of leaving it unhandled', async () => {
+        const failure = new Error('store not ready');
+        groupCoordinator.handleGroupUserInstances.mockImplementationOnce(() => {
+            throw failure;
+        });
+        const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
+        tapInternalFrame(JSON.stringify({ type: GROUP_INSTANCES_TYPE, content: '{}' }));
+        await vi.waitFor(() => expect(errorLog).toHaveBeenCalledWith(expect.any(String), failure));
+        errorLog.mockRestore();
     });
 
     it('drops a frame whose content is not JSON', () => {

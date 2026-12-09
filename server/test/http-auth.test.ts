@@ -10,7 +10,7 @@ import path from 'node:path';
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { openDatabase } from '../src/db.ts';
+import { openDatabase } from '../src/db/database.ts';
 import {
     checkTotpCode,
     createSession,
@@ -41,8 +41,8 @@ describe('session tokens', () => {
         await handle.configRepository.init();
     });
 
-    afterAll(() => {
-        handle?.close();
+    afterAll(async () => {
+        await handle?.close();
         rmSync(dir, { recursive: true, force: true });
     });
 
@@ -70,7 +70,7 @@ describe('session tokens', () => {
             const token = await createSession(otherHandle);
             expect(await validateSession(handle, token)).toBe(false);
         } finally {
-            otherHandle.close();
+            await otherHandle.close();
             rmSync(otherDir, { recursive: true, force: true });
         }
     });
@@ -85,12 +85,12 @@ describe('session tokens', () => {
             });
             await firstHandle.configRepository.init();
             const token = await createSession(firstHandle);
-            firstHandle.close();
+            await firstHandle.close();
 
             const secondHandle = await openDatabase({ databasePath });
             await secondHandle.configRepository.init();
             expect(await validateSession(secondHandle, token)).toBe(true);
-            secondHandle.close();
+            await secondHandle.close();
         } finally {
             rmSync(restartDir, { recursive: true, force: true });
         }
@@ -108,11 +108,11 @@ describe('revoked sessions', () => {
             const kept = await createSession(firstHandle);
             await destroySession(firstHandle, revoked);
             firstHandle.sqlite.ExecuteNonQuery("INSERT INTO revoked_session (jti, exp) VALUES ('long-expired', 1)");
-            firstHandle.close();
+            await firstHandle.close();
 
             // A new process: fresh modules, so nothing is remembered in memory.
             vi.resetModules();
-            const db = await import('../src/db.ts');
+            const db = await import('../src/db/database.ts');
             const auth = await import('../src/http-auth.ts');
             const secondHandle = await db.openDatabase({ databasePath });
             await secondHandle.configRepository.init();
@@ -124,7 +124,7 @@ describe('revoked sessions', () => {
                 expect(await auth.readSessionClaims(secondHandle, revoked)).toBeNull();
                 expect(secondHandle.sqlite.Execute('SELECT jti FROM revoked_session')).toHaveLength(1);
             } finally {
-                secondHandle.close();
+                await secondHandle.close();
             }
         } finally {
             rmSync(restartDir, { recursive: true, force: true });
@@ -159,7 +159,7 @@ describe('revoked sessions', () => {
         } finally {
             stopEnded();
             stopReplaced();
-            listenHandle.close();
+            await listenHandle.close();
             rmSync(listenDir, { recursive: true, force: true });
         }
     });
@@ -179,8 +179,8 @@ describe('refreshing a session', () => {
         vi.useRealTimers();
     });
 
-    afterAll(() => {
-        handle?.close();
+    afterAll(async () => {
+        await handle?.close();
         rmSync(dir, { recursive: true, force: true });
     });
 
@@ -264,9 +264,11 @@ describe('refreshing a session', () => {
         const logout = () => destroySession(handle, old).then(() => null);
         const refresh = () => refreshSession(handle, old);
         const results = await Promise.all(logoutFirst ? [logout(), refresh()] : [refresh(), logout()]);
-        const issued = results.find((token) => typeof token === 'string');
-        if (issued) {
-            expect(await validateSession(handle, issued)).toBe(false);
+        // A refresh that wins the race issues one token, which must not survive the logout.
+        const issued = results.filter((token) => typeof token === 'string');
+        expect(issued).toHaveLength(logoutFirst ? 0 : 1);
+        for (const token of issued) {
+            expect(await validateSession(handle, token)).toBe(false);
         }
         expect(await validateSession(handle, old)).toBe(false);
         expect(await refreshSession(handle, old)).toBeNull();
@@ -342,8 +344,8 @@ describe('TOTP secret source precedence', () => {
         await handle.configRepository.init();
     });
 
-    afterAll(() => {
-        handle?.close();
+    afterAll(async () => {
+        await handle?.close();
         rmSync(dir, { recursive: true, force: true });
     });
 

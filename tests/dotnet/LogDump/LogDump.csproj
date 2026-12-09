@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Fork-only. Runs upstream's LogWatcher over a directory of VRChat logs and writes every item it emits as one JSON
+    array per line: what the desktop client would send for those logs. Tests and replays take their input from it.
+    Usage (dotnet run on this project): LogDump logDir sinceIso out.jsonl. See tests/fixtures/vrchat-logs/README.md.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>VRCX.LogDump</RootNamespace>
+    <!-- The Electron build's flag: drops LogWatcher.cs's CefSharp branches. -->
+    <DefineConstants>$(DefineConstants);LINUX</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\..\vrcx\Dotnet\LogWatcher.cs" Link="Linked\LogWatcher.cs" />
+    <Compile Include="..\..\..\vrcx\Dotnet\LogLineReader.cs" Link="Linked\LogLineReader.cs" />
+    <Compile Include="..\..\..\vrcx\Dotnet\LogWatcher.Positions.cs" Link="Linked\LogWatcher.Positions.cs" />
+    <Compile Include="..\Shared\ProgramStub.cs" Link="Shared\ProgramStub.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="NLog" Version="6.2.2" />
+  </ItemGroup>
+</Project>

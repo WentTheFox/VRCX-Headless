@@ -81,7 +81,7 @@ The **server itself never updates itself**: pull the new image and recreate the 
 
 ## Running from a checkout
 
-The server needs Node ≥ 22.5 (`node:sqlite` with `setReturnArrays`); the repo as a whole needs Node ≥ 24.15.
+The server needs a Node whose bundled SQLite is 3.51.3 or later (`node -p process.versions.sqlite`; Node 24.21.0 bundles 3.53.4) and refuses to start on an older one; the repo as a whole needs Node ≥ 24.15.
 
 ```bash
 pnpm run vrcx:apply              # upstream + the fork's patches, in vrcx/ (README's "Building from source")
@@ -105,7 +105,7 @@ pnpm run server -- login
 - `dedupe-group-changes [--apply] [--force]`: remove duplicate `groupChange` notifications (same group and message within 10 s). Dry run unless `--apply`, which writes a `.pre-dedupe-<timestamp>.bak` first
 - `check-update [--force] [--json]`: is there a newer upstream VRCX release, and does this fork have a matching one? Exits 1 when a sync is needed and no fork release exists; `--force` bypasses the 6 h cache
 - `update-web-bundle [--force]`: install the newest web client bundle now (`--force` bypasses the 30-minute cache)
-- `login` / `whoami` / `logout`: VRChat session (`logout` keeps saved credentials)
+- `login` / `whoami` / `logout`: VRChat session (`logout` keeps saved credentials). `login` runs its database work on a worker thread, as `serve` does, but takes no write lock
 - `pipeline`: stream VRChat pipeline events
 - `setup-totp`: set the TOTP secret protecting `serve`
 - `import <file>`: replace this server's database with a desktop `VRCX.sqlite3` (see [Importing a desktop database](#importing-a-desktop-database))
@@ -233,6 +233,8 @@ Cookies and saved credentials use the .NET app's format, so both can read the fi
 > **Back up `VRCX.sqlite3` before pointing the server at a real install**, and never run the desktop app and the server on the same file at once. VRCX assumes it is the only writer.
 
 `serve` and `pipeline` take an exclusive lock (`<database>.lock`, a PID file) when they open the database, so a second one on the same file refuses to start ("already running (pid N)"). `migrate` refuses to run under a live writer unless `--force`. The lock is released on a clean shutdown and cleaned up after a crash. It also works between containers sharing a volume: the holder refreshes it every 10 s, and another container's lock counts as held until it has gone 60 s without a refresh, so after a hard kill (`docker kill`, OOM, power loss) the restarted `serve` waits up to a minute. If a server finds its lock taken over (e.g. the process was suspended for over a minute), it exits non-zero rather than write alongside the new holder. Delete `<database>.lock` by hand only if you're sure nothing uses the database. An upstream desktop build knows nothing of this lock, hence the warning above.
+
+On `docker stop` (or Ctrl-C) the server stops listening, stops the VRChat pipeline, gives queued database writes up to 5 s to finish, closes the database (terminating its worker thread after 2 more seconds) and only then releases the lock. Docker allows 10 s before it kills the process; a write or `VACUUM` still running then is rolled back by SQLite when the database next opens, and the next start may wait up to 60 s for the stale lock.
 
 ## Importing a desktop database
 

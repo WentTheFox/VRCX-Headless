@@ -150,6 +150,9 @@ const DEDUP_CONFIGS: Record<
     }
 };
 
+/** The facade methods this module wraps. */
+export const FEED_DEDUP_METHODS: readonly string[] = Object.keys(DEDUP_CONFIGS);
+
 /** The `created_at` second, as SQLite's `strftime('%s', ...)` gives it; NaN if unparseable. */
 function toSeconds(createdAt) {
     return Math.floor(Date.parse(createdAt) / 1000);

@@ -1,5 +1,5 @@
 /**
- * `PUT /api/import` (server/src/http-server.ts + db-import.js) over real
+ * `PUT /api/import` (server/src/http-server.ts + db/import.ts) over real
  * HTTP: needs a session, stages a valid database, rejects a bad one, and
  * tells `serve` to restart only after the response is out.
  */
@@ -12,8 +12,8 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { hasPendingImport } from '../src/db-import.ts';
-import { openDatabase } from '../src/db.ts';
+import { hasPendingImport } from '../src/db/import.ts';
+import { openDatabase } from '../src/db/database.ts';
 import { setServerTotp } from '../src/http-auth.ts';
 import { createHttpServer } from '../src/http-server.ts';
 import { generateTotpCode, generateTotpSecret } from '../src/totp.ts';

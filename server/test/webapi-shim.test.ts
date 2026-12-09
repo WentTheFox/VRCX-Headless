@@ -9,6 +9,7 @@ import { createServer } from 'node:http';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CookieStore } from '../src/cookies.ts';
+import { callScope, runInScope, Scope } from '../src/db/scopes.ts';
 import { AUTH_ROUTE_REFUSAL, buildExecutePolicy, SCHEME_REFUSAL } from '../src/rpc-access.ts';
 import { NO_SAVED_PASSWORD, PASSWORD_PLACEHOLDER, redactSavedCredentials } from '../src/saved-credentials.ts';
 import { describeFetchError, WebApiShim } from '../src/shims/webapi.ts';
@@ -209,6 +210,28 @@ describe('WebApiShim', () => {
         await shim.Execute({ url: `${origin}/set-cookie` });
         await shim.Execute({ url: `${origin}/echo` });
         expect(received.at(-1).headers.cookie).toBe('auth=token123');
+    });
+
+    it("saves cookies as a caller of its own, outside the request's scope", async () => {
+        const savedIn: (Scope | undefined)[] = [];
+        const sql = {
+            Execute: async () => [],
+            ExecuteJson: async () => '[]',
+            ExecuteInsert: async () => 0,
+            ExecuteNonQuery: async () => {
+                savedIn.push(callScope.getStore());
+                return 1;
+            }
+        };
+        const cookies = await new CookieStore().attach(sql);
+        savedIn.length = 0;
+        const shim = new WebApiShim({ cookies, userAgent: 'VRCX 2026.07.18' });
+        const request = new Scope('interactive');
+        await runInScope(request, () => shim.Execute({ url: `${origin}/set-cookie` }));
+        await vi.waitUntil(() => savedIn.length > 0);
+        expect(savedIn[0]).toBeDefined();
+        expect(savedIn[0]).not.toBe(request);
+        expect(request.tracked).toBe(0);
     });
 
     it('follows redirects and keeps cookies across the hop', async () => {
@@ -721,9 +744,9 @@ describe('WebApiShim caches learn from the VRChat API only', () => {
         });
     }
 
-    async function listen(server: import('node:http').Server): Promise<string> {
-        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
-        return `http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}`;
+    async function listen(target: import('node:http').Server): Promise<string> {
+        await new Promise<void>((resolve) => target.listen(0, '127.0.0.1', () => resolve()));
+        return `http://127.0.0.1:${(target.address() as import('node:net').AddressInfo).port}`;
     }
 
     function recorded(): number {
@@ -764,6 +787,18 @@ describe('WebApiShim caches learn from the VRChat API only', () => {
         expect(recorders.users).toHaveBeenCalledWith(expect.objectContaining({ url }), result);
         expect(recorders.entities).toHaveBeenCalledWith(expect.objectContaining({ url }), result);
         expect(recorders.discordIds).toHaveBeenCalledWith(userBody);
+    });
+
+    it("records as a caller of its own, outside the request's scope", async () => {
+        const scopes: (Scope | undefined)[] = [];
+        recorders.users.mockImplementationOnce(() => void scopes.push(callScope.getStore()));
+        const request = new Scope('interactive');
+        await runInScope(request, () =>
+            createShim().Execute({ url: `${vrchatOrigin}/api/1/users/${USER_ID}`, method: 'GET' })
+        );
+        expect(scopes).toHaveLength(1);
+        expect(scopes[0]).toBeDefined();
+        expect(scopes[0]).not.toBe(request);
     });
 
     it("classifies the URL fetched after a redirect within VRChat's origin, not the one asked for", async () => {
