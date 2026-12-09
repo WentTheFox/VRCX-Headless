@@ -54,4 +54,11 @@ describe('web client bootstrap', () => {
         await vi.waitFor(() => expect(document.querySelector('#root form')).not.toBeNull());
         expect(app.loaded).not.toHaveBeenCalled();
     });
+
+    it('shows the login form with the error when the server cannot be reached', async () => {
+        vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+        await import('../../client-web/bootstrap.ts');
+        await vi.waitFor(() => expect(document.querySelector('#root form')?.textContent).toContain('Failed to fetch'));
+        expect(app.loaded).not.toHaveBeenCalled();
+    });
 });

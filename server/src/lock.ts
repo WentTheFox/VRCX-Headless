@@ -93,6 +93,8 @@ function lockPathFor(databasePath: string): string {
 
 let procAvailable: boolean | undefined;
 
+const noop = () => {};
+
 /**
  * @returns Whether `/proc/<pid>/stat` is readable at all on this
  *   platform — checked once via `/proc/self`, which always resolves for
@@ -346,6 +348,7 @@ export async function waitForForeignLock(
             `Waiting up to ${waitS}s to see whether it is still running.`
     );
     for (;;) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- polls until the other holder is gone
         await new Promise((resolve) => setTimeout(resolve, pollMs));
         const current = readLockFile(lockPath);
         if (
@@ -489,7 +492,7 @@ function startHeartbeat(
 ): () => void {
     const lockPath = lockPathFor(databasePath);
     const lock = { lockPath, token, content, intervalMs: heartbeatMs };
-    let stop: () => void = () => {};
+    let stop: () => void = noop;
     let stopped = false;
     let onMainThread = false;
     const lost = () => {
@@ -631,7 +634,7 @@ export function acquireLock(databasePath: string, options: { onLost?: () => void
         }
     }
     throw new Error(
-        `Could not acquire the lock for ${databasePath} — a concurrent process ` + 'is racing to acquire it too.'
+        `Could not acquire the lock for ${databasePath} — a concurrent process is racing to acquire it too.`
     );
 }
 

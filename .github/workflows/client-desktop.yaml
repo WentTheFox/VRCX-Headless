@@ -24,6 +24,7 @@ on:
       - 'overlay/**'
       - 'package.json'
       - 'pnpm-lock.yaml'
+      - 'scripts/check-web-app-api.mts'
       - '.github/workflows/client-desktop.yaml'
   pull_request:
     branches:
@@ -36,6 +37,7 @@ on:
       - 'overlay/**'
       - 'package.json'
       - 'pnpm-lock.yaml'
+      - 'scripts/check-web-app-api.mts'
       - '.github/workflows/client-desktop.yaml'
   workflow_dispatch:
 
@@ -188,3 +190,7 @@ jobs:
         # its full timeout. Fail fast instead.
         timeout-minutes: 2
         run: node scripts/check-client-bundle.ts build/html-web
+
+      - name: Check the web bundle's AppApi calls are answered or refused on purpose
+        timeout-minutes: 2
+        run: node scripts/check-web-app-api.mts build/html-web

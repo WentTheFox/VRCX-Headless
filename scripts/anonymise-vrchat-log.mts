@@ -189,6 +189,10 @@ function protectedSpans(line: string, tags: Set<string>): [number, number][] {
     return spans;
 }
 
+function overlaps(spans: [number, number][], start: number, end: number) {
+    return spans.some(([from, to]) => start < to && end > from);
+}
+
 export function anonymiseLog(text: string, options: AnonymiseOptions = {}): string {
     const key = options.key ?? randomBytes(32);
     const keep = new Set(options.keepNames ?? []);
@@ -267,14 +271,11 @@ export function anonymiseLog(text: string, options: AnonymiseOptions = {}): stri
         }
     }
     const escaped = [...everywhere.keys()]
-        .sort((a, b) => b.length - a.length)
+        .toSorted((a, b) => b.length - a.length)
         .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
     const anywhere = escaped.length
         ? new RegExp(`(?<![\\p{L}\\p{N}_])(?:${escaped.join('|')})(?![\\p{L}\\p{N}_])`, 'gu')
         : null;
-
-    const overlaps = (spans: [number, number][], start: number, end: number) =>
-        spans.some(([from, to]) => start < to && end > from);
 
     const anonymiseLine = (line: string) => {
         // Every in-place name is found in the line as it stands, then all are written at once, so a fake written

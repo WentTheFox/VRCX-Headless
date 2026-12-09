@@ -143,7 +143,7 @@ export function createPublicApiServer(
         [key: string]: any;
     } = {}
 ): import('node:http').Server {
-    const listener = async (req, res) => {
+    const respond = async (req, res) => {
         let result;
         try {
             const url = new URL(req.url, 'http://localhost');
@@ -169,6 +169,12 @@ export function createPublicApiServer(
             'Cache-Control': 'no-store'
         });
         res.end(payload);
+    };
+    const listener = (req, res) => {
+        respond(req, res).catch((err) => {
+            log.error('Public API response failed', { path: req.url?.split('?')[0], message: err.message });
+            res.destroy();
+        });
     };
     const server = options.tls
         ? https.createServer({ cert: options.tls.cert, key: options.tls.key }, listener)

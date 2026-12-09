@@ -24,7 +24,7 @@ describe('scripted client', () => {
 
     beforeEach(async () => {
         seen = [];
-        server = http.createServer(async (req, res) => {
+        const respond = async (req: http.IncomingMessage, res: http.ServerResponse) => {
             let body = '';
             for await (const chunk of req) {
                 body += chunk;
@@ -46,6 +46,9 @@ describe('scripted client', () => {
                 return;
             }
             res.writeHead(404).end();
+        };
+        server = http.createServer((req, res) => {
+            respond(req, res).catch((err) => res.writeHead(500).end(String(err)));
         });
         wss = new WebSocketServer({ server });
         wss.on('connection', (ws, req) => {

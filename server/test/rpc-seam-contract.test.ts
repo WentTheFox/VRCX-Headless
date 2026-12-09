@@ -171,7 +171,7 @@ describe.each([
 
         const snapshot = await rpcCall('db', 'getMutualGraphSnapshot', []);
         expect(snapshot).toBeInstanceOf(Map);
-        expect(snapshot.get('usr_a')?.sort()).toEqual(['usr_x', 'usr_y']);
+        expect(snapshot.get('usr_a')?.toSorted()).toEqual(['usr_x', 'usr_y']);
         expect(snapshot.get('usr_b')).toEqual(['usr_x']);
         const meta = await rpcCall('db', 'getMutualGraphMeta', []);
         expect(meta.size).toBe(2);

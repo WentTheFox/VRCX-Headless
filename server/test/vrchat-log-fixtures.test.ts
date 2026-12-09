@@ -122,7 +122,7 @@ describe('anonymise-vrchat-log', () => {
             line('20:00:06', 'Connected to 2001:4860:4860::8888 and fe80::1ff:fe23:4567:890a'),
             line('20:00:07', 'Loaded prnt_4f76a584-9d4b-46f6-8209-8305eb683661')
         ].join('\n');
-        const anonymised = anonymiseLog(raw, { key: KEY });
+        const written = anonymiseLog(raw, { key: KEY });
         for (const secret of [
             'alice',
             'Alice',
@@ -135,9 +135,9 @@ describe('anonymise-vrchat-log', () => {
             'fe80',
             'prnt_4f76'
         ]) {
-            expect(anonymised).not.toContain(secret);
+            expect(written).not.toContain(secret);
         }
-        const out = anonymised.split('\n');
+        const out = written.split('\n');
         expect(out[0]).toContain('Z:\\home\\user\\Pictures');
         expect(out[1]).toContain('/home/user/.steam');
         expect(out[2]).toContain("'Microphone 001'");
@@ -147,7 +147,7 @@ describe('anonymise-vrchat-log', () => {
         expect(out[4]).toContain('message: "message">');
         expect(out[5]).toMatch(/OnPlayerJoined Player 001 \(0000[0-9a-f]{6}\)$/);
         expect(out[6]).toBe(line('20:00:06', 'Connected to 2001:db8::1 and 2001:db8::1'));
-        expect(findProblems(anonymised)).toEqual([]);
+        expect(findProblems(written)).toEqual([]);
     });
 
     it('drops credentials from URLs and whole user folders with spaces in their names', () => {

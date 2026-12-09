@@ -57,15 +57,15 @@ export function installFakeDesktopPreload(origin: string, token: string, fetchFr
             url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
             const opened = new NativeWebSocket(url, { headers: { Authorization: `Bearer ${token}` } } as any);
             socket = opened;
-            opened.onopen = () => emit({ type: 'open' });
-            opened.onmessage = (event) => emit({ type: 'message', data: String(event.data) });
-            opened.onerror = () => emit({ type: 'error' });
-            opened.onclose = (event) => {
+            opened.addEventListener('open', () => emit({ type: 'open' }));
+            opened.addEventListener('message', (event) => emit({ type: 'message', data: String(event.data) }));
+            opened.addEventListener('error', () => emit({ type: 'error' }));
+            opened.addEventListener('close', (event) => {
                 if (socket === opened) {
                     socket = null;
                 }
                 emit({ type: 'close', code: event.code, reason: event.reason });
-            };
+            });
         },
         streamClose() {
             socket?.close();

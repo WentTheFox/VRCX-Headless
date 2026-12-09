@@ -187,7 +187,7 @@ function serverWrittenKeys(): { keys: Set<string>; unresolved: string[] } {
                 ts.isCallExpression(node) &&
                 ts.isPropertyAccessExpression(node.expression) &&
                 /^(set(String|Bool|Int|Float|Object|Array)|remove)$/.test(node.expression.name.text) &&
-                /configRepository$/.test(node.expression.expression.getText(source))
+                node.expression.expression.getText(source).endsWith('configRepository')
             ) {
                 const [first] = node.arguments;
                 if (first && ts.isStringLiteralLike(first)) {

@@ -25,7 +25,7 @@ describe('scenario status', () => {
 
     it('has exactly one row for each of S1 to S44 except S28', () => {
         const expectedIds = Array.from({ length: 44 }, (_, i) => `S${i + 1}`).filter((id) => id !== 'S28');
-        expect(rows.map(([id]) => id).sort()).toEqual(expectedIds.sort());
+        expect(rows.map(([id]) => id).toSorted()).toEqual(expectedIds.toSorted());
     });
 
     it('names the feature each scenario waits for', () => {
@@ -47,7 +47,7 @@ describe('scenario status', () => {
 
 describe('scenario run sets', () => {
     const row = (state: ScenarioRow['state'], largeDatabase?: true): ScenarioRow => ({
-        waitsFor: 'access-control' as ScenarioFeature,
+        waitsFor: 'access-control',
         state,
         ...(largeDatabase ? { largeDatabase } : {})
     });

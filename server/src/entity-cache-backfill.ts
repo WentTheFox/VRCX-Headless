@@ -103,7 +103,7 @@ export function candidate(
     if (Object.keys(kept).length === 0) {
         return null;
     }
-    return { type, id: id as string, at: new Date(time).toISOString(), fields: kept };
+    return { type, id, at: new Date(time).toISOString(), fields: kept };
 }
 
 function cacheTableMap(type: EntityType): Source['map'] {
@@ -260,6 +260,7 @@ async function apply(batch: Map<string, Candidate>): Promise<number> {
     let written = 0;
     for (const [type, items] of byType) {
         const stored: Map<string, { data: Record<string, any>; fetchedAt: string }> = new Map();
+        // oxlint-disable-next-line eslint/no-await-in-loop -- batches run in turn so the server stays responsive
         await sqliteService.execute(
             (row) => {
                 try {
@@ -279,6 +280,7 @@ async function apply(batch: Map<string, Candidate>): Promise<number> {
             }
         }
         if (rows.length > 0) {
+            // oxlint-disable-next-line eslint/no-await-in-loop -- batches run in turn so the server stays responsive
             await sqliteService.executeNonQuery(UPSERT_BATCH, { '@type': type, '@rows': JSON.stringify(rows) });
             written += rows.length;
         }
@@ -319,6 +321,7 @@ async function backfillSource(source: Source): Promise<{ scanned: number; writte
         const batch: Map<string, Candidate> = new Map();
         let lastRowid = cursor;
         let count = 0;
+        // oxlint-disable-next-line eslint/no-await-in-loop -- batches run in turn so the server stays responsive
         await sqliteService.execute(
             (row) => {
                 lastRowid = row[0];
@@ -336,15 +339,18 @@ async function backfillSource(source: Source): Promise<{ scanned: number; writte
             break;
         }
         if (batch.size > 0) {
+            // oxlint-disable-next-line eslint/no-await-in-loop -- batches run in turn so the server stays responsive
             written += await apply(batch);
         }
         cursor = lastRowid;
         scanned += count;
+        // oxlint-disable-next-line eslint/no-await-in-loop -- batches run in turn so the server stays responsive
         await sqliteService.executeNonQuery(
             'INSERT INTO entity_cache_meta (key, value) VALUES (@key, @value) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
             { '@key': key, '@value': String(cursor) }
         );
         // A real yield: timers and sockets get a turn before the next batch.
+        // oxlint-disable-next-line eslint/no-await-in-loop -- yields between batches
         await new Promise((resolve) => setImmediate(resolve));
     }
     return { scanned, written };
@@ -367,9 +373,11 @@ export function backfillEntityCache(userPrefix: string | undefined): Promise<voi
             let scanned = 0;
             let written = 0;
             for (const source of sources(userPrefix)) {
+                // oxlint-disable-next-line eslint/no-await-in-loop -- one source at a time, for the same reason as the batches
                 if (!(await tableExists(source.table))) {
                     continue;
                 }
+                // oxlint-disable-next-line eslint/no-await-in-loop -- one source at a time, for the same reason as the batches
                 const result = await backfillSource(source);
                 scanned += result.scanned;
                 written += result.written;

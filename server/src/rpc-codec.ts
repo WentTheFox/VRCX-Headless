@@ -33,6 +33,8 @@ export function rpcReplacer(_key: string, value: any): any {
     if (value instanceof Set) {
         return { __rpcType: 'Set', values: Array.from(value.values()) };
     }
+    // A JSON replacer's `this` is the object or array holding the value.
+    // oxlint-disable-next-line oxc/no-this-in-exported-function
     if (value === undefined && Array.isArray(this)) {
         return { __rpcType: 'undefined' };
     }
