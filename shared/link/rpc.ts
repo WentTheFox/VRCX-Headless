@@ -1,6 +1,6 @@
 /**
- * The link's RPC (docs/specs/single-owner-sync/04-sync-channel.md §10,
- * 03-guarantees.md §5): every call carries a random request id in
+ * The link's RPC (docs/specs/single-owner-sync/04-sync-channel.md and
+ * 03-guarantees.md): every call carries a random request id in
  * `X-Vrcx-Request`, kept across its retries, so the server runs a repeated
  * write once and answers the repeat from its record.
  *
@@ -24,7 +24,9 @@ export const RPC_TIMINGS = {
     /** How long a call is retried, from its first attempt. */
     windowMs: 60_000,
     backoffFirstMs: 500,
-    backoffMaxMs: 5_000
+    backoffMaxMs: 5_000,
+    /** `request.status` answers "running" at most this often in a row before the link waits for the next connection. */
+    runningAsksMax: 15
 };
 
 /** What the user is told; each call shows at most one, and a kept id one more when it is settled. */
@@ -72,7 +74,7 @@ export function isReadCall(target: string, method: string, args: readonly unknow
 /** One attempt's result: a value, a failure not to retry, or a reason to try again. */
 type Attempt =
     | { kind: 'value'; value: unknown }
-    | { kind: 'fail'; error: LinkRpcError; toast?: [ToastLevel, string] }
+    | { kind: 'fail'; error: LinkRpcError; toast?: [ToastLevel, string]; signedOut?: boolean }
     | { kind: 'bodyUnavailable'; error: string }
     | { kind: 'retry'; mayHaveRun: boolean; error: string };
 
@@ -99,7 +101,7 @@ function classify(result: RpcTransportResult, name: string, write: boolean): Att
         return { kind: 'retry', mayHaveRun: !notStarted, error: `answered ${result.status}` };
     }
     if (result.status === 401) {
-        return { kind: 'fail', error: new LinkRpcError('Not authenticated with the VRCX server') };
+        return { kind: 'fail', error: new LinkRpcError('Not authenticated with the VRCX server'), signedOut: true };
     }
     if (result.status === 413) {
         return { kind: 'fail', error: new LinkRpcError(`RPC request too large: ${name}`) };
@@ -182,6 +184,10 @@ export function createLinkRpc({
                 return attempt.value;
             }
             if (attempt.kind === 'fail') {
+                if (attempt.signedOut && write && mayHaveRun) {
+                    // An earlier attempt may have run: its outcome is unknown, not refused.
+                    break;
+                }
                 if (attempt.toast) {
                     toast(...attempt.toast);
                 }
@@ -190,7 +196,15 @@ export function createLinkRpc({
             if (attempt.kind === 'bodyUnavailable') {
                 const twin = readTwinFor(target, method, args);
                 if (twin) {
-                    return call(target, method, twin);
+                    try {
+                        // oxlint-disable-next-line eslint/no-await-in-loop -- returns: the loop ends here
+                        return await call(target, method, twin);
+                    } catch {
+                        if (write) {
+                            toast('success', RPC_TOASTS.savedNoReply);
+                        }
+                        throw new LinkRpcError(attempt.error, 'bodyUnavailable');
+                    }
                 }
                 if (write) {
                     toast('success', RPC_TOASTS.savedNoReply);
@@ -205,6 +219,10 @@ export function createLinkRpc({
             // oxlint-disable-next-line eslint/no-await-in-loop -- the back-off between attempts
             await sleep(delay);
             delay = Math.min(delay * 2, RPC_TIMINGS.backoffMaxMs);
+            if (write && mayHaveRun && (state() === 'stopped' || state() === 'versionMismatch')) {
+                // The link stopped after an attempt that may have run: say the outcome is unknown.
+                break;
+            }
             refuseIfStopped();
         }
         if (!mayHaveRun) {
@@ -231,12 +249,19 @@ export function createLinkRpc({
     async function settle(id: string, entry: Kept) {
         entry.checking = true;
         let delay = RPC_TIMINGS.backoffFirstMs;
+        let runningAsks = 0;
         try {
             for (;;) {
                 const heldFor = Math.max(0, Math.round(now() - entry.firstAttemptAt));
                 // oxlint-disable-next-line eslint/no-await-in-loop -- asked again only once the last answer said running
                 const answer = await call('request', 'status', [id, heldFor]);
                 if (answer?.state === 'running') {
+                    runningAsks += 1;
+                    if (runningAsks >= RPC_TIMINGS.runningAsksMax) {
+                        // Still of unknown outcome: kept, and asked about again on the next connection.
+                        log.warn('A change is still running on the VRCX server; asking again on the next connection');
+                        return;
+                    }
                     // oxlint-disable-next-line eslint/no-await-in-loop -- the back-off before asking again
                     await sleep(delay);
                     delay = Math.min(delay * 2, RPC_TIMINGS.backoffMaxMs);

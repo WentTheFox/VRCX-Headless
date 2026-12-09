@@ -258,6 +258,23 @@ describe('settling kept ids on reconnect', () => {
         expect(actions.toast.mock.calls).toEqual([['success', RPC_TOASTS.saved]]);
     });
 
+    it('stops asking after repeated "running" answers, keeps the id, and asks on the next connection', async () => {
+        let running = true;
+        const { transport, actions, statusCalls } = await keptChange(() =>
+            ok(running ? { state: 'running' } : { state: 'done', ok: true })
+        );
+        await vi.advanceTimersByTimeAsync(10 * 60_000);
+        expect(statusCalls()).toHaveLength(RPC_TIMINGS.runningAsksMax);
+        expect(actions.toast).not.toHaveBeenCalled();
+        running = false;
+        transport.closeFromServer(1006);
+        await vi.advanceTimersByTimeAsync(20_000);
+        transport.hello({ resumed: true });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(statusCalls()).toHaveLength(RPC_TIMINGS.runningAsksMax + 1);
+        expect(actions.toast.mock.calls).toEqual([['success', RPC_TOASTS.saved]]);
+    });
+
     it('after 25 hours asks with a heldFor past 23 hours, and an expired answer never says "not saved"', async () => {
         const { actions, statusCalls } = await keptChange(
             (heldFor) => ok(heldFor >= 23 * HOUR ? { state: 'expired' } : { state: 'none' }),
@@ -290,6 +307,18 @@ describe('replies not stored in full', () => {
         expect(actions.toast).not.toHaveBeenCalled();
     });
 
+    it('says the change was saved when its read twin fails', async () => {
+        const { link, sent, actions } = setUp((entry) =>
+            (entry.args[0] as any)?.method === 'GET'
+                ? failed('not found', undefined, 404)
+                : failed('gone', 'bodyUnavailable')
+        );
+        const { error } = await settle(link.rpc('webapi', 'Execute', [PUT_USER]), 1_000);
+        expect(error?.code).toBe('bodyUnavailable');
+        expect(sent).toHaveLength(2);
+        expect(actions.toast.mock.calls).toEqual([['success', RPC_TOASTS.savedNoReply]]);
+    });
+
     it('rejects and says the change was saved when there is no twin', async () => {
         const { link, sent, actions } = setUp(() => failed('gone', 'bodyUnavailable'));
         const { error } = await settle(link.rpc('db', 'addFriendLogHistoryArray', [[]]), 1_000);
@@ -320,5 +349,32 @@ describe('timeouts and refusals', () => {
         expect(sent.length).toBe(before);
         await expect(link.rpc(...WRITE)).rejects.toThrow(/versionMismatch/);
         expect(sent.length).toBe(before);
+    });
+
+    it.each<[string, (transport: FakeTransport) => void]>([
+        ['the session ends', (transport) => transport.closeFromServer(4005)],
+        ['the link enters versionMismatch', (transport) => transport.closeFromServer(4002, '{}')]
+    ])('ends a write that may have run on the unknown outcome when %s during back-off', async (_name, end) => {
+        const { link, transport, actions, sent } = setUp(() => ({ kind: 'unknown', error: 'reply lost' }));
+        await link.start();
+        transport.hello();
+        const call = link.rpc(...WRITE).catch((err: Error & { code?: string }) => err);
+        await vi.advanceTimersByTimeAsync(100);
+        end(transport);
+        await vi.advanceTimersByTimeAsync(1_000);
+        const error = await call;
+        expect(error?.code).toBe('unknownOutcome');
+        expect(sent).toHaveLength(1);
+        expect(actions.toast.mock.calls).toEqual([['warning', RPC_TOASTS.mayNotBeSaved]]);
+    });
+
+    it('ends a write that may have run on the unknown outcome when a later attempt is not authenticated', async () => {
+        const { link, actions, sent } = setUp((_entry, index) =>
+            index === 0 ? { kind: 'unknown', error: 'reply lost' } : { kind: 'reply', status: 401, body: '' }
+        );
+        const { error } = await settle(link.rpc(...WRITE), 2_000);
+        expect(error?.code).toBe('unknownOutcome');
+        expect(sent).toHaveLength(2);
+        expect(actions.toast.mock.calls).toEqual([['warning', RPC_TOASTS.mayNotBeSaved]]);
     });
 });
