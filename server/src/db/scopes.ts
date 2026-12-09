@@ -26,8 +26,6 @@ export class Scope {
     readonly lane: Lane;
     /** Set once the work it stands for has settled */
     closed = false;
-    /** Every statement the scope issued, for waiting until they have settled */
-    readonly statements: Set<Promise<unknown>> = new Set();
 
     constructor(lane: Lane = currentLane()) {
         this.lane = lane;

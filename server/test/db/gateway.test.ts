@@ -3,9 +3,11 @@
  * file: who owns a transaction, what waits for it, when a silent owner is
  * rolled back, and which statement goes next.
  */
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -111,6 +113,20 @@ describe('transaction ownership', () => {
         expect(await values()).toEqual(['first', 'second']);
     });
 
+    it('keeps going after a caller sends a second BEGIN without awaiting the first', async () => {
+        await asCaller(async () => {
+            const first = gateway.ExecuteNonQuery('BEGIN');
+            const second = gateway.ExecuteNonQuery('BEGIN');
+            await first;
+            await expect(second).rejects.toThrow('cannot start a transaction within a transaction');
+            await insert('after');
+            await gateway.ExecuteNonQuery('COMMIT');
+        });
+        expect(await asCaller(() => insert('other'))).toBe(1);
+        await gateway.idle();
+        expect(await values()).toEqual(['after', 'other']);
+    });
+
     it("fails the owner's own second BEGIN as SQLite does", async () => {
         await asCaller(async () => {
             await gateway.ExecuteNonQuery('BEGIN');
@@ -205,6 +221,23 @@ describe('stalled transactions', () => {
         }
     });
 
+    it("counts the owner's statement sent while its BEGIN is still in flight as activity", async () => {
+        await open({ stallMs: 150 });
+        let other: Promise<number>;
+        await asCaller(async () => {
+            const begun = gateway.ExecuteNonQuery('BEGIN');
+            // Not awaited: posted while the BEGIN is still in flight, and longer than the stall limit.
+            const slow = gateway.Execute(SLOW_SQL);
+            other = asCaller(() => insert('other'));
+            await begun;
+            await slow;
+            await insert('owner');
+            await gateway.ExecuteNonQuery('COMMIT');
+        });
+        await other;
+        expect(await values()).toEqual(['owner', 'other']);
+    });
+
     it('leaves a silent owner alone while nobody waits', async () => {
         await open({ stallMs: 50 });
         await asCaller(async () => {
@@ -273,10 +306,50 @@ describe('priority and flow', () => {
 
     it('fails what is in flight when the worker goes away', async () => {
         await open();
-        const pending = asCaller(() => gateway.Execute(SLOW_SQL));
+        const pending = expect(asCaller(() => gateway.Execute(SLOW_SQL))).rejects.toThrow(/terminated/);
         await writer.close(0);
-        await expect(pending).rejects.toThrow(/terminated|closed/);
-        await expect(insert('after')).rejects.toThrow(/closed/);
+        await pending;
+        await expect(insert('after')).rejects.toThrow(/writer is gone/);
         gateway = undefined;
     });
+
+    it('fails everything held, and stops, when the worker dies with a transaction open', () => {
+        // In a child process with a hard timeout: the failure this guards
+        // against spins the event loop, so no timer in this process could end it.
+        const url = (file: string) => pathToFileURL(path.join(import.meta.dirname, file)).href;
+        const script = `
+            import { startWriterWorker } from ${JSON.stringify(url('../../src/db/writer-client.ts'))};
+            import { Gateway } from ${JSON.stringify(url('../../src/db/gateway.ts'))};
+            import { runAsSeparateCaller } from ${JSON.stringify(url('../../src/db/scopes.ts'))};
+            const writer = await startWriterWorker(${JSON.stringify(path.join(dir, 'crash.sqlite3'))}, {
+                fence: new Int32Array(new SharedArrayBuffer(4)),
+                workerUrl: new URL(${JSON.stringify(url('../fixtures/crashing-writer-worker.ts'))})
+            });
+            const gateway = new Gateway(writer, { monitor: false, stallMs: 100 });
+            await gateway.exec('CREATE TABLE t (v TEXT)');
+            const results = {};
+            await runAsSeparateCaller(async () => {
+                await gateway.ExecuteNonQuery('BEGIN');
+                await gateway.ExecuteNonQuery("INSERT INTO t VALUES ('owner')");
+                const other = runAsSeparateCaller(() => gateway.ExecuteNonQuery("INSERT INTO t VALUES ('other')"));
+                await gateway.Execute('CRASH').catch((err) => (results.crash = err.message));
+                results.other = await other.then(() => 'ran', (err) => err.message);
+            });
+            await gateway.idle();
+            results.after = await gateway.Execute('SELECT 1').then(() => 'ran', (err) => err.message);
+            console.log(JSON.stringify(results));
+            process.exit(0);
+        `;
+        const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+            timeout: 15_000,
+            encoding: 'utf8',
+            env: { ...process.env, VRCX_LOG_LEVEL: 'error' }
+        });
+        expect(result.signal, result.stderr).toBeNull();
+        expect(result.status, result.stderr).toBe(0);
+        const results = JSON.parse(result.stdout.trim().split('\n').at(-1));
+        expect(results.crash).toMatch(/exited/);
+        expect(results.other).toMatch(/writer is gone/);
+        expect(results.after).toMatch(/writer is gone/);
+    }, 20_000);
 });

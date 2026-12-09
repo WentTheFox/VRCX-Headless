@@ -33,10 +33,15 @@ export type GatewayFigures = {
     queueDepth: number;
     /** Statements posted to the worker and not yet answered */
     inFlight: number;
+    /** How long the oldest held background statement has waited: interactive work can starve it */
+    oldestBackgroundWaitMs: number;
     /** The longest event-loop block seen, over any lane */
     maxBlockMs: number;
     lanes: Record<Lane, LaneFigures>;
 };
+
+/** What the gateway reports about its queue when asked. */
+type Describe = { queueDepth: number; inFlight: number; oldestBackgroundWaitMs?: number };
 
 function emptyLane(): LaneFigures {
     return { statements: 0, totalRunMs: 0, maxRunMs: 0, maxWaitMs: 0, maxBlockMs: 0 };
@@ -59,7 +64,7 @@ export class GatewayStats {
     }
 
     /** Starts the event-loop monitor and the once-a-minute log line. Timers do not keep the process alive. */
-    start(describe: () => { queueDepth: number; inFlight: number }) {
+    start(describe: () => Describe) {
         if (this.#histogram !== null) {
             return;
         }
@@ -119,10 +124,11 @@ export class GatewayStats {
     }
 
     /** The figures so far. */
-    snapshot({ queueDepth, inFlight }: { queueDepth: number; inFlight: number }): GatewayFigures {
+    snapshot({ queueDepth, inFlight, oldestBackgroundWaitMs = 0 }: Describe): GatewayFigures {
         return {
             queueDepth,
             inFlight,
+            oldestBackgroundWaitMs,
             maxBlockMs: this.#maxBlockMs,
             lanes: { interactive: { ...this.#lanes.interactive }, background: { ...this.#lanes.background } }
         };

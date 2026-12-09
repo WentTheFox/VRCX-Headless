@@ -105,6 +105,8 @@ export class Gateway {
     #expired: WeakSet<Scope> = new WeakSet();
     #stallTimer: ReturnType<typeof setTimeout> | null = null;
     #accepting = true;
+    /** Set once the writer has closed or died: nothing can be posted again */
+    #dead: Error | null = null;
     #idleWaiters: (() => void)[] = [];
 
     constructor(
@@ -117,8 +119,9 @@ export class Gateway {
         this.#stats = new GatewayStats(now ? { now } : {});
         this.#now = this.#stats.now;
         if (monitor) {
-            this.#stats.start(() => ({ queueDepth: this.#held.length, inFlight: this.#inFlight }));
+            this.#stats.start(() => this.#describe());
         }
+        writer.onExit((err) => this.#die(err));
     }
 
     Execute(sql: string, args: SQLiteArgs = null): Promise<any[][]> {
@@ -161,7 +164,17 @@ export class Gateway {
     }
 
     stats(): GatewayFigures {
-        return this.#stats.snapshot({ queueDepth: this.#held.length, inFlight: this.#inFlight });
+        return this.#stats.snapshot(this.#describe());
+    }
+
+    #describe() {
+        // Interactive work goes first, so background work can wait long: this shows how long.
+        const oldestBackground = this.#held.find((item) => item.lane === 'background');
+        return {
+            queueDepth: this.#held.length,
+            inFlight: this.#inFlight,
+            oldestBackgroundWaitMs: oldestBackground === undefined ? 0 : this.#now() - oldestBackground.heldAt
+        };
     }
 
     /** Waits for what is held and in flight, then closes the worker. */
@@ -174,6 +187,9 @@ export class Gateway {
     }
 
     #submit(kind: 'statement' | 'exec', method: StatementMethod | undefined, sql: string, args: SQLiteArgs) {
+        if (this.#dead !== null) {
+            return Promise.reject(this.#dead);
+        }
         if (!this.#accepting) {
             return Promise.reject(new ShutdownError());
         }
@@ -213,8 +229,28 @@ export class Gateway {
         return this.#txOpen && this.#txOwner !== null && item.scope === this.#txOwner;
     }
 
+    /** Removes a held statement, about to be posted or settled. */
+    #take(index: number): Held {
+        const [item] = this.#held.splice(index, 1);
+        if (item === this.#beginWaiting) {
+            this.#beginWaiting = null;
+        }
+        return item;
+    }
+
+    /** Whether `item` counts as the transaction owner's: of the open transaction, or of a BEGIN still in flight. */
+    #countsAsOwner(item: Held) {
+        return (
+            this.#isOwners(item) ||
+            (this.#beginInFlight !== null && item.scope !== undefined && item.scope === this.#beginInFlight.scope)
+        );
+    }
+
     /** Posts held statements while there is room and the rules allow. */
     #pump() {
+        if (this.#dead !== null) {
+            return;
+        }
         while (this.#inFlight < this.#maxInFlight && this.#held.length > 0) {
             const index = this.#nextIndex();
             if (index === -1) {
@@ -223,10 +259,7 @@ export class Gateway {
             const item = this.#held[index];
             if (item.scope !== undefined && this.#expired.has(item.scope)) {
                 // Its transaction was rolled back while it waited.
-                this.#held.splice(index, 1);
-                if (item === this.#beginWaiting) {
-                    this.#beginWaiting = null;
-                }
+                this.#take(index);
                 if (ROLLBACK.test(item.sql)) {
                     item.resolve(0);
                 } else {
@@ -240,14 +273,13 @@ export class Gateway {
                     this.#beginWaiting = item;
                     break;
                 }
-                this.#beginWaiting = null;
-                this.#held.splice(index, 1);
+                this.#take(index);
                 this.#beginInFlight = item;
                 this.#post(item, true);
                 break;
             }
-            this.#held.splice(index, 1);
-            this.#post(item, this.#isOwners(item));
+            this.#take(index);
+            this.#post(item, this.#countsAsOwner(item));
         }
         this.#updateStallTimer();
         this.#notifyIfIdle();
@@ -350,7 +382,28 @@ export class Gateway {
             this.#beginInFlight = null;
         }
         item.reject(err);
-        this.#pump();
+        // A post fails only when the writer has closed or died.
+        this.#die(err instanceof Error ? err : new Error(String(err)));
+        this.#notifyIfIdle();
+    }
+
+    /**
+     * The writer is gone: everything held fails, and nothing is posted again.
+     * Retrying would only fail again, forever.
+     */
+    #die(cause: Error) {
+        if (this.#dead !== null) {
+            return;
+        }
+        this.#dead = new Error(`The database writer is gone: ${cause.message}`);
+        this.#clearStallTimer();
+        this.#beginWaiting = null;
+        const held = this.#held;
+        this.#held = [];
+        for (const item of held) {
+            item.reject(this.#dead);
+        }
+        this.#notifyIfIdle();
     }
 
     #rollBackStalled() {

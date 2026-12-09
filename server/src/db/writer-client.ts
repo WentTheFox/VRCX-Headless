@@ -30,8 +30,11 @@ export type WriterClient = {
      * worker has closed or died.
      */
     post(call: WriterCall): Promise<WriterReply>;
-    /** Closes the connection; terminates the worker if it does not confirm within `deadlineMs`. */
-    close(deadlineMs?: number): Promise<'closed' | 'terminated'>;
+    /**
+     * Closes the connection; terminates the worker if it does not confirm within `deadlineMs`.
+     * `'exited'` when the worker went away by itself first.
+     */
+    close(deadlineMs?: number): Promise<'closed' | 'terminated' | 'exited'>;
     /** Called once if the worker exits or fails when it was not asked to close. */
     onExit(callback: (err: Error) => void): void;
     /** Requests posted and not yet answered. */
@@ -77,7 +80,7 @@ export async function startWriterWorker(databasePath: string, options: WriterOpt
     const exitCallbacks: ((err: Error) => void)[] = [];
     let nextId = 1;
     let closing = false;
-    let closed: Promise<'closed' | 'terminated'> | null = null;
+    let closed: Promise<'closed' | 'terminated' | 'exited'> | null = null;
     /** Set once the worker can take no more requests */
     let gone: Error | null = null;
 
@@ -130,7 +133,11 @@ export async function startWriterWorker(databasePath: string, options: WriterOpt
         }
     };
     worker.on('error', (err) => unexpected(err instanceof Error ? err : new Error(String(err))));
-    worker.on('exit', (code) => unexpected(new Error(`The database writer exited with code ${code}`)));
+    let exited = false;
+    worker.on('exit', (code) => {
+        exited = true;
+        unexpected(new Error(`The database writer exited with code ${code}`));
+    });
 
     const send = (request: WriterRequest): Promise<WriterReply> => {
         if (gone !== null) {
@@ -143,7 +150,7 @@ export async function startWriterWorker(databasePath: string, options: WriterOpt
     };
 
     /** Asks the worker to close its connection; terminates it at the deadline. */
-    const closeWorker = async (deadlineMs: number): Promise<'closed' | 'terminated'> => {
+    const closeWorker = async (deadlineMs: number): Promise<'closed' | 'terminated' | 'exited'> => {
         const confirmed = send({ id: nextId++, kind: 'close' }).then(
             (reply) => reply.ok,
             () => false
@@ -155,15 +162,19 @@ export async function startWriterWorker(databasePath: string, options: WriterOpt
         });
         const confirmedInTime = await Promise.race([confirmed, timedOut]);
         clearTimeout(timer);
+        // Gone by itself (it died, before or during the close): nothing was terminated.
+        const outcome = confirmedInTime ? 'closed' : exited ? 'exited' : 'terminated';
         failAll(
             new Error(
-                confirmedInTime
+                outcome === 'closed'
                     ? 'The database writer is closed'
-                    : 'The database writer did not close in time and was terminated'
+                    : outcome === 'exited'
+                      ? 'The database writer exited before it confirmed the close'
+                      : 'The database writer did not close in time and was terminated'
             )
         );
         await worker.terminate();
-        return confirmedInTime ? 'closed' : 'terminated';
+        return outcome;
     };
 
     return {

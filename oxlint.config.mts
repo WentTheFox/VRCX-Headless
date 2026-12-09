@@ -169,6 +169,16 @@ export default defineConfig({
                             }
                         ]
                     }
+                ],
+                // The rule above also catches `import('node:sqlite')`; this catches the built-in lookup it does not see.
+                'eslint-js/no-restricted-syntax': [
+                    'error',
+                    {
+                        selector:
+                            "CallExpression[callee.property.name='getBuiltinModule'][arguments.0.value=/^(node:)?sqlite$/]",
+                        message:
+                            'Only server/src/db/ opens a SQLite connection; use the database handle or window.SQLite instead.'
+                    }
                 ]
             }
         },

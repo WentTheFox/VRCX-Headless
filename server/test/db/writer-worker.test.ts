@@ -323,4 +323,16 @@ describe('worker exit', () => {
         await expect(writer.post({ kind: 'exec', sql: 'SELECT 1' })).rejects.toThrow();
         writer = null;
     });
+
+    it('reports a worker that died before confirming the close as exited, not terminated', async () => {
+        await writer.close();
+        writer = await startWriterWorker(databasePath, {
+            fence,
+            workerUrl: new URL('../fixtures/crashing-writer-worker.ts', import.meta.url)
+        });
+        writer.onExit(() => {});
+        await expect(writer.post({ kind: 'statement', method: 'Execute', sql: 'CRASH' })).rejects.toThrow();
+        expect(await writer.close()).toBe('exited');
+        writer = null;
+    });
 });
