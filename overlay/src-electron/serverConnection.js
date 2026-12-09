@@ -698,9 +698,7 @@ ipcMain.handle('vrcx-oidc-config', async (_event, url) => {
     const normalizedUrl = String(url).replace(/\/+$/, '');
     try {
         const response = await fetchJson(`${normalizedUrl}/api/oidc/config`);
-        return response.body?.enabled
-            ? { enabled: true, name: response.body.name }
-            : { enabled: false };
+        return response.body?.enabled ? { enabled: true, name: response.body.name } : { enabled: false };
     } catch {
         // An older server without the route, or unreachable: the code form stays.
         return { enabled: false };

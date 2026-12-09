@@ -371,6 +371,7 @@ function sendOidcError(res, status, message, headers = {}) {
 
 /**
  * Provider sign-in routes. Returns false for a path it doesn't handle.
+ *
  * @param {import('./db.js').DatabaseHandle} handle
  * @param {http.IncomingMessage} req
  * @param {http.ServerResponse} res
@@ -406,9 +407,7 @@ async function handleOidcRoute(handle, req, res, secure, oidc, url) {
             return true;
         }
         try {
-            const cookieState = /(?:^|;\s*)vrcx_oidc_state=([^;]+)/.exec(
-                req.headers.cookie ?? ''
-            )?.[1];
+            const cookieState = /(?:^|;\s*)vrcx_oidc_state=([^;]+)/.exec(req.headers.cookie ?? '')?.[1];
             const user = await finishWebLogin(oidc, {
                 code: url.searchParams.get('code'),
                 state: url.searchParams.get('state'),

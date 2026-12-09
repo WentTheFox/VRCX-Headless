@@ -300,6 +300,7 @@ function renderLoginForm(url, error) {
  * opens the link in the browser, and this screen shows both while it asks
  * (at the pace the server names) whether it has been approved. On approval
  * the main process loads the real app itself.
+ *
  * @param {string} url
  */
 async function startOidcLogin(url) {
@@ -311,8 +312,7 @@ async function startOidcLogin(url) {
 
     root.innerHTML = '';
     const wrapper = document.createElement('div');
-    wrapper.style.cssText =
-        'display:flex;align-items:center;justify-content:center;height:100vh;';
+    wrapper.style.cssText = 'display:flex;align-items:center;justify-content:center;height:100vh;';
     const box = document.createElement('div');
     box.style.cssText = FORM_STYLE;
 
@@ -321,14 +321,12 @@ async function startOidcLogin(url) {
     title.style.cssText = TITLE_STYLE;
 
     const text = document.createElement('p');
-    text.textContent =
-        'Approve the sign-in in your browser (it should have opened). The page shows this code:';
+    text.textContent = 'Approve the sign-in in your browser (it should have opened). The page shows this code:';
     text.style.cssText = 'margin:0;font-size:0.875rem;color:#bbb;';
 
     const code = document.createElement('p');
     code.textContent = started.userCode;
-    code.style.cssText =
-        'margin:0;font-size:1.5rem;letter-spacing:0.15em;text-align:center;';
+    code.style.cssText = 'margin:0;font-size:1.5rem;letter-spacing:0.15em;text-align:center;';
 
     const link = document.createElement('p');
     link.textContent = started.link;
@@ -358,10 +356,7 @@ async function startOidcLogin(url) {
         if (cancelled) {
             return;
         }
-        const result = await window.vrcxDesktopAgent.oidcDevicePoll(
-            url,
-            started.deviceCode
-        );
+        const result = await window.vrcxDesktopAgent.oidcDevicePoll(url, started.deviceCode);
         if (!result.ok) {
             renderLoginForm(url, result.error);
             return;

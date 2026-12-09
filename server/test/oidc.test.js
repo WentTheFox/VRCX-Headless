@@ -105,9 +105,7 @@ describe('loadOidcConfig', () => {
     });
 
     it('refuses a half-configured setup instead of silently being off', () => {
-        expect(() => loadOidcConfig({ VRCX_OIDC_ISSUER: 'https://id.example' })).toThrow(
-            /all set/
-        );
+        expect(() => loadOidcConfig({ VRCX_OIDC_ISSUER: 'https://id.example' })).toThrow(/all set/);
     });
 
     it('trims trailing slashes', () => {
@@ -131,9 +129,9 @@ describe('loadOidcConfig', () => {
 describe('provider sign-in routes', () => {
     /** @type {Awaited<ReturnType<typeof startProvider>>} */
     let provider;
-    /** @type {{ server: http.Server, origin: string }} */
+    /** @type {{ server: http.Server; origin: string }} */
     let app;
-    /** @type {{ server: http.Server, origin: string }} */
+    /** @type {{ server: http.Server; origin: string }} */
     let appWithoutOidc;
 
     async function startApp(oidc) {
@@ -195,9 +193,11 @@ describe('provider sign-in routes', () => {
             totp: false,
             name: 'Pocket ID'
         });
-        expect(
-            await (await fetch(`${appWithoutOidc.origin}/api/oidc/config`)).json()
-        ).toEqual({ ok: true, enabled: false, totp: true });
+        expect(await (await fetch(`${appWithoutOidc.origin}/api/oidc/config`)).json()).toEqual({
+            ok: true,
+            enabled: false,
+            totp: true
+        });
     });
 
     it('replaces the code: every TOTP route is closed while it is on', async () => {
@@ -233,9 +233,7 @@ describe('provider sign-in routes', () => {
         expect(target.pathname).toBe('/authorize');
         expect(target.searchParams.get('client_id')).toBe(CLIENT_ID);
         expect(target.searchParams.get('code_challenge_method')).toBe('S256');
-        expect(target.searchParams.get('redirect_uri')).toBe(
-            'https://vrcx.example/api/web/oidc/callback'
-        );
+        expect(target.searchParams.get('redirect_uri')).toBe('https://vrcx.example/api/web/oidc/callback');
         expect(stateCookie).toBe(`vrcx_oidc_state=${target.searchParams.get('state')}`);
         expect(response.headers.get('set-cookie')).toMatch(/HttpOnly; SameSite=Lax/);
     });
@@ -267,9 +265,7 @@ describe('provider sign-in routes', () => {
             { ...noRedirect, headers: { Cookie: 'vrcx_oidc_state=other' } }
         );
         expect(callback.status).toBe(400);
-        expect(callback.headers.getSetCookie().some((c) => c.startsWith('vrcx_session='))).toBe(
-            false
-        );
+        expect(callback.headers.getSetCookie().some((c) => c.startsWith('vrcx_session='))).toBe(false);
     });
 
     it('refuses a state that is used twice', async () => {
@@ -288,9 +284,7 @@ describe('provider sign-in routes', () => {
             { ...noRedirect, headers: { Cookie: stateCookie } }
         );
         expect(callback.status).toBe(403);
-        expect(callback.headers.getSetCookie().some((c) => c.startsWith('vrcx_session='))).toBe(
-            false
-        );
+        expect(callback.headers.getSetCookie().some((c) => c.startsWith('vrcx_session='))).toBe(false);
     });
 
     it('refuses a code redeemed with the wrong PKCE verifier', async () => {
@@ -342,8 +336,7 @@ describe('provider sign-in routes', () => {
     });
 
     it('refuses a device login the user denied, or from outside the group', async () => {
-        const start = () =>
-            fetch(`${app.origin}/api/oidc/device/start`, { method: 'POST' });
+        const start = () => fetch(`${app.origin}/api/oidc/device/start`, { method: 'POST' });
         const poll = () =>
             fetch(`${app.origin}/api/oidc/device/poll`, {
                 method: 'POST',

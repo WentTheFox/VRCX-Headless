@@ -17,12 +17,10 @@
  * group" (userinfo fetched with the access token the provider itself just
  * issued — no ID-token parsing, nothing to forge):
  *
- * - Browser: `startWebLogin` → redirect to the provider → `finishWebLogin`
- *   at the callback. `state` is tied to the browser by a short-lived cookie
- *   (login CSRF) and to the PKCE verifier held here in memory.
- * - Desktop agent: `startDeviceLogin` / `pollDeviceLogin`. The agent never
- *   talks to the provider; the server does, so the agent needs no provider
- *   address, client ID or CA trust of its own.
+ * - Browser: `startWebLogin` → redirect to the provider → `finishWebLogin` at the callback. `state` is tied to the
+ *   browser by a short-lived cookie (login CSRF) and to the PKCE verifier held here in memory.
+ * - Desktop agent: `startDeviceLogin` / `pollDeviceLogin`. The agent never talks to the provider; the server does, so the
+ *   agent needs no provider address, client ID or CA trust of its own.
  */
 import crypto from 'node:crypto';
 
@@ -36,25 +34,23 @@ export const OIDC_STATE_COOKIE_NAME = 'vrcx_oidc_state';
 
 /**
  * @typedef {{
- *   issuer: string,
- *   clientId: string,
- *   redirectBase: string,
- *   group: string,
- *   name: string
+ *     issuer: string;
+ *     clientId: string;
+ *     redirectBase: string;
+ *     group: string;
+ *     name: string;
  * }} OidcConfig
  */
 
 /**
  * @param {NodeJS.ProcessEnv} [env]
  * @returns {OidcConfig | null} `null` when sign-in via a provider is off.
- * @throws {Error} when it is half configured, so a typo isn't silently "off".
+ * @throws {Error} When it is half configured, so a typo isn't silently "off".
  */
 export function loadOidcConfig(env = process.env) {
     const issuer = (env.VRCX_OIDC_ISSUER ?? '').trim().replace(/\/+$/, '');
     const clientId = (env.VRCX_OIDC_CLIENT_ID ?? '').trim();
-    const redirectBase = (env.VRCX_OIDC_REDIRECT_BASE ?? '')
-        .trim()
-        .replace(/\/+$/, '');
+    const redirectBase = (env.VRCX_OIDC_REDIRECT_BASE ?? '').trim().replace(/\/+$/, '');
     if (!issuer && !clientId && !redirectBase) {
         return null;
     }
@@ -111,7 +107,7 @@ function formPost(fields) {
     };
 }
 
-/** @type {Map<string, { at: number, doc: Record<string, any> }>} */
+/** @type {Map<string, { at: number; doc: Record<string, any> }>} */
 const discoveryCache = new Map();
 
 /**
@@ -123,16 +119,12 @@ export async function discover(config) {
     if (cached && Date.now() - cached.at < DISCOVERY_TTL_MS) {
         return cached.doc;
     }
-    const { status, body } = await fetchJson(
-        `${config.issuer}/.well-known/openid-configuration`
-    );
+    const { status, body } = await fetchJson(`${config.issuer}/.well-known/openid-configuration`);
     if (status !== 200 || !body) {
         throw new Error(`OIDC discovery failed (HTTP ${status})`);
     }
     if (body.issuer !== config.issuer) {
-        throw new Error(
-            `OIDC issuer mismatch: configured ${config.issuer}, provider says ${body.issuer}`
-        );
+        throw new Error(`OIDC issuer mismatch: configured ${config.issuer}, provider says ${body.issuer}`);
     }
     discoveryCache.set(config.issuer, { at: Date.now(), doc: body });
     return body;
@@ -141,6 +133,7 @@ export async function discover(config) {
 /**
  * Trusts the access token the provider just issued to us over TLS, and asks
  * the provider who it belongs to.
+ *
  * @param {OidcConfig} config
  * @param {string} accessToken
  * @returns {Promise<{ username: string }>}
@@ -168,7 +161,8 @@ export class OidcDenied extends Error {}
  * Logins that were started and not finished, by `state` (web) or device code
  * (desktop). In memory on purpose: losing them on a restart just means
  * clicking the button again.
- * @type {Map<string, { at: number, verifier?: string }>}
+ *
+ * @type {Map<string, { at: number; verifier?: string }>}
  */
 const pending = new Map();
 
@@ -187,7 +181,7 @@ function remember(key, value) {
 
 /**
  * @param {OidcConfig} config
- * @returns {Promise<{ url: string, state: string }>} where to send the
+ * @returns {Promise<{ url: string; state: string }>} Where to send the
  *   browser, and the `state` to bind to it with `OIDC_STATE_COOKIE_NAME`.
  */
 export async function startWebLogin(config) {
@@ -202,9 +196,7 @@ export async function startWebLogin(config) {
         redirect_uri: webRedirectUri(config),
         scope: SCOPE,
         state,
-        code_challenge: base64url(
-            crypto.createHash('sha256').update(verifier).digest()
-        ),
+        code_challenge: base64url(crypto.createHash('sha256').update(verifier).digest()),
         code_challenge_method: 'S256'
     }).toString();
     return { url: url.toString(), state };
@@ -212,7 +204,7 @@ export async function startWebLogin(config) {
 
 /**
  * @param {OidcConfig} config
- * @param {{ code: string | null, state: string | null, cookieState: string | undefined }} params
+ * @param {{ code: string | null; state: string | null; cookieState: string | undefined }} params
  * @returns {Promise<{ username: string }>}
  * @throws {OidcDenied | Error}
  */
@@ -237,9 +229,7 @@ export async function finishWebLogin(config, { code, state, cookieState }) {
         })
     );
     if (status !== 200 || !body?.access_token) {
-        throw new Error(
-            `token exchange failed (HTTP ${status}${body?.error ? `: ${body.error}` : ''})`
-        );
+        throw new Error(`token exchange failed (HTTP ${status}${body?.error ? `: ${body.error}` : ''})`);
     }
     return identifyUser(config, body.access_token);
 }
@@ -272,9 +262,9 @@ export async function startDeviceLogin(config) {
 
 /**
  * @param {OidcConfig} config
- * @param {string} deviceCode one handed out by `startDeviceLogin`
- * @returns {Promise<{ status: 'pending' | 'slow_down' } | { status: 'ok', username: string }>}
- * @throws {OidcDenied | Error} refused, expired or unknown
+ * @param {string} deviceCode One handed out by `startDeviceLogin`
+ * @returns {Promise<{ status: 'pending' | 'slow_down' } | { status: 'ok'; username: string }>}
+ * @throws {OidcDenied | Error} Refused, expired or unknown
  */
 export async function pollDeviceLogin(config, deviceCode) {
     // Only codes this server handed out: it isn't an open relay to the provider.
