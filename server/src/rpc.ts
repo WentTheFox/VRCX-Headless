@@ -63,6 +63,7 @@ import { getStoredUser } from './user-cache.ts';
 import { Gateway } from './db/gateway.ts';
 import { runInScope, Scope, settled } from './db/scopes.ts';
 import { isWrappedUserWrite } from './db/user-writes.ts';
+import { noteFavouritesWrite } from './ingest/favourites-refresh.ts';
 import { checkForWebBundleUpdate } from './web-bundle.ts';
 
 export type DispatchOptions = {
@@ -294,12 +295,24 @@ export async function dispatchRpc(
             record === undefined
                 ? undefined
                 : (result: unknown) => record({ ok: true, result: result === undefined ? null : result });
-        return settle((scope) => gateway.runInTransaction(scope, call, { beforeCommit }), {
-            waitForStatements,
-            committed: true
-        });
+        return afterDbWrite(
+            method,
+            await settle((scope) => gateway.runInTransaction(scope, call, { beforeCommit }), {
+                waitForStatements,
+                committed: true
+            })
+        );
     }
-    return settle(call, { waitForStatements });
+    const reply = await settle(call, { waitForStatements });
+    return target === 'db' ? afterDbWrite(method, reply) : reply;
+}
+
+/** What the server does after a client's database call has stored what it wrote. */
+function afterDbWrite<T extends { ok: boolean }>(method: string, reply: T): T {
+    if (reply.ok) {
+        noteFavouritesWrite(method);
+    }
+    return reply;
 }
 
 /**

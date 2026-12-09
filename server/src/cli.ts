@@ -30,6 +30,13 @@ import {
 import { assertSqliteVersion } from './db/sqlite-version.ts';
 import { buildServerVersion, buildUserAgent, readForkVersion, readVersion } from './globals.ts';
 import { installGroupInstanceRelay } from './group-instance-relay.ts';
+import {
+    createFavouritesRefresh,
+    installFavouritesRefresh,
+    loadFavouritesLoaders
+} from './ingest/favourites-refresh.ts';
+import { loadRestApplyFunctions } from './ingest/rest-apply.ts';
+import { installRestObserver } from './ingest/rest-observer.ts';
 import { setServerTotp } from './http-auth.ts';
 import { createHttpServer } from './http-server.ts';
 import { loadOidcConfig } from './oidc.ts';
@@ -68,6 +75,7 @@ import { installWebApi } from './webapi-init.ts';
 import { userRequest } from '../../vrcx/src/api';
 
 import { AppDebug } from '../../vrcx/src/services/appConfig.js';
+import { watchState } from '../../vrcx/src/services/watchState.js';
 import { closeWebSocket } from '../../vrcx/src/services/websocket.js';
 
 const noop = () => {};
@@ -231,6 +239,18 @@ async function bootstrapSession(
 ): Promise<Awaited<ReturnType<typeof mountHeadlessApp>>> {
     await installWebApi(handle, { userAgent: buildUserAgent(readVersion()) });
     return mountHeadlessApp();
+}
+
+/**
+ * Lets the server apply what clients fetch through it to its own stores, and
+ * reload its favourites when a client changes them.
+ */
+async function installRestObservation(stores: Awaited<ReturnType<typeof mountHeadlessApp>>['stores']) {
+    installRestObserver({
+        currentUserId: () => (watchState.isLoggedIn ? (stores.user.currentUser?.id ?? null) : null),
+        apply: await loadRestApplyFunctions()
+    });
+    installFavouritesRefresh(createFavouritesRefresh(await loadFavouritesLoaders()));
 }
 
 /**
@@ -886,6 +906,7 @@ async function main() {
             const bootstrapped = await bootstrapSession(handle);
             stores = bootstrapped.stores;
             installGroupInstanceRelay(globalThis.WebApi);
+            await installRestObservation(stores);
 
             // Must be attached *before* restoreSession(): the login can succeed
             // and the app then log itself out while we wait for the pipeline

@@ -18,6 +18,7 @@ A contract test compares something the fork relies on with what upstream's code 
 | Headless client boot   | `../headless-client-boot.integration.test.ts`                                                                                                                                                                                                  |
 | Manifest               | `../db-manifest.test.ts`: every facade method the server runs has one class in `shared/protocol/db-manifest.ts`; `../rpc-client-calls.test.ts`: every upstream `database.*` call is in it                                                      |
 | Friend-log types       | `friend-log-types.test.ts`: the types upstream passes to `addFriendLogHistory`, and `addFriendLogHistoryArray`'s one caller                                                                                                                    |
+| REST observation       | `rest-observation.test.ts`: every upstream call of an `apply…` function, and of the handlers the server applies answers with, is observed (with its argument as written), exempt or not observed                                               |
 
 The two boot tests run in `pnpm run test:integration`; the rest in `pnpm run test:server`.
 
@@ -27,7 +28,6 @@ Each is added with the feature whose table it checks:
 
 - with the row router: **Row router**;
 - with the pipeline relay: **Automatic requests**;
-- with REST observation: **REST observation**;
 - with server-side game-log ingest: **Game-log types**, **Ingest location**;
 - with the resync: **Login loaders**, **Alert sinks**;
 - with shared settings: **Settings table**, **Settings watchers**, **Config keys**;

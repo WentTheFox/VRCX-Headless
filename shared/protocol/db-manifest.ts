@@ -33,6 +33,9 @@ export type DbArgumentCheck =
     | 'getAvatarHistory'
     | 'deleteGameLogInstance';
 
+/** The local favourites table a `user` write changes, whose loader the server re-runs after a client's write. */
+export type FavouritesTable = 'friend' | 'world' | 'avatar';
+
 export type DbMethodEntry = {
     class: DbMethodClass;
     /** What a call a client may not make resolves to: `undefined`, or `[]` where the caller iterates the result. */
@@ -44,6 +47,7 @@ export type DbMethodEntry = {
     /** The method returns the row it inserted (or, for the bulk writer, an array of them). */
     returnsRow?: boolean;
     check?: DbArgumentCheck;
+    favourites?: FavouritesTable;
 };
 
 /**
@@ -58,6 +62,9 @@ const READ: DbMethodEntry = Object.freeze({ class: 'read' });
 const USER: DbMethodEntry = Object.freeze({ class: 'user' });
 const SERVER: DbMethodEntry = Object.freeze({ class: 'server' });
 const MAINTENANCE: DbMethodEntry = Object.freeze({ class: 'maintenance' });
+const FRIEND_FAVOURITES: DbMethodEntry = Object.freeze({ class: 'user', favourites: 'friend' });
+const WORLD_FAVOURITES: DbMethodEntry = Object.freeze({ class: 'user', favourites: 'world' });
+const AVATAR_FAVOURITES: DbMethodEntry = Object.freeze({ class: 'user', favourites: 'avatar' });
 const EVENT: DbMethodEntry = Object.freeze({ class: 'event', empty: 'undefined' });
 
 /** Writers the desktop's game log reaches: `user` until the server ingests log lines, then `event`. */
@@ -212,20 +219,20 @@ export const DB_MANIFEST: Readonly<Record<string, DbMethodEntry>> = Object.freez
     setAvatarMemo: USER,
     deleteAvatarMemo: USER,
     // Favourites
-    addAvatarToFavorites: USER,
-    addWorldToFavorites: USER,
+    addAvatarToFavorites: AVATAR_FAVOURITES,
+    addWorldToFavorites: WORLD_FAVOURITES,
     addPrintToFavorites: USER,
-    removeAvatarFromFavorites: USER,
-    removeWorldFromFavorites: USER,
+    removeAvatarFromFavorites: AVATAR_FAVOURITES,
+    removeWorldFromFavorites: WORLD_FAVOURITES,
     removePrintFromFavorites: USER,
-    addFriendToLocalFavorites: USER,
-    removeFriendFromLocalFavorites: USER,
-    deleteAvatarFavoriteGroup: USER,
-    deleteWorldFavoriteGroup: USER,
-    deleteFriendFavoriteGroup: USER,
-    renameAvatarFavoriteGroup: USER,
-    renameWorldFavoriteGroup: USER,
-    renameFriendFavoriteGroup: USER,
+    addFriendToLocalFavorites: FRIEND_FAVOURITES,
+    removeFriendFromLocalFavorites: FRIEND_FAVOURITES,
+    deleteAvatarFavoriteGroup: AVATAR_FAVOURITES,
+    deleteWorldFavoriteGroup: WORLD_FAVOURITES,
+    deleteFriendFavoriteGroup: FRIEND_FAVOURITES,
+    renameAvatarFavoriteGroup: AVATAR_FAVOURITES,
+    renameWorldFavoriteGroup: WORLD_FAVOURITES,
+    renameFriendFavoriteGroup: FRIEND_FAVOURITES,
     // Avatar tags
     addAvatarTag: USER,
     removeAvatarTag: USER,

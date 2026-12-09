@@ -21,12 +21,20 @@
  * and its Discord-id table, but only those fetched from the VRChat API origin
  * the server uses (`vrchat-origin.ts`) without leaving it on any hop: a
  * client's request can reach any host, which could otherwise plant
- * rows that every client and the public API then read.
+ * rows that every client and the public API then read. The same answers are
+ * classified for REST observation (`ingest/rest-observer.ts`): one a client
+ * fetched is applied to the server's own stores as well.
+ *
+ * Identical `GET`s in flight at the same moment, the server's own included,
+ * share one request: several clients catching up together then cost one
+ * fetch per page. There is no cache beyond that; an answer is never reused
+ * once it has arrived, so it cannot be stale after a write.
  */
 import { recordFromResponseBody } from '../discord-ids.ts';
 import { recordFromResponse as recordEntityFromResponse } from '../entity-cache.ts';
 import { recordFromResponse as recordUserFromResponse } from '../user-cache.ts';
 import { runAsSeparateCaller } from '../db/scopes.ts';
+import { observeResponse } from '../ingest/rest-observer.ts';
 import { log } from '../log.ts';
 import { currentCaller, SERVER_CALLER } from '../rpc-caller.ts';
 import type { ExecutePolicy } from '../rpc-access.ts';
@@ -124,6 +132,28 @@ function typedPasswordLogin(options: Record<string, any>, headers: Record<string
     return login && login.password && login.password !== PASSWORD_PLACEHOLDER ? login : null;
 }
 
+/**
+ * The key identical `GET`s share a request under, or null for a request that
+ * is never shared: anything but a plain `GET`, and a login, whose cookies
+ * and password are its own.
+ */
+function sharedRequestKey(options: Record<string, any>): string | null {
+    if (String(options.method ?? 'GET').toUpperCase() !== 'GET' || options.body !== undefined) {
+        return null;
+    }
+    if (UPLOAD_FLAGS.some((flag) => options[flag])) {
+        return null;
+    }
+    const headers = parseHeaders(options.headers);
+    if (authorizationOf(headers) !== undefined) {
+        return null;
+    }
+    const sorted = Object.entries(headers)
+        .map(([name, value]) => [name.toLowerCase(), String(value)])
+        .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return JSON.stringify([String(options.url), sorted]);
+}
+
 function parseHeaders(headers: unknown): Record<string, string> {
     if (!headers || typeof headers !== 'object') {
         return {};
@@ -180,6 +210,8 @@ export class WebApiShim {
      * answer that named one, or null once the session may have changed since.
      */
     #sessionUser: { origin: string; id: string } | null = null;
+    /** Identical `GET`s in flight, by {@link sharedRequestKey}; each leaves when it settles. */
+    #inFlight: Map<string, Promise<ExecuteResult>> = new Map();
 
     constructor({ cookies, userAgent }: { cookies: import('../cookies.ts').CookieStore; userAgent: string }) {
         this.#cookies = cookies;
@@ -192,6 +224,29 @@ export class WebApiShim {
      *   saved-password placeholder
      */
     async Execute(options: Record<string, any>, rpcPolicy?: ExecutePolicy): Promise<ExecuteResult> {
+        const key = sharedRequestKey(options ?? {});
+        if (key === null) {
+            return this.#execute(options, rpcPolicy);
+        }
+        // A client joining a request already in flight is still held to where its own request may go.
+        const refusal = rpcPolicy?.checkUrl(String(options.url));
+        if (refusal) {
+            return { Item1: -1, Item2: refusal };
+        }
+        const pending = this.#inFlight.get(key);
+        if (pending !== undefined) {
+            return pending;
+        }
+        const request = this.#execute(options, rpcPolicy).finally(() => {
+            if (this.#inFlight.get(key) === request) {
+                this.#inFlight.delete(key);
+            }
+        });
+        this.#inFlight.set(key, request);
+        return request;
+    }
+
+    async #execute(options: Record<string, any>, rpcPolicy?: ExecutePolicy): Promise<ExecuteResult> {
         try {
             const upload = UPLOAD_FLAGS.find((flag) => options?.[flag]);
             if (upload) {
@@ -207,7 +262,7 @@ export class WebApiShim {
             }
             const apiOrigin = vrchatApiOrigin();
             const trusted = stayedOnOrigin && apiOrigin !== null && URL.parse(finalUrl)?.origin === apiOrigin;
-            return this.#observe(options, result, { finalUrl, trusted });
+            return this.#observe(options, result, { finalUrl, trusted, stayedOnOrigin });
         } catch (err) {
             // Mirrors the catch-all at Dotnet/WebApi.cs:499.
             return { Item1: -1, Item2: describeFetchError(err) };
@@ -461,16 +516,19 @@ export class WebApiShim {
      * VRChat API origin on every hop is `trusted`; any other host could
      * answer `users/usr_…` with a user of its own making. The caches classify
      * the URL actually fetched, not the one asked for. Fire-and-forget; never
-     * affects the response.
+     * affects the response. REST observation applies its own origin rule to
+     * the same facts, and runs once per request sent, however many callers
+     * share it.
      */
     #observe(
         options: Record<string, any>,
         result: ExecuteResult,
-        { finalUrl, trusted }: { finalUrl: string; trusted: boolean }
+        { finalUrl, trusted, stayedOnOrigin }: { finalUrl: string; trusted: boolean; stayedOnOrigin: boolean }
     ): ExecuteResult {
         if (!trusted) {
             return result;
         }
+        observeResponse(options, finalUrl, result, stayedOnOrigin);
         const fetched = { ...options, url: finalUrl };
         // Callers of their own, so the request's caller never waits for or fails on these writes.
         runAsSeparateCaller(() => {
