@@ -289,12 +289,12 @@ export type Route = {
 
 const MAX_IDS = 50;
 
-/** @param friend A friend store context */
 /** A JSON body's number, read with the same bounds as a query parameter. */
 function numberParam(value: unknown, fallback: number, max: number) {
     return intParam(typeof value === 'number' ? String(value) : null, fallback, max);
 }
 
+/** @param friend A friend store context */
 function publicFriend(friend: any) {
     const user = friend.ref;
     return {

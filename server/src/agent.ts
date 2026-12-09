@@ -38,7 +38,9 @@ import { log } from './log.ts';
 const CALL_TIMEOUT_MS = 10_000;
 
 class DesktopAgent extends EventEmitter {
-    socket: import('ws').WebSocket;
+    // Without ws's types the socket is `any`; the null says it is cleared on close.
+    // oxlint-disable-next-line typescript/no-redundant-type-constituents
+    socket: import('ws').WebSocket | null;
     pending: Map<string, { resolve: (value: any) => void; reject: (err: Error) => void; timer: NodeJS.Timeout }>;
     lastSeenAt: any;
 
@@ -91,8 +93,9 @@ class DesktopAgent extends EventEmitter {
     #handleMessage(data: import('node:buffer').Buffer | ArrayBuffer | Buffer[]) {
         let message: { requestId?: unknown; ok?: unknown; result?: unknown; error?: unknown };
         try {
-            // `ws` hands over a Buffer by default, but its types also allow
-            // fragments and an ArrayBuffer, neither of which toString() reads.
+            // `ws` hands over a Buffer unless its `binaryType` is changed, which
+            // this server does not do; read the other two forms its types allow
+            // anyway, since toString() reads neither.
             message = JSON.parse(
                 (Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data as ArrayBuffer)).toString()
             );
