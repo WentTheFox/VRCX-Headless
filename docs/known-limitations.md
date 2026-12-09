@@ -36,6 +36,7 @@ Additive; upstream's updater code is untouched. Code: `src-electron/forkUpdater.
 `server/src/web-bundle.ts` lets PATCH releases reach browser clients without a redeploy. The server installs the newest compatible release's `VRCX-Headless-Web_<version>.tar.gz` into `<VRCX_DATA_DIR>/web-client/` (`current/`, `previous/`, `current.json`) and serves it in preference to the image's `build/html-web`, which stays the fallback. Covered by `server/test/web-bundle.test.ts`:
 
 - Same rule as the desktop updater: only a strictly newer PATCH under the server's `<major>.<minor>`; a bundle from an earlier MINOR is replaced even with a higher PATCH.
+- An installed bundle is served only while its tag has the server's `<major>.<minor>`. After a redeploy to another MINOR, a rollback, or with an unreadable `current.json`, `current/` and `previous/` are skipped and the image's bundle is served until the next check installs a matching one (logged once at `info`).
 - The `sha256:` digest is mandatory and checked before extraction.
 - Strict extraction: no `..`, absolute or drive paths, backslashes, links or device nodes; size and entry caps; end-of-archive marker required; any violation refuses the bundle.
 - No timer: it checks on `GET /api/update-info`, the `update` RPC and `serve` startup, reusing the 30-minute cache; `vrcx-server update-web-bundle [--force]` runs it by hand, and `VRCX_WEB_BUNDLE_UPDATE=0` turns off the automatic checks.

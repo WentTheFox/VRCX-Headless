@@ -60,7 +60,7 @@ import { dispatchRpc } from './rpc.ts';
 import { runAsRpcClient } from './rpc-caller.ts';
 import { checkForUpdateSafe } from './update-check.ts';
 import { getUpdateInfo } from './update-release.ts';
-import { checkForWebBundleUpdate, getWebClientRoots, readInstalledWebBundle } from './web-bundle.ts';
+import { checkForWebBundleUpdate, getWebClientRoots, readServedWebBundle } from './web-bundle.ts';
 import { generateTotpSecret, totpProvisioningUri, verifyTotpCode } from './totp.ts';
 
 /** Every route that only exists for the 6-digit code. */
@@ -1156,7 +1156,7 @@ async function handleRequest(
                     message: err instanceof Error ? err.message : String(err)
                 });
             });
-            sendJson(res, 200, { ...info, webClient: readInstalledWebBundle() });
+            sendJson(res, 200, { ...info, webClient: readServedWebBundle() });
         } catch (err) {
             // e.g. an invalid VRCX_UPDATE_REPO / saved repo — report it,
             // don't silently check somewhere else.

@@ -19,7 +19,10 @@
  * Which releases it accepts: only a strictly newer PATCH under the server's
  * own `<vrcx-date>.<minor>` (what `getUpdateInfo()` in `update-release.ts`
  * already resolves), because that is the scheme's own definition of "no
- * server change needed". A MINOR release still means "redeploy me".
+ * server change needed". A MINOR release still means "redeploy me". For the
+ * same reason an installed bundle is served only while it matches the
+ * server's MINOR: after a redeploy to another MINOR (or a rollback) the
+ * image's bundle is served until the next check installs a matching one.
  *
  * Integrity: the GitHub release asset's `sha256:` digest is mandatory and
  * checked before anything is extracted or swapped into place. Extraction is
@@ -37,12 +40,21 @@
  * automatic path entirely (the CLI still works).
  */
 import { createHash } from 'node:crypto';
-import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+    createWriteStream,
+    existsSync,
+    mkdirSync,
+    readFileSync,
+    renameSync,
+    rmSync,
+    statSync,
+    writeFileSync
+} from 'node:fs';
 import https from 'node:https';
 import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
 
-import { repoRoot } from './globals.ts';
+import { buildServerVersion, readForkVersion, readVersion, repoRoot } from './globals.ts';
 import { log } from './log.ts';
 import { resolveAppDataDirectory } from './paths.ts';
 import { getUpdateInfo } from './update-release.ts';
@@ -98,20 +110,85 @@ export function readInstalledWebBundle(): { tag: string; digest: string; asset: 
     return null;
 }
 
+let serverVersionCache: string | null = null;
+
+/** This server's version, read once: its files do not change while it runs. */
+function runningServerVersion(): string {
+    serverVersionCache ??= buildServerVersion(readForkVersion(), readVersion());
+    return serverVersionCache;
+}
+
+/** The last decision of {@link isInstalledBundleServable}, for the state file as it was then. */
+let servableCache: { key: string; servable: boolean } | null = null;
+
+/**
+ * Whether the installed bundle was built for this server's MAJOR.MINOR. A
+ * bundle of another MINOR (one left from before a redeploy, or the server
+ * rolled back underneath it) may call RPC methods or expect stream frames
+ * this server does not have; until the next update check replaces it, the
+ * image's own bundle is served. An unreadable state counts as a mismatch.
+ *
+ * Asked on every request, so the answer is kept until the state file changes.
+ *
+ * @param serverVersion `buildServerVersion()`, e.g. `20261114.10.0`
+ */
+function isInstalledBundleServable(serverVersion: string): boolean {
+    const statePath = path.join(webBundleRoot(), STATE_FILE_NAME);
+    let stamp = 'missing';
+    try {
+        const stat = statSync(statePath);
+        stamp = `${stat.mtimeMs}:${stat.size}`;
+    } catch {
+        // No state file: the bundle's version is unknown.
+    }
+    const key = `${statePath}|${stamp}|${serverVersion}`;
+    if (servableCache?.key === key) {
+        return servableCache.servable;
+    }
+    const tag = readInstalledWebBundle()?.tag ?? null;
+    const installed = tag === null ? null : parseForkTag(tag);
+    const server = parseForkTag(serverVersion);
+    const servable = !!installed && !!server && installed.major === server.major && installed.minor === server.minor;
+    if (!servable && existsSync(path.join(webBundleRoot(), 'current'))) {
+        log.info(
+            `Not serving the installed web client (${tag ?? 'version unknown'}): it is not for this server's ${serverVersion}. Serving the image's until an update replaces it.`
+        );
+    }
+    servableCache = { key, servable };
+    return servable;
+}
+
+/**
+ * The installed bundle's metadata when it is the one being served, else
+ * `null`: nothing installed, or a bundle of another MINOR skipped for the
+ * image's own. What `/api/update-info` reports as `webClient`.
+ *
+ * @param serverVersion This server's version, from `server/VERSION` and `vrcx/Version` when left out
+ */
+export function readServedWebBundle(serverVersion = runningServerVersion()): ReturnType<typeof readInstalledWebBundle> {
+    return isInstalledBundleServable(serverVersion) ? readInstalledWebBundle() : null;
+}
+
 /**
  * Directories `serveWebClient()` searches, in order: the installed bundle,
  * the previous bundle (still needed by a browser that loaded the old
  * `index.html` a moment before the swap), then the one baked into the image.
+ * The first two only when the installed bundle is of this server's MINOR;
+ * `previous/` belongs to the same line, so it goes with `current/`.
+ *
+ * @param serverVersion This server's version, from `server/VERSION` and `vrcx/Version` when left out
  */
-export function getWebClientRoots(): string[] {
+export function getWebClientRoots(serverVersion = runningServerVersion()): string[] {
     const roots = [];
-    for (const name of ['current', 'previous']) {
-        const dir = path.join(webBundleRoot(), name);
-        // `previous` has no index.html requirement of its own: it is only a
-        // fallback for chunks, and a half-purged leftover must not hide a
-        // working `current/`.
-        if (existsSync(dir)) {
-            roots.push(dir);
+    if (isInstalledBundleServable(serverVersion)) {
+        for (const name of ['current', 'previous']) {
+            const dir = path.join(webBundleRoot(), name);
+            // `previous` has no index.html requirement of its own: it is only a
+            // fallback for chunks, and a half-purged leftover must not hide a
+            // working `current/`.
+            if (existsSync(dir)) {
+                roots.push(dir);
+            }
         }
     }
     if (existsSync(path.join(BUNDLED_WEB_CLIENT_DIR, 'index.html'))) {

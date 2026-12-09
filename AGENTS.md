@@ -77,7 +77,7 @@ This is headless mode. The Electron client also has a **local mode** (`VRCX_Desk
 | VRChat pipeline WebSocket | **server** | Frames re-broadcast to clients verbatim |
 | Polling daemon (`updateLoop`) | **server** | Runs once, not per client |
 | Settings (`configRepository`) | **server** | Shared across devices; the server's own keys are hidden from clients (`server/src/rpc-access.ts`) |
-| Served web client bundle | **server**, installed at runtime | `server/src/web-bundle.ts` pulls a newer PATCH's bundle from release assets; the image's `build/html-web` is the fallback (§9) |
+| Served web client bundle | **server**, installed at runtime | `server/src/web-bundle.ts` pulls a newer PATCH's bundle from release assets and serves only a bundle of the server's own MINOR; the image's `build/html-web` is the fallback (§9) |
 | Rendering, dialogs, search, dashboards | **client** | |
 | Game log, VR overlay, Discord RPC, registry, screenshots, game launch | **desktop client** | Provided to the server over the agent channel |
 | `VRCXStorage` (`VRCX.json`) | **desktop client** | Machine-local (window geometry etc.) |
