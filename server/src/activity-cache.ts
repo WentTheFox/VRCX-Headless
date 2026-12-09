@@ -28,7 +28,7 @@ export const ACTIVITY_SESSION_RULES_KEY = 'VRCXHeadless_ActivitySessionRules';
  * Empties every activity cache table, for every user.
  */
 export function clearActivityCache(
-    sqlite: import('./shims/sqlite.ts').SQLiteShim
+    sqlite: import('./db/connection.ts').SQLiteShim
 ): { name: string; cleared: number }[] {
     const tableNames = sqlite
         .Execute(
@@ -52,7 +52,7 @@ export function clearActivityCache(
  * @returns Whether it was cleared
  */
 export async function resetActivityCacheIfRulesChanged(handle: {
-    sqlite: import('./shims/sqlite.ts').SQLiteShim;
+    sqlite: import('./db/connection.ts').SQLiteShim;
     configRepository: any;
 }): Promise<boolean> {
     const stored = await handle.configRepository.getString(ACTIVITY_SESSION_RULES_KEY, '');

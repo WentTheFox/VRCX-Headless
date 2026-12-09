@@ -1,5 +1,5 @@
 /**
- * `server/src/db-backup.ts` - the rotating, gzip-compressed startup safety
+ * `server/src/db/backup.ts` - the rotating, gzip-compressed startup safety
  * copy of `VRCX.sqlite3`. The load-bearing properties are that the snapshot
  * contains data still sitting in the WAL (the database normally runs in WAL
  * mode) and that the copy is compressed while remaining restorable with a
@@ -20,7 +20,7 @@ import {
     backupDatabaseBeforeStartup,
     backupDirectoryFor,
     resolveBackupCount
-} from '../src/db-backup.ts';
+} from '../src/db/backup.ts';
 
 let dir: string;
 let databasePath: string;

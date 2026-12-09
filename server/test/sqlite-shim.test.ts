@@ -9,8 +9,8 @@ import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { PacedSQLite } from '../src/shims/sqlite-pacer.ts';
-import { fenceSQLite, resetSQLiteFence, SQLiteShim } from '../src/shims/sqlite.ts';
+import { PacedSQLite } from '../src/db/sqlite-pacer.ts';
+import { fenceSQLite, resetSQLiteFence, SQLiteShim } from '../src/db/connection.ts';
 
 describe('SQLiteShim', () => {
     let sqlite: SQLiteShim;

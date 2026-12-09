@@ -2,7 +2,7 @@
  * A single-writer lock for `VRCX.sqlite3`, held by whichever long-running
  * process (`serve`, `pipeline`) currently owns the VRChat pipeline
  * connection. SQLite/WAL itself gives no exclusivity signal to build this
- * on — `server/src/shims/sqlite.ts` deliberately uses `locking_mode=NORMAL`
+ * on — `server/src/db/connection.ts` deliberately uses `locking_mode=NORMAL`
  * (ported from `Dotnet/SQLite.cs`'s own connection string) so short-lived
  * commands (`query`, `tables`, `info`) can coexist with a running `serve`;
  * `node:sqlite` has no `SQLITE_OPEN_EXCLUSIVE` equivalent either. So this is

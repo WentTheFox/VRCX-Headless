@@ -15,7 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { rpcCall as desktopRpcCall } from '../../client-desktop/shims/agent-rpc.ts';
 import { rpcCall as webRpcCall } from '../../client-web/shims/rpc-client.ts';
-import { migrate, openDatabase } from '../src/db.ts';
+import { migrate, openDatabase } from '../src/db/database.ts';
 import { setServerTotp } from '../src/http-auth.ts';
 import { createHttpServer } from '../src/http-server.ts';
 import { decodeRpcValue, encodeRpcValue } from '../src/rpc-codec.ts';

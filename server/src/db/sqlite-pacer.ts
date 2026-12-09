@@ -118,7 +118,7 @@ export function scopeDatabaseCalls(database: Record<string, unknown>) {
 }
 
 export class PacedSQLite {
-    #target: import('./sqlite.ts').SQLiteShim;
+    #target: import('./connection.ts').SQLiteShim;
     #budgetMs;
     #stallMs;
     #now;
@@ -143,7 +143,7 @@ export class PacedSQLite {
     #expired: WeakSet<Record<string, any>> = new WeakSet();
 
     constructor(
-        target: import('./sqlite.ts').SQLiteShim,
+        target: import('./connection.ts').SQLiteShim,
         {
             budgetMs = SLICE_BUDGET_MS,
             stallMs = TRANSACTION_STALL_MS,

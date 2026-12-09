@@ -13,7 +13,7 @@ import path from 'node:path';
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { openDatabase } from '../src/db.ts';
+import { openDatabase } from '../src/db/database.ts';
 import { scheduleSessionRestoreRetries, startUpdateLoopOnce, superviseSession, watchState } from '../src/session.ts';
 
 describe('scheduleSessionRestoreRetries', () => {

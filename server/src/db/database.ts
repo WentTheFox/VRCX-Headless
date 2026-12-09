@@ -7,15 +7,15 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { loadDiscordIds } from './discord-ids.ts';
-import { installEntityCacheBackfill } from './entity-cache-backfill.ts';
-import { installFeedDedup } from './feed-dedup.ts';
-import { installSeenAvatars } from './seen-avatars.ts';
-import { repoRoot } from './globals.ts';
-import { log } from './log.ts';
-import { resolveDatabasePath } from './paths.ts';
-import { scopeDatabaseCalls } from './shims/sqlite-pacer.ts';
-import { installSQLiteGlobal, SQLiteShim } from './shims/sqlite.ts';
+import { loadDiscordIds } from '../discord-ids.ts';
+import { installEntityCacheBackfill } from '../entity-cache-backfill.ts';
+import { installFeedDedup } from '../feed-dedup.ts';
+import { installSeenAvatars } from '../seen-avatars.ts';
+import { repoRoot } from '../globals.ts';
+import { log } from '../log.ts';
+import { resolveDatabasePath } from '../paths.ts';
+import { scopeDatabaseCalls } from './sqlite-pacer.ts';
+import { installSQLiteGlobal, SQLiteShim } from './connection.ts';
 
 /**
  * Target schema version, as hardcoded in `updateDatabaseVersion()` in
@@ -74,14 +74,14 @@ export async function openDatabase(
     // Imported *after* `window.SQLite` exists. These are the real upstream
     // modules; the alias map in server/aliases.ts swaps out their browser-only
     // dependencies at resolution time.
-    const { database, dbVars } = await import('../../vrcx/src/services/database/index.js');
-    const { default: configRepository } = await import('../../vrcx/src/services/config.js');
+    const { database, dbVars } = await import('../../../vrcx/src/services/database/index.js');
+    const { default: configRepository } = await import('../../../vrcx/src/services/config.js');
     installFeedDedup(database, dbVars);
     // After the dedup wrapper, so a collapsed duplicate event still upserts once.
     installSeenAvatars(database, dbVars);
     installEntityCacheBackfill(database, dbVars);
     // Outermost: a transaction belongs to the facade call that began it
-    // (`sqlite-pacer.js`), so the wrappers above run inside that call too.
+    // (`sqlite-pacer.ts`), so the wrappers above run inside that call too.
     scopeDatabaseCalls(database);
     if (options.readOnly !== true) {
         await loadDiscordIds();

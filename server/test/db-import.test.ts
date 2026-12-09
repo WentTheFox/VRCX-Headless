@@ -1,5 +1,5 @@
 /**
- * `server/src/db-import.ts` - the desktop client's one-time database transfer.
+ * `server/src/db/import.ts` - the desktop client's one-time database transfer.
  * The load-bearing properties: a bad upload never reaches the live database,
  * and applying one keeps the server's own secrets (otherwise every client
  * token and API key dies) and takes a backup first.
@@ -14,7 +14,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { backupDirectoryFor } from '../src/db-backup.ts';
+import { backupDirectoryFor } from '../src/db/backup.ts';
 import {
     SERVER_OWNED_CONFIG_KEYS,
     configRowKey,
@@ -26,7 +26,7 @@ import {
     resolveImportMaxBytes,
     stageImportFile,
     validateImportFile
-} from '../src/db-import.ts';
+} from '../src/db/import.ts';
 
 const TARGET = 18;
 

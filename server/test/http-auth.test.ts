@@ -10,7 +10,7 @@ import path from 'node:path';
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { openDatabase } from '../src/db.ts';
+import { openDatabase } from '../src/db/database.ts';
 import {
     checkTotpCode,
     createSession,
@@ -112,7 +112,7 @@ describe('revoked sessions', () => {
 
             // A new process: fresh modules, so nothing is remembered in memory.
             vi.resetModules();
-            const db = await import('../src/db.ts');
+            const db = await import('../src/db/database.ts');
             const auth = await import('../src/http-auth.ts');
             const secondHandle = await db.openDatabase({ databasePath });
             await secondHandle.configRepository.init();

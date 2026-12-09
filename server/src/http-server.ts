@@ -23,7 +23,7 @@ import { WebSocketServer } from 'ws';
 import { desktopAgent } from './agent.ts';
 import { API_KEYS_PAGE } from './api-keys-page.ts';
 import { createApiKey, listApiKeys, revokeApiKey, SCOPES } from './api-keys.ts';
-import { ImportError, receiveImport } from './db-import.ts';
+import { ImportError, receiveImport } from './db/import.ts';
 import { groupInstanceRelay } from './group-instance-relay.ts';
 import {
     checkTotpCode,
@@ -336,7 +336,7 @@ function expiredSessionCookieHeader(secure: boolean): string {
  *   response that sets it also hands the value back in a JS-readable body.
  */
 async function sendNewSession(
-    handle: import('./db.ts').DatabaseHandle,
+    handle: import('./db/database.ts').DatabaseHandle,
     res: http.ServerResponse,
     secure: boolean,
     includeToken: boolean
@@ -359,7 +359,7 @@ function sendSession(res: http.ServerResponse, token: string, secure: boolean, i
  * cookie moments later gets the same new one.
  */
 async function sendRefreshedSession(
-    handle: import('./db.ts').DatabaseHandle,
+    handle: import('./db/database.ts').DatabaseHandle,
     res: http.ServerResponse,
     oldToken: string | undefined,
     secure: boolean,
@@ -393,7 +393,7 @@ function sendOidcError(res: http.ServerResponse, status: number, message: string
  * Provider sign-in routes. Returns false for a path it doesn't handle.
  */
 async function handleOidcRoute(
-    handle: import('./db.ts').DatabaseHandle,
+    handle: import('./db/database.ts').DatabaseHandle,
     req: http.IncomingMessage,
     res: http.ServerResponse,
     secure: boolean,
@@ -518,7 +518,7 @@ async function handleOidcRoute(
  *   request was secure. Also makes the Origin check of cookie requests
  *   compare with `X-Forwarded-Proto` and `X-Forwarded-Host`.
  * @param options.onImportStaged Called once a database import
- *   (`PUT /api/import`, db-import.ts) is staged and answered; `serve` shuts
+ *   (`PUT /api/import`, db/import.ts) is staged and answered; `serve` shuts
  *   down so the staged file is swapped in on the next start.
  * @param options.ready Resolves once the database is open
  *   and the app is mounted. When given, the listener may start earlier
@@ -543,7 +543,10 @@ export interface HttpServerOptions {
     [key: string]: any;
 }
 
-export async function createHttpServer(handle: import('./db.ts').DatabaseHandle, options: HttpServerOptions = {}) {
+export async function createHttpServer(
+    handle: import('./db/database.ts').DatabaseHandle,
+    options: HttpServerOptions = {}
+) {
     const ready: Promise<void> | null = options.ready ?? null;
     // Unlike phase 3's original password-auth design, an unconfigured
     // server is allowed to start: /api/totp/setup and /api/totp/confirm
@@ -836,7 +839,7 @@ export async function createHttpServer(handle: import('./db.ts').DatabaseHandle,
 }
 
 async function handleRequest(
-    handle: import('./db.ts').DatabaseHandle,
+    handle: import('./db/database.ts').DatabaseHandle,
     req: http.IncomingMessage,
     res: http.ServerResponse,
     secure: boolean,
@@ -1077,7 +1080,7 @@ async function handleRequest(
     }
 
     // The desktop client's one-time "switch to headless" transfer of its local
-    // database (db-import.ts). Streamed, so it bypasses readJsonBody's limits.
+    // database (db/import.ts). Streamed, so it bypasses readJsonBody's limits.
     // Bearer only, as the desktop sends it: a web page must not be able to
     // replace the server's database.
     if (req.method === 'PUT' && url.pathname === '/api/import') {

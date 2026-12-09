@@ -1,5 +1,5 @@
 /**
- * `window.SQLite` is time-sliced (server/src/shims/sqlite-pacer.ts): upstream
+ * `window.SQLite` is time-sliced (server/src/db/sqlite-pacer.ts): upstream
  * loops fire one database call per friend without yielding, and behind
  * `node:sqlite` such a loop held the event loop for 11.8 s at login on a
  * 2,000-friend account. The clock is injected so the slicing is deterministic.
@@ -7,8 +7,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { log } from '../src/log.ts';
-import { PacedSQLite, runAsSeparateCaller, scopeDatabaseCalls } from '../src/shims/sqlite-pacer.ts';
-import { SQLiteShim } from '../src/shims/sqlite.ts';
+import { PacedSQLite, runAsSeparateCaller, scopeDatabaseCalls } from '../src/db/sqlite-pacer.ts';
+import { SQLiteShim } from '../src/db/connection.ts';
 
 /** Every read of the clock moves it on by `step` ms. */
 function steppingClock(step) {

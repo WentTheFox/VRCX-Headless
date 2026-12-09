@@ -11,7 +11,7 @@ import path from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { migrate, openDatabase, readTargetDatabaseVersion } from '../src/db.ts';
+import { migrate, openDatabase, readTargetDatabaseVersion } from '../src/db/database.ts';
 
 const TEST_USER_ID = 'usr_12345678-1234-1234-1234-123456789abc';
 const EXPECTED_USER_PREFIX = 'usr12345678123412341234123456789abc';

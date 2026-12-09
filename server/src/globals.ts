@@ -717,7 +717,7 @@ export function installUnhandledRejectionReporting() {
  * All three platform flags are false on the server: it is neither the
  * CEF/Windows build, the Electron/Linux build, nor the browser build.
  * `src/services/sqlite.js` branches only on `LINUX`, so this selects the
- * plain `SQLite.Execute` path; the shim in ./shims/sqlite.ts implements
+ * plain `SQLite.Execute` path; the shim in ./db/connection.ts implements
  * `ExecuteJson` too, so either value works. `WEB` was missing here entirely
  * until found live (2026-08-25): `src/stores/settings/general.js`'s
  * `initGeneralSettings()` reads it as a bare `if (!WEB)` guard around

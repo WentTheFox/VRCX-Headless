@@ -10,7 +10,7 @@ import path from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { openDatabase } from '../src/db.ts';
+import { openDatabase } from '../src/db/database.ts';
 import { SESSION_TTL_MS, setServerTotp } from '../src/http-auth.ts';
 import { createHttpServer } from '../src/http-server.ts';
 import { PASSWORD_PLACEHOLDER } from '../src/saved-credentials.ts';

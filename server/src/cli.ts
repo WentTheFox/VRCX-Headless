@@ -16,9 +16,9 @@ import path from 'node:path';
 
 import { clearActivityCache, resetActivityCacheIfRulesChanged } from './activity-cache.ts';
 import { mountHeadlessApp } from './app.ts';
-import { backupDatabaseBeforeStartup, resolveBackupCount } from './db-backup.ts';
-import { applyPendingImport, hasPendingImport, ImportError, IMPORT_EXIT_CODE, stageImportFile } from './db-import.ts';
-import { migrate, openDatabase, readTargetDatabaseVersion } from './db.ts';
+import { backupDatabaseBeforeStartup, resolveBackupCount } from './db/backup.ts';
+import { applyPendingImport, hasPendingImport, ImportError, IMPORT_EXIT_CODE, stageImportFile } from './db/import.ts';
+import { migrate, openDatabase, readTargetDatabaseVersion } from './db/database.ts';
 import { buildServerVersion, buildUserAgent, readForkVersion, readVersion } from './globals.ts';
 import { installGroupInstanceRelay } from './group-instance-relay.ts';
 import { setServerTotp } from './http-auth.ts';
@@ -40,7 +40,7 @@ import {
     waitForPipelineConnected,
     wsState
 } from './session.ts';
-import { fenceSQLite, flushPacedSQLite } from './shims/sqlite.ts';
+import { fenceSQLite, flushPacedSQLite } from './db/connection.ts';
 import { generateTotpSecret, totpProvisioningUri, verifyTotpCode } from './totp.ts';
 import { checkForUpdate } from './update-check.ts';
 import { publicOriginFromEnv } from './request-origin.ts';
@@ -206,7 +206,7 @@ function parseArgs(argv: string[]) {
  * mounted app so `login()`/`autoLoginAfterMounted()`/etc. can actually run.
  */
 async function bootstrapSession(
-    handle: import('./db.ts').DatabaseHandle
+    handle: import('./db/database.ts').DatabaseHandle
 ): Promise<Awaited<ReturnType<typeof mountHeadlessApp>>> {
     installWebApi(handle, { userAgent: buildUserAgent(readVersion()) });
     return mountHeadlessApp();
@@ -241,7 +241,7 @@ function resolveTrustProxy(flags: Record<string, any>): boolean {
     return process.env.VRCX_SERVER_TRUST_PROXY === '1';
 }
 
-async function runLogin(handle: import('./db.ts').DatabaseHandle, flags: Record<string, any>) {
+async function runLogin(handle: import('./db/database.ts').DatabaseHandle, flags: Record<string, any>) {
     const username = typeof flags.username === 'string' ? flags.username : await ask('VRChat username or email: ');
     const password = process.env.VRCHAT_PASSWORD ?? (await askHidden('VRChat password: '));
 
@@ -685,7 +685,7 @@ async function main() {
         // during the backup waits for the database instead of getting
         // ECONNREFUSED; the gate in `createHttpServer` holds its requests
         // until `markReady()`.
-        const handle: import('./db.ts').DatabaseHandle = {
+        const handle: import('./db/database.ts').DatabaseHandle = {
             databasePath,
             sqlite: null as any,
             database: null as any,
@@ -694,7 +694,7 @@ async function main() {
             close: () => {}
         };
         let stores: Awaited<ReturnType<typeof bootstrapSession>>['stores'] | null = null;
-        // `PUT /api/import` (db-import.ts) stages a database and stops the
+        // `PUT /api/import` (db/import.ts) stages a database and stops the
         // server so the next start swaps it in.
         let importWasStaged = false;
         let markImportStaged: () => void = () => {};

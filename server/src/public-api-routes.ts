@@ -55,7 +55,10 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /**
  * @returns The local user's id, '' if unknown
  */
-async function resolveSelfId(handle: import('./db.ts').DatabaseHandle, getCurrentUser: () => any): Promise<string> {
+async function resolveSelfId(
+    handle: import('./db/database.ts').DatabaseHandle,
+    getCurrentUser: () => any
+): Promise<string> {
     return getCurrentUser()?.id || (await handle.configRepository.getString('lastUserLoggedIn', ''));
 }
 
@@ -74,7 +77,7 @@ async function resolveSelfId(handle: import('./db.ts').DatabaseHandle, getCurren
  * first
  */
 function computeTogether(
-    handle: import('./db.ts').DatabaseHandle,
+    handle: import('./db/database.ts').DatabaseHandle,
     selfId: string,
     {
         userId,
@@ -264,7 +267,7 @@ const okEnvelope = (key, schema) => ({
 });
 
 export type RouteContext = {
-    handle: import('./db.ts').DatabaseHandle;
+    handle: import('./db/database.ts').DatabaseHandle;
     getCurrentUser: () => any;
     getCachedUser: (id: string) => any;
     resolveUser: (id: string) => Promise<any>;

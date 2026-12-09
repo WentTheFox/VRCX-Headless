@@ -9,7 +9,7 @@ import path from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { migrate, openDatabase } from '../src/db.ts';
+import { migrate, openDatabase } from '../src/db/database.ts';
 import { BACKFILL_BATCH, backfill } from '../src/seen-avatars.ts';
 
 const USER_ID = 'usr_12345678-1234-1234-1234-123456789abc';

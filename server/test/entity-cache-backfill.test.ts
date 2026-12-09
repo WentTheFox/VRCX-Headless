@@ -8,7 +8,7 @@ import path from 'node:path';
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { migrate, openDatabase } from '../src/db.ts';
+import { migrate, openDatabase } from '../src/db/database.ts';
 import { backfillEntityCache, candidate, groupIdOf, mergeCandidate, worldIdOf } from '../src/entity-cache-backfill.ts';
 import { getFreshEntity, getStoredEntity, writeEntities } from '../src/entity-cache.ts';
 

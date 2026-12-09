@@ -178,7 +178,7 @@ const RETRY_STEADY_STATE_MS = 5 * 60_000;
  */
 export async function scheduleSessionRestoreRetries(
     stores: ReturnType<typeof import('../../vrcx/src/stores/index.js').createGlobalStores>,
-    handle: import('./db.ts').DatabaseHandle,
+    handle: import('./db/database.ts').DatabaseHandle,
     {
         restoreSessionFn = restoreSession,
         waitForPipelineConnectedFn = waitForPipelineConnected,
@@ -266,7 +266,7 @@ export async function scheduleSessionRestoreRetries(
  */
 export function superviseSession(
     stores: ReturnType<typeof import('../../vrcx/src/stores/index.js').createGlobalStores>,
-    handle: import('./db.ts').DatabaseHandle,
+    handle: import('./db/database.ts').DatabaseHandle,
     { scheduleFn = scheduleSessionRestoreRetries }: { scheduleFn?: typeof scheduleSessionRestoreRetries } = {}
 ): () => void {
     let lastUserId: string | null = watchState.isLoggedIn ? (stores.user.currentUser?.id ?? null) : null;

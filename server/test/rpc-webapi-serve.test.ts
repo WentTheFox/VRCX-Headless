@@ -19,7 +19,7 @@ vi.mock('../src/update-release.ts', () => ({
 }));
 vi.mock('../src/web-bundle.ts', () => ({ checkForWebBundleUpdate: vi.fn(async () => {}) }));
 
-import { migrate, openDatabase } from '../src/db.ts';
+import { migrate, openDatabase } from '../src/db/database.ts';
 import { installGroupInstanceRelay } from '../src/group-instance-relay.ts';
 import { AUTH_ROUTE_REFUSAL, SAVED_CREDENTIALS_KEY } from '../src/rpc-access.ts';
 import { dispatchRpc } from '../src/rpc.ts';

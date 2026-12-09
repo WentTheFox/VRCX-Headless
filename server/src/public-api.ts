@@ -52,7 +52,7 @@ function readJsonBody(req: import('node:http').IncomingMessage): Promise<any> {
  * path isn't a `/api/v1/*` route at all, so the caller falls through
  */
 export async function handlePublicApi(
-    handle: import('./db.ts').DatabaseHandle,
+    handle: import('./db/database.ts').DatabaseHandle,
     req: import('node:http').IncomingMessage,
     url: URL,
     options: {
@@ -135,7 +135,7 @@ export async function handlePublicApi(
  * `/api/keys` and upgrade requests, doesn't exist here: 404 / socket closed.
  */
 export function createPublicApiServer(
-    handle: import('./db.ts').DatabaseHandle,
+    handle: import('./db/database.ts').DatabaseHandle,
     options: {
         apiEnabled?: boolean;
         getCurrentUser?: () => any;

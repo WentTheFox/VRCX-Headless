@@ -11,7 +11,7 @@ import path from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { migrate, openDatabase } from '../src/db.ts';
+import { migrate, openDatabase } from '../src/db/database.ts';
 import { dispatchRpc } from '../src/rpc.ts';
 
 const USER_ID = 'usr_12345678-1234-1234-1234-123456789abc';

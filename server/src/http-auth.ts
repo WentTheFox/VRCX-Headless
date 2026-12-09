@@ -71,7 +71,7 @@ export const SESSION_TTL_MS = 180 * 24 * 60 * 60 * 1000; // 180 days
  * time. Populated once, lazily, the first time a session is created or
  * checked against a given handle.
  */
-const sessionSecretCache: WeakMap<import('./db.ts').DatabaseHandle, Promise<string>> = new WeakMap();
+const sessionSecretCache: WeakMap<import('./db/database.ts').DatabaseHandle, Promise<string>> = new WeakMap();
 
 /** Revoked `jti`s, mirrored in `revoked_session`; see "Revocation" above. */
 const revokedTokenIds: Set<string> = new Set();
@@ -111,7 +111,7 @@ export function onSessionReplaced(listener: (oldJti: string, next: SessionClaims
  * anyway, and loads the rest into the denylist. Call once the database is
  * open, before serving requests.
  */
-export async function loadRevokedSessions(_handle: import('./db.ts').DatabaseHandle): Promise<void> {
+export async function loadRevokedSessions(_handle: import('./db/database.ts').DatabaseHandle): Promise<void> {
     try {
         await sqliteService.executeNonQuery(CREATE_REVOKED_SESSION_TABLE);
         await sqliteService.executeNonQuery('DELETE FROM revoked_session WHERE exp < @now', { '@now': Date.now() });
@@ -130,7 +130,7 @@ export async function loadRevokedSessions(_handle: import('./db.ts').DatabaseHan
 /**
  * @returns The stored secret, or `null` if unset
  */
-async function getStoredTotpSecret(handle: import('./db.ts').DatabaseHandle): Promise<string | null> {
+async function getStoredTotpSecret(handle: import('./db/database.ts').DatabaseHandle): Promise<string | null> {
     const value = await handle.configRepository.getString(TOTP_CONFIG_KEY, '');
     return value || null;
 }
@@ -138,14 +138,14 @@ async function getStoredTotpSecret(handle: import('./db.ts').DatabaseHandle): Pr
 /**
  * @param secret Base32, from `./totp.ts`'s `generateTotpSecret()`
  */
-export async function setServerTotp(handle: import('./db.ts').DatabaseHandle, secret: string) {
+export async function setServerTotp(handle: import('./db/database.ts').DatabaseHandle, secret: string) {
     await handle.configRepository.setString(TOTP_CONFIG_KEY, secret);
 }
 
 /**
  * @returns Whether a TOTP secret is configured (env var or stored)
  */
-export async function hasServerTotp(handle: import('./db.ts').DatabaseHandle): Promise<boolean> {
+export async function hasServerTotp(handle: import('./db/database.ts').DatabaseHandle): Promise<boolean> {
     if (process.env.VRCX_SERVER_TOTP_SECRET) {
         return true;
     }
@@ -155,7 +155,7 @@ export async function hasServerTotp(handle: import('./db.ts').DatabaseHandle): P
 /**
  * @param code The 6-digit code from the user's authenticator app
  */
-export async function checkTotpCode(handle: import('./db.ts').DatabaseHandle, code: string): Promise<boolean> {
+export async function checkTotpCode(handle: import('./db/database.ts').DatabaseHandle, code: string): Promise<boolean> {
     const secret = process.env.VRCX_SERVER_TOTP_SECRET || (await getStoredTotpSecret(handle));
     if (!secret) {
         return false;
@@ -169,7 +169,7 @@ export async function checkTotpCode(handle: import('./db.ts').DatabaseHandle, co
  * Generated once, on first use — unlike the TOTP secret, this one is never
  * shown to a user, so there's no enrollment step to gate it behind.
  */
-function getSessionSecret(handle: import('./db.ts').DatabaseHandle): Promise<string> {
+function getSessionSecret(handle: import('./db/database.ts').DatabaseHandle): Promise<string> {
     let cached = sessionSecretCache.get(handle);
     if (!cached) {
         cached = (async () => {
@@ -234,7 +234,7 @@ function verifyToken(token: string, secret: string): { iat: number; exp: number;
 /**
  * @returns The new session token
  */
-export async function createSession(handle: import('./db.ts').DatabaseHandle): Promise<string> {
+export async function createSession(handle: import('./db/database.ts').DatabaseHandle): Promise<string> {
     const secret = await getSessionSecret(handle);
     const now = Date.now();
     return signToken(
@@ -248,7 +248,7 @@ export async function createSession(handle: import('./db.ts').DatabaseHandle): P
 }
 
 export async function validateSession(
-    handle: import('./db.ts').DatabaseHandle,
+    handle: import('./db/database.ts').DatabaseHandle,
     token: string | undefined
 ): Promise<boolean> {
     if (!token) {
@@ -263,7 +263,7 @@ export async function validateSession(
  * @returns The `jti` and expiry of a valid, unrevoked token, or null
  */
 export async function readSessionClaims(
-    handle: import('./db.ts').DatabaseHandle,
+    handle: import('./db/database.ts').DatabaseHandle,
     token: string | undefined
 ): Promise<SessionClaims | null> {
     if (!token) {
@@ -359,7 +359,7 @@ async function storeRevocation(payload: SessionClaims) {
  * ends its replacement too: the logout and the refresh came from the same
  * client, and whichever arrived first, the session must not outlive the logout.
  */
-export async function destroySession(handle: import('./db.ts').DatabaseHandle, token: string | undefined) {
+export async function destroySession(handle: import('./db/database.ts').DatabaseHandle, token: string | undefined) {
     if (!token) {
         return;
     }
@@ -396,7 +396,7 @@ export async function destroySession(handle: import('./db.ts').DatabaseHandle, t
  * just-replaced one)
  */
 export async function refreshSession(
-    handle: import('./db.ts').DatabaseHandle,
+    handle: import('./db/database.ts').DatabaseHandle,
     token: string | undefined
 ): Promise<string | null> {
     if (!token) {
