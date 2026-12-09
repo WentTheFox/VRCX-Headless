@@ -145,7 +145,7 @@ A behavioural port of `Dotnet/SQLite.cs` onto `node:sqlite` (`server/test/sqlite
 | **Unknown named parameters are ignored** | System.Data.SQLite allows them; `node:sqlite` throws | `setAllowUnknownNamedParameters(true)` |
 | **Error text is SQLite's own** | `handleSQLiteError` string-matches it | no wrapping |
 
-Parameters are coerced (`undefined`→null, `boolean`→0/1, `Date`→`toJSON()`, anything else throws). PRAGMAs mirror `SQLite.cs`: `locking_mode=NORMAL`, `busy_timeout=5000`, `journal_mode=WAL`.
+Parameters are coerced (`undefined`→null, `boolean`→0/1, `Date`→`toJSON()`, anything else throws). PRAGMAs mirror `SQLite.cs`: `locking_mode=NORMAL`, `busy_timeout=5000`, `journal_mode=WAL`; plus `synchronous=FULL`, set explicitly although it is the build's default, so an acknowledged write survives a power loss.
 
 `window.SQLite` sits behind a time-slicer (`server/src/shims/sqlite-pacer.ts`), because `node:sqlite` runs synchronously and an upstream loop of un-awaited writes would hold the event loop for seconds. Statements run at once until the current turn has used 50 ms, then queue and run in 50 ms slices. A transaction belongs to the `database` facade call that issued its `BEGIN` (an `AsyncLocalStorage` scope from `scopeDatabaseCalls`, installed in `server/src/db.ts`): its owner's statements run uncut, everyone else's wait until it closes, and an owner silent for 5 s while others wait is rolled back. Server code holding `handle.sqlite` directly stays synchronous. `serve`, `pipeline` and `login` flush the queue (`flushPacedSQLite`) before closing.
 

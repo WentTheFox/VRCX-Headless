@@ -123,6 +123,10 @@ export class SQLiteShim {
         if (!options.readOnly) {
             this.#db.exec('PRAGMA journal_mode=WAL');
         }
+        // An acknowledged write must survive a power loss, which NORMAL under
+        // WAL does not guarantee. FULL is the build's default today; setting
+        // it keeps a future runtime from changing that.
+        this.#db.exec('PRAGMA synchronous=FULL');
         return this;
     }
 
