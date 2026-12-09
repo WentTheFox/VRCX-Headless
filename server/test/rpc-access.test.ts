@@ -7,7 +7,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import ts from 'typescript';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import {
     AUTH_ROUTE_REFUSAL,
@@ -27,6 +27,10 @@ const SHARED_SERVER_WRITTEN_KEYS = ['lastUserLoggedIn', 'VRCX_databaseVersion'];
 const ENDPOINT = { endpointDomain: 'https://api.vrchat.cloud/api/1' };
 
 const SERVER_SRC = path.resolve(import.meta.dirname, '../src');
+
+afterEach(() => {
+    delete process.env.VRCX_ALLOW_CLIENT_UPDATE_REPO;
+});
 
 describe('isMethodAllowed', () => {
     it.each([
@@ -57,6 +61,7 @@ describe('checkConfigWrite', () => {
         ['remove', 'vrcx_serverapikeys', 'refuse'],
         ['setString', 'VRCXHeadless_ActivitySessionRules', 'refuse'],
         ['setInt', 'seen_avatars_backfill_cursor', 'refuse'],
+        ['setString', 'VRCX_forkUpdateRepo', 'refuse'],
         ['setBool', 'enablePrimaryPassword', 'ignore'],
         ['setInt', 'VRCX_DATABASEVERSION', 'ignore'],
         ['remove', 'enablePrimaryPassword', 'ignore'],
@@ -65,6 +70,11 @@ describe('checkConfigWrite', () => {
         ['getString', 'VRCX_ServerTotpSecret', 'allow']
     ])('%s(%s): %s', (method, key, decision) => {
         expect(checkConfigWrite(method, key)).toBe(decision);
+    });
+
+    it('allows the update repository when the operator lets clients choose', () => {
+        process.env.VRCX_ALLOW_CLIENT_UPDATE_REPO = '1';
+        expect(checkConfigWrite('setString', 'VRCX_forkUpdateRepo')).toBe('allow');
     });
 });
 

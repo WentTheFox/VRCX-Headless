@@ -19,7 +19,8 @@
  *   and a request that reaches that route any other way (a redirect, another method) is refused, so the server's VRChat
  *   session token does not reach clients (`buildExecutePolicy`).
  * - `config` reads go through one read function and writes through one check (`rpc-access.ts`): server-only keys read as
- *   the caller's default and cannot be written; the schema version and primary-password flag ignore writes.
+ *   the caller's default and cannot be written; the schema version and primary-password flag ignore writes; the update
+ *   repository refuses them unless the operator allows client choice.
  * - `db` refuses the facade methods only the server runs, clamps row limits, checks the arguments of the methods whose
  *   values reach SQL and runs `initUserTables` only for a user id the server confirms (`server/src/rpc-db-policy.ts`).
  *   The value sites themselves are bound parameters (`patches/security/parameterise-user-queries.patch`).

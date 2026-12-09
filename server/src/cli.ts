@@ -42,7 +42,7 @@ import {
 import { fenceSQLite, flushPacedSQLite } from './shims/sqlite.ts';
 import { generateTotpSecret, totpProvisioningUri, verifyTotpCode } from './totp.ts';
 import { checkForUpdate } from './update-check.ts';
-import { assertUpdateRepoEnv } from './update-release.ts';
+import { assertUpdateRepoEnv, warnIgnoredUpdateRepo } from './update-release.ts';
 import { checkForWebBundleUpdate } from './web-bundle.ts';
 import { installWebApi } from './webapi-init.ts';
 import { userRequest } from '../../vrcx/src/api';
@@ -152,7 +152,9 @@ Environment:
                        Base32 TOTP secret for \`serve\`, instead of \`setup-totp\`
   VRCX_SERVER_HOST     HTTP/WS bind address                (default: 0.0.0.0)
   VRCX_SERVER_PORT     HTTP/WS bind port                   (default: 9000)
-  VRCX_UPDATE_REPO     GitHub repo clients update from; locks the setting
+  VRCX_UPDATE_REPO     GitHub repo clients update from (default: this fork)
+  VRCX_ALLOW_CLIENT_UPDATE_REPO
+                       1 lets clients choose the update repo in Settings
   VRCX_WEB_BUNDLE_UPDATE
                        0 disables the automatic web client bundle update
                        (default: on); \`update-web-bundle\` still works
@@ -485,9 +487,9 @@ async function main() {
     }
 
     if (command === 'update-web-bundle') {
-        // Same config path as `serve`'s automatic check (it reads the shared
-        // VRCX_forkUpdateRepo setting when VRCX_UPDATE_REPO is unset), so the
-        // database has to be open.
+        // Same config path as `serve`'s automatic check (with
+        // VRCX_ALLOW_CLIENT_UPDATE_REPO=1 it reads the shared
+        // VRCX_forkUpdateRepo setting), so the database has to be open.
         const handle = await openDatabase({ ...openOptions, create: false });
         try {
             const result = await checkForWebBundleUpdate({
@@ -756,6 +758,7 @@ async function main() {
             }
 
             Object.assign(handle, await openDatabase({ ...openOptions, create: false }));
+            await warnIgnoredUpdateRepo(handle.configRepository);
             // Before the stores load: a change to how sessions are counted
             // must not leave old cached numbers in place (`activity-cache.ts`).
             await resetActivityCacheIfRulesChanged(handle);

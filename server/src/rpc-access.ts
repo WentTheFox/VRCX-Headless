@@ -12,6 +12,7 @@
  *   {@link readConfigForClient} or the same key rules, so a secret has one place to be kept back.
  */
 import { log } from './log.ts';
+import { isClientUpdateRepoAllowed, REPO_CONFIG_KEY } from './update-release.ts';
 
 export const WEBAPI_METHODS: readonly string[] = ['Execute'];
 
@@ -126,11 +127,17 @@ export function checkConfigWrite(method: string, key: unknown): ConfigWriteDecis
     if (SERVER_ONLY.has(normalized)) {
         return 'refuse';
     }
+    if (normalized === normalizeConfigKey(REPO_CONFIG_KEY) && !isClientUpdateRepoAllowed()) {
+        return 'refuse';
+    }
     return IGNORED_WRITE_KEYS.has(normalized) ? 'ignore' : 'allow';
 }
 
 /** The error a client gets for a refused write. */
 export function configWriteRefusal(key: unknown): string {
+    if (normalizeConfigKey(key) === normalizeConfigKey(REPO_CONFIG_KEY)) {
+        return `Config key is read-only: ${REPO_CONFIG_KEY} (set VRCX_UPDATE_REPO on the server)`;
+    }
     return `Config key is server-only: ${String(key)}`;
 }
 

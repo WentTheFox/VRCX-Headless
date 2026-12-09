@@ -28,6 +28,7 @@
  */
 import { githubGet } from './github-api.ts';
 import { buildServerVersion, readForkMinorVersion, readForkVersion, readVersion } from './globals.ts';
+import { log } from './log.ts';
 
 // The server's own version only changes on a restart after a redeploy, so a
 // cached answer can live a while — this just needs to avoid a fresh GitHub
@@ -63,8 +64,18 @@ export function parseRepoSlug(input: unknown): string | null {
     return `${match[1]}/${match[2]}`;
 }
 
-/** Shared setting (written by any client, Settings → Fork Update). */
+/**
+ * The setting Settings → Fork Update writes. The server reads it only when
+ * the operator sets `VRCX_ALLOW_CLIENT_UPDATE_REPO=1`: otherwise any signed-in
+ * client could point every desktop that updates from this server at another
+ * repository's installers.
+ */
 export const REPO_CONFIG_KEY = 'VRCX_forkUpdateRepo';
+
+/** Whether clients may choose the update repository (`VRCX_ALLOW_CLIENT_UPDATE_REPO=1`). */
+export function isClientUpdateRepoAllowed(): boolean {
+    return process.env.VRCX_ALLOW_CLIENT_UPDATE_REPO === '1';
+}
 
 /**
  * Throws if `VRCX_UPDATE_REPO` is set but isn't a GitHub repo — called at
@@ -78,11 +89,12 @@ export function assertUpdateRepoEnv() {
 }
 
 /**
- * Which repo this server checks for releases, and whether it's fixed:
- * `VRCX_UPDATE_REPO` wins and **locks** the setting (clients may not
- * change it); otherwise the shared `VRCX_forkUpdateRepo` config value that
- * clients write; otherwise this fork. A set-but-invalid value throws
- * rather than silently falling back.
+ * Which repo this server checks for releases, and whether clients may change
+ * it: `VRCX_UPDATE_REPO` wins and is locked; with
+ * `VRCX_ALLOW_CLIENT_UPDATE_REPO=1` the shared `VRCX_forkUpdateRepo` value
+ * (or this fork) is used and unlocked; otherwise this fork, locked, and the
+ * stored value is not read. A set-but-invalid value throws rather than
+ * silently falling back.
  */
 export async function resolveRepo(): Promise<{ repo: string; locked: boolean }> {
     assertUpdateRepoEnv();
@@ -91,6 +103,9 @@ export async function resolveRepo(): Promise<{ repo: string; locked: boolean }> 
             repo: parseRepoSlug(process.env.VRCX_UPDATE_REPO),
             locked: true
         };
+    }
+    if (!isClientUpdateRepoAllowed()) {
+        return { repo: DEFAULT_FORK_REPO, locked: true };
     }
     // Lazy: config.js needs the SQLite shim installed first (db.ts).
     const { default: configRepository } = await import('../../vrcx/src/services/config.js');
@@ -102,6 +117,29 @@ export async function resolveRepo(): Promise<{ repo: string; locked: boolean }> 
         repo: saved ? parseRepoSlug(saved) : DEFAULT_FORK_REPO,
         locked: false
     };
+}
+
+/**
+ * Tells the operator at start that a repository a client stored earlier is
+ * no longer used, and how to keep using it. The stored value is left alone so
+ * either choice still works.
+ */
+export async function warnIgnoredUpdateRepo(configRepository: {
+    getString: (key: string, defaultValue?: string) => Promise<string>;
+}): Promise<void> {
+    if (isClientUpdateRepoAllowed()) {
+        return;
+    }
+    const saved = await configRepository.getString(REPO_CONFIG_KEY, '');
+    if (!saved) {
+        return;
+    }
+    log.warn('Ignoring the update repository stored in Settings; the operator now chooses it', {
+        stored: saved,
+        using: process.env.VRCX_UPDATE_REPO ? parseRepoSlug(process.env.VRCX_UPDATE_REPO) : DEFAULT_FORK_REPO,
+        adopt: `set VRCX_UPDATE_REPO=${parseRepoSlug(saved) ?? saved}`,
+        restore: 'set VRCX_ALLOW_CLIENT_UPDATE_REPO=1 to let clients choose it again'
+    });
 }
 
 /** Keyed by `repo|prefix` */

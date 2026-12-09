@@ -44,7 +44,7 @@ Everything here is on top of upstream VRCX, which keeps working as before. This 
 - **Game log as a second notification source**, so notifications still arrive when the VRChat pipeline is down.
 - **Automatic VRChat settings backup**, stored server-side.
 - **Automatic database safety backups**: before `serve` opens `VRCX.sqlite3` and runs migrations, it writes a gzip-compressed copy to `backups/` next to the database and keeps the newest few (`VRCX_DB_BACKUPS`, default 5, `0` disables). The HTTP listener comes up first and holds requests until the database is ready, so a restart does not refuse connections during the copy.
-- **Fork update checker**: Settings shows the upstream VRCX version the fork is based on, and the repository to update from is configurable.
+- **Fork update checker**: Settings shows the upstream VRCX version the fork is based on, and the server operator can set the repository to update from (`VRCX_UPDATE_REPO`).
 - **Web client auto-updates**: a running server installs a newer PATCH release's browser bundle by itself (SHA-256 verified, no restart or redeploy), so browser users get UI fixes without pulling a new image. `VRCX_WEB_BUNDLE_UPDATE=0` opts out.
 
 ### Desktop client features
