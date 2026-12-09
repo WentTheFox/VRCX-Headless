@@ -278,7 +278,9 @@ describe('config keys only the server writes', () => {
         `VRCX_lastStoreTime_${USER}`,
         `vrcx_laststoretime_${USER}`,
         `VRCX_currentUserGroups_${USER}`,
-        `Vrcx_CurrentUserGroups_${USER}`
+        `Vrcx_CurrentUserGroups_${USER}`,
+        `VRCX_friendNumber_${USER}`,
+        `vrcx_FRIENDNUMBER_${USER}`
     ];
 
     function repository(initial: Record<string, unknown>) {
@@ -330,6 +332,6 @@ describe('config keys only the server writes', () => {
 
     it('leaves a key that only shares the start of a name alone', () => {
         expect(checkConfigWrite('setString', 'friendLogInitialised')).toBe('allow');
-        expect(checkConfigWrite('setString', `VRCX_friendNumber_${USER}`)).toBe('allow');
+        expect(checkConfigWrite('setString', `VRCX_friendNumberOfThings`)).toBe('allow');
     });
 });
