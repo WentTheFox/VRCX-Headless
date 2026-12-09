@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Install the web and desktop clients' globals
+
+The point where every native global is installed. A WEB branch installs the
+browser client's globals; the Electron branch ends by installing the desktop
+client's overrides (an RPC-backed WebApi, no SQLite, the pipeline relay,
+caches). Both live in client-web/ and client-desktop/ and are imported
+dynamically, so each build bundles only its own. The JSON-storage wrapper is
+skipped on web, whose VRCXStorage already has those methods.
+
+Aliasing interopApi.js would replace upstream's CefSharp and Electron branches
+too.
+
+Patch-Topic: split-seams
+Patch-Name: interop-api-client-globals
+---
+ src/plugins/interopApi.js | 15 ++++++++++++++-
+ 1 file changed, 14 insertions(+), 1 deletion(-)
+
+diff --git a/src/plugins/interopApi.js b/src/plugins/interopApi.js
+index 1d8bfab24ce42c92c3208d89c07c2cf0d7f262ca..d9190b3453d85f83c5d70f8920e3ff0f143a6ed4 100644
+--- a/src/plugins/interopApi.js
++++ b/src/plugins/interopApi.js
+@@ -33,6 +33,10 @@ export async function initInteropApi(isVrOverlay = false) {
+                 'Discord',
+                 'AssetBundleManager'
+             );
++        } else if (WEB) {
++            // Fork: the web client's globals (client-web/shims/install-globals.js).
++            const { installWebGlobals } = await import('../../client-web/shims/install-globals.js');
++            installWebGlobals();
+         } else {
+             window.AppApi = InteropApi.AppApiElectron;
+             window.WebApi = InteropApi.WebApi;
+@@ -42,11 +46,20 @@ export async function initInteropApi(isVrOverlay = false) {
+             window.Discord = InteropApi.Discord;
+             window.AssetBundleManager = InteropApi.AssetBundleManager;
+             window.AppApiVrElectron = InteropApi.AppApiVrElectron;
++            // Fork: server-backed overrides (client-desktop/shims/install-globals.js).
++            const { installDesktopGlobals } = await import('../../client-desktop/shims/install-globals.js');
++            installDesktopGlobals();
+         }
+ 
+         await configRepository.init();
+         await migrateLocalStorage();
+-        new vrcxJsonStorage(VRCXStorage);
++        if (!WEB) {
++            // The web client's VRCXStorage shim already implements
++            // GetArray/SetArray/GetObject/SetObject natively — this
++            // wrapper exists only to bolt those onto the native
++            // Electron/CEF binding, which lacks them.
++            new vrcxJsonStorage(VRCXStorage);
++        }
+ 
+         AppApi.SetUserAgent();
+     }

@@ -1,0 +1,196 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Temporarily auto-accept invite requests from chosen friends
+
+Chosen friends' invite requests are accepted automatically (in case you fall
+asleep), skipping the auto-accept mode, status and favourites checks but
+never the location and can-invite ones. The list survives an app restart but
+not a system restart (desktop: a boot-tagged file, cleared on Windows
+session-end because Fast Startup keeps uptime running; web: sessionStorage),
+and never reaches configRepository.
+
+Patch-Topic: notifications
+Patch-Name: temp-auto-accept
+---
+ src-electron/main.js                          | 13 +++++++++++
+ src-electron/preload.js                       |  2 ++
+ src/stores/notification/index.js              | 11 +++++++---
+ src/types/globals.d.ts                        |  2 ++
+ .../Tools/dialogs/AutoChangeStatusDialog.vue  | 22 ++++++++++++++++++-
+ .../__tests__/AutoChangeStatusDialog.test.js  |  4 ++++
+ 6 files changed, 50 insertions(+), 4 deletions(-)
+
+diff --git a/src-electron/main.js b/src-electron/main.js
+index 4b602d3d06dbe0255603937bbed686cdc41e21f8..95bbf00a831c65dbddfdd01c82d404c46d47329d 100644
+--- a/src-electron/main.js
++++ b/src-electron/main.js
+@@ -16,6 +16,7 @@ const { spawn, spawnSync } = require('child_process');
+ const fs = require('fs');
+ const os = require('os');
+ const { applyApiKeysFrameOverride } = require('./apiKeysFrame');
++const { createTempAutoAcceptStore } = require('./tempAutoAcceptStore');
+ const { verifyWithCustomCa } = require('./customCaTrust');
+ const { assertUpdateDownloadAllowed } = require('./updateDownloadGuard');
+ const { scheduleForceExitFallback } = require('./forceExitFallback');
+@@ -429,6 +430,16 @@ ipcMain.handle('app:updateVr', (_event, active, hmdOverlay, wristOverlay, _menuB
+     }
+ });
+ 
++// Fork-only: the temporary auto-accept friend list survives an app restart but
++// not a system restart (see tempAutoAcceptStore.js)
++const tempAutoAcceptStore = createTempAutoAcceptStore({
++    filePath: path.join(userDataPath, 'temp-auto-accept.json'),
++    fs,
++    os
++});
++ipcMain.handle('app:getTempAutoAccept', () => tempAutoAcceptStore.load());
++ipcMain.handle('app:setTempAutoAccept', (_event, state) => tempAutoAcceptStore.save(state));
++
+ ipcMain.handle('app:getArch', () => {
+     return process.arch.toString();
+ });
+@@ -607,6 +618,8 @@ function createWindow() {
+     // Pinning it here, rather than editing that upstream file, keeps this
+     // purely a fork-side concern.
+     mainWindow.on('page-title-updated', (titleEvent) => titleEvent.preventDefault());
++    // Windows log-off/shutdown (Fast Startup keeps os.uptime() running across it)
++    mainWindow.on('session-end', () => tempAutoAcceptStore.clear());
+     applyWindowState();
+ 
+     // Phase 5: gate on an already-connected, still-valid server session
+diff --git a/src-electron/preload.js b/src-electron/preload.js
+index fd7fae4d1eac1886ffceeeff2b08b4cc4624a337..e524940b8d86681ed1b3b99bdeb9688e8741cc85 100644
+--- a/src-electron/preload.js
++++ b/src-electron/preload.js
+@@ -79,6 +79,8 @@ const validChannels = ['launch-command'];
+ 
+ contextBridge.exposeInMainWorld('electron', {
+     getArch: () => ipcRenderer.invoke('app:getArch'),
++    getTempAutoAccept: () => ipcRenderer.invoke('app:getTempAutoAccept'),
++    setTempAutoAccept: (state) => ipcRenderer.invoke('app:setTempAutoAccept', state),
+     getClipboardText: () => ipcRenderer.invoke('app:getClipboardText'),
+     getNoUpdater: () => ipcRenderer.invoke('app:getNoUpdater'),
+     getCanSelfUpdate: () => ipcRenderer.invoke('app:getCanSelfUpdate'),
+diff --git a/src/stores/notification/index.js b/src/stores/notification/index.js
+index 01380d08c2efc1b7b2696665afcc87060926273d..43ff74b1a4ad86b0b6abdf27c6f4918c86da9d71 100644
+--- a/src/stores/notification/index.js
++++ b/src/stores/notification/index.js
+@@ -28,6 +28,7 @@ import {
+ } from '../../shared/utils/notificationMessage';
+ import { database, dbVars } from '../../services/database';
+ import { getNotificationCategory, getNotificationTs } from '../../shared/utils/notificationCategory';
++import { isTempAutoAcceptSender } from '../../shared/utils/tempAutoAccept';
+ import { useGameLogNotifications } from './gameLogNotifications'; // fork
+ import { AppDebug } from '../../services/appConfig';
+ import { createOverlayDispatch } from './overlayDispatch';
+@@ -298,11 +299,14 @@ export const useNotificationStore = defineStore('Notification', () => {
+         if (ref.type === 'friendRequest' && generalSettingsStore.autoDeclineFriendRequests) {
+             handleAutoDeclineFriendRequest(ref);
+         }
+-        if (ref.type !== 'requestInvite' || generalSettingsStore.autoAcceptInviteRequests === 'Off') {
++        // Fork-only: friends on the session-only list are accepted whatever the
++        // persisted mode/status/favorites settings say.
++        const tempAllowed = ref.type === 'requestInvite' && isTempAutoAcceptSender(ref.senderUserId);
++        if (ref.type !== 'requestInvite' || (generalSettingsStore.autoAcceptInviteRequests === 'Off' && !tempAllowed)) {
+             return;
+         }
+         const allowedStatuses = generalSettingsStore.autoAcceptInviteStatuses;
+-        if (allowedStatuses.length && !allowedStatuses.includes(userStore.currentUser.status)) {
++        if (!tempAllowed && allowedStatuses.length && !allowedStatuses.includes(userStore.currentUser.status)) {
+             return;
+         }
+ 
+@@ -321,13 +325,14 @@ export const useNotificationStore = defineStore('Notification', () => {
+             return;
+         }
+         if (
++            !tempAllowed &&
+             generalSettingsStore.autoAcceptInviteRequests === 'All Favorites' &&
+             !favoriteStore.state.favoriteFriends_.some((x) => x.id === ref.senderUserId) &&
+             !favoriteStore.isInAnyLocalFriendGroup(ref.senderUserId)
+         ) {
+             return;
+         }
+-        if (generalSettingsStore.autoAcceptInviteRequests === 'Selected Favorites') {
++        if (!tempAllowed && generalSettingsStore.autoAcceptInviteRequests === 'Selected Favorites') {
+             const groups = generalSettingsStore.autoAcceptInviteGroups;
+             if (groups.length === 0) {
+                 return;
+diff --git a/src/types/globals.d.ts b/src/types/globals.d.ts
+index 964efe3ef0023133f8611dc213c336934e89c602..09fa352f402b0ccde2611d87377b019223a73396 100644
+--- a/src/types/globals.d.ts
++++ b/src/types/globals.d.ts
+@@ -37,6 +37,8 @@ declare global {
+         };
+         electron: {
+             getArch: () => Promise<string>;
++            getTempAutoAccept: () => Promise<{ enabled: boolean; userIds: string[] }>;
++            setTempAutoAccept: (state: { enabled: boolean; userIds: string[] }) => Promise<unknown>;
+             getClipboardText: () => Promise<string>;
+             getNoUpdater: () => Promise<boolean>;
+             getCanSelfUpdate: () => Promise<boolean>;
+diff --git a/src/views/Tools/dialogs/AutoChangeStatusDialog.vue b/src/views/Tools/dialogs/AutoChangeStatusDialog.vue
+index 6358cf71a4511fa597a1958ed11af483ec8c450b..b4ffeff27321b57628fe07eba511d4c94368bbcb 100644
+--- a/src/views/Tools/dialogs/AutoChangeStatusDialog.vue
++++ b/src/views/Tools/dialogs/AutoChangeStatusDialog.vue
+@@ -289,8 +289,24 @@
+                         </Select>
+                     </FieldContent>
+                 </Field>
++
++                <FieldSeparator></FieldSeparator>
++
++                <!-- Fork-only: session-only per-friend auto-accept -->
++                <Field>
++                    <FieldLabel>{{ t('dialog.temp_auto_accept.header') }}</FieldLabel>
++                    <FieldContent>
++                        <p class="text-xs text-muted-foreground">{{ t('dialog.temp_auto_accept.hint') }}</p>
++                        <div>
++                            <Button size="sm" variant="outline" @click="tempAutoAcceptOpen = true">
++                                {{ t('dialog.temp_auto_accept.open') }}
++                            </Button>
++                        </div>
++                    </FieldContent>
++                </Field>
+             </FieldGroup>
+         </DialogContent>
++        <TempAutoAcceptDialog v-model:open="tempAutoAcceptOpen" />
+     </Dialog>
+ </template>
+ 
+@@ -308,7 +324,8 @@
+     import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+     import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
+     import { Input } from '@/components/ui/input';
+-    import { computed } from 'vue';
++    import { computed, ref } from 'vue';
++    import { Button } from '@/components/ui/button';
+     import { storeToRefs } from 'pinia';
+     import { useI18n } from 'vue-i18n';
+ 
+@@ -316,6 +333,9 @@
+     import { accessTypeLocaleKeyMap } from '../../../shared/constants';
+ 
+     import SimpleSwitch from '../../Settings/components/SimpleSwitch.vue';
++    import TempAutoAcceptDialog from '../../../components/dialogs/TempAutoAcceptDialog.vue';
++
++    const tempAutoAcceptOpen = ref(false);
+ 
+     defineProps({
+         isAutoChangeStatusDialogVisible: {
+diff --git a/src/views/Tools/dialogs/__tests__/AutoChangeStatusDialog.test.js b/src/views/Tools/dialogs/__tests__/AutoChangeStatusDialog.test.js
+index e3767b33286a981e3cc308b16dc5e7befefe9595..0c5c04f0ee7d25660fd4e171cfd358437b32d129 100644
+--- a/src/views/Tools/dialogs/__tests__/AutoChangeStatusDialog.test.js
++++ b/src/views/Tools/dialogs/__tests__/AutoChangeStatusDialog.test.js
+@@ -45,6 +45,10 @@ vi.mock('../../../../stores', () => ({
+     useFavoriteStore: () => mocks.favoriteStore
+ }));
+ 
++vi.mock('../../../../components/dialogs/TempAutoAcceptDialog.vue', () => ({
++    default: { name: 'TempAutoAcceptDialog', render: () => null }
++}));
++
+ vi.mock('../../../../shared/constants', () => ({
+     accessTypeLocaleKeyMap: {
+         invite: 'access.invite',

@@ -1,0 +1,163 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Make the Electron window appear on Wayland
+
+--x11 now really selects X11, and other launches relaunch with
+--ozone-platform-hint=auto, which the .desktop entry also carries. Found
+live: on Wayland+Vulkan the native Wayland backend fails and the window never
+appears, while the process, tray and agent connection all come up; the
+relaunch alone lost a race with Chromium's own platform choice.
+
+Electron's main process has no alias layer.
+
+Patch-Topic: startup-and-host-os
+Patch-Name: linux-wayland-launch
+---
+ src-electron/main.js | 71 ++++++++++++++++++++++++++++++++++++++++----
+ 1 file changed, 66 insertions(+), 5 deletions(-)
+
+diff --git a/src-electron/main.js b/src-electron/main.js
+index fb9570f9939cfe32c851f914d0a1c02d73c2353b..a5df700b7a9073927017b02418c7c4af73ffbbb1 100644
+--- a/src-electron/main.js
++++ b/src-electron/main.js
+@@ -12,7 +12,7 @@ const {
+     nativeImage,
+     nativeTheme
+ } = require('electron');
+-const { spawnSync } = require('child_process');
++const { spawn, spawnSync } = require('child_process');
+ const fs = require('fs');
+ const os = require('os');
+ const { applyApiKeysFrameOverride } = require('./apiKeysFrame');
+@@ -75,6 +75,20 @@ let trayIconNotify = null;
+ let appImagePath = process.env.APPIMAGE;
+ const args = process.argv.slice(1);
+ const noInstall = args.includes('--no-install');
++const x11 = args.includes('--x11');
++// `x11` above only ever gated tryRelaunchWithArgs()'s own auto-relaunch
++// decision below — it never actually told Chromium to use X11, so the flag
++// did nothing on a Wayland session where auto-detection picks the native
++// Wayland backend anyway. Found live: on a real Wayland+Vulkan desktop, that
++// backend fails ('--ozone-platform=wayland' is not compatible with Vulkan)
++// and the window never becomes visible, even though the process, tray icon,
++// and agent connection all come up fine — silent enough that only actually
++// looking at the screen caught it. Must run before app.whenReady() (and
++// before any GPU process spawns), same requirement as any other
++// app.commandLine switch.
++if (x11) {
++    app.commandLine.appendSwitch('ozone-platform', 'x11');
++}
+ const noDesktop = args.includes('--no-desktop');
+ const startup = args.includes('--startup');
+ const debug = args.includes('--hot-reload');
+@@ -89,6 +103,7 @@ if (app.isPackaged && process.defaultApp && process.platform !== 'win32') {
+ 
+ const version = getVersion();
+ const homePath = getHomePath();
++tryRelaunchWithArgs(args);
+ tryCopyFromWinePrefix();
+ const userDataPath = getElectronUserDataPath();
+ console.log('Electron userData path:', userDataPath);
+@@ -314,6 +329,36 @@ ipcMain.handle('app:setTrayIconNotification', (_event, notify) => {
+     setTrayIconNotification(notify);
+ });
+ 
++function tryRelaunchWithArgs(args) {
++    if (process.platform !== 'linux' || x11 || args.includes('--ozone-platform-hint=auto')) {
++        return;
++    }
++
++    const fullArgs = ['--ozone-platform-hint=auto', ...args];
++
++    let execPath = process.execPath;
++
++    if (appImagePath) {
++        execPath = appImagePath;
++        fullArgs.unshift('--appimage-extract-and-run');
++    }
++
++    console.log('Relaunching with args:', fullArgs);
++
++    const child = spawn(execPath, fullArgs, {
++        detached: true,
++        stdio: 'inherit'
++    });
++
++    child.unref();
++
++    scheduleForceExitFallback();
++    destroyTray();
++    app.exit(0);
++}
++
++});
++
+ /**
+  * Loads the real, unmodified upstream app — same debug/hot-reload branch as
+  * before phase 5, just factored out so both the initial boot path and a
+@@ -792,6 +837,21 @@ function updateDesktopFile() {
+     const applicationsDir = path.join(homePath, '.local/share/applications');
+     const existingDesktopFilePath = path.join(applicationsDir, desktopFileName);
+ 
++    // Found live (2026-08-28): a plain double-click launch (going through
++    // this Exec= line, with no argv of its own to add flags to) crashed
++    // outright — a real SIGTRAP/coredump, not a graceful failure — on a
++    // Wayland+Vulkan session, matching the exact native-ozone-platform
++    // incompatibility `tryRelaunchWithArgs()` above already exists to work
++    // around. That function can't reliably win this race: Chromium's own
++    // ozone-platform selection happens natively, early enough that it can
++    // beat our JS relaunch decision depending on system timing — reproduced
++    // live as intermittent (some launches crashed, some didn't, all from
++    // the exact same binary and Exec= line). The only actually reliable fix
++    // is for the very first exec to already carry the flag, so there's
++    // nothing left to race. `tryRelaunchWithArgs()` stays as a fallback for
++    // launches that don't go through this Exec= line at all (a terminal,
++    // a file manager, `--startup`, etc).
++    const ozoneSuffix = x11 ? '' : ' --ozone-platform-hint=auto';
+     // Found live the same day, on a machine with a custom CA cert imported
+     // (`customCaCertPath`'s own doc comment above): even with that
+     // self-relaunch's `env: process.env` fix, the *packaged* AppImage build
+@@ -811,6 +871,7 @@ function updateDesktopFile() {
+     // launch after any `vrcx-import-ca-cert`/`vrcx-remove-ca-cert` call,
+     // since `updateDesktopFile()` runs unconditionally on every startup.
+     const caCertPrefix = fs.existsSync(customCaCertPath) ? `env NODE_EXTRA_CA_CERTS=${customCaCertPath} ` : '';
++    const execValue = `${caCertPrefix}${appImagePath}${ozoneSuffix}`;
+ 
+     // note that when using spawnSync you DO NOT quote any paths as they are passed directly to the process
+     try {
+@@ -818,14 +879,14 @@ function updateDesktopFile() {
+         if (fs.existsSync(existingDesktopFilePath)) {
+             var editResult = spawnSync('desktop-file-edit', [
+                 '--set-key=Exec',
+-                `--set-value=${appImagePath}`,
++                `--set-value=${execValue}`,
+                 existingDesktopFilePath
+             ]);
+ 
+             if (editResult.error) {
+                 console.log(`Error trying to update ${desktopFileName} file: `, editResult.error.message);
+             } else {
+-                console.log(`Updated desktop file: ${existingDesktopFilePath} to exec ${appImagePath}`);
++                console.log(`Updated desktop file: ${existingDesktopFilePath} to exec ${execValue}`);
+             }
+         } else {
+             const exeDir = path.dirname(app.getPath('exe'));
+@@ -833,7 +894,7 @@ function updateDesktopFile() {
+ 
+             var installResult = spawnSync('desktop-file-install', [
+                 '--set-key=Exec',
+-                `--set-value=${appImagePath}`,
++                `--set-value=${execValue}`,
+                 `--dir=${applicationsDir}`,
+                 '--rebuild-mime-info-cache',
+                 packageAppImagePath
+@@ -842,7 +903,7 @@ function updateDesktopFile() {
+             if (installResult.error) {
+                 console.log(`Error trying to install ${desktopFileName} file: `, installResult.error.message);
+             } else {
+-                console.log(`Installed desktop file to: ${applicationsDir} using exec ${appImagePath}`);
++                console.log(`Installed desktop file to: ${applicationsDir} using exec ${execValue}`);
+             }
+         }
+     } catch (err) {

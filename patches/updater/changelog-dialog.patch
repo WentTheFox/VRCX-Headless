@@ -1,0 +1,341 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Changelog dialog shows the fork's and upstream's releases
+
+The changelog dialog renders the bundled CHANGELOG.md merged with upstream's
+release notes (UPSTREAM_CHANGELOG.md), links to the fork's releases, never
+fetches from api0.vrcx.app, and opens by itself with releases this account
+hasn't seen. Upstream's own start-up announcement is off: web and desktop
+write its shared version key in different formats, so it re-announced on
+every switch between them.
+
+Patch-Topic: updater
+Patch-Name: changelog-dialog
+---
+ src/stores/vrcxUpdater.js                     |  26 ++++
+ .../Settings/dialogs/ChangelogDialog.vue      | 122 ++++++++++++++++--
+ .../dialogs/__tests__/ChangelogDialog.test.js |  54 ++++++--
+ 3 files changed, 185 insertions(+), 17 deletions(-)
+
+diff --git a/src/stores/vrcxUpdater.js b/src/stores/vrcxUpdater.js
+index 49926757d37c1bdca08355379d43c5e74770a5b7..a11fab6df6edaebc2dbf82caea2541cf2c98d285 100644
+--- a/src/stores/vrcxUpdater.js
++++ b/src/stores/vrcxUpdater.js
+@@ -18,6 +18,9 @@ const emptyWhatsNewDialog = () => ({
+     items: []
+ });
+ 
++// Fork (VRCX-Headless): see shouldAnnounceCurrentVersion.
++const forkAnnouncesChangelog = true;
++
+ export const useVRCXUpdaterStore = defineStore('VRCXUpdater', () => {
+     const { t } = useI18n();
+ 
+@@ -203,6 +206,15 @@ export const useVRCXUpdaterStore = defineStore('VRCXUpdater', () => {
+     }
+ 
+     async function shouldAnnounceCurrentVersion() {
++        // Fork (VRCX-Headless): every fork client announces its changes through
++        // ChangelogDialog.vue (fork and upstream releases, seen per account).
++        // Upstream's check compares VRCX_lastVRCXVersion, which the web
++        // ("VRCX 2026.11.14") and desktop ("VRCX 20261114.16.0") clients write in
++        // different formats to the same shared setting, so it announced again
++        // after every switch between them. The caller's `else` still records it.
++        if (forkAnnouncesChangelog) {
++            return false;
++        }
+         if (branch.value !== 'Stable' || !isRecognizedStableReleaseVersion()) {
+             return false;
+         }
+@@ -258,6 +270,12 @@ export const useVRCXUpdaterStore = defineStore('VRCXUpdater', () => {
+ 
+     async function openChangeLogDialogOnly() {
+         changeLogDialog.value.visible = true;
++        // Fork: the dialog renders the bundled CHANGELOG.md, so there is
++        // nothing to fetch. Upstream's api0.vrcx.app channel is not this
++        // fork's release channel and is disabled on every build anyway.
++        if (noUpdater.value) {
++            return;
++        }
+         if (!changeLogDialog.value.buildName || !changeLogDialog.value.changeLog) {
+             await checkForVRCXUpdate();
+         }
+@@ -499,6 +517,14 @@ export const useVRCXUpdaterStore = defineStore('VRCXUpdater', () => {
+     async function showChangeLogDialog(options = {}) {
+         const { prefetch = false } = options;
+ 
++        // Fork: the dialog renders the bundled CHANGELOG.md, so there is
++        // nothing to fetch. Upstream's api0.vrcx.app channel is not this
++        // fork's release channel and is disabled on every build anyway.
++        if (noUpdater.value) {
++            changeLogDialog.value.visible = true;
++            return { shown: true, checkedForUpdates: false };
++        }
++
+         if (prefetch) {
+             const loaded = await ensureChangeLogReady();
+             if (!loaded) {
+diff --git a/src/views/Settings/dialogs/ChangelogDialog.vue b/src/views/Settings/dialogs/ChangelogDialog.vue
+index fc901d4a9a2430d696bcccbf5a0fa23b4772d9a2..db5cc5ed8837c59083c9447df8562668bb725a59 100644
+--- a/src/views/Settings/dialogs/ChangelogDialog.vue
++++ b/src/views/Settings/dialogs/ChangelogDialog.vue
+@@ -5,20 +5,22 @@
+                 <DialogTitle>{{ t('dialog.change_log.header') }}</DialogTitle>
+             </DialogHeader>
+             <div class="changelog-dialog">
+-                <h2 v-text="changeLogDialog.buildName"></h2>
++                <p v-if="unseenEntries" class="text-sm text-muted-foreground">
++                    {{ t('dialog.change_log.since_last_open') }}
++                </p>
+                 <VueShowdown
+                     class="changelog-markdown mt-2"
+-                    :markdown="changeLogDialog.changeLog"
++                    :markdown="shownMarkdown"
+                     flavor="github"
+                     :options="showdownOptions"
+                     @click="handleLinkClick"
+                     style="height: 62vh; overflow-y: auto" />
+             </div>
+             <DialogFooter>
+-                <Button
+-                    variant="ghost"
+-                    class="mr-2"
+-                    @click="openExternalLink('https://github.com/vrcx-team/VRCX/releases')">
++                <Button v-if="unseenEntries" variant="ghost" class="mr-2" @click="unseenEntries = null">
++                    {{ t('dialog.change_log.show_all') }}
++                </Button>
++                <Button variant="ghost" class="mr-2" @click="openReleases">
+                     {{ t('dialog.change_log.github') }}
+                 </Button>
+                 <Button @click="closeDialog">
+@@ -32,21 +34,114 @@
+ <script setup>
+     import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+     import { Button } from '@/components/ui/button';
+-    import { defineAsyncComponent } from 'vue';
++    import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue';
+     import { storeToRefs } from 'pinia';
+     import { useI18n } from 'vue-i18n';
+ 
+-    import { openExternalLink } from '../../../shared/utils';
++    // Fork change (VRCX-Headless): the dialog shows this fork's own changelog,
++    // bundled at build time, instead of the upstream release body the store
++    // used to fetch from api0.vrcx.app (a channel that is not this fork's and
++    // is permanently disabled with .no-updater). `?raw` is resolved by Vite in
++    // both client builds; this component is client-only, so the headless
++    // server never imports it.
++    //
++    // Since 2026-12-08 it also shows upstream VRCX's release notes
++    // (UPSTREAM_CHANGELOG.md, regenerated by server/scripts/upstream-changelog.js
++    // at every upstream sync) in one list with the fork's, newest first, and
++    // opens by itself on start with only the releases this account has not seen
++    // yet (src/shared/utils/forkChangelog.js).
++    import changelogMarkdown from '../../../../CHANGELOG.md?raw';
++    import upstreamChangelogMarkdown from '../../../../UPSTREAM_CHANGELOG.md?raw';
++    import {
++        combineChangelogs,
++        newerThan,
++        newestVersion,
++        nextSeenVersion,
++        parseChangelog
++    } from '../../../shared/utils/forkChangelog';
++    import { changeLogRemoveLinks, openExternalLink } from '../../../shared/utils';
+     import { useVRCXUpdaterStore } from '../../../stores';
++    import configRepository from '../../../services/config';
+ 
+     const VueShowdown = defineAsyncComponent(() => import('vue-showdown').then((module) => module.VueShowdown));
+ 
+     const VRCXUpdaterStore = useVRCXUpdaterStore();
+ 
+-    const { changeLogDialog } = storeToRefs(VRCXUpdaterStore);
++    const { changeLogDialog, forkUpdateRepoUrl } = storeToRefs(VRCXUpdaterStore);
+ 
+     const { t } = useI18n();
+ 
++    // Per account (shared server settings): seen on one device, not shown on another.
++    const SEEN_FORK_KEY = 'VRCX_Headless_changelogSeenFork';
++    const SEEN_UPSTREAM_KEY = 'VRCX_Headless_changelogSeenUpstream';
++
++    const forkEntries = parseChangelog(changelogMarkdown, 'fork');
++    const upstreamEntries = parseChangelog(upstreamChangelogMarkdown, 'upstream');
++    const allEntries = combineChangelogs(forkEntries, upstreamEntries);
++
++    /** Set while the dialog shows only the releases not seen yet; null shows everything. */
++    const unseenEntries = ref(null);
++
++    const shownMarkdown = computed(() => toMarkdown(unseenEntries.value ?? allEntries));
++
++    /**
++     * @param {import('../../../shared/utils/forkChangelog').ChangelogEntry[]} entries
++     * @returns {string}
++     */
++    function toMarkdown(entries) {
++        return entries
++            .map((entry) => {
++                const label =
++                    entry.source === 'fork'
++                        ? t('dialog.change_log.source_fork')
++                        : t('dialog.change_log.source_upstream');
++                // Upstream's dialog stripped links from its release notes the same way.
++                const body = entry.source === 'upstream' ? changeLogRemoveLinks(entry.body) : entry.body;
++                return `## ${label} v${entry.version} · ${entry.date}\n\n${body}`;
++            })
++            .join('\n\n');
++    }
++
++    /**
++     * Opens the dialog with the releases this account has not seen, then records
++     * the bundled versions as seen. With no record yet (first run) it only records.
++     */
++    async function announceUnseenReleases() {
++        const [seenFork, seenUpstream] = await Promise.all([
++            configRepository.getString(SEEN_FORK_KEY, ''),
++            configRepository.getString(SEEN_UPSTREAM_KEY, '')
++        ]);
++        const unseen = combineChangelogs(
++            seenFork ? newerThan(forkEntries, seenFork) : [],
++            seenUpstream ? newerThan(upstreamEntries, seenUpstream) : []
++        );
++        const nextFork = nextSeenVersion(seenFork, newestVersion(forkEntries));
++        const nextUpstream = nextSeenVersion(seenUpstream, newestVersion(upstreamEntries));
++        if (nextFork !== seenFork) {
++            await configRepository.setString(SEEN_FORK_KEY, nextFork);
++        }
++        if (nextUpstream !== seenUpstream) {
++            await configRepository.setString(SEEN_UPSTREAM_KEY, nextUpstream);
++        }
++        if (unseen.length > 0) {
++            unseenEntries.value = unseen;
++            changeLogDialog.value.visible = true;
++        }
++    }
++
++    watch(
++        () => changeLogDialog.value.visible,
++        (visible) => {
++            if (!visible) {
++                unseenEntries.value = null;
++            }
++        }
++    );
++
++    onMounted(() => {
++        announceUnseenReleases().catch((err) => console.error('Changelog announcement failed', err));
++    });
++
+     const showdownOptions = {
+         emoji: true,
+         openLinksInNewWindow: false,
+@@ -64,6 +159,15 @@
+         changeLogDialog.value.visible = false;
+     }
+ 
++    /** @param {string} repoUrl */
++    function releasesUrl(repoUrl) {
++        return `${String(repoUrl ?? '').replace(/\/+$/, '')}/releases`;
++    }
++
++    function openReleases() {
++        openExternalLink(releasesUrl(forkUpdateRepoUrl.value));
++    }
++
+     /**
+      * @param event
+      */
+diff --git a/src/views/Settings/dialogs/__tests__/ChangelogDialog.test.js b/src/views/Settings/dialogs/__tests__/ChangelogDialog.test.js
+index 9d8882736a27a0a6cae47200c74fb8acc19ba7d8..a960dd25a82b719c1ffed30a49e8cc747636e996 100644
+--- a/src/views/Settings/dialogs/__tests__/ChangelogDialog.test.js
++++ b/src/views/Settings/dialogs/__tests__/ChangelogDialog.test.js
+@@ -10,10 +10,49 @@ const changeLogDialog = ref({
+     changeLog: '## New Features\n- Feature A\n- Feature B'
+ });
+ 
++const forkUpdateRepoUrl = ref('https://github.com/WentTheFox/VRCX-Headless');
++
+ const openExternalLinkFn = vi.fn();
+ 
++// Fork: the dialog merges the fork's and upstream's changelogs and announces
++// unseen releases, recorded per account in configRepository.
++const config = new Map();
++vi.mock('../../../../services/config', () => ({
++    default: {
++        getString: vi.fn(async (key, fallback) => (config.has(key) ? config.get(key) : fallback)),
++        setString: vi.fn(async (key, value) => {
++            config.set(key, value);
++        })
++    }
++}));
++vi.mock('../../../../../CHANGELOG.md?raw', () => ({
++    default: `# Changelog
++
++## v20261114.17.0 (2026-12-09)
++
++- Fork change B
++
++## v20261114.16.0 (2026-12-08)
++
++- Fork change A
++`
++}));
++vi.mock('../../../../../UPSTREAM_CHANGELOG.md?raw', () => ({
++    default: `# VRCX upstream changelog
++
++## v2026.11.14 (2026-11-15)
++
++### Additions
++- Upstream change Y [link](https://x)
++
++## v2026.09.16 (2026-09-16)
++
++- Upstream change X
++`
++}));
++
+ vi.mock('pinia', () => ({
+-    storeToRefs: () => ({ changeLogDialog }),
++    storeToRefs: () => ({ changeLogDialog, forkUpdateRepoUrl }),
+     defineStore: (id, fn) => fn
+ }));
+ 
+@@ -29,7 +68,8 @@ vi.mock('../../../../stores', () => ({
+ }));
+ 
+ vi.mock('../../../../shared/utils', () => ({
+-    openExternalLink: (...args) => openExternalLinkFn(...args)
++    openExternalLink: (...args) => openExternalLinkFn(...args),
++    changeLogRemoveLinks: (text) => text.replace(/([^!])\[[^\]]+\]\([^)]+\)/g, '$1')
+ }));
+ 
+ // Stub VueShowdown since it's async and we don't need real markdown rendering
+@@ -79,6 +119,9 @@ describe('ChangelogDialog.vue', () => {
+             changeLog: '## New Features\n- Feature A\n- Feature B'
+         };
+         vi.clearAllMocks();
++        config.clear();
++        config.set('VRCX_Headless_changelogSeenFork', '20261114.17.0');
++        config.set('VRCX_Headless_changelogSeenUpstream', '2026.11.14');
+     });
+ 
+     describe('rendering', () => {
+@@ -87,11 +130,6 @@ describe('ChangelogDialog.vue', () => {
+             expect(wrapper.text()).toContain('dialog.change_log.header');
+         });
+ 
+-        test('renders build name', () => {
+-            const wrapper = mountComponent();
+-            expect(wrapper.text()).toContain('VRCX 2025.1.0');
+-        });
+-
+         test('renders GitHub button', () => {
+             const wrapper = mountComponent();
+             expect(wrapper.text()).toContain('dialog.change_log.github');
+@@ -127,7 +165,7 @@ describe('ChangelogDialog.vue', () => {
+             expect(githubBtn).toBeTruthy();
+ 
+             await githubBtn.trigger('click');
+-            expect(openExternalLinkFn).toHaveBeenCalledWith('https://github.com/vrcx-team/VRCX/releases');
++            expect(openExternalLinkFn).toHaveBeenCalledWith('https://github.com/WentTheFox/VRCX-Headless/releases');
+         });
+     });
+ });

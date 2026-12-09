@@ -1,0 +1,402 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Worlds and avatars from the server's entity cache
+
+getWorld/getAvatar answer from the server's entity cache when the entity was
+seen recently (saving VRChat calls across clients), unless forced by an
+explicit refresh. When VRChat reports one deleted or private (403/404) they
+return the last stored copy, and favourites VRChat omits from its lists are
+filled from stored copies, so they keep their name and thumbnail. Follow-up
+requests that fail for a deleted entity (avatar gallery, file analysis) are
+caught.
+
+The two request functions are what every caller shares; per-call-site edits
+would break invariant 1.
+
+Patch-Topic: split-seams
+Patch-Name: entity-cache
+---
+ src/api/avatar.ts                       | 46 +++++++++++---
+ src/api/queryRequest.ts                 |  2 +-
+ src/api/world.ts                        | 45 ++++++++++++--
+ src/coordinators/avatarCoordinator.js   |  9 ++-
+ src/coordinators/cacheCoordinator.js    | 18 ++++--
+ src/coordinators/favoriteCoordinator.js | 79 +++++++++++++++++++------
+ src/coordinators/worldCoordinator.js    |  9 ++-
+ src/views/Favorites/FavoritesAvatar.vue |  9 ++-
+ src/views/Favorites/FavoritesWorld.vue  |  9 ++-
+ 9 files changed, 180 insertions(+), 46 deletions(-)
+
+diff --git a/src/api/avatar.ts b/src/api/avatar.ts
+index e5f1f8e125c2540c228abf06284f559ce2c53437..7d099116be14d61ef681189cc8c9a9d967d02ecb 100644
+--- a/src/api/avatar.ts
++++ b/src/api/avatar.ts
+@@ -19,18 +19,50 @@ import type { Json } from '../types/vrcx';
+ import { patchAndRefetchActiveQuery, queryKeys } from '../queries';
+ import { request } from '../services/request';
+ import { applyCurrentUser } from '../coordinators/userCoordinator';
++import { getFreshEntity, getStoredEntity, isUnavailableEntityError } from './entityCache';
+ 
+ const avatarReq = {
+-    getAvatar(params: GetAvatar['path']): Promise<{ json: Json<Avatar>; params: GetAvatar['path'] }> {
+-        return request(`avatars/${params.avatarId}`, {
+-            method: 'GET'
+-        }).then((json) => {
+-            const args = {
++    /**
++     * @param params
++     * @param options.force Skip the short cache-first window and ask VRChat
++     *   (an explicit refresh); the deleted/private fallback still applies
++     */
++    async getAvatar(
++        params: GetAvatar['path'],
++        options: { force?: boolean } = {}
++    ): Promise<{ json: Json<Avatar>; params: GetAvatar['path'] }> {
++        if (!options.force) {
++            const stored = await getFreshEntity('avatar', params.avatarId);
++            if (stored) {
++                const json = { ...stored.entity, $lastFetch: stored.fetchedAt } as Json<Avatar>;
++                return {
++                    json,
++                    params
++                };
++            }
++        }
++        try {
++            const json = await request(`avatars/${params.avatarId}`, {
++                method: 'GET'
++            });
++            return {
+                 json,
+                 params
+             };
+-            return args;
+-        });
++        } catch (err) {
++            // Private/deleted avatar (403/404, or request.js's -1 bail for a
++            // repeat of one): fall back to the last data the server saw rather
++            // than reporting the avatar as unavailable.
++            const stored = isUnavailableEntityError(err) ? await getStoredEntity('avatar', params.avatarId) : null;
++            if (!stored) {
++                throw err;
++            }
++            const json = { ...stored.entity, $lastFetch: stored.fetchedAt } as Json<Avatar>;
++            return {
++                json,
++                params
++            };
++        }
+     },
+ 
+     getAvatars(params: SearchAvatars['query']): Promise<{ json: Json<Avatar[]>; params: SearchAvatars['query'] }> {
+diff --git a/src/api/queryRequest.ts b/src/api/queryRequest.ts
+index 156388b20c54b85d7edf45e5441c244f51cdd70e..f219b9ab5ac62e4a896cb157c250b8783b2e7868 100644
+--- a/src/api/queryRequest.ts
++++ b/src/api/queryRequest.ts
+@@ -80,7 +80,7 @@ const registry = Object.freeze({
+             ...entityQueryPolicies.world,
+             staleTime: 0
+         }),
+-        queryFn: (params) => worldRequest.getWorld(params)
++        queryFn: (params) => worldRequest.getWorld(params, { force: true })
+     },
+     worldsByUser: {
+         key: (params) => queryKeys.worldsByUser(params),
+diff --git a/src/api/world.ts b/src/api/world.ts
+index 3f0ad728a75113f8eb249fcf762cc8c960666052..e053a5b06367fecc4accb2a58eab2fbf236c6652 100644
+--- a/src/api/world.ts
++++ b/src/api/world.ts
+@@ -17,18 +17,53 @@ import type { Json } from '../types/vrcx';
+ import { patchAndRefetchActiveQuery, queryKeys } from '../queries';
+ import { request } from '../services/request';
+ import { applyWorld } from '../coordinators/worldCoordinator';
++import { getFreshEntity, getStoredEntity, isUnavailableEntityError } from './entityCache';
+ 
+ const worldReq = {
+-    getWorld(params: GetWorld['path']): Promise<{ json: Json<World>; ref: any; params: GetWorld['path'] }> {
+-        return request(`worlds/${params.worldId}`, {
+-            method: 'GET'
+-        }).then((json) => {
++    /**
++     * @param params
++     * @param options.force Skip the short cache-first window and ask VRChat
++     *   (an explicit refresh); the deleted/private fallback still applies
++     */
++    async getWorld(
++        params: GetWorld['path'],
++        options: { force?: boolean } = {}
++    ): Promise<{ json: Json<World>; ref: any; params: GetWorld['path'] }> {
++        if (!options.force) {
++            const stored = await getFreshEntity('world', params.worldId);
++            if (stored) {
++                const json = { ...stored.entity, $lastFetch: stored.fetchedAt } as Json<World>;
++                return {
++                    json,
++                    params,
++                    ref: applyWorld(json)
++                };
++            }
++        }
++        try {
++            const json = await request(`worlds/${params.worldId}`, {
++                method: 'GET'
++            });
+             return {
+                 json,
+                 params,
+                 ref: applyWorld(json)
+             };
+-        });
++        } catch (err) {
++            // Deleted/private world (403/404, or request.js's -1 bail for a
++            // repeat of one): keep the last data VRChat showed the server
++            // instead of surfacing the world as unavailable.
++            const stored = isUnavailableEntityError(err) ? await getStoredEntity('world', params.worldId) : null;
++            if (!stored) {
++                throw err;
++            }
++            const json = { ...stored.entity, $lastFetch: stored.fetchedAt } as Json<World>;
++            return {
++                json,
++                params,
++                ref: applyWorld(json)
++            };
++        }
+     },
+ 
+     getWorlds(
+diff --git a/src/coordinators/avatarCoordinator.js b/src/coordinators/avatarCoordinator.js
+index 2afc814061fba7c85d5a5527f7e8f3b3cbe5f547..d5e7e1bad07330a67d4d1ae65e18115fd011fe17 100644
+--- a/src/coordinators/avatarCoordinator.js
++++ b/src/coordinators/avatarCoordinator.js
+@@ -119,14 +119,19 @@ export function showAvatarDialog(avatarId, options = {}) {
+         nextTick(() => (D.loading = false));
+     }
+     const loadAvatarRequest = forceRefresh
+-        ? avatarRequest.getAvatar({ avatarId })
++        ? avatarRequest.getAvatar({ avatarId }, { force: true })
+         : queryRequest.fetch('avatar.dialog', { avatarId });
+     loadAvatarRequest
+         .then((args) => {
+             const ref = applyAvatar(args.json);
+             D.ref = ref;
+             uiStore.setDialogCrumbLabel('avatar', D.id, D.ref?.name || D.id);
+-            avatarStore.getAvatarGallery(avatarId);
++            // Catching is new with the entity-cache fallback in `api/avatar.ts`:
++            // a private/deleted avatar now opens from its last known data, and
++            // its gallery request is the one follow-up that may still 403/404.
++            avatarStore.getAvatarGallery(avatarId).catch((err) => {
++                console.error('Failed to load avatar gallery:', err);
++            });
+             avatarStore.updateVRChatAvatarCache();
+             if (/quest/.test(ref.tags)) {
+                 D.isQuestFallback = true;
+diff --git a/src/coordinators/cacheCoordinator.js b/src/coordinators/cacheCoordinator.js
+index e97956047c4e7d7f9e684f6f00d55499f043dc34..cb7af4f866d3e1c937558881c2ddb396c81de186 100644
+--- a/src/coordinators/cacheCoordinator.js
++++ b/src/coordinators/cacheCoordinator.js
+@@ -127,11 +127,19 @@ async function getBundleDateSize(ref) {
+         if (!fileId || !version) {
+             continue;
+         }
+-        const args = await queryRequest.fetch('fileAnalysis', {
+-            fileId,
+-            version,
+-            variant
+-        });
++        const args = await queryRequest
++            .fetch('fileAnalysis', {
++                fileId,
++                version,
++                variant
++            })
++            .catch((err) => {
++                // A deleted/private world or avatar can still be shown from
++                // its last known data (entity_cache), but its asset files may
++                // already be gone; there is just no size to add here.
++                console.error('Failed to load file analysis:', err);
++                return null;
++            });
+         if (!args?.json?.success) {
+             continue;
+         }
+diff --git a/src/coordinators/favoriteCoordinator.js b/src/coordinators/favoriteCoordinator.js
+index 035ad3c361a88828474373da6fd55d246bb9c6c3..d2ac6a06fcfcc6107a361c41163077f0615fa544 100644
+--- a/src/coordinators/favoriteCoordinator.js
++++ b/src/coordinators/favoriteCoordinator.js
+@@ -16,6 +16,7 @@ import { i18n } from '../plugins/i18n';
+ import { processBulk } from '../services/request';
+ import { watchState } from '../services/watchState';
+ import { compareByName, createDefaultFavoriteCachedRef, removeFromArray, replaceReactiveObject } from '../shared/utils';
++import { getStoredEntity } from '../api/entityCache';
+ 
+ // --- handleFavorite / handleFavoriteAtDelete / handleFavoriteAdd ---
+ 
+@@ -428,9 +429,46 @@ export async function refreshFavoriteAvatars(tag) {
+ }
+ 
+ /**
+- * @returns {void}
++ * Fill favourite worlds/avatars that the live lists no longer include (VRChat
++ * omits deleted/private ones from `worlds/favorites` and `avatars/favorites`)
++ * from the server's persistent entity cache, so they keep their last known
++ * name, author and thumbnail instead of rendering as unavailable. They stay
++ * flagged `deleted`, matching the local `cache_world`/`cache_avatar` fallback
++ * in `applyFavorite` below.
++ *
++ * Runs after `refreshFavoriteItems`' live lists have been applied, so an entry
++ * still missing from memory here really is gone; only those ids cost an RPC.
++ *
++ * @returns {Promise<void>}
++ */
++async function fillMissingFavoriteEntities() {
++    const favoriteStore = useFavoriteStore();
++    const worldStore = useWorldStore();
++    const avatarStore = useAvatarStore();
++    for (const ctx of favoriteStore.state.favoriteObjects.values()) {
++        const isWorld = ctx.type === 'world' || ctx.type === 'vrcPlusWorld';
++        if (!isWorld && ctx.type !== 'avatar') {
++            continue;
++        }
++        const cached = isWorld ? worldStore.cachedWorlds.get(ctx.id) : avatarStore.cachedAvatars.get(ctx.id);
++        if (typeof cached !== 'undefined') {
++            continue;
++        }
++        const stored = await getStoredEntity(isWorld ? 'world' : 'avatar', ctx.id);
++        if (!stored) {
++            continue;
++        }
++        const ref = isWorld ? applyWorld(stored.entity) : applyAvatar(stored.entity);
++        ctx.ref = ref;
++        ctx.name = ref.name;
++        ctx.deleted = true;
++    }
++}
++
++/**
++ * @returns {Promise<void>}
+  */
+-export function refreshFavoriteItems() {
++export async function refreshFavoriteItems() {
+     const favoriteStore = useFavoriteStore();
+     const types = {
+         world: [0, (params) => favoriteRequest.getFavoriteWorlds(params)],
+@@ -447,35 +485,42 @@ export function refreshFavoriteItems() {
+         }
+         ++type[0];
+     }
++    const jobs = [];
+     for (const type in types) {
+         const [N, fn] = types[type];
+         if (N > 0) {
+             if (type === 'avatar') {
+                 for (const tag of tags) {
++                    jobs.push(
++                        processBulk({
++                            fn,
++                            N,
++                            handle: (args) => handleFavoriteAvatarList(args),
++                            params: {
++                                n: 300,
++                                offset: 0,
++                                tag
++                            }
++                        })
++                    );
++                }
++            } else {
++                jobs.push(
+                     processBulk({
+                         fn,
+                         N,
+-                        handle: (args) => handleFavoriteAvatarList(args),
++                        handle: (args) => handleFavoriteWorldList(args),
+                         params: {
+                             n: 300,
+-                            offset: 0,
+-                            tag
++                            offset: 0
+                         }
+-                    });
+-                }
+-            } else {
+-                processBulk({
+-                    fn,
+-                    N,
+-                    handle: (args) => handleFavoriteWorldList(args),
+-                    params: {
+-                        n: 300,
+-                        offset: 0
+-                    }
+-                });
++                    })
++                );
+             }
+         }
+     }
++    await Promise.allSettled(jobs);
++    await fillMissingFavoriteEntities();
+ }
+ 
+ // --- Sort helpers ---
+diff --git a/src/coordinators/worldCoordinator.js b/src/coordinators/worldCoordinator.js
+index a1d9d42f97d3fcad3e6cbf86b6f7ccfcd94e7900..8e7b503b47d7152d565788de678d4004e5781551 100644
+--- a/src/coordinators/worldCoordinator.js
++++ b/src/coordinators/worldCoordinator.js
+@@ -110,9 +110,12 @@ export function showWorldDialog(tag, shortName = null, options = {}) {
+             D.timeSpent = ref.timeSpent;
+         }
+     });
+-    const loadWorldRequest = worldRequest.getWorld({
+-        worldId: L.worldId
+-    });
++    const loadWorldRequest = worldRequest.getWorld(
++        {
++            worldId: L.worldId
++        },
++        { force: forceRefresh }
++    );
+     loadWorldRequest
+         .catch((err) => {
+             nextTick(() => (D.loading = false));
+diff --git a/src/views/Favorites/FavoritesAvatar.vue b/src/views/Favorites/FavoritesAvatar.vue
+index f56e7c2e0da9cd84ea260127f857c245831b7c8b..bd561a3f42aecbb2d3ed93b6761c3bfc0dd52365 100644
+--- a/src/views/Favorites/FavoritesAvatar.vue
++++ b/src/views/Favorites/FavoritesAvatar.vue
+@@ -1095,9 +1095,12 @@
+                     break;
+                 }
+                 try {
+-                    const args = await avatarRequest.getAvatar({
+-                        avatarId
+-                    });
++                    const args = await avatarRequest.getAvatar(
++                        {
++                            avatarId
++                        },
++                        { force: true }
++                    );
+                     applyAvatar(args.json);
+                 } catch (err) {
+                     console.error(err);
+diff --git a/src/views/Favorites/FavoritesWorld.vue b/src/views/Favorites/FavoritesWorld.vue
+index 0adf3eff18fa4ed7258eb42e5b0658d26a385595..c86dd2a0c48f0bb9740dd55f85d7cf30bb84ca0b 100644
+--- a/src/views/Favorites/FavoritesWorld.vue
++++ b/src/views/Favorites/FavoritesWorld.vue
+@@ -1083,9 +1083,12 @@
+                     break;
+                 }
+                 try {
+-                    await worldRequest.getWorld({
+-                        worldId
+-                    });
++                    await worldRequest.getWorld(
++                        {
++                            worldId
++                        },
++                        { force: true }
++                    );
+                 } catch (err) {
+                     console.error(err);
+                 }

@@ -1,0 +1,420 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: VR overlay and system monitor on Windows
+
+Overlay frames are handed to .NET in-process on Windows (no /dev/shm) and
+uploaded through upstream's OpenGL path on a WGL context, one texture per
+overlay because SteamVR on Windows ignored the bounds on the shared one. Not
+SetOverlayRaw, which exhausts SteamVR's shared memory at overlay frame rates.
+After its first paint the hidden overlay window is resized to its full size
+and misshapen frames are dropped, because Windows clamps it to the main
+window's monitor and the stretched frame put the wrist panel in the HMD
+overlay. The overlay thread catches and retries instead of killing the
+client. The system monitor reads Windows' system times.
+
+Inside the fork's added blocks upstream's lines keep upstream's indentation.
+
+Patch-Topic: windows-native-dotnet
+Patch-Name: vr-overlay-on-windows
+---
+ .../Overlay/Electron/SystemMonitorElectron.cs |   6 +
+ Dotnet/Overlay/Electron/VRCXVRElectron.cs     | 148 +++++++++++++++++-
+ src-electron/main.js                          |  76 ++++++++-
+ 3 files changed, 216 insertions(+), 14 deletions(-)
+
+diff --git a/Dotnet/Overlay/Electron/SystemMonitorElectron.cs b/Dotnet/Overlay/Electron/SystemMonitorElectron.cs
+index 4c4ad52a7fcaecaa890bfa3938bc3b0fa5eb9712..07574c9336873bfe96090a49f2bcbbc323f9e021 100644
+--- a/Dotnet/Overlay/Electron/SystemMonitorElectron.cs
++++ b/Dotnet/Overlay/Electron/SystemMonitorElectron.cs
+@@ -152,6 +152,9 @@ namespace VRCX
+ 
+         private double GetUptime()
+         {
++            if (OperatingSystem.IsWindows())
++                return WindowsSystemTimes.UptimeMilliseconds();
++
+             try
+             {
+                 var uptimeContent = File.ReadAllText("/proc/uptime");
+@@ -170,6 +173,9 @@ namespace VRCX
+ 
+         private (long TotalTime, long IdleTime)? ReadCpuInfo()
+         {
++            if (OperatingSystem.IsWindows())
++                return WindowsSystemTimes.Read();
++
+             try
+             {
+                 var statContent = File.ReadAllText("/proc/stat");
+diff --git a/Dotnet/Overlay/Electron/VRCXVRElectron.cs b/Dotnet/Overlay/Electron/VRCXVRElectron.cs
+index 122fe219f1f7364f8a874762e827559e79ae660b..f052a2fe5231535c96f6b5d70c1552cafc606cea 100644
+--- a/Dotnet/Overlay/Electron/VRCXVRElectron.cs
++++ b/Dotnet/Overlay/Electron/VRCXVRElectron.cs
+@@ -29,6 +29,15 @@ namespace VRCX
+         private bool _menuButton;
+         private int _overlayHand;
+         private GLTextureWriter _overlayTextureWriter;
++
++        // Windows: one texture per overlay, each shown whole. SteamVR on Windows did not apply SetOverlayTextureBounds to
++        // the shared OpenGL texture (the head-locked HMD overlay showed the whole frame, wrist panel in its top-left), so
++        // the frame is cropped here instead and no texture bounds are needed.
++        private GLTextureWriter _wristTextureWriter;
++        private GLTextureWriter _hmdTextureWriter;
++        private byte[] _wristCrop = new byte[WRIST_FRAME_SIZE];
++        private byte[] _hmdCrop = new byte[HMD_FRAME_SIZE];
++        private bool _wristFrameDirty, _hmdFrameDirty, _wristTextureSet, _hmdTextureSet;
+         private Thread _thread;
+         private DateTime _nextOverlayUpdate;
+ 
+@@ -53,6 +62,10 @@ namespace VRCX
+         private const int SHARED_FRAME_HEIGHT = WRIST_FRAME_HEIGHT + HMD_FRAME_HEIGHT;
+         private byte[] frameBuffer = new byte[SHARED_FRAME_SIZE];
+ 
++        // Fork-only: Windows frame transport, filled by OverlayFrameSinkElectron.Commit (see WindowsOverlay.cs).
++        // Static so it survives Restart() replacing the instance.
++        internal static readonly OverlayFrameMailbox FrameMailbox = new OverlayFrameMailbox(SHARED_FRAME_SIZE);
++
+         private MemoryMappedFile _overlayMMF;
+         private MemoryMappedViewAccessor _overlayAccessor;
+         private readonly ConcurrentQueue<KeyValuePair<string, string>> _overlayFunctionQueue = new ConcurrentQueue<KeyValuePair<string, string>>();
+@@ -91,6 +104,11 @@ namespace VRCX
+             _overlayMMF?.Dispose();
+             _overlayMMF = null;
+ 
++            if (OperatingSystem.IsWindows())
++            {
++                return;
++            }
++
+             GLContextX11.Cleanup();
+             GLContextWayland.Cleanup();
+         }
+@@ -106,6 +124,29 @@ namespace VRCX
+ 
+         private void SetupTextures()
+         {
++            if (OperatingSystem.IsWindows())
++            {
++                // Windows: same OpenGL texture path as Linux, on a WGL context owned by this (the overlay) thread.
++                // Not SetOverlayRaw: every call makes SteamVR allocate a shared memory block, and at the overlay's
++                // frame rate they pile up until vrclient refuses more ("201 blocks are already outstanding") and
++                // every upload fails with RequestFailed. Never throw here: a null texture writer just means no
++                // overlays, while device and battery tracking keep working.
++                if (!GLContextWindows.Initialise())
++                {
++                    logger.Error("Failed to initialise a WGL context; VR overlays stay off");
++                    return;
++                }
++
++                _wristTextureWriter?.Dispose(); // SteamVR restarted: replace the previous textures
++                _hmdTextureWriter?.Dispose();
++                _wristTextureWriter = new GLTextureWriter(WRIST_FRAME_WIDTH, WRIST_FRAME_HEIGHT);
++                _hmdTextureWriter = new GLTextureWriter(HMD_FRAME_WIDTH, HMD_FRAME_HEIGHT);
++                _wristTextureWriter.UpdateTexture();
++                _hmdTextureWriter.UpdateTexture();
++                _wristTextureSet = _hmdTextureSet = false;
++                return;
++            }
++
+             bool contextInitialised = false;
+ 
+             // Check if we're running on Wayland
+@@ -139,8 +180,78 @@ namespace VRCX
+ 
+         }
+ 
++        /// <summary>
++        /// Opens the overlay frame file Electron writes to. Windows frames arrive in-process instead (FrameMailbox).
++        /// </summary>
++        private void OpenOverlayFrameFile()
++        {
++            if (OperatingSystem.IsWindows())
++            {
++                return;
++            }
++
++            _overlayMMF = MemoryMappedFile.CreateFromFile(OVERLAY_SHM_PATH, FileMode.Open, null, SHARED_FRAME_SIZE + 1);
++            _overlayAccessor = _overlayMMF.CreateViewAccessor();
++        }
++
++        /// <summary>
++        /// Windows: takes the newest frame (if any), splits it into the wrist panel (top-left 512x512) and the HMD area
++        /// (the 1024x1024 below it) and uploads each to its own texture. Both overlays are then marked dirty, so a frame
++        /// taken while processing one overlay still reaches the other.
++        /// </summary>
++        private void UploadWindowsFrame()
++        {
++            var frame = GetLatestOverlayFrame();
++            if (frame == null)
++                return;
++
++            FrameCrop.Copy(frame, SHARED_FRAME_WIDTH, 0, 0, WRIST_FRAME_WIDTH, WRIST_FRAME_HEIGHT, _wristCrop);
++            FlipImageVertically(ref _wristCrop, WRIST_FRAME_WIDTH, WRIST_FRAME_HEIGHT);
++            _wristTextureWriter.WriteImageToBuffer(_wristCrop);
++            _wristTextureWriter.UpdateTexture();
++
++            FrameCrop.Copy(frame, SHARED_FRAME_WIDTH, 0, SHARED_FRAME_HEIGHT - HMD_FRAME_HEIGHT, HMD_FRAME_WIDTH, HMD_FRAME_HEIGHT, _hmdCrop);
++            FlipImageVertically(ref _hmdCrop, HMD_FRAME_WIDTH, HMD_FRAME_HEIGHT);
++            _hmdTextureWriter.WriteImageToBuffer(_hmdCrop);
++            _hmdTextureWriter.UpdateTexture();
++
++            _wristFrameDirty = _hmdFrameDirty = true;
++        }
++
++        private EVROverlayError SubmitWindowsOverlay(CVROverlay overlay, ulong overlayHandle, ref bool overlayVisible, bool wrist)
++        {
++            UploadWindowsFrame();
++
++            var dirty = wrist ? _wristFrameDirty : _hmdFrameDirty;
++            if (dirty)
++            {
++                var writer = wrist ? _wristTextureWriter : _hmdTextureWriter;
++                var texture = writer.AsTextureT();
++                var bounds = new VRTextureBounds_t { uMin = 0f, uMax = 1f, vMin = 0f, vMax = 1f };
++                overlay.SetOverlayTextureBounds(overlayHandle, ref bounds);
++                var err = overlay.SetOverlayTexture(overlayHandle, ref texture);
++                if (err != EVROverlayError.None)
++                    return err;
++                if (wrist) { _wristFrameDirty = false; _wristTextureSet = true; }
++                else { _hmdFrameDirty = false; _hmdTextureSet = true; }
++            }
++
++            if (!overlayVisible && (wrist ? _wristTextureSet : _hmdTextureSet))
++            {
++                var err = overlay.ShowOverlay(overlayHandle);
++                if (err != EVROverlayError.None)
++                    return err;
++                overlayVisible = true;
++            }
++
++            return EVROverlayError.None;
++        }
++
+         public byte[] GetLatestOverlayFrame()
+         {
++            if (OperatingSystem.IsWindows())
++                return FrameMailbox.TryTake(frameBuffer) ? frameBuffer : null;
++
+             if (_overlayAccessor == null) return null;
+             byte ready = _overlayAccessor.ReadByte(0);
+             if (ready == 1)
+@@ -183,6 +294,7 @@ namespace VRCX
+ 
+             while (_thread != null)
+             {
++                GLContextWindows.PumpMessages(); // no-op unless the Windows WGL window exists
+                 try
+                 {
+                     if (_active)
+@@ -194,6 +306,8 @@ namespace VRCX
+                 {
+                 }
+ 
++                try
++                {
+                 if (_active)
+                 {
+                     var system = OpenVR.System;
+@@ -307,6 +421,13 @@ namespace VRCX
+                     }
+                 }
+             }
++                catch (Exception ex)
++                {
++                    // a background thread: an unhandled exception here would take the whole app down
++                    logger.Error(ex, "VR overlay loop failed");
++                    nextInit = DateTime.UtcNow.AddSeconds(10);
++                }
++            }
+ 
+             _overlayAccessor?.Dispose();
+             _overlayAccessor = null;
+@@ -315,6 +436,7 @@ namespace VRCX
+ 
+             GLContextX11.Cleanup();
+             GLContextWayland.Cleanup();
++            GLContextWindows.Cleanup(); // WGL objects are thread-affine, so released here on the overlay thread
+         }
+ 
+         public override void SetActive(bool active, bool hmdOverlay, bool wristOverlay, bool menuButton, int overlayHand)
+@@ -635,8 +757,7 @@ namespace VRCX
+                         return err;
+                     }
+ 
+-                    _overlayMMF = MemoryMappedFile.CreateFromFile(OVERLAY_SHM_PATH, FileMode.Open, null, SHARED_FRAME_SIZE + 1);
+-                    _overlayAccessor = _overlayMMF.CreateViewAccessor();
++                    OpenOverlayFrameFile();
+                 }
+             }
+ 
+@@ -674,7 +795,15 @@ namespace VRCX
+             if (!dashboardVisible &&
+                 DateTime.UtcNow.CompareTo(_nextOverlayUpdate) <= 0)
+             {
+-                if (_overlayTextureWriter != null)
++                if (OperatingSystem.IsWindows() && _wristTextureWriter != null)
++                {
++                    err = SubmitWindowsOverlay(overlay, overlayHandle, ref overlayVisible, wrist: true);
++                    if (err != EVROverlayError.None)
++                    {
++                        return err;
++                    }
++                }
++                else if (_overlayTextureWriter != null)
+                 {
+                     byte[] imageData = GetLatestOverlayFrame();
+                     if (imageData != null)
+@@ -787,14 +916,21 @@ namespace VRCX
+                         return err;
+                     }
+ 
+-                    _overlayMMF = MemoryMappedFile.CreateFromFile(OVERLAY_SHM_PATH, FileMode.Open, null, SHARED_FRAME_SIZE + 1);
+-                    _overlayAccessor = _overlayMMF.CreateViewAccessor();
++                    OpenOverlayFrameFile();
+                 }
+             }
+ 
+             if (!dashboardVisible)
+             {
+-                if (_overlayTextureWriter != null)
++                if (OperatingSystem.IsWindows() && _hmdTextureWriter != null)
++                {
++                    err = SubmitWindowsOverlay(overlay, overlayHandle, ref overlayVisible, wrist: false);
++                    if (err != EVROverlayError.None)
++                    {
++                        return err;
++                    }
++                }
++                else if (_overlayTextureWriter != null)
+                 {
+                     byte[] imageData = GetLatestOverlayFrame();
+                     if (imageData != null)
+diff --git a/src-electron/main.js b/src-electron/main.js
+index 390f6c63ba50cec505f1b932c07665de034c948e..d5a642875313f91f099f1fad69e664262fc9475a 100644
+--- a/src-electron/main.js
++++ b/src-electron/main.js
+@@ -17,6 +17,13 @@ const fs = require('fs');
+ const os = require('os');
+ const { applyApiKeysFrameOverride } = require('./apiKeysFrame');
+ const { verifyWithCustomCa } = require('./customCaTrust');
++const {
++    getOverlayFrameTransport,
++    getOverlayShmPath,
++    getOverlayFrameResize,
++    shouldResizeOverlayWindow,
++    isOverlayFrameShapeValid
++} = require('./overlayShm');
+ 
+ //app.disableHardwareAcceleration();
+ 
+@@ -172,7 +179,9 @@ const OVERLAY_HMD_FRAME_HEIGHT = 1024;
+ const OVERLAY_SHARED_HEIGHT = OVERLAY_WRIST_FRAME_HEIGHT + OVERLAY_HMD_FRAME_HEIGHT;
+ const OVERLAY_SHARED_WIDTH = Math.max(OVERLAY_WRIST_FRAME_WIDTH, OVERLAY_HMD_FRAME_WIDTH);
+ const OVERLAY_FRAME_SIZE = OVERLAY_SHARED_WIDTH * OVERLAY_SHARED_HEIGHT * 4;
+-const OVERLAY_SHM_PATH = '/dev/shm/vrcx_overlay';
++// Fork-only: /dev/shm file on Linux, handed to .NET in-process on Windows (see overlayShm.js)
++const OVERLAY_FRAME_TRANSPORT = getOverlayFrameTransport(process.platform);
++const OVERLAY_SHM_PATH = getOverlayShmPath(process.platform);
+ const overlayFrameBuffer = Buffer.alloc(OVERLAY_FRAME_SIZE + 1);
+ let activeNotification = null;
+ 
+@@ -604,12 +613,12 @@ function createWindow() {
+ let overlayWindow = undefined;
+ 
+ function createOverlayWindowOffscreen() {
+-    if (process.platform !== 'linux') {
+-        console.error('Offscreen overlay is only supported on Linux.');
++    if (!OVERLAY_FRAME_TRANSPORT) {
++        console.error('Offscreen overlay is only supported on Linux and Windows.');
+         return;
+     }
+     isOverlayActive = true;
+-    if (!fs.existsSync(OVERLAY_SHM_PATH)) {
++    if (OVERLAY_SHM_PATH && !fs.existsSync(OVERLAY_SHM_PATH)) {
+         createOverlayWindowShm();
+     }
+ 
+@@ -637,19 +646,70 @@ function createOverlayWindowOffscreen() {
+     });
+     overlayWindow.webContents.setFrameRate(48);
+ 
+-    let fileUrl = `file://${path.join(rootDir, 'build/html/vr.html')}`;
++    let fileUrl = require('url').pathToFileURL(path.join(rootDir, 'build/html/vr.html')).href;
+     if (debug) {
+         fileUrl = 'http://localhost:9000/vr.html';
+     }
+     overlayWindow.loadURL(fileUrl, { userAgent: version });
+     // Use paint event for offscreen rendering
++    let overlayResizeAttemptMs = null;
++    let overlayDroppedFrames = 0;
+     overlayWindow.webContents.on('paint', (_event, _dirty, image) => {
+-        const buffer = image.toBitmap();
++        // Fork-only: Windows clamps the hidden window to its display's work area (see overlayShm.js). Undo that
++        // after the first paint, and drop the mis-shaped frames painted until then instead of stretching them.
++        if (
++            shouldResizeOverlayWindow(
++                overlayWindow.getContentSize(),
++                OVERLAY_SHARED_WIDTH,
++                OVERLAY_SHARED_HEIGHT,
++                Date.now(),
++                overlayResizeAttemptMs
++            )
++        ) {
++            overlayResizeAttemptMs = Date.now();
++            overlayWindow.setContentSize(OVERLAY_SHARED_WIDTH, OVERLAY_SHARED_HEIGHT);
++        }
++        if (!isOverlayFrameShapeValid(image.getSize(), OVERLAY_SHARED_WIDTH, OVERLAY_SHARED_HEIGHT)) {
++            // Log the first drop and then every 300th, so a window the OS refuses to resize is visible
++            if (overlayDroppedFrames++ % 300 === 0) {
++                const { width, height } = image.getSize();
++                console.warn(`Overlay frame ${width}x${height} dropped: wrong shape (${overlayDroppedFrames} so far)`);
++            }
++            return;
++        }
++        // Fork-only: with display scaling the bitmap is larger than the frame .NET expects (see overlayShm.js)
++        const resize = getOverlayFrameResize(image.getSize(), OVERLAY_SHARED_WIDTH, OVERLAY_SHARED_HEIGHT);
++        const buffer = (resize ? image.resize(resize) : image).toBitmap();
+         //console.log('Captured frame via paint event, size:', buffer.length);
+-        writeOverlayFrame(buffer);
++        if (OVERLAY_FRAME_TRANSPORT === 'dotnet') {
++            submitOverlayFrameToDotNet(buffer);
++        } else {
++            writeOverlayFrame(buffer);
++        }
+     });
+ }
+ 
++// Fork-only: Windows frame transport (see overlayShm.js). One Buffer is registered with .NET once and reused:
++// passing a fresh Buffer per frame leaks it (OverlayFrameSinkElectron.cs explains why).
++let overlayDotNetBuffer = null;
++
++function submitOverlayFrameToDotNet(imageBuffer) {
++    try {
++        const sink = interopApi.getDotNetObject('OverlayFrameSinkElectron');
++        if (!overlayDotNetBuffer) {
++            overlayDotNetBuffer = Buffer.alloc(OVERLAY_FRAME_SIZE);
++            sink.SetSharedBuffer(overlayDotNetBuffer);
++        }
++        if (imageBuffer.length < OVERLAY_FRAME_SIZE) {
++            return;
++        }
++        imageBuffer.copy(overlayDotNetBuffer, 0, 0, OVERLAY_FRAME_SIZE);
++        sink.Commit();
++    } catch (err) {
++        console.error('Error submitting overlay frame:', err);
++    }
++}
++
+ function writeOverlayFrame(imageBuffer) {
+     let fd;
+     try {
+@@ -1105,7 +1165,7 @@ function disposeOverlay() {
+     }
+     overlayWindow = undefined;
+     isOverlayActive = false;
+-    if (fs.existsSync(OVERLAY_SHM_PATH)) {
++    if (OVERLAY_SHM_PATH && fs.existsSync(OVERLAY_SHM_PATH)) {
+         fs.unlinkSync(OVERLAY_SHM_PATH);
+     }
+ }

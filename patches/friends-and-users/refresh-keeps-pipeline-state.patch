@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Saving your profile no longer sets every friend offline
+
+refreshFriendsStatus re-applied the login-time online/active/offline lists
+after every profile save (the PUT response overwrites them), so each online
+friend went through pending-offline to offline. Once friends are loaded the
+pipeline owns their state; the lists still seed it at load and for new
+friends.
+
+Patch-Topic: friends-and-users
+Patch-Name: refresh-keeps-pipeline-state
+---
+ src/stores/friend.js | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/stores/friend.js b/src/stores/friend.js
+index 3ba56ec7658e7cfb2f5b99c91fb874b9d69a3222..859d6b3560ca9b2b1e5f4e8653535f6f55b13e02 100644
+--- a/src/stores/friend.js
++++ b/src/stores/friend.js
+@@ -456,7 +456,9 @@ export const useFriendStore = defineStore('Friend', () => {
+             for (const friend of map) {
+                 const [id, state_input] = friend;
+                 if (friends.has(id)) {
+-                    runUpdateFriendFlow(id, state_input);
++                    // online/active/offline lists are only a login-time snapshot (a profile save re-applies
++                    // a stale or empty copy); once friends are loaded the pipeline owns each friend's state
++                    runUpdateFriendFlow(id, watchState.isFriendsLoaded ? undefined : state_input);
+                 } else {
+                     addFriend(id, state_input);
+                     added.push(id);

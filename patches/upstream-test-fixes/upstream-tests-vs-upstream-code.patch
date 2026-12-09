@@ -1,0 +1,260 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Upstream tests that had drifted from upstream code
+
+Upstream's own tests failed against upstream's own newer code at the commits
+we synced to (new mock exports, stubbed new components, a global router mock
+because src/stores/gallery.js imports the real router). No fork logic. On a
+sync, take upstream's side when it fixes these itself, and re-run pnpm test.
+
+Patch-Topic: upstream-test-fixes
+Patch-Name: upstream-tests-vs-upstream-code
+---
+ .../__tests__/QuickSearchSync.test.js         | 12 ++++++
+ .../dialogs/__tests__/CustomNavDialog.test.js |  2 +
+ .../__tests__/notificationTransforms.test.js  |  2 +-
+ .../utils/__tests__/quickSearchUtils.test.js  |  2 +-
+ .../utils/__tests__/userTransforms.test.js    |  3 +-
+ src/views/Feed/__tests__/Feed.test.js         |  6 +++
+ src/views/Feed/__tests__/columns.test.js      |  4 +-
+ .../FriendLog/__tests__/FriendLog.test.js     |  5 +++
+ src/views/GameLog/__tests__/GameLog.test.js   |  3 +-
+ .../GameLog/__tests__/GameLogSessions.test.js |  6 +++
+ src/views/Sidebar/__tests__/Sidebar.test.js   |  2 +
+ vitest.setup.js                               | 40 +++++++++++++++++++
+ 12 files changed, 82 insertions(+), 5 deletions(-)
+
+diff --git a/src/components/__tests__/QuickSearchSync.test.js b/src/components/__tests__/QuickSearchSync.test.js
+index 89d0c64d33b4b43f897da2322775495438498d41..349073f646077af90dd56d597a5f53e1f00874a8 100644
+--- a/src/components/__tests__/QuickSearchSync.test.js
++++ b/src/components/__tests__/QuickSearchSync.test.js
+@@ -36,10 +36,22 @@ vi.mock('@/components/ui/command', async () => {
+ 
+ vi.mock('../../stores/quickSearch', () => ({
+     useQuickSearchStore: () => ({
++        historyResults: [],
+         setQuery: (...args) => mocks.setQuery(...args)
+     })
+ }));
+ 
++// Upstream's QuickSearchSync now reads the highlighted item from the enclosing
++// Listbox (reka-ui); the test mounts it standalone, so supply that context.
++vi.mock('reka-ui', async (importOriginal) => {
++    const actual = await importOriginal();
++    const { ref } = await import('vue');
++    return {
++        ...actual,
++        injectListboxRootContext: () => ({ highlightedElement: ref(null) })
++    };
++});
++
+ import QuickSearchSync from '../QuickSearchSync.vue';
+ 
+ describe('QuickSearchSync.vue', () => {
+diff --git a/src/components/dialogs/__tests__/CustomNavDialog.test.js b/src/components/dialogs/__tests__/CustomNavDialog.test.js
+index e661fbc2a516c619a8759f4c61781e76860f52f7..2968785ef9c89cf47320fe41601c512d83d2a84b 100644
+--- a/src/components/dialogs/__tests__/CustomNavDialog.test.js
++++ b/src/components/dialogs/__tests__/CustomNavDialog.test.js
+@@ -1,9 +1,11 @@
+ import { describe, expect, it, vi } from 'vitest';
+ import { mount } from '@vue/test-utils';
++import { ref } from 'vue';
+ 
+ vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (k) => k }) }));
+ vi.mock('@/shared/utils/common', () => ({ openExternalLink: vi.fn() }));
+ vi.mock('../../../stores', () => ({
++    useNotificationsSettingsStore: () => ({ notificationLayout: ref('notification-center') }),
+     useDashboardStore: () => ({
+         createDashboard: vi.fn(async () => ({
+             id: 'dashboard-1',
+diff --git a/src/shared/utils/__tests__/notificationTransforms.test.js b/src/shared/utils/__tests__/notificationTransforms.test.js
+index 5739cec36f2c627e46c2583f24f5db10178520c2..df2f5f5f10b81edcf841986ac4152411c74bea98 100644
+--- a/src/shared/utils/__tests__/notificationTransforms.test.js
++++ b/src/shared/utils/__tests__/notificationTransforms.test.js
+@@ -85,8 +85,8 @@ describe('createDefaultNotificationRef', () => {
+         expect(ref).toEqual({
+             id: '',
+             senderUserId: '',
+-            senderUsername: '',
+             receiverUserId: '',
++            senderUsername: '',
+             type: '',
+             message: '',
+             details: {},
+diff --git a/src/shared/utils/__tests__/quickSearchUtils.test.js b/src/shared/utils/__tests__/quickSearchUtils.test.js
+index fe0e6fd682a536deddc50ebad2f7ee7fca50ae05..0e615b270b4160242e7f4e18ec9c35956fe435c1 100644
+--- a/src/shared/utils/__tests__/quickSearchUtils.test.js
++++ b/src/shared/utils/__tests__/quickSearchUtils.test.js
+@@ -76,8 +76,8 @@ describe('searchFriends', () => {
+             {
+                 id,
+                 name,
+-                memo,
+                 ref: {
++                    $memo: memo,
+                     currentAvatarThumbnailImageUrl: `img_${id}`,
+                     note,
+                     $userColour: '#fff'
+diff --git a/src/shared/utils/__tests__/userTransforms.test.js b/src/shared/utils/__tests__/userTransforms.test.js
+index bb6ebbe99f198f5e95d87b507fcc7c3129232df5..478a6bac1e93e6a124326a20258988bdaa291770 100644
+--- a/src/shared/utils/__tests__/userTransforms.test.js
++++ b/src/shared/utils/__tests__/userTransforms.test.js
+@@ -13,7 +13,8 @@ describe('sanitizeUserJson', () => {
+             note: 'test＠ note'
+         };
+         sanitizeUserJson(json, '');
+-        // replaceBioSymbols replaces Unicode look-alikes with ASCII
++        // replaceBioSymbols replaces Unicode look-alikes with ASCII; bio is intentionally
++        // left alone here now (upstream applies it at display time, not on ingest)
+         expect(json.statusDescription).toContain('?');
+         expect(json.note).toContain('@');
+     });
+diff --git a/src/views/Feed/__tests__/Feed.test.js b/src/views/Feed/__tests__/Feed.test.js
+index b6ccdee7e3fb8ba8f6441824613dca4b0531bdcd..118a308dcad09d3c6a122def431d08fe9958fa49 100644
+--- a/src/views/Feed/__tests__/Feed.test.js
++++ b/src/views/Feed/__tests__/Feed.test.js
+@@ -141,6 +141,12 @@ vi.mock('../../../components/ui/input-group', () => ({
+         emits: ['update:modelValue', 'change', 'keyup.enter'],
+         template:
+             '<input data-testid="feed-search" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" @change="$emit(\'change\')" />'
++    },
++    InputGroupSearch: {
++        props: ['modelValue'],
++        emits: ['update:modelValue', 'change', 'keyup.enter'],
++        template:
++            '<input data-testid="feed-search" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" @change="$emit(\'change\')" />'
+     }
+ }));
+ 
+diff --git a/src/views/Feed/__tests__/columns.test.js b/src/views/Feed/__tests__/columns.test.js
+index 0e6ae31437a960951d3acbf654719c925a1d8ebd..ba94f882f3ae157e22c491d6a761ffdf92567953 100644
+--- a/src/views/Feed/__tests__/columns.test.js
++++ b/src/views/Feed/__tests__/columns.test.js
+@@ -54,7 +54,9 @@ vi.mock('lucide-vue-next', () => ({
+     ArrowRight: 'ArrowRight',
+     ArrowUpDown: 'ArrowUpDown',
+     ChevronDown: 'ChevronDown',
+-    ChevronRight: 'ChevronRight'
++    ChevronRight: 'ChevronRight',
++    EyeOff: 'EyeOff',
++    Info: 'Info'
+ }));
+ 
+ import { columns } from '../columns.jsx';
+diff --git a/src/views/FriendLog/__tests__/FriendLog.test.js b/src/views/FriendLog/__tests__/FriendLog.test.js
+index 5a371d8799c287bcf29ff35738f07a90c17c9a57..b85e43842699761edd18af0ea95fa0fb2dd2b654 100644
+--- a/src/views/FriendLog/__tests__/FriendLog.test.js
++++ b/src/views/FriendLog/__tests__/FriendLog.test.js
+@@ -98,6 +98,11 @@ vi.mock('../../../components/ui/input-group', () => ({
+         props: ['modelValue'],
+         emits: ['update:modelValue'],
+         template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />'
++    },
++    InputGroupSearch: {
++        props: ['modelValue'],
++        emits: ['update:modelValue'],
++        template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />'
+     }
+ }));
+ 
+diff --git a/src/views/GameLog/__tests__/GameLog.test.js b/src/views/GameLog/__tests__/GameLog.test.js
+index b4e770b692a47721d5f9ecb5239ffa19fcf93c8b..b5bf90cd367a846bc30b30d6b36ec35ac5fb0318 100644
+--- a/src/views/GameLog/__tests__/GameLog.test.js
++++ b/src/views/GameLog/__tests__/GameLog.test.js
+@@ -34,7 +34,8 @@ vi.mock('../../../components/ui/tooltip', () => ({
+     TooltipWrapper: { template: '<div><slot /></div>' }
+ }));
+ vi.mock('../../../components/ui/input-group', () => ({
+-    InputGroupField: { template: '<input />' }
++    InputGroupField: { template: '<input />' },
++    InputGroupSearch: { template: '<input />' }
+ }));
+ vi.mock('@/components/ui/select', () => ({
+     Select: {
+diff --git a/src/views/GameLog/__tests__/GameLogSessions.test.js b/src/views/GameLog/__tests__/GameLogSessions.test.js
+index b8dd36fd4fcdecdebbe0fbafc2fdfdbc72cd22e6..264fb816cb31df1034c7c7732cdc31db9233928f 100644
+--- a/src/views/GameLog/__tests__/GameLogSessions.test.js
++++ b/src/views/GameLog/__tests__/GameLogSessions.test.js
+@@ -110,6 +110,12 @@ vi.mock('../../../components/ui/input-group', () => ({
+         emits: ['update:modelValue', 'change', 'keyup.enter'],
+         template:
+             '<input data-testid="sessions-search" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" @change="$emit(\'change\')" />'
++    },
++    InputGroupSearch: {
++        props: ['modelValue'],
++        emits: ['update:modelValue', 'change', 'keyup.enter'],
++        template:
++            '<input data-testid="sessions-search" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" @change="$emit(\'change\')" />'
+     }
+ }));
+ 
+diff --git a/src/views/Sidebar/__tests__/Sidebar.test.js b/src/views/Sidebar/__tests__/Sidebar.test.js
+index c8e584cba5eda1cd7ec05456af373d32d850ea56..e20aef185de4404ae33f9619acd895c62b8435f2 100644
+--- a/src/views/Sidebar/__tests__/Sidebar.test.js
++++ b/src/views/Sidebar/__tests__/Sidebar.test.js
+@@ -21,6 +21,8 @@ vi.mock('@vueuse/core', async (importOriginal) => {
+     };
+ });
+ vi.mock('../../../stores', () => ({
++    useNotificationsSettingsStore: () => ({ notificationLayout: ref('notification-center') }),
++    useVrStore: () => ({ saveOpenVROption: vi.fn() }),
+     useFriendStore: () => ({
+         friends: ref(new Map()),
+         isRefreshFriendsLoading: ref(false),
+diff --git a/vitest.setup.js b/vitest.setup.js
+index e0e78c49ad8323cc6f874d37256ad3573a83d44d..f35f23a73f955f623c45a1358338c4e3ecd6c440 100644
+--- a/vitest.setup.js
++++ b/vitest.setup.js
+@@ -6,6 +6,10 @@
+  * Provides global stubs for CefSharp IPC bindings.
+  */
+ 
++import { ref } from 'vue';
++
++import { config } from '@vue/test-utils';
++
+ import { i18n } from './src/plugins/i18n';
+ 
+ import en from './src/localization/en.json';
+@@ -80,4 +84,40 @@ vi.mock('worker-timers', () => ({
+     clearTimeout: globalThis.clearTimeout.bind(globalThis)
+ }));
+ 
++// The real router (src/plugins/router.js) eagerly imports every view to
++// build its route table -- fine in a real app, but src/stores/gallery.js
++// now imports it directly (upstream's "Add favorite functionality for
++// prints" change), so any test whose store graph transitively reaches
++// gallery.js pulls that whole view tree in too, including files that read
++// `i18n.global` at module scope and crash on a transient circular-import
++// ordering issue through the `@/plugins` barrel. This global default keeps
++// that from ambushing tests that never intended to exercise the router at
++// all; a test file's own local `vi.mock(..., '/plugins/router', ...)` (the
++// established per-file pattern already used where router behavior is
++// actually under test) still takes precedence over this one, since Vitest
++// resolves mocks by module identity and the later-registered one wins.
++vi.mock('./src/plugins/router', () => ({
++    router: {
++        beforeEach: () => {},
++        push: () => {},
++        replace: () => {},
++        currentRoute: ref({ path: '/', name: '', meta: {}, params: {}, query: {} }),
++        isReady: () => Promise.resolve(true)
++    },
++    initRouter: () => {}
++}));
++
+ i18n.global.setLocaleMessage('en', en);
++
++// IconFrame.vue (avatar cosmetic frame overlay) is a new widely-used shared
++// component -- it reads useAppearanceSettingsStore().displayVRCProfileCosmetics
++// and useUserStore().cachedIconFrames, which most existing tests never had
++// reason to mock since it didn't exist before. A global name-based stub
++// (matching Vue Test Utils' own `config.global.stubs` mechanism) keeps every
++// *other* test's list/avatar rendering from crashing on those store reads.
++// A test that specifically needs to assert on IconFrame's own rendering can
++// still override this per-mount via that call's own `global.stubs`.
++config.global.stubs = {
++    ...config.global.stubs,
++    IconFrame: true
++};

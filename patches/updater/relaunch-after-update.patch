@@ -1,0 +1,118 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Relaunch reliably after an update from Settings
+
+The Settings update button relaunches through the startup updater's detached
+hand-off instead of app.relaunch(), which never fired when the force-exit
+watchdog had to kill a hung teardown, and the Windows installer doesn't
+relaunch on its own: the app just closed. A watchdog (forceExitFallback.js)
+also ends a quit or restart that hangs, e.g. in tray teardown over DBus.
+
+Patch-Topic: updater
+Patch-Name: relaunch-after-update
+---
+ src-electron/main.js      | 40 ++++++++++++++++++++++++++++++++++++++-
+ src-electron/preload.js   |  2 +-
+ src/stores/vrcxUpdater.js |  2 +-
+ 3 files changed, 41 insertions(+), 3 deletions(-)
+
+diff --git a/src-electron/main.js b/src-electron/main.js
+index 6ac349028dffe512a9d5f3edc6d88f6f1996c638..dd3543c25508b8f0e532fedb478bc53dd53c5c51 100644
+--- a/src-electron/main.js
++++ b/src-electron/main.js
+@@ -18,6 +18,7 @@ const os = require('os');
+ const { applyApiKeysFrameOverride } = require('./apiKeysFrame');
+ const { verifyWithCustomCa } = require('./customCaTrust');
+ const { assertUpdateDownloadAllowed } = require('./updateDownloadGuard');
++const { scheduleForceExitFallback } = require('./forceExitFallback');
+ const {
+     getOverlayFrameTransport,
+     getOverlayShmPath,
+@@ -348,8 +349,25 @@ ipcMain.handle('notification:showNotification', (_event, title, body, icon) => {
+     notification.show();
+ });
+ 
+-ipcMain.handle('app:restart', () => {
++/**
++ * Extracted so `vrcx-switch-server` (below) can trigger the exact same
++ * clean relaunch the renderer's own "restart VRCX" action already uses —
++ * switching servers needs every Pinia store to start fresh against the
++ * new one rather than trying to hot-swap already-populated reactive
++ * state, and a full relaunch is the simplest way to guarantee that.
++ */
++function restartApp() {
+     if (process.platform === 'linux') {
++        // Scheduled first, before anything else in this branch — found live
++        // (2026-08-23, second pass): the watchdog spawned *after*
++        // destroyTray() never actually appeared in the process tree at all,
++        // meaning destroyTray() (this Linux session's tray icon talks to a
++        // StatusNotifierItem over DBus, and DBus was already observed
++        // flaking elsewhere in this same session) hung synchronously before
++        // ever reaching the line that schedules the watchdog. Scheduling it
++        // first means it exists no matter what hangs afterward — relaunch,
++        // tray teardown, or exit itself.
++        scheduleForceExitFallback();
+         const options = {
+             execPath: process.execPath,
+             args: process.argv.slice(1)
+@@ -364,6 +382,25 @@ ipcMain.handle('app:restart', () => {
+         app.relaunch();
+         app.quit();
+     }
++}
++
++ipcMain.handle('app:restart', (_event, options) => {
++    // After the Settings page downloaded an update the new build is already on
++    // disk (AppImage) or staged as update.exe (Windows); a plain relaunch left
++    // the app closed because app.relaunch() never fires once the force-exit
++    // watchdog SIGKILLs a hung teardown, and the Windows installer doesn't
++    // relaunch on its own. Use the same detached hand-off as the startup updater.
++    if (options?.isUpgrade) {
++        if (process.platform === 'linux' && appImagePath) {
++            forkUpdater.scheduleAppImageRelaunchAfterUpdate();
++            return;
++        }
++        if (process.platform === 'win32') {
++            forkUpdater.scheduleWindowsInstallAfterUpdate();
++            return;
++        }
++    }
++    restartApp();
+ });
+ 
+ ipcMain.handle('app:getOverlayWindow', () => {
+@@ -1265,6 +1302,7 @@ app.on('before-quit', function () {
+ 
+     // Mark it as a quitting state to make macOS Dock's "Quit" action take effect.
+     appIsQuitting = true;
++    scheduleForceExitFallback();
+     disposeOverlay();
+     destroyTray();
+ 
+diff --git a/src-electron/preload.js b/src-electron/preload.js
+index 9c0e93ea785475abb863accba2b7be56df30da9a..edfb03f7ac21fe8026315ae5a4e15718a790022a 100644
+--- a/src-electron/preload.js
++++ b/src-electron/preload.js
+@@ -94,7 +94,7 @@ contextBridge.exposeInMainWorld('electron', {
+     onBrowserFocus: (callback) => registerManagedListener('onBrowserFocus', callback),
+     onBrowserBlur: (callback) => registerManagedListener('onBrowserBlur', callback),
+     desktopNotification: (title, body, icon) => ipcRenderer.invoke('notification:showNotification', title, body, icon),
+-    restartApp: () => ipcRenderer.invoke('app:restart'),
++    restartApp: (isUpgrade = false) => ipcRenderer.invoke('app:restart', { isUpgrade }),
+     getOverlayWindow: () => ipcRenderer.invoke('app:getOverlayWindow'),
+     updateVr: (active, hmdOverlay, wristOverlay, menuButton, overlayHand) =>
+         ipcRenderer.invoke('app:updateVr', active, hmdOverlay, wristOverlay, menuButton, overlayHand),
+diff --git a/src/stores/vrcxUpdater.js b/src/stores/vrcxUpdater.js
+index 53e0216b85a1d2cffcb4c33b3af5fbe9574ece17..49926757d37c1bdca08355379d43c5e74770a5b7 100644
+--- a/src/stores/vrcxUpdater.js
++++ b/src/stores/vrcxUpdater.js
+@@ -523,7 +523,7 @@ export const useVRCXUpdaterStore = defineStore('VRCXUpdater', () => {
+         if (!LINUX) {
+             AppApi.RestartApplication(isUpgrade);
+         } else {
+-            window.electron.restartApp();
++            window.electron.restartApp(isUpgrade);
+         }
+     }
+     function updateProgressText() {

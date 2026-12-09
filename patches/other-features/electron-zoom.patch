@@ -1,0 +1,154 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Zoom on the Electron client
+
+The main process answers GetZoom/SetZoom (stubs in AppApiElectron.cs) from
+the window and saves the level; keyboard and wheel zoom persist too, and the
+Settings zoom field is shown again. Both zoom fields clamp to the range the
+main process applies: a typed 5000% was applied as 180% while the field kept
+showing 5000%.
+
+Patch-Topic: other-features
+Patch-Name: electron-zoom
+---
+ src-electron/main.js                          | 19 ++++++++++---------
+ src/components/StatusBar.vue                  |  8 ++++++--
+ .../Settings/components/Tabs/InterfaceTab.vue | 14 +++++++++-----
+ 3 files changed, 25 insertions(+), 16 deletions(-)
+
+diff --git a/src-electron/main.js b/src-electron/main.js
+index 95bbf00a831c65dbddfdd01c82d404c46d47329d..9ad8c336da2dcd4f4111a8635f21e872cc135ced 100644
+--- a/src-electron/main.js
++++ b/src-electron/main.js
+@@ -18,6 +18,7 @@ const os = require('os');
+ const { applyApiKeysFrameOverride } = require('./apiKeysFrame');
+ const { createTempAutoAcceptStore } = require('./tempAutoAcceptStore');
+ const { verifyWithCustomCa } = require('./customCaTrust');
++const { applyZoomLevel, handleZoomCall } = require('./zoom');
+ const { assertUpdateDownloadAllowed } = require('./updateDownloadGuard');
+ const { scheduleForceExitFallback } = require('./forceExitFallback');
+ const { showPersistentNotification } = require('./persistentNotification');
+@@ -256,6 +257,11 @@ function callDotNetMethodChecked(className, methodName, args) {
+ }
+ 
+ ipcMain.handle('callDotNetMethod', (event, className, methodName, args) => {
++    // Fork: AppApiElectron's GetZoom/SetZoom are .NET stubs; zoom lives on the webContents.
++    const zoom = handleZoomCall(event.sender, VRCXStorage, className, methodName, args);
++    if (zoom.handled) {
++        return zoom.value;
++    }
+     return callDotNetMethodChecked(className, methodName, Array.isArray(args) ? args : []);
+ });
+ 
+@@ -674,21 +680,16 @@ function createWindow() {
+ 
+     mainWindow.webContents.on('before-input-event', (_event, input) => {
+         if (input.control && input.key === '=') {
+-            mainWindow.webContents.setZoomLevel(mainWindow.webContents.getZoomLevel() + 1);
++            applyZoomLevel(mainWindow.webContents, VRCXStorage, mainWindow.webContents.getZoomLevel() + 1);
+         }
+         if (input.control && input.key === '-') {
+-            mainWindow.webContents.setZoomLevel(mainWindow.webContents.getZoomLevel() - 1);
++            applyZoomLevel(mainWindow.webContents, VRCXStorage, mainWindow.webContents.getZoomLevel() - 1);
+         }
+     });
+ 
+     mainWindow.webContents.on('zoom-changed', (_event, zoomDirection) => {
+-        let currentZoom = mainWindow.webContents.getZoomLevel();
+-        if (zoomDirection === 'in') {
+-            mainWindow.webContents.setZoomLevel(++currentZoom);
+-        } else {
+-            mainWindow.webContents.setZoomLevel(--currentZoom);
+-        }
+-        VRCXStorage.Set('VRCX_ZoomLevel', currentZoom.toString());
++        const currentZoom = mainWindow.webContents.getZoomLevel();
++        applyZoomLevel(mainWindow.webContents, VRCXStorage, zoomDirection === 'in' ? currentZoom + 1 : currentZoom - 1);
+     });
+     mainWindow.webContents.setVisualZoomLevelLimits(1, 5);
+ 
+diff --git a/src/components/StatusBar.vue b/src/components/StatusBar.vue
+index c89034b76ac8de13d5994269f03bf7f69270c88e..01ae7c11361b31e962e96829c46be0337b9ece06 100644
+--- a/src/components/StatusBar.vue
++++ b/src/components/StatusBar.vue
+@@ -434,6 +434,7 @@
+     import { TooltipWrapper } from '@/components/ui/tooltip';
+     import { useI18n } from 'vue-i18n';
+     import { openExternalLink } from '@/shared/utils/appActions';
++    import { clampZoomPercent, percentToZoomLevel, zoomLevelToPercent } from '@/shared/utils/zoom';
+     import { wsState } from '@/services/websocket';
+ 
+     import dayjs from 'dayjs';
+@@ -770,12 +771,15 @@
+     }
+ 
+     async function getZoomLevel() {
+-        zoomLevel.value = Math.round(((await AppApi.GetZoom()) + 10) * 10);
++        zoomLevel.value = zoomLevelToPercent(await AppApi.GetZoom());
+     }
+ 
+     function setZoomLevel() {
+         zoomEditing.value = false;
+-        AppApi.SetZoom(zoomLevel.value / 10 - 10);
++        // The main process clamps the level to -7..8, so a typed 5000% was
++        // applied as 180% while the field kept showing 5000%.
++        zoomLevel.value = clampZoomPercent(zoomLevel.value);
++        AppApi.SetZoom(percentToZoomLevel(zoomLevel.value));
+     }
+ 
+     async function toggleZoomEdit() {
+diff --git a/src/views/Settings/components/Tabs/InterfaceTab.vue b/src/views/Settings/components/Tabs/InterfaceTab.vue
+index f272bf2ae316085c8da8d10b6e4cc290b89ab052..9f268bf9790eb999ae93d0ce4b2e1b2cd7608d16 100644
+--- a/src/views/Settings/components/Tabs/InterfaceTab.vue
++++ b/src/views/Settings/components/Tabs/InterfaceTab.vue
+@@ -71,7 +71,7 @@
+                 </Dialog>
+             </SettingsItem>
+ 
+-            <SettingsItem v-if="!isLinux" :label="t('view.settings.appearance.appearance.zoom')">
++            <SettingsItem :label="t('view.settings.appearance.appearance.zoom')">
+                 <NumberField
+                     v-model="zoomLevel"
+                     :step="1"
+@@ -80,7 +80,7 @@
+                     @update:modelValue="setZoomLevel">
+                     <NumberFieldContent>
+                         <NumberFieldDecrement />
+-                        <NumberFieldInput />
++                        <NumberFieldInput @blur="getZoomLevel" />
+                         <NumberFieldIncrement />
+                     </NumberFieldContent>
+                 </NumberField>
+@@ -489,6 +489,7 @@
+     import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+     import { getLanguageName, languageCodes } from '@/localization';
+     import { APP_CJK_FONT_PACKS, APP_FONT_CONFIG, APP_FONT_DEFAULT_KEY, APP_FONT_FAMILIES } from '@/shared/constants';
++    import { clampZoomPercent, percentToZoomLevel, zoomLevelToPercent } from '@/shared/utils/zoom';
+     import { Button } from '@/components/ui/button';
+     import { storeToRefs } from 'pinia';
+     import { toast } from 'vue-sonner';
+@@ -683,7 +684,6 @@
+     }
+ 
+     const zoomLevel = ref(100);
+-    const isLinux = computed(() => LINUX);
+     let cleanupWheel = null;
+ 
+     onBeforeUnmount(() => {
+@@ -784,10 +784,14 @@
+     }
+ 
+     async function getZoomLevel() {
+-        zoomLevel.value = ((await AppApi.GetZoom()) + 10) * 10;
++        zoomLevel.value = zoomLevelToPercent(await AppApi.GetZoom());
+     }
+ 
+     function setZoomLevel() {
+-        AppApi.SetZoom(zoomLevel.value / 10 - 10);
++        // The field updates on every keystroke, so only the value sent gets
++        // clamped; `getZoomLevel` on blur brings the field itself back in line
++        // with what was applied (5000% used to be applied as 180% while the
++        // field kept showing 5000%).
++        AppApi.SetZoom(percentToZoomLevel(clampZoomPercent(zoomLevel.value)));
+     }
+ </script>

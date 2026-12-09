@@ -1,0 +1,4 @@
+[submodule "vrcx"]
+	path = vrcx
+	url = https://github.com/vrcx-team/VRCX.git
+	ignore = all

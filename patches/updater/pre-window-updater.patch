@@ -1,0 +1,93 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Install fork updates before the main window opens
+
+On start, a splash window checks the server for a newer fork release and
+installs it before anything else runs (src-electron/forkUpdater.js). A
+relaunch after an unattended update skips the "move to ~/Applications"
+question, so updating stays zero-interaction.
+
+Electron's main process has no alias layer.
+
+Patch-Topic: updater
+Patch-Name: pre-window-updater
+---
+ src-electron/main.js | 43 +++++++++++++++++++++++++++++++++++++++----
+ 1 file changed, 39 insertions(+), 4 deletions(-)
+
+diff --git a/src-electron/main.js b/src-electron/main.js
+index 06695538848d436726c1901785f5cb18c11d40a6..b8f2d16511da5e398b406992346d2235c34a21ac 100644
+--- a/src-electron/main.js
++++ b/src-electron/main.js
+@@ -100,6 +100,15 @@ const noDesktop = args.includes('--no-desktop');
+ const startup = args.includes('--startup');
+ const debug = args.includes('--hot-reload');
+ const noUpdater = args.includes('--no-updater') || fs.existsSync(path.join(rootDir, '.no-updater'));
++// Set on the relaunch spawned by checkAndInstallForkUpdateInner()'s Linux
++// branch (below) — lets installVRCX() know this launch is a direct
++// continuation of an unattended background update, not a user
++// double-clicking the AppImage, so it can skip its own "install to
++// ~/Applications?" prompt for this one run. The fork-updater's whole design
++// principle is "no confirmation click, ever" (CLAUDE.md §9) — a blocking
++// dialog immediately after a silent update violates that regardless of how
++// reasonable the question is on a genuine first run.
++const postUpdate = args.includes('--post-update');
+ if (app.isPackaged && process.defaultApp && process.platform !== 'win32') {
+     if (process.argv.length >= 2) {
+         app.setAsDefaultProtocolClient(VRCX_URI_PREFIX, process.execPath, [path.resolve(process.argv[1])]);
+@@ -394,6 +403,16 @@ function tryRelaunchWithArgs(args) {
+     app.exit(0);
+ }
+ 
++// Fork: the splash window and the pre-window desktop updater (forkUpdater.js).
++const forkUpdater = require('./forkUpdater').install({
++    getAppImagePath: () => appImagePath,
++    getVRCXPath,
++    rootDir,
++    x11,
++    interopApi,
++    serverConnection,
++    scheduleForceExitFallback,
++    assertUpdateDownload
+ });
+ 
+ /**
+@@ -845,9 +864,15 @@ async function installVRCX() {
+         }
+     }
+ 
+-    // ask to move AppImage to ~/Applications
+-    const appImageHomePath = `${homePath}/Applications/VRCX.AppImage`;
+-    if (!hasAskedToMoveAppImage && appImagePath !== appImageHomePath) {
++    // ask to move AppImage to ~/Applications — skipped for a post-update
++    // relaunch (see `postUpdate`'s own definition near the top of this
++    // file): the fork-updater's whole point is zero interaction, and this
++    // question is only meaningful on a genuine first run anyway, not a
++    // relaunch of an AppImage that was already sitting wherever it was.
++    // Not persisted to VRCXStorage — a later ordinary (non-post-update)
++    // launch still asks, same as before this existed.
++    const appImageHomePath = `${homePath}/Applications/${expectedName}`;
++    if (!hasAskedToMoveAppImage && !postUpdate && appImagePath !== appImageHomePath) {
+         const result = dialog.showMessageBoxSync(mainWindow, {
+             type: 'question',
+             title: 'VRCX Headless Desktop',
+@@ -1147,7 +1172,17 @@ function applyWindowState() {
+     }
+ }
+ 
+-app.whenReady().then(() => {
++app.whenReady().then(async () => {
++    forkUpdater.showSplash();
++    const updateApplied = await forkUpdater.checkAndInstallForkUpdate();
++    forkUpdater.closeSplash();
++    if (updateApplied) {
++        // This process has already called app.exit() and is on its way out
++        // — see checkAndInstallForkUpdate's own doc comment for why the
++        // rest of startup (createWindow()/createTray()/installVRCX(), all
++        // of which spin up real GPU/tray/native state) must not run here.
++        return;
++    }
+     createWindow();
+     createTray();
+     installVRCX();

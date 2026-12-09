@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Note why websocket.js imports debounce directly
+
+Under Node the shared/utils barrel is mid-load in an import cycle when
+websocket.js's module-scope debounce() runs, which failed server tests with
+"debounce is not a function". Upstream now imports it directly too; this
+comment keeps a sync from moving it back to the barrel.
+
+Patch-Topic: split-seams
+Patch-Name: websocket-direct-debounce-import
+---
+ src/services/websocket.js | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/src/services/websocket.js b/src/services/websocket.js
+index ce15f0209dba29d1884e1bc48d1360048f831bee..211881781bd5e77252fa8c6cf31949a30706dafa 100644
+--- a/src/services/websocket.js
++++ b/src/services/websocket.js
+@@ -14,6 +14,7 @@ import { applyUser, applyCurrentUser } from '../coordinators/userCoordinator';
+ import { onGroupLeft, applyGroup, handleGroupMember } from '../coordinators/groupCoordinator';
+ import { handleFriendAdd, handleFriendDelete } from '../coordinators/friendRelationshipCoordinator';
+ import { parseLocation } from '../shared/utils';
++// direct import: the barrel is mid-load in a cycle under Node when the module-scope debounce() below runs
+ import { debounce } from '../shared/utils/common';
+ import { AppDebug } from './appConfig';
+ import { groupRequest } from '../api';

@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Look users up in the server's user cache before VRChat
+
+The `user` query asks the server's persistent public_user_cache (through
+window.UserCache) before VRChat, for users not already in memory, so a
+60-person instance doesn't fetch 60 profiles again. Opening a profile or
+refreshing still fetches fresh data, and the VRChat fallback is rate limited.
+Without the global it is exactly getUser.
+
+The query registry is the one place every user lookup goes through.
+
+Patch-Topic: split-seams
+Patch-Name: user-cache-first
+---
+ src/api/queryRequest.ts | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/src/api/queryRequest.ts b/src/api/queryRequest.ts
+index 83ca9ec44f384730b6329b419290917e1271b84e..156388b20c54b85d7edf45e5441c244f51cdd70e 100644
+--- a/src/api/queryRequest.ts
++++ b/src/api/queryRequest.ts
+@@ -9,6 +9,7 @@ import inventoryRequest from './inventory';
+ import marketplaceRequest from './marketplace';
+ import miscRequest from './misc';
+ import userRequest from './user';
++import { getUserPreferCache } from './userCache';
+ 
+ import worldRequest from './world';
+ 
+@@ -16,7 +17,7 @@ const registry = Object.freeze({
+     user: {
+         key: (params) => queryKeys.user(params.userId),
+         policy: entityQueryPolicies.user,
+-        queryFn: (params) => userRequest.getUser(params)
++        queryFn: (params) => getUserPreferCache(params)
+     },
+     'user.dialog': {
+         key: (params) => queryKeys.user(params.userId),

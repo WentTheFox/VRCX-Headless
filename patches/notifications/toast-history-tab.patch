@@ -1,0 +1,72 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: A Toasts tab in the Notification Center
+
+Lists every toast shown since the page loaded (memory only), so one that
+vanished unread can be looked up. The recorder and list are fork files
+reading vue-sonner's history; no toast call site changes.
+
+Patch-Topic: notifications
+Patch-Name: toast-history-tab
+---
+ .../components/NotificationCenterSheet.vue     | 18 +++++++++++++++++-
+ 1 file changed, 17 insertions(+), 1 deletion(-)
+
+diff --git a/src/views/Sidebar/components/NotificationCenterSheet.vue b/src/views/Sidebar/components/NotificationCenterSheet.vue
+index 84412d81b5f8b967f3184dae157b962befc0f357..0d6f0496cf9004750db28fef3b6ab96e748661c4 100644
+--- a/src/views/Sidebar/components/NotificationCenterSheet.vue
++++ b/src/views/Sidebar/components/NotificationCenterSheet.vue
+@@ -7,7 +7,7 @@
+                 </div>
+             </SheetHeader>
+             <Tabs v-model="activeTab" class="flex min-h-0 flex-1 flex-col">
+-                <TabsList class="mr-4 ml-2 mt-2 grid w-auto grid-cols-3">
++                <TabsList class="mr-4 ml-2 mt-2 grid w-auto grid-cols-4">
+                     <TabsTrigger value="friend">
+                         {{ t('side_panel.notification_center.tab_friend') }}
+                         <span v-if="unseenFriendNotifications.length" class="ml-1 text-xs text-muted-foreground">
+@@ -26,6 +26,12 @@
+                             ({{ unseenOtherNotifications.length }})
+                         </span>
+                     </TabsTrigger>
++                    <TabsTrigger value="toast">
++                        {{ t('side_panel.notification_center.tab_toast') }}
++                        <span v-if="unseenToastCount" class="ml-1 text-xs text-muted-foreground">
++                            ({{ unseenToastCount }})
++                        </span>
++                    </TabsTrigger>
+                 </TabsList>
+                 <TabsContent value="friend" class="mt-0 min-h-0 flex-1 overflow-hidden">
+                     <NotificationList
+@@ -51,6 +57,9 @@
+                         @show-invite-request-response="showSendInviteRequestResponseDialog"
+                         @navigate-to-table="navigateToTable" />
+                 </TabsContent>
++                <TabsContent value="toast" class="mt-0 min-h-0 flex-1 overflow-hidden">
++                    <ToastHistoryList />
++                </TabsContent>
+             </Tabs>
+         </SheetContent>
+     </Sheet>
+@@ -75,6 +84,8 @@
+     import NotificationList from './NotificationList.vue';
+     import SendInviteRequestResponseDialog from '../../Notifications/dialogs/SendInviteRequestResponseDialog.vue';
+     import SendInviteResponseDialog from '../../Notifications/dialogs/SendInviteResponseDialog.vue';
++    import ToastHistoryList from './ToastHistoryList.vue';
++    import { useToastHistory } from '../../../composables/useToastHistory';
+ 
+     const { t } = useI18n();
+     const router = useRouter();
+@@ -93,6 +104,11 @@
+ 
+     const activeTab = ref('friend');
+ 
++    const { unseenCount: unseenToastCount, markSeen: markToastsSeen } = useToastHistory();
++    watch([isNotificationCenterOpen, activeTab, unseenToastCount], ([open, tab]) => {
++        if (open && tab === 'toast') markToastsSeen();
++    });
++
+     watch(isNotificationCenterOpen, (open) => {
+         if (open) {
+             if (unseenFriendNotifications.value.length) {

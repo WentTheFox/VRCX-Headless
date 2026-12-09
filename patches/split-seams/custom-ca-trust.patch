@@ -1,0 +1,83 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Trust a CA certificate imported for a self-signed server
+
+The desktop client can import a CA certificate for a server with a
+self-signed certificate (src-electron/customCaCert.js): Node trusts it via
+NODE_EXTRA_CA_CERTS, Chromium for the connected server only, and the .desktop
+launcher sets the variable directly because the self-relaunch that applies it
+was unreliable in packaged AppImages.
+
+Electron's main process has no alias layer.
+
+Patch-Topic: split-seams
+Patch-Name: custom-ca-trust
+---
+ src-electron/main.js | 36 ++++++++++++++++++++++++++++++++++++
+ 1 file changed, 36 insertions(+)
+
+diff --git a/src-electron/main.js b/src-electron/main.js
+index a030e4b9f644f2a5dc0c5c8044b6f9a89169310b..fb9570f9939cfe32c851f914d0a1c02d73c2353b 100644
+--- a/src-electron/main.js
++++ b/src-electron/main.js
+@@ -16,9 +16,17 @@ const { spawnSync } = require('child_process');
+ const fs = require('fs');
+ const os = require('os');
+ const { applyApiKeysFrameOverride } = require('./apiKeysFrame');
++const { verifyWithCustomCa } = require('./customCaTrust');
+ 
+ //app.disableHardwareAcceleration();
+ 
++// Fork: trust a CA certificate the user imported for a self-signed server
++// (customCaCert.js). Runs before anything here touches the network.
++const customCaCertPath = require('./customCaCert').install({
++    vrcxPath: getVRCXPath(),
++    getMainWindow: () => mainWindow
++});
++
+ function dotnetSetup() {
+     const bundledDotNetPath = path.join(process.resourcesPath, 'dotnet-runtime');
+     if (fs.existsSync(bundledDotNetPath)) {
+@@ -331,6 +339,15 @@ function installApiKeysFrameOverride() {
+ 
+ function loadRealApp() {
+     installApiKeysFrameOverride();
++    // The imported CA is otherwise trusted by Node only; Chromium needs it for
++    // the API-keys iframe (see customCaTrust.js).
++    mainWindow.webContents.session.setCertificateVerifyProc((request, callback) =>
++        callback(
++            verifyWithCustomCa(request, serverConnection.getServerUrl(), () =>
++                fs.existsSync(customCaCertPath) ? fs.readFileSync(customCaCertPath, 'utf8') : null
++            )
++        )
++    );
+     const indexPath = path.join(rootDir, 'build/html/index.html');
+     mainWindow.loadFile(indexPath);
+     if (debug) {
+@@ -775,6 +792,25 @@ function updateDesktopFile() {
+     const applicationsDir = path.join(homePath, '.local/share/applications');
+     const existingDesktopFilePath = path.join(applicationsDir, desktopFileName);
+ 
++    // Found live the same day, on a machine with a custom CA cert imported
++    // (`customCaCertPath`'s own doc comment above): even with that
++    // self-relaunch's `env: process.env` fix, the *packaged* AppImage build
++    // still hit the exact same "no window, nothing logged" failure the fix
++    // was meant to solve — reproducible every time on that machine, despite
++    // the identical code path working fine in an unpackaged dev run. The
++    // packaged-vs-dev discrepancy itself wasn't root-caused (FUSE mounting,
++    // `AppRun`'s own script logic, and sandbox/namespace probing were all
++    // individually verified fine), so rather than leave every custom-CA-cert
++    // user depending on a relaunch path proven flaky in exactly this
++    // configuration, this Exec= line bakes the env var in directly via the
++    // `env` command — a standard, well-supported Exec= pattern — so that
++    // relaunch never needs to fire for a desktop-icon launch at all. Purely
++    // additive: `customCaCertPath`'s own self-relaunch stays as the fallback
++    // for a launch that doesn't go through this Exec= line (a terminal, a
++    // file manager, `--startup`), and this line self-heals on the very next
++    // launch after any `vrcx-import-ca-cert`/`vrcx-remove-ca-cert` call,
++    // since `updateDesktopFile()` runs unconditionally on every startup.
++    const caCertPrefix = fs.existsSync(customCaCertPath) ? `env NODE_EXTRA_CA_CERTS=${customCaCertPath} ` : '';
+ 
+     // note that when using spawnSync you DO NOT quote any paths as they are passed directly to the process
+     try {

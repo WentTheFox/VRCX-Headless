@@ -1,0 +1,174 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Stamp installers with the fork's release version
+
+Build artifacts and the packaged app carry the fork's version
+(<vrcx-date-no-dots>.<minor>.<patch>) instead of upstream's date-only Version
+file, so a user can tell which fork release is installed. On a release build
+the pushed tag wins: deriving the version from server/VERSION stamped a
+client-only PATCH release (v20260916.6.3) as 20260916.6.0, and the installed
+app then re-downloaded the same release on every start (issue #2).
+
+These are standalone CommonJS build scripts with no module layer to alias.
+
+Patch-Topic: build-and-packaging
+Patch-Name: fork-version-in-installers
+---
+ build-scripts/patch-package-version.js | 24 +++++++++----------
+ build-scripts/rename-builds.js         | 29 ++++++++++++-----------
+ build-scripts/utils.js                 | 32 +++++++++++++++++++++++++-
+ 3 files changed, 58 insertions(+), 27 deletions(-)
+
+diff --git a/build-scripts/patch-package-version.js b/build-scripts/patch-package-version.js
+index ce54331329e79e00d2be813e73d1c7f5f7f7fec5..292085d76fc238e15d011d1c1be0afc6d665d388 100644
+--- a/build-scripts/patch-package-version.js
++++ b/build-scripts/patch-package-version.js
+@@ -1,24 +1,24 @@
+ const fs = require('fs');
+ const path = require('path');
++const { getForkVersion } = require('./utils');
+ 
+ const rootDir = path.join(__dirname, '..');
+-const versionFilePath = path.resolve(rootDir, 'Version');
+ const packageJsonPath = path.resolve(rootDir, 'package.json');
+ 
++// Uses the fork's own version (20260718.5.0-style, same scheme as the
++// Docker image tag) rather than the plain VRCX date -- this is what
++// electron-builder's implicit NSIS target stamps into the Windows
++// installer's filename/Product Version metadata (Windows has no explicit
++// `win` artifactName in electron-builder.config.js, unlike Linux/macOS
++// which get an explicit rename via build-scripts/rename-builds.js). Fixed
++// live (2026-08-18) after the first real release shipped with plain VRCX
++// dates in every filename, giving no visual distinction from a vanilla
++// VRCX download and no way to tell which fork build a user has installed.
+ let version = '';
+ try {
+-    console.log(`Reading Version from ${versionFilePath}`);
+-    version = fs.readFileSync(versionFilePath, 'utf8').trim();
+-    var index = version.indexOf('T');
+-    if (index > 0) {
+-        // Remove time part from version
+-        version = version.substring(0, index).replaceAll('-', '.');
+-    }
+-    if (!version || version === 'Nightly Build') {
+-        version = new Date().toISOString().split('T')[0].replaceAll('-', '.');
+-    }
++    version = getForkVersion();
+ } catch (err) {
+-    console.error('Error reading Version file:', err);
++    console.error('Error computing fork version:', err);
+     process.exit(1);
+ }
+ 
+diff --git a/build-scripts/rename-builds.js b/build-scripts/rename-builds.js
+index 5c65ba5721282b20f39aacdb634b3652291689d0..c961f2a422ca38b8524131749b710996627c6794 100644
+--- a/build-scripts/rename-builds.js
++++ b/build-scripts/rename-builds.js
+@@ -1,20 +1,21 @@
+ const fs = require('fs');
+ const path = require('path');
+-const { getArchAndPlatform } = require('./utils');
++const { getArchAndPlatform, getForkVersion } = require('./utils');
+ 
+ const rootDir = path.join(__dirname, '..');
+-const versionFilePath = path.join(rootDir, 'Version');
+ const buildDir = path.join(rootDir, 'build');
+ 
++// Uses the fork's own version and a VRCX-Headless-prefixed filename --
++// matches electron-builder.config.js's literal "VRCX-Headless_Version.
++// ${ext}" artifactName placeholder text (both sides of this rename must
++// agree on that literal source name). Fixed live (2026-08-18): plain
++// "VRCX_<vrcx-date>_<arch>" gave no visual distinction from a vanilla VRCX
++// download and no way to tell which fork build was installed.
+ let version = '';
+ try {
+-    version = fs.readFileSync(versionFilePath, 'utf8').trim();
+-    // if (!version.includes('T')) {
+-    //     // Remove dots only from Stable version
+-    //     version = version.replaceAll('.', '');
+-    // }
++    version = getForkVersion();
+ } catch (err) {
+-    console.error('Error reading Version file:', err);
++    console.error('Error computing fork version:', err);
+     process.exit(1);
+ }
+ 
+@@ -26,8 +27,8 @@ try {
+  */
+ function renameBuild(arch, platform) {
+     if (platform === 'linux') {
+-        const oldAppImage = path.join(buildDir, `VRCX_Version.AppImage`);
+-        const newAppImage = path.join(buildDir, `VRCX_${version}_${arch}.AppImage`);
++        const oldAppImage = path.join(buildDir, `VRCX-Headless_Version.AppImage`);
++        const newAppImage = path.join(buildDir, `VRCX-Headless_${version}_${arch}.AppImage`);
+         try {
+             if (fs.existsSync(oldAppImage)) {
+                 fs.renameSync(oldAppImage, newAppImage);
+@@ -40,8 +41,8 @@ function renameBuild(arch, platform) {
+             process.exit(1);
+         }
+     } else if (platform === 'darwin') {
+-        const oldDmg = path.join(buildDir, `VRCX_Version.dmg`);
+-        const newDmg = path.join(buildDir, `VRCX_${version}_${arch}.dmg`);
++        const oldDmg = path.join(buildDir, `VRCX-Headless_Version.dmg`);
++        const newDmg = path.join(buildDir, `VRCX-Headless_${version}_${arch}.dmg`);
+         try {
+             if (fs.existsSync(oldDmg)) {
+                 fs.renameSync(oldDmg, newDmg);
+@@ -54,8 +55,8 @@ function renameBuild(arch, platform) {
+             process.exit(1);
+         }
+     } else if (platform === 'win32') {
+-        const oldSetup = path.join(buildDir, 'VRCX_Version.exe');
+-        const newSetup = path.join(buildDir, `VRCX_${version}_Setup_${arch}.exe`);
++        const oldSetup = path.join(buildDir, 'VRCX_Headless_Version.exe');
++        const newSetup = path.join(buildDir, `VRCX_Headless_${version}_Setup_${arch}.exe`);
+         try {
+             if (fs.existsSync(oldSetup)) {
+                 fs.renameSync(oldSetup, newSetup);
+diff --git a/build-scripts/utils.js b/build-scripts/utils.js
+index 1be2dfaf751ea1fc3778f3961ac65fd549d46bd7..a3d1ead1279bbb779a62b9019001cf5e76ea41a1 100644
+--- a/build-scripts/utils.js
++++ b/build-scripts/utils.js
+@@ -1,3 +1,33 @@
++const fs = require('fs');
++const path = require('path');
++
++/**
++ * The fork's own release version -- same scheme as the Docker image tag
++ * (server/src/globals.js's buildServerVersion): <vrcx-date-no-dots>.
++ * <minor>.<patch>, e.g. 20260718.5.2 -- server/VERSION already holds the
++ * `<minor>.<patch>` pair (MINOR for a server-requiring change, PATCH for a
++ * client-only one, see CLAUDE.md's "Server/Docker versioning"), so this
++ * just strips the dots out of the VRCX date and joins the two. Duplicated
++ * here rather than imported across the ESM/CJS boundary for two lines of
++ * string-joining -- these build scripts are plain CommonJS with no
++ * module-resolution hooks.
++ */
++function getForkVersion() {
++    // On a release build the pushed tag is the source of truth. Deriving the
++    // version from server/VERSION alone stamped a client-only PATCH release
++    // (tag v20260916.6.3, server/VERSION still 6.0) as 20260916.6.0: the
++    // installed app then kept comparing itself against the newer release and
++    // re-downloaded it forever (issue #2).
++    const tagMatch = /^v(\d{8}\.\d+\.\d+)$/.exec(process.env.GITHUB_REF_NAME ?? '');
++    if (tagMatch) {
++        return tagMatch[1];
++    }
++    const rootDir = path.join(__dirname, '..');
++    const vrcxVersion = fs.readFileSync(path.join(rootDir, 'Version'), 'utf8').trim();
++    const forkVersion = fs.readFileSync(path.join(rootDir, 'server', 'VERSION'), 'utf8').trim();
++    return `${vrcxVersion.replaceAll('.', '')}.${forkVersion}`;
++}
++
+ function getArchAndPlatform() {
+     // --arch= win32, darwin, linux
+     // --platform= x64, arm64
+@@ -16,4 +46,4 @@ function getArchAndPlatform() {
+     return { arch, platform };
+ }
+ 
+-module.exports = { getArchAndPlatform };
++module.exports = { getArchAndPlatform, getForkVersion };

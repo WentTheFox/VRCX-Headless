@@ -1,0 +1,57 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Count whole sessions in the heatmap and overlap
+
+Sessions were cut at 8 h when counted, so the heatmap and overlap undercounted
+long sessions. The cap now applies only where a session's length is guessed
+(no Offline seen, or a game-log row without a duration). Bump
+ACTIVITY_SESSION_RULES in server/src/activity-cache.js with any change here
+that alters counts, so stored sessions rebuild.
+
+Patch-Topic: activity
+Patch-Name: uncapped-session-counting
+---
+ src/shared/utils/activityEngine.js | 17 ++++++++++++++---
+ 1 file changed, 14 insertions(+), 3 deletions(-)
+
+diff --git a/src/shared/utils/activityEngine.js b/src/shared/utils/activityEngine.js
+index d453e6508131cc728502d11d6a8c0bd46a781e6c..d88ad2f4300c539ef5fadb095a539b46041aa274 100644
+--- a/src/shared/utils/activityEngine.js
++++ b/src/shared/utils/activityEngine.js
+@@ -1,5 +1,14 @@
+ export const ONLINE_SESSION_MERGE_GAP_MS = 5 * 60 * 1000;
+-export const DEFAULT_MAX_SESSION_MS = 8 * 60 * 60 * 1000;
++// Fork: was 8 h, applied to every session, which cut real long sessions short
++// in the heatmap and the overlap. Now a session whose end was observed (an
++// Offline, a game-log row with its time) counts whole, and only a length that
++// had to be guessed keeps the cap: an Online with no Offline before the next
++// Online (missed during downtime or a reconnect), or a game-log row left at
++// time 0 with a later row after it (crash, disconnect). The last row, still
++// running, keeps upstream's 24 h. Bump ACTIVITY_SESSION_RULES in
++// server/src/activity-cache.js when changing this.
++export const DEFAULT_MAX_SESSION_MS = Number.POSITIVE_INFINITY;
++export const INFERRED_SESSION_MAX_MS = 8 * 60 * 60 * 1000;
+ 
+ export function buildSessionsFromEvents(events, initialStart = null) {
+     const sessions = [];
+@@ -9,7 +18,8 @@ export function buildSessionsFromEvents(events, initialStart = null) {
+         const ts = new Date(event.created_at).getTime();
+         if (event.type === 'Online') {
+             if (currentStart !== null) {
+-                sessions.push({ start: currentStart, end: ts });
++                // Fork: no Offline was seen, so the end is a guess; capped.
++                sessions.push({ start: currentStart, end: Math.min(ts, currentStart + INFERRED_SESSION_MAX_MS) });
+             }
+             currentStart = ts;
+         } else if (event.type === 'Offline' && currentStart !== null) {
+@@ -35,7 +45,8 @@ export function buildSessionsFromGamelog(rows, mergeGapMs = ONLINE_SESSION_MERGE
+         let duration = rows[i].time || 0;
+         if (duration === 0) {
+             if (i < rows.length - 1) {
+-                duration = new Date(rows[i + 1].created_at).getTime() - start;
++                // Fork: capped like an unobserved Offline (a crash or disconnect left time 0).
++                duration = Math.min(new Date(rows[i + 1].created_at).getTime() - start, INFERRED_SESSION_MAX_MS);
+             } else {
+                 duration = nowMs - start;
+             }

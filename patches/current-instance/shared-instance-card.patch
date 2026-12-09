@@ -1,0 +1,154 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: One instance card for the profile tab and the Current Instance page
+
+The profile tab's "current instance" card moved into InstanceCard.vue, which
+the Current Instance page renders too, because a hand-copied layout on the
+page silently missed an upstream restyle. On a sync, port upstream card
+changes into InstanceCard.vue; instanceCardDrift.test.js fails if the tab
+re-inlines it.
+
+Patch-Topic: current-instance
+Patch-Name: shared-instance-card
+---
+ .../dialogs/UserDialog/UserDialogInfoTab.vue  | 90 +++----------------
+ .../__tests__/UserDialogInfoTab.test.js       |  8 +-
+ 2 files changed, 16 insertions(+), 82 deletions(-)
+
+diff --git a/src/components/dialogs/UserDialog/UserDialogInfoTab.vue b/src/components/dialogs/UserDialog/UserDialogInfoTab.vue
+index 0165b69b3118ed0425ef561efbc5fea738edae5d..15219627f9680e0332a847376e76e70f76e7eb80 100644
+--- a/src/components/dialogs/UserDialog/UserDialogInfoTab.vue
++++ b/src/components/dialogs/UserDialog/UserDialogInfoTab.vue
+@@ -1,77 +1,16 @@
+ <template>
+     <template v-if="isFriendOnline(userDialog.friend) || currentUser.id === userDialog.id">
+         <div class="flex flex-col gap-2.5 mb-2.5">
+-            <div class="rounded-xl bg-(--profile-card) p-3">
+-                <div class="flex items-center justify-between mb-2 pb-1 border-b border-muted-foreground/20">
+-                    <span
+-                        class="text-[10px] font-bold uppercase tracking-wide"
+-                        :style="{ color: userDialog.theme.subtextColor }">
+-                        {{ t('dialog.user.info.current_instance') }}
+-                    </span>
+-                    <span v-if="isRealInstance(userDialog.$location.tag)" class="flex items-center gap-2">
+-                        <InstanceInfo
+-                            class="flex-row-reverse text-sm"
+-                            :location="userDialog.$location.tag"
+-                            :instance="userDialog.instance.ref"
+-                            :friendcount="userDialog.instance.friendCount" />
+-                        <InstanceActionBar
+-                            :buttonStyle="{ color: userDialog.theme.iconColor }"
+-                            :location="userDialog.$location.tag"
+-                            :shortname="userDialog.$location.shortName"
+-                            :instance="userDialog.instance.ref"
+-                            :refresh-tooltip="t('dialog.user.info.refresh_instance_info')"
+-                            :on-refresh="() => refreshInstancePlayerCount(userDialog.$location.tag)" />
+-                    </span>
+-                </div>
+-                <div v-if="userDialog.$location.isOffline">
+-                    <span class="text-sm text-muted-foreground">{{ t('location.offline') }}</span>
+-                </div>
+-                <div v-if="userDialog.$location.isPrivate">
+-                    <span class="text-sm text-muted-foreground">{{ t('location.private') }}</span>
+-                </div>
+-                <div class="flex flex-col">
+-                    <div
+-                        v-if="isRealInstance(userDialog.$location.tag)"
+-                        class="flex items-start gap-1.5 justify-between">
+-                        <div class="flex min-w-0 flex-1 flex-col justify-between gap-1.5">
+-                            <span
+-                                class="text-md text-foreground cursor-pointer block truncate"
+-                                @click="showWorldDialog(userDialog.$location.tag)"
+-                                :title="userDialog.instance?.ref?.world?.name || userDialog.$location.worldId"
+-                                >{{ userDialog.instance?.ref?.world?.name || userDialog.$location.worldId }}</span
+-                            >
+-                            <div class="flex min-w-0 items-center gap-2">
+-                                <InstanceCategory
+-                                    :location="userDialog.$location.tag"
+-                                    :instance="userDialog.instance.ref" />
+-                                <InstanceName
+-                                    class="text-sm"
+-                                    :location-object="userDialog.$location"
+-                                    :display-name="userDialog.instance.ref.displayName"
+-                                    :current-user-id="currentUser.id" />
+-                                <InstanceCreator
+-                                    v-if="userDialog.$location.userId"
+-                                    :user-id="userDialog.$location.userId"
+-                                    :user="userDialog.$location.user" />
+-                                <InstanceGroup
+-                                    v-else-if="userDialog.$location.groupId"
+-                                    :group-id="userDialog.$location.groupId" />
+-                            </div>
+-                        </div>
+-                        <img
+-                            v-if="!userDialog.loading"
+-                            :src="userDialog.instance?.ref?.world?.thumbnailImageUrl"
+-                            class="cursor-pointer"
+-                            style="width: 80px; height: 60px; border-radius: var(--radius-xl)"
+-                            @click="showFullscreenImageDialog(userDialog.instance?.ref?.world?.imageUrl)"
+-                            loading="lazy" />
+-                    </div>
+-                    <InstanceUserList
+-                        class="mt-1.5 max-h-37.5 overflow-auto"
+-                        :users="userDialog.users"
+-                        :creator-id="userDialog.$location.userId" />
+-                </div>
+-            </div>
++            <InstanceCard
++                :location="userDialog.$location"
++                :instance="userDialog.instance.ref"
++                :friend-count="userDialog.instance.friendCount"
++                :loading="userDialog.loading"
++                :users="userDialog.users"
++                :current-user-id="currentUser.id"
++                :subtext-color="userDialog.theme.subtextColor"
++                :icon-color="userDialog.theme.iconColor"
++                :on-refresh="() => refreshInstancePlayerCount(userDialog.$location.tag)" />
+         </div>
+     </template>
+ 
+@@ -414,7 +353,6 @@
+         formatDateFilter,
+         getFaviconUrl,
+         isFriendOnline,
+-        isRealInstance,
+         openExternalLink,
+         replaceBioSymbols,
+         timeToText,
+@@ -433,13 +371,7 @@
+     import { showWorldDialog } from '../../../coordinators/worldCoordinator';
+     import { queryRequest, userRequest } from '../../../api';
+ 
+-    import InstanceActionBar from '../../InstanceActionBar.vue';
+-    import InstanceCreator from '../../InstanceCreator.vue';
+-    import InstanceGroup from '../../InstanceGroup.vue';
+-    import InstanceCategory from '../../InstanceCategory.vue';
+-    import InstanceInfo from '../../InstanceInfo.vue';
+-    import InstanceName from '../../InstanceName.vue';
+-    import InstanceUserList from '../../InstanceUserList.vue';
++    import InstanceCard from '../../InstanceCard.vue';
+ 
+     import EditNoteAndMemoDialog from './EditNoteAndMemoDialog.vue';
+ 
+diff --git a/src/components/dialogs/UserDialog/__tests__/UserDialogInfoTab.test.js b/src/components/dialogs/UserDialog/__tests__/UserDialogInfoTab.test.js
+index ec00784593fc0d91bead96641b95caad1b43d642..5c08c86613c6811826690a102fae4e54d1f1387f 100644
+--- a/src/components/dialogs/UserDialog/__tests__/UserDialogInfoTab.test.js
++++ b/src/components/dialogs/UserDialog/__tests__/UserDialogInfoTab.test.js
+@@ -236,11 +236,13 @@ describe('UserDialogInfoTab.vue', () => {
+     });
+ 
+     describe('dom rendering', () => {
+-        test('renders InstanceActionBar for a real instance and no Spinner while idle', () => {
++        // Fork: the card's layout (InstanceInfo, InstanceActionBar, ...) moved
++        // into InstanceCard.vue, which the Current Instance page renders too.
++        // Its own test covers what it renders.
++        test('renders the shared InstanceCard when conditions are met', () => {
+             const wrapper = mountComponent();
+ 
+-            expect(wrapper.find('instance-action-bar-stub').exists()).toBe(true);
+-            expect(wrapper.find('spinner-stub').exists()).toBe(false);
++            expect(wrapper.find('instance-card-stub').exists()).toBe(true);
+         });
+     });
+ });

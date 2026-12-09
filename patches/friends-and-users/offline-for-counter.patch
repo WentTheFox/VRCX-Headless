@@ -1,0 +1,88 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Sidebar "Offline for m:ss" counter
+
+The sidebar's "Pending Offline" label became a live counter. Friend objects
+carry pendingOfflineSince beside the pendingOffline flag; the grace-period
+logic itself is untouched.
+
+Patch-Topic: friends-and-users
+Patch-Name: offline-for-counter
+---
+ src/coordinators/friendPresenceCoordinator.js | 6 +++++-
+ src/stores/friend.js                          | 1 +
+ src/views/Sidebar/components/FriendItem.vue   | 4 +++-
+ 3 files changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/src/coordinators/friendPresenceCoordinator.js b/src/coordinators/friendPresenceCoordinator.js
+index 699054f544c78604703aa246d62c2b4f768db82e..76670d81b434d7b297b4ee6e234f73806212c7a1 100644
+--- a/src/coordinators/friendPresenceCoordinator.js
++++ b/src/coordinators/friendPresenceCoordinator.js
+@@ -149,6 +149,7 @@ export async function runUpdateFriendFlow(
+             console.log(`${ctx.name} pendingOfflineCancelTime ${time}`);
+         }
+         ctx.pendingOffline = false;
++        ctx.pendingOfflineSince = 0;
+         pendingOfflineMap.delete(id);
+     }
+     const isVIP = localFavoriteFriends.has(id);
+@@ -222,13 +223,15 @@ export async function runUpdateFriendFlow(
+         if (AppDebug.debugFriendState) {
+             console.log(ctx.name, 'pendingOfflineBegin');
+         }
++        const startTime = now();
+         pendingOfflineMap.set(id, {
+-            startTime: now(),
++            startTime,
+             newState: stateInput,
+             previousLocation: location,
+             previousLocationAt: $location_at
+         });
+         ctx.pendingOffline = true;
++        ctx.pendingOfflineSince = startTime;
+         friendStore.reindexSortedFriend(ctx);
+         return;
+     }
+@@ -263,6 +266,7 @@ export async function runPendingOfflineTickFlow({ now = Date.now, nowIso = () =>
+                 continue;
+             }
+             ctx.pendingOffline = false;
++            ctx.pendingOfflineSince = 0;
+             if (pending.newState === ctx.state) {
+                 console.error(ctx.name, 'pendingOfflineCancelledStateMatched, this should never happen');
+                 pendingOfflineMap.delete(id);
+diff --git a/src/stores/friend.js b/src/stores/friend.js
+index 859d6b3560ca9b2b1e5f4e8653535f6f55b13e02..0ec6f11e2709321bd3647fe08b12d8c67220c91b 100644
+--- a/src/stores/friend.js
++++ b/src/stores/friend.js
+@@ -496,6 +496,7 @@ export const useFriendStore = defineStore('Friend', () => {
+             ref,
+             name,
+             pendingOffline: false,
++            pendingOfflineSince: 0,
+             $nickName: ''
+         });
+         if (watchState.isFriendsLoaded) {
+diff --git a/src/views/Sidebar/components/FriendItem.vue b/src/views/Sidebar/components/FriendItem.vue
+index a8f4f11a6eb3b212a0d3393fd3ec989701840bf8..8f3be6d90c30bf8293d84bd211ea279186f9d1c3 100644
+--- a/src/views/Sidebar/components/FriendItem.vue
++++ b/src/views/Sidebar/components/FriendItem.vue
+@@ -36,7 +36,8 @@
+                 }}</span>
+                 <template v-else>
+                     <div v-if="friend.pendingOffline" class="extra block truncate text-xs">
+-                        {{ t('side_panel.pending_offline') }}
++                        {{ t('side_panel.offline_for') }}
++                        <ElapsedTimer :since="friend.pendingOfflineSince" />
+                     </div>
+                     <template v-else-if="isGroupByInstance">
+                         <div class="flex items-center">
+@@ -86,6 +87,7 @@
+ 
+     import Location from '@/components/Location.vue';
+     import Timer from '@/components/Timer.vue';
++    import ElapsedTimer from '@/components/ElapsedTimer.vue';
+     import IconFrame from '@/components/IconFrame.vue';
+ 
+     import { useAppearanceSettingsStore, useFriendStore } from '../../../stores';

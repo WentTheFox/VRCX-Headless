@@ -1,0 +1,112 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Package the desktop client under the fork's own name
+
+Installers and AppImages are named VRCX-Headless/VRCX_Headless_, the desktop
+entry reads "VRCX Headless Desktop", and the maintainer is the fork's, so a
+download is never mistaken for upstream's. The package also ships the
+server-setup and splash pages (client-desktop/*) and qrcode-generator.
+
+The .NET output folder is chosen by a host-platform RID prefix (ridOs):
+electron-builder's ${os} expands to "mac" on macOS while the .NET folder is
+"osx-<arch>", so a macOS package shipped no .NET backend.
+
+electron-builder reads exactly one config file.
+
+Patch-Topic: build-and-packaging
+Patch-Name: electron-builder-fork-branding
+---
+ electron-builder.config.js | 34 +++++++++++++++++++++++++---------
+ 1 file changed, 25 insertions(+), 9 deletions(-)
+
+diff --git a/electron-builder.config.js b/electron-builder.config.js
+index d98b1543d0c8cc0a69772eefaab58ec1d2b1d990..ee56b4216d1cfd1662e76961289ff756909fa721 100644
+--- a/electron-builder.config.js
++++ b/electron-builder.config.js
+@@ -1,15 +1,29 @@
+ /* eslint-env node */
++
++// Fork (VRCX-Headless): .NET RID OS prefix for the host building this package.
++// Upstream copies from `build/Electron/${os}-${arch}/`, but electron-builder's
++// ${os} macro expands to "mac" on macOS while the .NET output folder is
++// "osx-<arch>" (the RID), so the macOS build would package no .NET backend.
++// Every release leg packages on its own native OS, so the host platform is
++// the target platform. Same mapping as src-electron/main.js's getRid().
++const ridOs = { win32: 'win', darwin: 'osx', linux: 'linux' }[process.platform];
++
+ /**
+  * @type {import('electron-builder').Configuration}
+  * @see https://www.electron.build/configuration/configuration
+  */
+ module.exports = {
+     appId: 'app.vrcx',
+-    productName: 'VRCX',
++    productName: 'VRCX Headless',
+     icon: 'images/VRCX.png',
+     files: [
+         'build/html/**/*',
+         'src-electron/*',
++        'client-desktop/setup.html',
++        'client-desktop/setup.js',
++        'client-desktop/splash.html',
++        'client-desktop/splash.js',
++        'node_modules/qrcode-generator/dist/qrcode.js',
+         'images/VRCX.png',
+         'images/VRCX.ico',
+         'images/VRCX_notify.png',
+@@ -28,7 +42,7 @@ module.exports = {
+     ],
+     extraResources: [
+         {
+-            from: `build/Electron/${process.platform === 'darwin' ? 'osx' : '${os}'}-\${arch}/`,
++            from: `build/Electron/${ridOs}-\${arch}/`,
+             to: 'app.asar.unpacked/build/Electron/'
+         },
+         {
+@@ -56,15 +70,15 @@ module.exports = {
+         output: 'build'
+     },
+     linux: {
+-        artifactName: 'VRCX_Version.${ext}',
++        artifactName: 'VRCX-Headless_Version.${ext}',
+         target: ['AppImage'],
+         icon: 'images/VRCX.png',
+         executableName: 'VRCX',
+         mimeTypes: ['x-scheme-handler/vrcx'],
+         desktop: {
+             entry: {
+-                Name: 'VRCX',
+-                Comment: 'Friendship management tool for VRChat',
++                Name: 'VRCX Headless Desktop',
++                Comment: 'Friendship management tool for VRChat (VRCX-Headless fork client)',
+                 Icon: 'VRCX',
+                 Terminal: 'false',
+                 Type: 'Application',
+@@ -73,12 +87,12 @@ module.exports = {
+                 MimeType: 'x-scheme-handler/vrcx;'
+             }
+         },
+-        maintainer: 'rs189 <35667100+rs189@users.noreply.github.com>',
+-        description: 'Friendship management tool for VRChat',
++        maintainer: 'WentTheFox <mail@went.tf>',
++        description: 'Friendship management tool for VRChat (VRCX-Headless fork client)',
+         syncDesktopName: true
+     },
+     mac: {
+-        artifactName: 'VRCX_Version.${ext}',
++        artifactName: 'VRCX-Headless_Version.${ext}',
+         target: ['dmg'],
+         icon: 'images/VRCX.png',
+         category: 'public.app-category.utilities',
+@@ -86,7 +100,9 @@ module.exports = {
+         minimumSystemVersion: '14.0'
+     },
+     win: {
+-        artifactName: 'VRCX_Version.${ext}',
++        // Upstream's scheme (this literal is renamed to VRCX_Headless_<ver>_Setup_<arch>.exe by
++        // rename-builds.js), with the fork's VRCX_Headless_ prefix; both sides must agree.
++        artifactName: 'VRCX_Headless_Version.${ext}',
+         target: ['nsis'],
+         icon: 'images/VRCX.ico'
+     },

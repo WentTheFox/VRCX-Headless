@@ -1,0 +1,171 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Host-OS checks where LINUX meant "Linux", not "Electron"
+
+LINUX is true in every Electron build, including Windows. Checks that really
+meant the host OS use hostOs.js, so Windows-only features (launch path
+override, XSOverlay/OVR Toolkit, the App Launcher) appear on the Windows
+Electron client, and the Linux-only TTS voice filter no longer hides real SAPI
+voices there. The other LINUX checks were audited and mean "Electron".
+
+Patch-Topic: startup-and-host-os
+Patch-Name: host-os-checks
+---
+ src/stores/launch.js                               | 6 +++++-
+ src/stores/settings/notifications.js               | 5 ++++-
+ src/views/Settings/components/Tabs/AdvancedTab.vue | 6 +++++-
+ src/views/Settings/components/Tabs/VrTab.vue       | 9 +++++++--
+ src/views/Settings/dialogs/LaunchOptionsDialog.vue | 6 +++++-
+ 5 files changed, 26 insertions(+), 6 deletions(-)
+
+diff --git a/src/stores/launch.js b/src/stores/launch.js
+index 8043ebd1569ae8fcf49b0293d5ee73452ef16b8e..cff8d4e077e2e4ef4dab096c4b673230c9851d27 100644
+--- a/src/stores/launch.js
++++ b/src/stores/launch.js
+@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n';
+ 
+ import { instanceRequest } from '../api';
+ import { parseLocation } from '../shared/utils';
++import { isHostWindows } from '../shared/utils/hostOs.js';
+ import { watchState } from '../services/watchState';
+ 
+ import configRepository from '../services/config';
+@@ -142,7 +143,10 @@ export const useLaunchStore = defineStore('Launch', () => {
+             }
+         }
+         try {
+-            if (vrcLaunchPathOverride && !LINUX) {
++            // Fork (VRCX-Headless): the override is a Windows path, and the
++            // Electron build implements StartGameFromPath on Windows too, so
++            // this is a host-OS check, not a build check (hostOs.js).
++            if (vrcLaunchPathOverride && (!LINUX || isHostWindows())) {
+                 const result = await AppApi.StartGameFromPath(vrcLaunchPathOverride, args.join(' '));
+                 if (!result) {
+                     toast.error('Failed to launch VRChat, invalid custom path set');
+diff --git a/src/stores/settings/notifications.js b/src/stores/settings/notifications.js
+index 53154e689b625e1bba3964738b3651036fb1b865..ba23a4133ee342944bf83c15f5a28b28cb29aff9 100644
+--- a/src/stores/settings/notifications.js
++++ b/src/stores/settings/notifications.js
+@@ -8,6 +8,7 @@ import { useModalStore } from '../modal';
+ import { useVrStore } from '../vr';
+ 
+ import configRepository from '../../services/config';
++import { isHostLinux } from '../../shared/utils/hostOs.js';
+ 
+ const audioMimeTypes = {
+     '.mp3': 'audio/mpeg',
+@@ -548,7 +549,9 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
+ 
+     function updateTTSVoices() {
+         TTSvoices.value = speechSynthesis.getVoices();
+-        if (LINUX) {
++        // Fork: the dedupe/English-only filter is for Linux's speech-dispatcher
++        // voice list; LINUX is also true in the Windows Electron build.
++        if (LINUX && isHostLinux()) {
+             const voices = speechSynthesis.getVoices();
+             let uniqueVoices = [];
+             voices.forEach((voice) => {
+diff --git a/src/views/Settings/components/Tabs/AdvancedTab.vue b/src/views/Settings/components/Tabs/AdvancedTab.vue
+index b97ee10b52dea423b18c7474331e8a255052971a..c3ad3d9bb1903ca0b4a21d3238cbe89acaef551e 100644
+--- a/src/views/Settings/components/Tabs/AdvancedTab.vue
++++ b/src/views/Settings/components/Tabs/AdvancedTab.vue
+@@ -86,7 +86,7 @@
+             </SettingsItem>
+         </SettingsGroup>
+ 
+-        <template v-if="!isLinux">
++        <template v-if="showAppLauncher">
+             <SettingsGroup :title="t('view.settings.advanced.advanced.app_launcher.header')">
+                 <SettingsItem :label="t('view.settings.advanced.advanced.app_launcher.folder')">
+                     <Button size="sm" variant="outline" @click="openShortcutFolder()">{{
+@@ -459,6 +459,7 @@
+     import RegistryBackupDialog from '../../../Tools/dialogs/RegistryBackupDialog.vue';
+     import SettingsGroup from '../SettingsGroup.vue';
+     import SettingsItem from '../SettingsItem.vue';
++    import { isHostWindows } from '../../../../shared/utils/hostOs.js';
+ 
+     const { t } = useI18n();
+ 
+@@ -532,6 +533,9 @@
+     });
+ 
+     const isLinux = computed(() => LINUX);
++    // Fork (VRCX-Headless): the app launcher runs on Windows hosts, including the Windows Electron client, which is
++    // built with LINUX=true; `!isLinux` alone hid this whole section there (CLAUDE.md, "Build flags are not OS flags")
++    const showAppLauncher = computed(() => !isLinux.value || isHostWindows());
+ 
+     function handlePurge() {
+         const days = selectedPurgePeriod.value === 'all' ? null : parseInt(selectedPurgePeriod.value, 10);
+diff --git a/src/views/Settings/components/Tabs/VrTab.vue b/src/views/Settings/components/Tabs/VrTab.vue
+index f1d5d3685943a4ac09b4a6f7d043f9b978a7b4fd..e5bcc406b6eaf09fdffdb4c198eb412a6088af4c 100644
+--- a/src/views/Settings/components/Tabs/VrTab.vue
++++ b/src/views/Settings/components/Tabs/VrTab.vue
+@@ -40,7 +40,7 @@
+                 </Select>
+             </SettingsItem>
+ 
+-            <template v-if="!isLinux">
++            <template v-if="showWindowsOverlayApps">
+                 <SettingsItem
+                     :label="
+                         t('view.settings.notifications.notifications.steamvr_notifications.xsoverlay_notifications')
+@@ -73,7 +73,7 @@
+                 </SettingsItem>
+             </template>
+ 
+-            <template v-if="!isLinux">
++            <template v-if="showWindowsOverlayApps">
+                 <SettingsItem
+                     :label="
+                         t(
+@@ -279,6 +279,7 @@
+     import WristOverlaySettings from '../WristOverlaySettings.vue';
+     import SettingsGroup from '../SettingsGroup.vue';
+     import SettingsItem from '../SettingsItem.vue';
++    import { isHostWindows } from '../../../../shared/utils/hostOs.js';
+ 
+     const { t } = useI18n();
+ 
+@@ -327,6 +328,10 @@
+     const feedFiltersDialogMode = ref('');
+     const isLinux = computed(() => LINUX);
+     const isWeb = computed(() => WEB);
++    // Fork (VRCX-Headless): XSOverlay and OVR Toolkit are Windows apps, and
++    // their notification senders (Dotnet/AppApi/Common) are compiled into the
++    // Electron build too, so this is a host-OS check, not a build check.
++    const showWindowsOverlayApps = computed(() => !isLinux.value || isHostWindows());
+ 
+     const notificationOpacityValue = computed({
+         get: () => [notificationOpacity.value],
+diff --git a/src/views/Settings/dialogs/LaunchOptionsDialog.vue b/src/views/Settings/dialogs/LaunchOptionsDialog.vue
+index ac02ffc115679a0d15b55ebe2e99fd08c653475e..0118ed7730233af400e55140529504aad929d97b 100644
+--- a/src/views/Settings/dialogs/LaunchOptionsDialog.vue
++++ b/src/views/Settings/dialogs/LaunchOptionsDialog.vue
+@@ -27,7 +27,7 @@
+                 <div class="text-xs font-mono break-all select-text">{{ lastLaunchArguments }}</div>
+             </template>
+ 
+-            <template v-if="!isLinux">
++            <template v-if="showPathOverride">
+                 <div class="text-sm">
+                     {{ t('dialog.launch_options.path_override') }}
+                 </div>
+@@ -77,6 +77,7 @@
+ 
+     import { Badge } from '../../../components/ui/badge';
+     import { openExternalLink } from '../../../shared/utils';
++    import { isHostWindows } from '../../../shared/utils/hostOs.js';
+     import { useLaunchStore } from '../../../stores';
+ 
+     import configRepository from '../../../services/config';
+@@ -94,6 +95,9 @@
+     const lastLaunchArguments = ref('');
+ 
+     const isLinux = computed(() => LINUX);
++    // Fork (VRCX-Headless): Windows-path override, usable on any Windows host,
++    // including the Electron build (see launch.js).
++    const showPathOverride = computed(() => !isLinux.value || isHostWindows());
+ 
+     watch(isLaunchOptionsDialogVisible, async (visible) => {
+         if (visible) {

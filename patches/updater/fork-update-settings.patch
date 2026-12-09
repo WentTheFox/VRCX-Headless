@@ -1,0 +1,426 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Settings: fork version, fork updater and update repository
+
+Settings shows "Based on VRCX version" and a Fork Update group (status, an
+editable update repository, Check Now/Retry, Changelog) in place of
+upstream's updater, which .no-updater left as a dead message beside the
+working fork updater. The updater itself is useForkUpdater
+(src/stores/vrcxUpdaterFork.js), called once from the store. A run that
+cannot self-update (unpacked or dev build) says so instead of failing: an
+unpacked Linux run once staged an AppImage as update.exe, and the next start
+handed it to xdg-open and never came back. The support row goes with the
+fork's missing support Discord.
+
+Lines inside an upstream store and settings tab; a Pinia setup store can't be
+partly aliased.
+
+Patch-Topic: updater
+Patch-Name: fork-update-settings
+---
+ Dotnet/Update.cs                              |  19 ++
+ src-electron/main.js                          |  14 ++
+ src-electron/preload.js                       |   1 +
+ src/stores/vrcxUpdater.js                     |  49 +++++-
+ src/types/globals.d.ts                        |   1 +
+ .../Settings/components/Tabs/SystemTab.vue    | 164 +++++++++++++-----
+ 6 files changed, 204 insertions(+), 44 deletions(-)
+
+diff --git a/Dotnet/Update.cs b/Dotnet/Update.cs
+index 5bb8fe4cfdda6759e2f016a93636983743e49419..f64075d1fdf4d9d3870b783e86b457a6d861a93b 100644
+--- a/Dotnet/Update.cs
++++ b/Dotnet/Update.cs
+@@ -57,7 +57,19 @@ namespace VRCX
+                 File.Delete(VrcxSetupExecutable);
+ 
+             if (File.Exists(UpdateExecutable))
++            {
++                // Fork (VRCX-Headless): update.exe is a Windows installer. Off
++                // Windows, UseShellExecute hands it to xdg-open, which on KDE
++                // fails with "Launching executables is not available in this
++                // context" and the app then exits without coming back.
++                if (!OperatingSystem.IsWindows())
++                {
++                    logger.Warn("Deleting a stray Windows update installer on a non-Windows system");
++                    File.Delete(UpdateExecutable);
++                    return;
++                }
+                 InstallUpdate();
++            }
+         }
+ 
+         private static void InstallUpdate()
+@@ -158,6 +170,13 @@ namespace VRCX
+ 
+         public static async Task DownloadUpdate(string fileUrl, string hashString, int downloadSize)
+         {
++            // Fork (VRCX-Headless): an empty AppImagePath below means "stage a
++            // Windows installer". Off Windows that only happens when not running
++            // from an AppImage (a dev or unpacked build), so refuse instead of
++            // staging an update.exe that Check() can't install.
++            if (!OperatingSystem.IsWindows() && string.IsNullOrEmpty(AppImagePath))
++                throw new InvalidOperationException("Can't self-update: not running from an AppImage");
++
+             _cancellationToken = CancellationToken.None;
+             const int chunkSize = 8192;
+ 
+diff --git a/src-electron/main.js b/src-electron/main.js
+index d5a642875313f91f099f1fad69e664262fc9475a..06695538848d436726c1901785f5cb18c11d40a6 100644
+--- a/src-electron/main.js
++++ b/src-electron/main.js
+@@ -348,6 +348,20 @@ ipcMain.handle('app:getNoUpdater', () => {
+     return noUpdater;
+ });
+ 
++// Fork (VRCX-Headless): whether this run can install a fork update at all.
++// Dotnet/Update.cs can only swap an AppImage in place on Linux, or run the
++// NSIS installer from a packaged Windows build. A dev/unpacked run has
++// neither, and Settings' Fork Update section says so instead of failing.
++ipcMain.handle('app:getCanSelfUpdate', () => {
++    if (process.platform === 'win32') {
++        return app.isPackaged;
++    }
++    if (process.platform === 'linux') {
++        return Boolean(appImagePath);
++    }
++    return false;
++});
++
+ ipcMain.handle('app:setTrayIconNotification', (_event, notify) => {
+     setTrayIconNotification(notify);
+ });
+diff --git a/src-electron/preload.js b/src-electron/preload.js
+index a32580b812a5ebba7923d6e2de20fe377fdd2dae..9c0e93ea785475abb863accba2b7be56df30da9a 100644
+--- a/src-electron/preload.js
++++ b/src-electron/preload.js
+@@ -81,6 +81,7 @@ contextBridge.exposeInMainWorld('electron', {
+     getArch: () => ipcRenderer.invoke('app:getArch'),
+     getClipboardText: () => ipcRenderer.invoke('app:getClipboardText'),
+     getNoUpdater: () => ipcRenderer.invoke('app:getNoUpdater'),
++    getCanSelfUpdate: () => ipcRenderer.invoke('app:getCanSelfUpdate'),
+     setTrayIconNotification: (notify) => ipcRenderer.invoke('app:setTrayIconNotification', notify),
+     flashWindow: () => ipcRenderer.invoke('app:flashWindow'),
+     setThemeSource: (source) => ipcRenderer.invoke('app:setThemeSource', source),
+diff --git a/src/stores/vrcxUpdater.js b/src/stores/vrcxUpdater.js
+index 22e3e3853bec125a69d45b502b9406564e7a13f5..53e0216b85a1d2cffcb4c33b3af5fbe9574ece17 100644
+--- a/src/stores/vrcxUpdater.js
++++ b/src/stores/vrcxUpdater.js
+@@ -9,6 +9,7 @@ import { getWhatsNewRelease, normalizeReleaseVersion } from '../shared/constants
+ import { changeLogRemoveLinks } from '../shared/utils';
+ 
+ import configRepository from '../services/config';
++import { useForkUpdater } from './vrcxUpdaterFork'; // fork
+ 
+ const emptyWhatsNewDialog = () => ({
+     visible: false,
+@@ -25,6 +26,14 @@ export const useVRCXUpdaterStore = defineStore('VRCXUpdater', () => {
+     const isMacOS = computed(() => navigator.platform.includes('Mac'));
+ 
+     const appVersion = ref('');
++    // Fork addition (VRCX-Headless): `VERSION` is Vite's compile-time global
++    // (src/vite.config.js's `define` block) — upstream's own date-only
++    // `Version` file, installed the same way as a real global by
++    // server/src/globals.js for the headless server. It's always this raw
++    // upstream string regardless of platform/branding, unlike `appVersion`
++    // above (this fork's own release version) — surfaced separately in
++    // Settings as "Based on VRCX version" so the two don't get conflated.
++    const upstreamVersion = ref('');
+     const autoUpdateVRCX = ref('Auto Download');
+     const latestAppVersion = ref('');
+     const branch = ref('Stable');
+@@ -54,6 +63,11 @@ export const useVRCXUpdaterStore = defineStore('VRCXUpdater', () => {
+             arch.value = await window.electron.getArch();
+             noUpdater.value = await window.electron.getNoUpdater();
+             console.log('Architecture:', arch.value);
++            // Fork (VRCX-Headless): see canSelfUpdate.
++            canSelfUpdate.value = (await window.electron.getCanSelfUpdate?.()) ?? true;
++            if (!canSelfUpdate.value) {
++                forkUpdateStatus.value = 'unsupported';
++            }
+         }
+         if (isMacOS.value) {
+             noUpdater.value = true;
+@@ -86,6 +100,7 @@ export const useVRCXUpdaterStore = defineStore('VRCXUpdater', () => {
+         }
+ 
+         appVersion.value = await AppApi.GetVersion();
++        upstreamVersion.value = VERSION;
+         vrcxId.value = VRCX_id;
+ 
+         await initBranch();
+@@ -113,6 +128,27 @@ export const useVRCXUpdaterStore = defineStore('VRCXUpdater', () => {
+ 
+     const currentVersion = computed(() => appVersion.value.replace(' Headless', ''));
+ 
++    // Fork (VRCX-Headless): the server-driven desktop updater (vrcxUpdaterFork.js).
++    const {
++        forkUpdateStatus,
++        canSelfUpdate,
++        forkServerVersion,
++        forkUpdateError,
++        forkUpdateRepoUrl,
++        forkUpdateRepoLocked,
++        setForkUpdateRepo,
++        installedForkVersion,
++        checkForForkUpdate
++    } = useForkUpdater({
++        t,
++        currentVersion,
++        arch,
++        updateInProgress,
++        updateProgress,
++        downloadFileProgress,
++        restartVRCX
++    });
++
+     /**
+      * @param {string} value
+      */
+@@ -506,6 +542,7 @@ export const useVRCXUpdaterStore = defineStore('VRCXUpdater', () => {
+ 
+     return {
+         appVersion,
++        upstreamVersion,
+         autoUpdateVRCX,
+         latestAppVersion,
+         branch,
+@@ -534,6 +571,16 @@ export const useVRCXUpdaterStore = defineStore('VRCXUpdater', () => {
+         showChangeLogDialog,
+         restartVRCX,
+         updateProgressText,
+-        cancelUpdate
++        cancelUpdate,
++
++        forkUpdateStatus,
++        forkServerVersion,
++        forkUpdateError,
++        forkUpdateRepoUrl,
++        forkUpdateRepoLocked,
++        setForkUpdateRepo,
++        installedForkVersion,
++        checkForForkUpdate,
++        canSelfUpdate
+     };
+ });
+diff --git a/src/types/globals.d.ts b/src/types/globals.d.ts
+index 70ab73e65628c9f37b3f87ec0128c6d0030ae40e..263ef41a824aafaee44aeae0d440ff3558d359d0 100644
+--- a/src/types/globals.d.ts
++++ b/src/types/globals.d.ts
+@@ -39,6 +39,7 @@ declare global {
+             getArch: () => Promise<string>;
+             getClipboardText: () => Promise<string>;
+             getNoUpdater: () => Promise<boolean>;
++            getCanSelfUpdate: () => Promise<boolean>;
+             setTrayIconNotification: (notify: boolean) => Promise<void>;
+             flashWindow: () => Promise<void>;
+             setThemeSource: (source: 'system' | 'light' | 'dark') => Promise<void>;
+diff --git a/src/views/Settings/components/Tabs/SystemTab.vue b/src/views/Settings/components/Tabs/SystemTab.vue
+index 0a36f5bc5dfd6bcde87e2c3a18eb9ce02633c199..9fdaf6cb6abfe8d8fd78e372e76140361a22695a 100644
+--- a/src/views/Settings/components/Tabs/SystemTab.vue
++++ b/src/views/Settings/components/Tabs/SystemTab.vue
+@@ -10,7 +10,19 @@
+                 </div>
+             </div>
+ 
+-            <div class="flex flex-col gap-0.5 px-1 py-1 cursor-pointer" @click="checkForVRCXUpdate">
++            <div class="flex flex-col gap-0.5 px-1 py-1">
++                <div class="flex-1">
++                    <span class="block truncate font-medium text-sm leading-[18px]">{{
++                        t('view.settings.general.general.upstream_version')
++                    }}</span>
++                    <span class="block truncate text-xs text-muted-foreground" v-text="upstreamVersion"></span>
++                </div>
++            </div>
++
++            <div
++                v-if="!noUpdater && !isWeb"
++                class="flex flex-col gap-0.5 px-1 py-1 cursor-pointer"
++                @click="checkForVRCXUpdate">
+                 <div class="flex-1">
+                     <span class="block truncate font-medium text-sm leading-[18px]">{{
+                         t('view.settings.general.general.latest_app_version')
+@@ -33,49 +45,91 @@
+                     <span v-once class="block truncate text-xs text-muted-foreground">{{ links.github }}</span>
+                 </div>
+             </div>
++        </SettingsGroup>
+ 
+-            <div class="flex flex-col gap-0.5 px-1 py-1 cursor-pointer" @click="openExternalLink(links.discord)">
++        <!--
++            Fork addition (VRCX-Headless): the server-driven desktop updater
++            (src/stores/vrcxUpdaterFork.js's checkForForkUpdate). There is no
++            upstream "VRCX Updater" group any more: `.no-updater` makes every
++            build permanent and upstream's api0.vrcx.app channel is not this
++            fork's, so it only ever said "automatic updates aren't available
++            yet" while this flow did exactly that. The changelog button opens
++            the same ChangelogDialog as the nav menu, which now renders the
++            bundled fork CHANGELOG.md.
++        -->
++        <SettingsGroup v-if="isLinux" :title="t('view.settings.general.fork_update.header')">
++            <div class="flex flex-col gap-0.5 px-1 py-1">
+                 <div class="flex-1">
+                     <span class="block truncate font-medium text-sm leading-[18px]">{{
+-                        t('view.settings.general.general.support')
++                        t('view.settings.general.fork_update.status')
+                     }}</span>
+-                    <span v-once class="block truncate text-xs text-muted-foreground">{{ links.discord }}</span>
++                    <span v-if="forkUpdateStatus === 'in-sync'" class="block truncate text-xs text-muted-foreground">
++                        {{ t('view.settings.general.fork_update.in_sync') }}
++                    </span>
++                    <span
++                        v-else-if="forkUpdateStatus === 'checking'"
++                        class="block truncate text-xs text-muted-foreground">
++                        {{ t('view.settings.general.fork_update.checking') }}
++                    </span>
++                    <span
++                        v-else-if="forkUpdateStatus === 'installing'"
++                        class="block truncate text-xs text-muted-foreground">
++                        {{ t('view.settings.general.fork_update.installing', { progress: updateProgressText() }) }}
++                    </span>
++                    <span v-else-if="forkUpdateStatus === 'unsupported'" class="block text-xs text-muted-foreground">
++                        {{ t('view.settings.general.fork_update.unsupported') }}
++                    </span>
++                    <span
++                        v-else-if="forkUpdateStatus === 'mismatch-offline'"
++                        class="block truncate text-xs text-destructive">
++                        {{
++                            t('view.settings.general.fork_update.mismatch', {
++                                client: installedForkVersion,
++                                server: forkServerVersion || '?'
++                            })
++                        }}
++                    </span>
++                    <span v-else class="block truncate text-xs text-muted-foreground">
++                        {{ t('view.settings.general.fork_update.idle') }}
++                    </span>
+                 </div>
+-            </div>
+-        </SettingsGroup>
+-
+-        <SettingsGroup :title="t('view.settings.general.vrcx_updater.header')">
+-            <div class="flex gap-2">
+-                <Button size="sm" variant="outline" @click="showChangeLogDialog">{{
+-                    t('view.settings.general.vrcx_updater.change_log')
+-                }}</Button>
+-                <Button v-if="!noUpdater" size="sm" variant="outline" @click="showVRCXUpdateDialog()">{{
+-                    t('view.settings.general.vrcx_updater.change_build')
+-                }}</Button>
+-            </div>
+-
+-            <template v-if="!noUpdater">
+-                <SettingsItem :label="t('view.settings.general.vrcx_updater.update_action')">
+-                    <Select :model-value="autoUpdateVRCX" @update:model-value="setAutoUpdateVRCX">
+-                        <SelectTrigger size="sm">
+-                            <SelectValue />
+-                        </SelectTrigger>
+-                        <SelectContent>
+-                            <SelectItem value="Off">{{
+-                                t('view.settings.general.vrcx_updater.auto_update_off')
+-                            }}</SelectItem>
+-                            <SelectItem value="Notify">{{
+-                                t('view.settings.general.vrcx_updater.auto_update_notify')
+-                            }}</SelectItem>
+-                            <SelectItem value="Auto Download">{{
+-                                t('view.settings.general.vrcx_updater.auto_update_download')
+-                            }}</SelectItem>
+-                        </SelectContent>
+-                    </Select>
+-                </SettingsItem>
+-            </template>
+-            <div v-else class="text-sm text-muted-foreground">
+-                {{ t('view.settings.general.vrcx_updater.updater_disabled') }}
++                <div
++                    v-if="forkUpdateStatus !== 'checking' && forkUpdateStatus !== 'installing'"
++                    class="flex flex-col gap-1">
++                    <span class="block text-xs text-muted-foreground">
++                        {{ t('view.settings.general.fork_update.repo') }}
++                    </span>
++                    <Input
++                        v-model="forkRepoInput"
++                        class="h-8"
++                        :disabled="forkUpdateRepoLocked"
++                        placeholder="https://github.com/owner/repo"
++                        :aria-label="t('view.settings.general.fork_update.repo')" />
++                    <span v-if="forkUpdateRepoLocked" class="block text-xs text-muted-foreground">
++                        {{ t('view.settings.general.fork_update.repo_locked') }}
++                    </span>
++                </div>
++                <Button
++                    v-if="forkUpdateStatus !== 'checking' && forkUpdateStatus !== 'installing'"
++                    size="sm"
++                    variant="outline"
++                    class="w-fit"
++                    :disabled="!canSelfUpdate"
++                    @click="checkForForkUpdate({ force: true, repoInput: forkRepoInput })">
++                    {{
++                        forkUpdateStatus === 'mismatch-offline'
++                            ? t('view.settings.general.fork_update.retry')
++                            : t('view.settings.general.fork_update.check_now')
++                    }}
++                </Button>
++                <Button
++                    v-if="forkUpdateStatus !== 'checking' && forkUpdateStatus !== 'installing'"
++                    size="sm"
++                    variant="outline"
++                    class="w-fit"
++                    @click="showChangeLogDialog">
++                    {{ t('nav_menu.changelog') }}
++                </Button>
+             </div>
+         </SettingsGroup>
+ 
+@@ -165,13 +219,13 @@
+ </template>
+ 
+ <script setup>
+-    import { computed, defineAsyncComponent, ref } from 'vue';
++    import { computed, defineAsyncComponent, ref, watch } from 'vue';
+     import { Button } from '@/components/ui/button';
++    import { Input } from '@/components/ui/input';
+     import { Switch } from '@/components/ui/switch';
+     import { storeToRefs } from 'pinia';
+     import { useI18n } from 'vue-i18n';
+ 
+-    import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+     import { useGeneralSettingsStore, useVRCXUpdaterStore } from '@/stores';
+     import { links } from '@/shared/constants';
+     import { openExternalLink } from '@/shared/utils';
+@@ -202,11 +256,35 @@
+         promptProxySettings
+     } = generalSettingsStore;
+ 
+-    const { appVersion, autoUpdateVRCX, latestAppVersion, noUpdater } = storeToRefs(vrcxUpdaterStore);
+-    const { setAutoUpdateVRCX, checkForVRCXUpdate, showVRCXUpdateDialog, showChangeLogDialog } = vrcxUpdaterStore;
++    const {
++        appVersion,
++        upstreamVersion,
++        latestAppVersion,
++        noUpdater,
++        forkUpdateStatus,
++        forkServerVersion,
++        forkUpdateRepoUrl,
++        forkUpdateRepoLocked,
++        installedForkVersion,
++        canSelfUpdate
++    } = storeToRefs(vrcxUpdaterStore);
++    const { checkForVRCXUpdate, showChangeLogDialog, checkForForkUpdate, updateProgressText } = vrcxUpdaterStore;
++
++    // Editable copy of the saved repo; synced when the store loads/learns it.
++    const forkRepoInput = ref(forkUpdateRepoUrl.value);
++    watch(forkUpdateRepoUrl, (value) => {
++        forkRepoInput.value = value;
++    });
+ 
+     const ossDialog = ref(false);
+     const isLinux = computed(() => LINUX);
++    // Fork addition (VRCX-Headless): a browser tab has no install flow to
++    // act on (no `AppApi.DownloadUpdate`/`AppApi.SetStartup` equivalent,
++    // `client-web/shims/app-api.js` throws/toasts for both) — prunes the
++    // "VRCX Updater" section and "Start with Windows" toggle, same `isWeb`
++    // pattern StatusBar.vue already uses for its own web-inapplicable
++    // indicators.
++    const isWeb = computed(() => WEB);
+     const isMacOS = computed(() => {
+         return navigator.platform.indexOf('Mac') > -1;
+     });

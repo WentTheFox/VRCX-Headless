@@ -1,0 +1,260 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: DeepL as a third bio translation provider
+
+DeepL joins Google and OpenAI (free :fx keys use api-free.deepl.com; requests
+go through the server, so no CORS). The test button works for OpenAI and
+DeepL, and the bio translation reads the bio actually displayed: it silently
+did nothing when the raw bio was empty.
+
+Patch-Topic: other-features
+Patch-Name: deepl-translation
+---
+ .../dialogs/UserDialog/UserDialogInfoTab.vue  |  2 +-
+ src/stores/settings/advanced.js               | 67 ++++++++++++++++++-
+ .../Settings/dialogs/TranslationApiDialog.vue | 55 ++++++++++++---
+ .../__tests__/TranslationApiDialog.test.js    |  2 +
+ 4 files changed, 115 insertions(+), 11 deletions(-)
+
+diff --git a/src/components/dialogs/UserDialog/UserDialogInfoTab.vue b/src/components/dialogs/UserDialog/UserDialogInfoTab.vue
+index 15219627f9680e0332a847376e76e70f76e7eb80..29c703971d5ced32106967ae546d790b761a4633 100644
+--- a/src/components/dialogs/UserDialog/UserDialogInfoTab.vue
++++ b/src/components/dialogs/UserDialog/UserDialogInfoTab.vue
+@@ -442,7 +442,7 @@
+ 
+         translateLoading.value = true;
+         try {
+-            const providerLabel = translationApiType.value === 'openai' ? 'OpenAI' : 'Google';
++            const providerLabel = { openai: 'OpenAI', deepl: 'DeepL' }[translationApiType.value] || 'Google';
+             const translated = await translateText(`${bio}\n\nTranslated by ${providerLabel}`, targetLang);
+             if (!translated) {
+                 throw new Error('No translation returned');
+diff --git a/src/stores/settings/advanced.js b/src/stores/settings/advanced.js
+index 0b1614ebcb4f5aa26e47c911c291e4aacd8ea210..952042ac9cbc7b6d88717661424c58964439f06d 100644
+--- a/src/stores/settings/advanced.js
++++ b/src/stores/settings/advanced.js
+@@ -49,7 +49,7 @@ export const useAdvancedSettingsStore = defineStore('AdvancedSettings', () => {
+     const youTubeApiKey = ref('');
+     const translationApi = ref(false);
+     const translationApiKey = ref('');
+-    const translationApiType = ref('google'); // 'google' | 'openai'
++    const translationApiType = ref('google'); // 'google' | 'deepl' | 'openai'
+     const translationApiEndpoint = ref('https://api.openai.com/v1/chat/completions');
+     const translationApiModel = ref('gpt-4o-mini');
+     const translationApiPrompt = ref('');
+@@ -685,6 +685,27 @@ export const useAdvancedSettingsStore = defineStore('AdvancedSettings', () => {
+         return data;
+     }
+ 
++    /**
++     * Map a VRCX language code to a DeepL target_lang value.
++     *
++     * @param {string} lang
++     * @returns {string}
++     */
++    function toDeepLTargetLang(lang) {
++        switch (lang) {
++            case 'en':
++                return 'EN-US';
++            case 'pt':
++                return 'PT-BR';
++            case 'zh-CN':
++                return 'ZH-HANS';
++            case 'zh-TW':
++                return 'ZH-HANT';
++            default:
++                return String(lang).toUpperCase();
++        }
++    }
++
+     async function translateText(text, targetLang, overrides) {
+         if (!translationApi.value) {
+             toast.warning('Translation API disabled');
+@@ -721,6 +742,47 @@ export const useAdvancedSettingsStore = defineStore('AdvancedSettings', () => {
+                 logWebRequest('[EXTERNAL POST]', url, `(${response.status})`, data);
+                 return data.data.translations[0].translatedText;
+             } catch (err) {
++                console.error('[TranslationAPI] Google request failed', err);
++                toast.error(`Translation failed: ${err.message}`);
++                return null;
++            }
++        }
++
++        if (provider === 'deepl') {
++            const keyToUse = overrides?.key ?? translationApiKey.value;
++            if (!keyToUse) {
++                toast.warning('No Translation API key configured');
++                return null;
++            }
++            try {
++                // Free-plan keys end in ":fx" and use a different host.
++                const host = keyToUse.endsWith(':fx') ? 'api-free.deepl.com' : 'api.deepl.com';
++                const url = `https://${host}/v2/translate`;
++                const response = await webApiService.execute({
++                    url,
++                    method: 'POST',
++                    headers: {
++                        'Content-Type': 'application/json',
++                        Authorization: `DeepL-Auth-Key ${keyToUse}`,
++                        Referer: 'https://vrcx.app'
++                    },
++                    body: JSON.stringify({
++                        text: [text],
++                        target_lang: toDeepLTargetLang(targetLang)
++                    })
++                });
++                if (response.status !== 200) {
++                    throw new Error(`Translation API error: ${response.status} - ${response.data}`);
++                }
++                const data = JSON.parse(response.data);
++                logWebRequest('[EXTERNAL POST]', url, `(${response.status})`, data);
++                const translated = data?.translations?.[0]?.text;
++                if (!translated) {
++                    console.error('[TranslationAPI] DeepL returned no translation', data);
++                }
++                return translated ?? null;
++            } catch (err) {
++                console.error('[TranslationAPI] DeepL request failed', err);
+                 toast.error(`Translation failed: ${err.message}`);
+                 return null;
+             }
+@@ -779,7 +841,8 @@ export const useAdvancedSettingsStore = defineStore('AdvancedSettings', () => {
+ 
+             const translated = data?.choices?.[0]?.message?.content;
+             return typeof translated === 'string' ? translated.trim() : null;
+-        } catch {
++        } catch (err) {
++            console.error('[TranslationAPI] OpenAI request failed', err);
+             toast.error(`Translation failed`);
+             return null;
+         }
+diff --git a/src/views/Settings/dialogs/TranslationApiDialog.vue b/src/views/Settings/dialogs/TranslationApiDialog.vue
+index e2d3fa3a33f181787040d47f43eaaaf961c6038d..fa16e8426699d7dcfa21052c557649fbb5fa14e6 100644
+--- a/src/views/Settings/dialogs/TranslationApiDialog.vue
++++ b/src/views/Settings/dialogs/TranslationApiDialog.vue
+@@ -35,6 +35,9 @@
+                                     <SelectItem value="google" :text-value="t('dialog.translation_api.mode_google')">
+                                         {{ t('dialog.translation_api.mode_google') }}
+                                     </SelectItem>
++                                    <SelectItem value="deepl" :text-value="t('dialog.translation_api.mode_deepl')">
++                                        {{ t('dialog.translation_api.mode_deepl') }}
++                                    </SelectItem>
+                                     <SelectItem value="openai" :text-value="t('dialog.translation_api.mode_openai')">
+                                         {{ t('dialog.translation_api.mode_openai') }}
+                                     </SelectItem>
+@@ -61,6 +64,22 @@
+                 </FieldGroup>
+             </template>
+ 
++            <template v-if="form.translationApiType === 'deepl'">
++                <FieldGroup>
++                    <Field>
++                        <FieldLabel>{{ t('dialog.translation_api.deepl_description') }}</FieldLabel>
++                        <FieldContent>
++                            <InputGroupField
++                                v-model="form.translationApiKey"
++                                type="password"
++                                show-password
++                                placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx:fx"
++                                clearable />
++                        </FieldContent>
++                    </Field>
++                </FieldGroup>
++            </template>
++
+             <template v-if="form.translationApiType === 'openai'">
+                 <FieldGroup>
+                     <Field>
+@@ -149,9 +168,26 @@
+                     ">
+                     {{ t('dialog.translation_api.guide') }}
+                 </Button>
+-                <Button variant="outline" v-if="isOpenAiApi" @click="testOpenAiTranslation">
+-                    {{ t('dialog.translation_api.test') }}
++                <Button
++                    variant="outline"
++                    v-if="isDeepL"
++                    @click="
++                        openExternalLink('https://support.deepl.com/hc/en-us/articles/360020695820-Authentication-Key')
++                    ">
++                    {{ t('dialog.translation_api.guide') }}
+                 </Button>
++                <TooltipWrapper
++                    v-if="isOpenAiApi || isDeepL"
++                    side="top"
++                    :disabled="translationApi"
++                    :content="t('dialog.translation_api.test_disabled_tooltip')">
++                    <!-- span: a disabled button swallows the pointer events the tooltip needs -->
++                    <span class="inline-flex">
++                        <Button variant="outline" :disabled="!translationApi" @click="testTranslation">
++                            {{ t('dialog.translation_api.test') }}
++                        </Button>
++                    </span>
++                </TooltipWrapper>
+                 <Button @click="saveTranslationApiConfig">
+                     {{ t('dialog.translation_api.save') }}
+                 </Button>
+@@ -179,6 +215,7 @@
+ 
+     const {
+         bioLanguage,
++        translationApi,
+         translationApiKey,
+         translationApiType,
+         translationApiEndpoint,
+@@ -224,6 +261,7 @@
+     });
+ 
+     const isGoogleApi = computed(() => form.translationApiType === 'google');
++    const isDeepL = computed(() => form.translationApiType === 'deepl');
+     const isOpenAiApi = computed(() => form.translationApiType === 'openai');
+ 
+     const loadFormFromStore = () => {
+@@ -292,11 +330,8 @@
+         }
+     }
+ 
+-    async function testOpenAiTranslation() {
+-        if (form.translationApiType !== 'openai') {
+-            return;
+-        }
+-        if (!form.translationApiEndpoint || !form.translationApiModel) {
++    async function testTranslation() {
++        if (form.translationApiType === 'openai' && (!form.translationApiEndpoint || !form.translationApiModel)) {
+             toast.warning(t('dialog.translation_api.msg_fill_endpoint_model'));
+             return;
+         }
+@@ -314,7 +349,11 @@
+                 toast.success(t('dialog.translation_api.msg_test_success'));
+             } else {
+                 console.error('[TranslationAPI] Test returned empty result');
+-                toast.error(t('dialog.translation_api.msg_test_failed'));
++                // DeepL's translateText() already toasted the specific reason;
++                // a second toast here would replace it.
++                if (form.translationApiType !== 'deepl') {
++                    toast.error(t('dialog.translation_api.msg_test_failed'));
++                }
+             }
+         } catch (err) {
+             console.error('[TranslationAPI] Test failed', err);
+diff --git a/src/views/Settings/dialogs/__tests__/TranslationApiDialog.test.js b/src/views/Settings/dialogs/__tests__/TranslationApiDialog.test.js
+index fbad90d8ed2b67c0f50acfaa7467c9b9e34932bf..b2abad4db046f0827c4fb3e480a352bd4f7c5c13 100644
+--- a/src/views/Settings/dialogs/__tests__/TranslationApiDialog.test.js
++++ b/src/views/Settings/dialogs/__tests__/TranslationApiDialog.test.js
+@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
+ }));
+ 
+ const bioLanguage = ref('en');
++const translationApi = ref(true);
+ const translationApiKey = ref('');
+ const translationApiType = ref('google');
+ const translationApiEndpoint = ref('');
+@@ -31,6 +32,7 @@ const translationApiPrompt = ref('');
+ vi.mock('pinia', () => ({
+     storeToRefs: () => ({
+         bioLanguage,
++        translationApi,
+         translationApiKey,
+         translationApiType,
+         translationApiEndpoint,

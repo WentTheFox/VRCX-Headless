@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Default VRChat photos folder on Windows
+
+Without picture_output_folder in VRChat's config.json, prints and stickers
+were saved relative to the client's working directory on Windows, because
+the default was built from the (null) Wine prefix. The default now comes from
+VrcDefaultPaths: <My Pictures>\VRChat on Windows, upstream's Wine path
+elsewhere.
+
+Patch-Topic: windows-native-dotnet
+Patch-Name: photos-default-path
+---
+ Dotnet/AppApi/Electron/Folders.cs | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/Dotnet/AppApi/Electron/Folders.cs b/Dotnet/AppApi/Electron/Folders.cs
+index 9d3605d5d5cee7640a82df1d45c6fd73df7ea073..4dae61254926564c0a449fd37e6dbc0cf449a2d7 100644
+--- a/Dotnet/AppApi/Electron/Folders.cs
++++ b/Dotnet/AppApi/Electron/Folders.cs
+@@ -175,7 +175,10 @@ namespace VRCX
+ 
+         public override string GetVRChatPhotosLocation()
+         {
+-            var defaultPath = Path.Join(_vrcPrefixPath, "drive_c/users/steamuser/Pictures/VRChat");
++            var defaultPath = VrcDefaultPaths.DefaultPhotosPath(
++                OperatingSystem.IsWindows(),
++                Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
++                _vrcPrefixPath);
+             try
+             {
+                 var json = ReadConfigFile();

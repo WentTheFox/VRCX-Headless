@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Read i18n lazily in sendInviteColumns.jsx
+
+The module-level `const { t } = i18n.global` throws when an import cycle
+evaluates this file before the @/plugins barrel has set i18n, which tests
+reaching src/stores/gallery.js do. Reading i18n.global per call avoids it.
+
+Patch-Topic: upstream-test-fixes
+Patch-Name: send-invite-columns-lazy-t
+---
+ src/components/dialogs/InviteDialog/sendInviteColumns.jsx | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/components/dialogs/InviteDialog/sendInviteColumns.jsx b/src/components/dialogs/InviteDialog/sendInviteColumns.jsx
+index 674fd13332b55ce0212d4d9a415019d51ebae200..2e00f4b9e6bbce379865ac88bbfd90e5ae07679d 100644
+--- a/src/components/dialogs/InviteDialog/sendInviteColumns.jsx
++++ b/src/components/dialogs/InviteDialog/sendInviteColumns.jsx
+@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button';
+ import { i18n } from '@/plugins/i18n';
+ import { SquarePen } from 'lucide-vue-next';
+ 
+-const { t } = i18n.global;
++const t = (...args) => i18n.global.t(...args); // fork: lazy, see the patch inventory
+ 
+ export const createColumns = ({ onEdit }) => [
+     {

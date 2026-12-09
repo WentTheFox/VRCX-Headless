@@ -1,0 +1,166 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Vite builds the web client and the server-connected desktop client
+
+PLATFORM=web builds client-web/ into build/html-web with its own dev server
+and API proxy; PLATFORM=linux applies the desktop client's aliases. WEB is a
+compile-time global. publicDir is pinned to src/public because Vite resolves
+it from the root, and the web root has no public/: every avatar rendered
+invisible since its CSS mask image was missing. Tailwind is told to scan src/
+from the web root, or classes used only there (sr-only) were dropped.
+
+The build config is the alias mechanism for everything else.
+
+Patch-Topic: split-seams
+Patch-Name: vite-config-per-platform
+---
+ src/styles/globals.css |  6 +++
+ src/vite.config.js     | 89 +++++++++++++++++++++++++++++++++++++-----
+ 2 files changed, 86 insertions(+), 9 deletions(-)
+
+diff --git a/src/styles/globals.css b/src/styles/globals.css
+index 57b6d1b71663b82835f769ba3a71d9eb26a69eca..5da7387cb667a6c57fde7d5e7f64e6b7936e3a60 100644
+--- a/src/styles/globals.css
++++ b/src/styles/globals.css
+@@ -1,4 +1,10 @@
+ @import 'tailwindcss';
++/* VRCX-Headless: explicit for PLATFORM=web (client-web/ is a Vite root
++   sibling of src/, not an ancestor — Tailwind's automatic content
++   detection missed classes like sr-only that are only used deep in
++   src/**). No-op for the desktop build, which already scans this tree by
++   default from its own root. */
++@source '..';
+ @import 'tw-animate-css';
+ 
+ @import 'noty/lib/noty.css';
+diff --git a/src/vite.config.js b/src/vite.config.js
+index ea276e968e1cdfc68897dbcf8f73f7c8c465c4c6..e5598f78de4fa91f3049e565120dcf4b841e761c 100644
+--- a/src/vite.config.js
++++ b/src/vite.config.js
+@@ -10,6 +10,9 @@ import tailwindcss from '@tailwindcss/vite';
+ import vue from '@vitejs/plugin-vue';
+ import vueJsx from '@vitejs/plugin-vue-jsx';
+ 
++import { clientDesktopAliases } from '../client-desktop/aliases.js';
++import { clientWebAliases } from '../client-web/aliases.js';
++import { headlessAliasPlugin } from '../server/vite-alias-plugin.js';
+ import { languageCodes } from './localization/locales';
+ 
+ /**
+@@ -102,10 +105,46 @@ export default defineConfig(({ mode }) => {
+ 
+     const nightly = mode === 'development' || version.split('-').at(-1)?.length === 7;
+ 
++    const isWeb = process.env.PLATFORM === 'web';
++    // The Windows/CefSharp build (`PLATFORM=windows`) is out of scope for
++    // this fork — it's never built here; only the Linux/Electron desktop
++    // build is (which, despite the flag name, also runs on Windows OS —
++    // see CLAUDE.md's "Desktop client OS support" note).
++    const isLinuxDesktop = process.env.PLATFORM === 'linux';
++
+     /** @type {import('vite').UserConfig} */
+     return {
+         base: '',
++        // Found live: Vite resolves `publicDir` relative to `root` by
++        // default (`<root>/public`), and `client-web/` — the web build's
++        // root — has no `public/` of its own, so `copyPublicDir: true`
++        // below silently copied nothing at all for that platform. The
++        // symptom was exactly as confusing as a missing-asset bug gets:
++        // every avatar in the friends list rendered as fully invisible
++        // (not broken-image, not blank-but-present) because
++        // `src/shared/utils/base/ui.js`'s user-avatar CSS `mask-image`
++        // pointed at `images/masks/usercutout.svg`, which the SPA
++        // fallback (server/src/http-server.js's `serveWebClient`) quietly
++        // served `index.html` in place of — a masked element with a
++        // failed/invalid mask resource renders as blank, not unmasked, so
++        // there was no visual hint anything was even missing. Pinning
++        // `publicDir` to the real `src/public` absolutely, independent of
++        // which platform's root is active, fixes it for every build.
++        publicDir: resolve(import.meta.dirname, 'public'),
+         plugins: [
++            // Must run before vue()/vueJsx() resolve anything — phase 4's
++            // client-side seams (client-web/aliases.js), same mechanism the
++            // server's Vitest config already uses (server/vite-alias-plugin.js).
++            // Second arg {} : none of the server's package aliases apply —
++            // vue-sonner/noty all work fine in a real
++            // browser, unlike headless Node (see the plugin's own doc
++            // comment for how this was found). Phase 5 reuses the same
++            // plugin a third time for the Electron/Linux build
++            // (client-desktop/aliases.js) — its package-alias surface is
++            // identical to the web client's for the same reason (real
++            // Electron renderer, not headless Node).
++            isWeb && headlessAliasPlugin(clientWebAliases, {}),
++            isLinuxDesktop && headlessAliasPlugin(clientDesktopAliases, {}),
+             remixiconWoff2Only(),
+             vue(),
+             vueJsx({
+@@ -165,16 +204,41 @@ export default defineConfig(({ mode }) => {
+             ]
+         },
+         define: {
++            // Fork note (VRCX-Headless): these name the *shell*, not the host
++            // OS. LINUX = the Electron build (which also runs on Windows and
++            // macOS), WINDOWS = the CefSharp build. For host-OS checks use
++            // src/shared/utils/hostOs.js. See CLAUDE.md §1.
++            LINUX: JSON.stringify(process.env.PLATFORM === 'linux'),
++            WINDOWS: JSON.stringify(process.env.PLATFORM === 'windows'),
++            WEB: JSON.stringify(isWeb),
+             VERSION: JSON.stringify(version),
+             NIGHTLY: JSON.stringify(nightly)
+         },
+-        server: {
+-            port: 9000,
+-            strictPort: true
+-        },
++        server: isWeb
++            ? {
++                  // Vite's own dev port, not 9000 — the headless server's
++                  // `serve` command already claims that one. `/api/*` and the
++                  // `/api/stream` WS upgrade proxy through to a `serve`
++                  // instance running alongside `npm run dev-web`; production
++                  // is same-origin for real once `serve` serves this build's
++                  // output directly (server/src/http-server.js).
++                  port: 5173,
++                  strictPort: true,
++                  proxy: {
++                      '/api': {
++                          target: 'http://localhost:9000',
++                          ws: true,
++                          changeOrigin: true
++                      }
++                  }
++              }
++            : {
++                  port: 9000,
++                  strictPort: true
++              },
+         build: {
+             target: 'chrome145',
+-            outDir: '../build/html',
++            outDir: isWeb ? '../build/html-web' : '../build/html',
+             license: true,
+             emptyOutDir: true,
+             copyPublicDir: true,
+@@ -188,10 +252,17 @@ export default defineConfig(({ mode }) => {
+             },
+             rolldownOptions: {
+                 preserveEntrySignatures: false,
+-                input: {
+-                    index: resolve(import.meta.dirname, './index.html'),
+-                    vr: resolve(import.meta.dirname, './vr.html')
+-                },
++                input: isWeb
++                    ? {
++                          // No `vr` entry: VR overlay is a desktop-only
++                          // capability (§1's ownership table) with no web
++                          // client build at all.
++                          index: resolve(import.meta.dirname, '../client-web/index.html')
++                      }
++                    : {
++                          index: resolve(import.meta.dirname, './index.html'),
++                          vr: resolve(import.meta.dirname, './vr.html')
++                      },
+                 output: {
+                     assetFileNames: getAssetFilename,
+                     manualChunks: getManualChunk,

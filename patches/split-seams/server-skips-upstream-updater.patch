@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: The server never checks upstream's update API
+
+The updater store initialises itself on construction, so on the server it
+called VRCX's update API at every boot and logged a spurious failure when
+that API was unreachable. HEADLESS (a server-only global) turns on noUpdater.
+There is no call site to gate.
+
+Patch-Topic: split-seams
+Patch-Name: server-skips-upstream-updater
+---
+ src/stores/vrcxUpdater.js | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/src/stores/vrcxUpdater.js b/src/stores/vrcxUpdater.js
+index a34e5e7309222a8358e578e6050bc48fcd174bf4..22e3e3853bec125a69d45b502b9406564e7a13f5 100644
+--- a/src/stores/vrcxUpdater.js
++++ b/src/stores/vrcxUpdater.js
+@@ -58,6 +58,18 @@ export const useVRCXUpdaterStore = defineStore('VRCXUpdater', () => {
+         if (isMacOS.value) {
+             noUpdater.value = true;
+         }
++        // Fork addition (VRCX-Headless): the headless server has no install
++        // flow this could ever act on, and unlike a real client build,
++        // nothing here ever sets `noUpdater` from a native `getNoUpdater()`
++        // call — left unguarded, this store's own self-invoked init (below)
++        // hits VRCX's update API on every server boot for nothing, logging a
++        // spurious "Failed to check for VRCX update" if that API is
++        // unreachable from wherever `serve` happens to be deployed.
++        // `HEADLESS` only ever exists as a real global on the server
++        // (server/src/globals.js) — undefined, hence falsy, everywhere else.
++        if (typeof HEADLESS !== 'undefined' && HEADLESS) {
++            noUpdater.value = true;
++        }
+ 
+         const [VRCX_autoUpdateVRCX, VRCX_id] = await Promise.all([
+             configRepository.getString('VRCX_autoUpdateVRCX', 'Auto Download'),

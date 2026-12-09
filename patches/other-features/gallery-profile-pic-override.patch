@@ -1,0 +1,95 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Set or clear the profile picture override from the Gallery
+
+A clear button beside Upload, a check button on each gallery image and a
+highlight ring on the chosen one set VRChat's profilePicOverride. Upstream
+does not have this feature.
+
+Patch-Topic: other-features
+Patch-Name: gallery-profile-pic-override
+---
+ src/views/Tools/Gallery.vue | 48 +++++++++++++++++++++++++++++++++++++
+ 1 file changed, 48 insertions(+)
+
+diff --git a/src/views/Tools/Gallery.vue b/src/views/Tools/Gallery.vue
+index c11f52d66cebc0697fd56376db0e334a6d85fc03..4bed83712bde9dddc531f9b65c648c06aba7746a 100644
+--- a/src/views/Tools/Gallery.vue
++++ b/src/views/Tools/Gallery.vue
+@@ -79,6 +79,14 @@
+                             <Upload />
+                             {{ t('dialog.gallery_icons.upload') }}
+                         </Button>
++                        <Button
++                            variant="outline"
++                            size="sm"
++                            :disabled="!currentUser.profilePicOverride"
++                            @click="setProfilePicOverride('')">
++                            <X />
++                            {{ t('dialog.gallery_icons.clear') }}
++                        </Button>
+                     </ButtonGroup>
+                     <ItemGroup
+                         class="grid gap-3 mt-3 transition-opacity"
+@@ -90,6 +98,7 @@
+                             variant="outline"
+                             size="sm"
+                             class="p-0 x-hover-card hover:bg-accent hover:shadow-sm"
++                            :class="compareCurrentProfilePic(image.id) ? 'x-highlight-ring' : ''"
+                             as-child>
+                             <div
+                                 v-if="
+@@ -116,6 +125,13 @@
+                                         @click="deleteGalleryImage(image.id)">
+                                         <Trash2 />
+                                     </Button>
++                                    <Button
++                                        size="icon-sm"
++                                        class="rounded-full"
++                                        :variant="compareCurrentProfilePic(image.id) ? 'default' : 'ghost'"
++                                        @click="setProfilePicOverride(image.id)">
++                                        <Check />
++                                    </Button>
+                                 </ItemFooter>
+                             </div>
+                         </Item>
+@@ -876,6 +892,38 @@
+         triggerFileInput('GalleryUploadButton');
+     }
+ 
++    /**
++     * @param fileId
++     */
++    function setProfilePicOverride(fileId) {
++        if (!isLocalUserVrcPlusSupporter.value) {
++            toast.error(t('message.vrcplus.required'));
++            return;
++        }
++        let profilePicOverride = '';
++        if (fileId) {
++            profilePicOverride = `${AppDebug.endpointDomain}/file/${fileId}/1`;
++        }
++        if (profilePicOverride === currentUser.value.profilePicOverride) {
++            return;
++        }
++        userRequest
++            .saveCurrentUser({
++                profilePicOverride
++            })
++            .then((args) => {
++                toast.success(t('message.gallery.profile_pic_changed'));
++                return args;
++            });
++    }
++
++    /**
++     * @param fileId
++     */
++    function compareCurrentProfilePic(fileId) {
++        return isCurrentFile(currentUser.value.profilePicOverride, fileId);
++    }
++
+     /**
+      * @param fileId
+      */
