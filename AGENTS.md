@@ -291,10 +291,10 @@ These break the split *without* a patch conflict. Check every one. Run them in `
 - [ ] **`handlePipeline` gained event types?** Forward them on the client stream.
 - [ ] **Game-log processing changed?** `git diff $OLD -- src/coordinators/gameLogCoordinator.js src/services/database/gameLog.js`. If so, re-run the game-log replay (`server/scripts/gamelog-replay.ts`, [`docs/decisions/0010-server-game-log-replay.md`](docs/decisions/0010-server-game-log-replay.md)) on a copy of a desktop's database: the server must still write the rows the desktop does.
 - [ ] **`Dotnet/WebApi.cs` changed?** The cookie format, `data:` prefix, headers and `-1` sentinel are mirrored in `server/src/shims/webapi.ts` and `server/src/cookies.ts`.
-- [ ] **Aliased module gained exports, or non-erasable TypeScript?** Unit tests can't see either. Boot the server: `VRCX_DATABASE=<tmp> pnpm run server -- migrate --create`, then `serve` until `Serving on` (up to ~2 minutes; set `VRCX_SERVER_PORT` if 9000 is reserved on Windows). A shim missing a new export kills the server at import time while every test passes. `pnpm run test:integration` does both boots, the server's and the headless client's (`server/test/harness/client-aliases.ts`, whose stubs need the new exports too).
-- [ ] **New `src/plugins/index.js`/`router.js` importers** in stores? Those aliases keep the view tree out of the server.
-- [ ] **New npm dependency in the server's closure?** Add it to `server/package.json` *and* `vrcx/package.json` (a patch); `node server/scripts/check-deps.ts` catches mismatches. Then `pnpm install` and commit `pnpm-lock.yaml`.
-- [ ] **New browser global at module or store-setup scope?** Fails at import time in Node (§3.7).
+- [ ] **Aliased module gained exports, or non-erasable TypeScript?** Unit tests can't see either; a shim missing a new export kills the server at import time while every test passes. `pnpm run test:integration test/boot.integration` boots `serve` and fails on a missing module or export (`server/test/boot.integration.test.ts`). `pnpm run test:integration` also boots the headless client (`server/test/harness/client-aliases.ts`, whose stubs need the new exports too).
+- [ ] **New `src/plugins/index.js`/`router.js` importers** in stores? Those aliases keep the view tree out of the server. The boot test fails when the server loads any module under `src/components/` or `src/views/` but the game-log session builder.
+- [ ] **New npm dependency in the server's closure?** Add it to `server/package.json` *and* `vrcx/package.json` (a patch); `node server/scripts/check-deps.ts` catches mismatches, and the boot test fails on a package the server's closure imports that `server/package.json` does not declare, at a version other than the lockfile's, or loaded twice. Then `pnpm install` and commit `pnpm-lock.yaml`.
+- [ ] **New browser global at module or store-setup scope?** Fails at import time in Node (§3.7), which fails the boot test.
 - [ ] **A `database.*` method takes or returns a `Map`/`Set`, or a call passes `undefined` before another argument?** `server/src/rpc-codec.ts` tags these three (`server/test/rpc-seam-contract.test.ts`). Anything else JSON loses (a `Date`, binary, class instances) needs a decision.
 - [ ] **A new `${…}` in `src/services/database/` that reaches SQL text** fails `server/test/db-interpolation-contract.test.ts`: bind it in `patches/security/parameterise-user-queries.patch`, or, for a value the method escapes itself and no client can pass unchecked, add a reviewed entry. When upstream takes the patch, the sync drops it and the server's RPC argument checks stay.
 - [ ] **Regenerate `UPSTREAM_CHANGELOG.md`** with `pnpm run upstream-changelog` (set `GITHUB_TOKEN`) and commit it with the sync, or the Change Log dialog lacks the new upstream release.
@@ -306,7 +306,7 @@ These break the split *without* a patch conflict. Check every one. Run them in `
 pnpm install --frozen-lockfile
 pnpm run vrcx:check                      # the pin is upstream, every patch applies, patches/ is canonical
 pnpm run test:server
-pnpm run test:integration                # real `serve` against a fake VRChat (server/test/harness/)
+pnpm run test:integration                # real `serve` against a fake VRChat (server/test/harness/), the boot test included
 pnpm test
 pnpm run typecheck:upstream             # upstream's JSDoc types against server/src/upstream/
 pnpm run lint && pnpm run format:check
