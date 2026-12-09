@@ -53,7 +53,7 @@ export const SCENARIOS = {
     S16: expected('commit-gate'),
     S17: expected('device-ingest'),
     S18: expected('device-ingest'),
-    S19: expected('sync-channel'),
+    S19: passing('sync-channel'),
     // Pass: a repeat after a restart is answered from the request record.
     S20: { waitsFor: 'sync-channel', state: 'passing' },
     S21: { waitsFor: 'sync-channel', state: 'passing' },

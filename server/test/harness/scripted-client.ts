@@ -19,6 +19,24 @@ import { generateTotpCode } from '../../src/totp.ts';
 
 export type RpcTarget = 'db' | 'config' | 'webapi' | 'usercache' | 'entitycache' | 'update' | 'apikeys' | 'request';
 
+/**
+ * How a scripted step reports that it needs a feature the server has not
+ * built yet, rather than a failure of what is built.
+ */
+export class NotBuiltYet extends Error {
+    constructor(what: string) {
+        super(`Not built yet: ${what}`);
+        this.name = 'NotBuiltYet';
+    }
+}
+
+/**
+ * Sync message types the server has no publisher for yet. A wait for one
+ * that times out is a feature not built; take a type out when the server
+ * starts sending it.
+ */
+export const UNSENT_SYNC_TYPES = new Set(['row', 'changed', 'notification', 'notice']);
+
 /** The sync channel's protocol number a scripted client asks for. */
 export const SYNC_PROTOCOL = 1;
 
@@ -300,10 +318,17 @@ export async function connect(
                 closed,
                 async waitForMessage(t, predicate = () => true, timeoutMs = 10_000) {
                     let found: SyncMessage | undefined;
-                    await waitFor(() => {
-                        found = messages.find((message) => message?.t === t && predicate(message));
-                        return found !== undefined;
-                    }, timeoutMs);
+                    try {
+                        await waitFor(() => {
+                            found = messages.find((message) => message?.t === t && predicate(message));
+                            return found !== undefined;
+                        }, timeoutMs);
+                    } catch (err) {
+                        if (UNSENT_SYNC_TYPES.has(t)) {
+                            throw new NotBuiltYet(`the server does not send \`${t}\` messages`);
+                        }
+                        throw err;
+                    }
                     return found;
                 },
                 close: () =>

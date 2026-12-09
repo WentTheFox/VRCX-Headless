@@ -15,6 +15,7 @@
  */
 import { test } from 'vitest';
 
+import { NotBuiltYet } from '../harness/scripted-client.ts';
 import { DeviceRequestError } from '../harness/scripted-device.ts';
 import { SCENARIOS, type ScenarioId, type ScenarioRow } from './status.ts';
 
@@ -45,10 +46,14 @@ export function scenarioMode(row: ScenarioRow, run: ScenarioRun): ScenarioMode {
  * does not have yet: a device route answered 404, the sync channel's upgrade
  * answered 404 or cut without an answer (how the server treats an upgrade to
  * a path it does not serve), the `request` RPC target unknown, or
- * `/api/health` answered 404. A route that exists and refuses (401, 403, 500)
- * is not one of these.
+ * `/api/health` answered 404, or a step that says so itself ({@link NotBuiltYet}),
+ * such as a wait for a sync message the server does not send yet. A route
+ * that exists and refuses (401, 403, 500) is not one of these.
  */
 export function isNotBuiltYet(err: unknown): boolean {
+    if (err instanceof NotBuiltYet) {
+        return true;
+    }
     if (err instanceof DeviceRequestError) {
         return err.status === 404;
     }

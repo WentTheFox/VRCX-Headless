@@ -161,10 +161,12 @@ scenario('S37', 'A foreign-origin cookie request, then a revoked session across 
     expect((await post('/api/rpc', renewedHeaders)).status).toBe(401);
 
     // The revocation is stored, so a restart does not revive the session.
+    // Asked once the server has started: until then every RPC is answered 503, signed in or not.
     const restarted = await world.restart(server);
-    expect((await post('/api/rpc', renewedHeaders)).status).toBe(401);
     const fresh = await world.client(restarted);
+    await waitForSignedIn(fresh);
     expect(await fresh.rpc('config', 'getString', ['lastUserLoggedIn', ''])).toEqual(expect.any(String));
+    expect((await post('/api/rpc', renewedHeaders)).status).toBe(401);
 });
 
 scenario('S42', 'Crafted arguments to the database methods that build SQL', async () => {
