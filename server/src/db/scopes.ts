@@ -40,7 +40,8 @@ export class Scope {
 
 /**
  * Counts a statement as part of the current scope's work, if a scope is open.
- * Both kinds of `window.SQLite` call this for every statement they are given.
+ * The gateway calls this for every statement it is given; a direct connection
+ * runs each statement where it is made, so it tracks nothing.
  *
  * @param outcome The statement's result: a value, or a promise of one
  * @returns `outcome`, unchanged
@@ -59,14 +60,6 @@ export function trackStatement<T>(outcome: T): T {
         );
     }
     return outcome;
-}
-
-/** Counts a statement that failed before it returned anything. */
-export function trackFailedStatement(err: unknown) {
-    const scope = callScope.getStore();
-    if (scope !== undefined && !scope.closed) {
-        scope.statements.add(Promise.resolve(err ?? new Error('A statement failed')));
-    }
 }
 
 /**

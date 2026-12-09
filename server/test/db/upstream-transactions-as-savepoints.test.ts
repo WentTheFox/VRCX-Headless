@@ -47,6 +47,8 @@ let prefix: string;
 /** The transaction statements the gateway posted to the worker, in order. */
 let sent: string[];
 let writer: WriterClient;
+/** Statements the recording worker answers with a failure instead of running */
+let failing: RegExp | null;
 
 /**
  * Runs `fn` as one call in a transaction of its own: committed when `fn`
@@ -85,11 +87,15 @@ beforeEach(async () => {
     await handle.close();
     // A gateway of the test's own, over a worker whose posts are recorded.
     sent = [];
+    failing = null;
     const worker = await startWriterWorker(databasePath);
     writer = {
         post(call) {
             if (call.kind === 'statement' && TRANSACTION_SQL.test(call.sql)) {
                 sent.push(call.sql);
+            }
+            if (call.kind === 'statement' && failing?.test(call.sql)) {
+                return Promise.resolve({ id: 0, ok: false, message: 'injected failure', inTransaction: true });
             }
             return worker.post(call);
         },
@@ -342,6 +348,42 @@ describe('the rewrite', () => {
             expect(await mutualLinks()).toEqual([[FRIEND, 'usr_old']]);
         });
         await expect(outcome).rejects.toThrow(/^cannot start a transaction within a transaction$/);
+    });
+
+    it("refuses a failed call's later statements, so a method still running writes nothing", async () => {
+        await gateway.exec(
+            `CREATE TRIGGER refuse_link BEFORE INSERT ON ${prefix}_mutual_graph_links ` +
+                `WHEN NEW.mutual_id = 'usr_refused' BEGIN SELECT RAISE(ABORT, 'refused by the test'); END`
+        );
+        let replacing: Promise<unknown>;
+        const outcome = inOuterTransaction(() => {
+            replacing = handle.database.replaceActivitySessionsV2(USER_ID, [session(300)]);
+            // Fails as soon as one does, while the other is still running.
+            return Promise.all([
+                replacing,
+                handle.database.saveMutualGraphSnapshot(new Map([[FRIEND, ['usr_new', 'usr_refused']]]))
+            ]);
+        });
+        await expect(outcome).rejects.toThrow(/^cannot start a transaction within a transaction$/);
+        // Its DELETE came after the call had failed, and was refused rather than committed on its own.
+        await expect(replacing).rejects.toThrow(/^cannot start a transaction within a transaction$/);
+        await gateway.idle();
+        expect(gateway.inTransaction).toBe(false);
+        expect(await sessions()).toEqual([
+            [100, 110],
+            [200, 210]
+        ]);
+        expect(await mutualLinks()).toEqual([[FRIEND, 'usr_old']]);
+    });
+
+    it('reports the error that led to a ROLLBACK TO that fails, not its own', async () => {
+        failing = /^ROLLBACK TO /;
+        const outcome = inOuterTransaction(() =>
+            handle.database.replaceActivitySessionsV2(USER_ID, [{ ...session(0), start: null }])
+        );
+        await expect(outcome).rejects.toThrow(/NOT NULL constraint failed/);
+        expect(sent.some((sql) => sql.startsWith('ROLLBACK TO '))).toBe(true);
+        expect(await sessions()).toHaveLength(2);
     });
 
     it('commits two of the methods run one after the other', async () => {

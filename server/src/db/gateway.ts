@@ -104,6 +104,8 @@ type Held = {
     isBegin: boolean;
     /** A statement of a call in its own transaction: the worker refuses it once that transaction has ended */
     inTransactionOnly?: boolean;
+    /** The gateway's own `BEGIN`, `COMMIT` or `ROLLBACK` of a call's transaction, never refused */
+    own?: boolean;
     heldAt: number;
     resolve: (value: unknown) => void;
     reject: (err: unknown) => void;
@@ -117,8 +119,14 @@ type Outer = {
     savepointError: Error | null;
     /** The error that ended the transaction under the call */
     ended: Error | null;
-    /** Set once the gateway sends the transaction's own `COMMIT` or `ROLLBACK` */
-    closing: boolean;
+    /**
+     * `committing` once the gateway sends its `COMMIT`; `failed` once the call
+     * failed, after which the scope's statements are refused until it closes,
+     * since none of them would run inside the transaction
+     */
+    state: 'open' | 'committing' | 'failed';
+    /** Why the call failed */
+    failure: Error | null;
 };
 
 let nextSavepoint = 1;
@@ -245,8 +253,8 @@ export class Gateway {
      */
     runInTransaction<T>(scope: Scope, fn: () => T | Promise<T>): Promise<T> {
         return runInScope(scope, async () => {
-            await this.#hold('statement', 'ExecuteNonQuery', 'BEGIN IMMEDIATE', null, {});
-            const outer: Outer = { savepoint: null, savepointError: null, ended: null, closing: false };
+            await this.#hold('statement', 'ExecuteNonQuery', 'BEGIN IMMEDIATE', null, {}, true);
+            const outer: Outer = { savepoint: null, savepointError: null, ended: null, state: 'open', failure: null };
             this.#outer.set(scope, outer);
             try {
                 const result = await fn();
@@ -257,22 +265,24 @@ export class Gateway {
                 if (outer.ended !== null) {
                     throw outer.ended;
                 }
-                outer.closing = true;
-                await this.#hold('statement', 'ExecuteNonQuery', 'COMMIT', null, {});
+                outer.state = 'committing';
+                await this.#hold('statement', 'ExecuteNonQuery', 'COMMIT', null, {}, true);
+                this.#outer.delete(scope);
                 return result;
             } catch (err) {
-                outer.closing = true;
+                // From here the scope's statements are refused: a method still running (one of a
+                // `Promise.all`) would otherwise write outside any transaction.
+                outer.state = 'failed';
+                outer.failure = err instanceof Error ? err : new Error(String(err));
                 // Not after an error that ended it, nor once the stall rule rolled it back.
                 if (outer.ended === null && this.#ownsTransaction(scope)) {
-                    await this.#hold('statement', 'ExecuteNonQuery', 'ROLLBACK', null, {}).catch((rollbackErr) =>
+                    await this.#hold('statement', 'ExecuteNonQuery', 'ROLLBACK', null, {}, true).catch((rollbackErr) =>
                         log.warn('Could not roll back a failed write', {
                             message: rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr)
                         })
                     );
                 }
                 throw err;
-            } finally {
-                this.#outer.delete(scope);
             }
         });
     }
@@ -412,7 +422,7 @@ export class Gateway {
     /** The transaction `runInTransaction` opened for `scope`, while its statements are still the call's. */
     #outerOf(scope: Scope | undefined): Outer | undefined {
         const outer = scope === undefined ? undefined : this.#outer.get(scope);
-        return outer === undefined || outer.closing ? undefined : outer;
+        return outer?.state === 'open' ? outer : undefined;
     }
 
     /** Upstream's `BEGIN`, `COMMIT` or `ROLLBACK` inside a call's own transaction. */
@@ -453,11 +463,13 @@ export class Gateway {
             return result;
         }
         const [rollbackTo, release] = rewriteForSavepoint('ROLLBACK', name);
+        // Before it is sent: a failing ROLLBACK TO would record its own error.
+        const cause = outer.savepointError;
         try {
             await run(rollbackTo);
         } catch (err) {
             outer.savepoint = null;
-            throw outer.savepointError ?? err;
+            throw cause ?? err;
         }
         const result = await run(release);
         outer.savepoint = null;
@@ -469,7 +481,8 @@ export class Gateway {
         method: StatementMethod | undefined,
         sql: string,
         args: SQLiteArgs,
-        checkpoint: { mode?: CheckpointMode; busyTimeoutMs?: number }
+        checkpoint: { mode?: CheckpointMode; busyTimeoutMs?: number },
+        own = false
     ): Promise<unknown> {
         if (this.#dead !== null) {
             return Promise.reject(this.#dead);
@@ -478,7 +491,7 @@ export class Gateway {
         if (!this.#accepting && !this.#ownsTransaction(scope)) {
             return Promise.reject(new ShutdownError());
         }
-        const refusal = this.#refusal(scope, sql);
+        const refusal = own ? null : this.#refusal(scope, sql);
         if (refusal !== null) {
             return refusal.error === undefined ? Promise.resolve(0) : Promise.reject(refusal.error);
         }
@@ -500,7 +513,8 @@ export class Gateway {
                 scope,
                 lane: currentLane(),
                 isBegin: scope !== undefined && BEGIN.test(sql),
-                inTransactionOnly: kind === 'statement' && this.#outerOf(scope) !== undefined,
+                inTransactionOnly: !own && kind === 'statement' && this.#outerOf(scope) !== undefined,
+                own,
                 heldAt: this.#now(),
                 resolve,
                 reject
@@ -512,7 +526,8 @@ export class Gateway {
 
     /**
      * Why a statement of `scope` may not run, if it may not: its transaction
-     * was rolled back for stalling, or an error ended its call's transaction.
+     * was rolled back for stalling, an error ended its call's transaction, or
+     * its call failed.
      * A `ROLLBACK` is then a no-op (`error` undefined), so upstream rethrows
      * the error that caused it.
      */
@@ -520,14 +535,15 @@ export class Gateway {
         if (scope === undefined) {
             return null;
         }
-        const ended = this.#outerOf(scope)?.ended ?? null;
-        if (!this.#expired.has(scope) && ended === null) {
+        const outer = this.#outer.get(scope);
+        const cause = outer?.ended ?? (outer?.state === 'failed' ? outer.failure : null);
+        if (!this.#expired.has(scope) && cause === null) {
             return null;
         }
         if (ROLLBACK.test(sql)) {
             return {};
         }
-        return { error: ended === null ? new Error(STALLED_MESSAGE) : sameError(ended) };
+        return { error: cause === null ? new Error(STALLED_MESSAGE) : sameError(cause) };
     }
 
     /** Whether `scope` began the open transaction, or a `BEGIN` still with the worker. */
@@ -571,7 +587,7 @@ export class Gateway {
                 break;
             }
             const item = this.#held[index];
-            const refusal = this.#refusal(item.scope, item.sql);
+            const refusal = item.own ? null : this.#refusal(item.scope, item.sql);
             if (refusal !== null) {
                 // Its transaction was rolled back or ended while it waited.
                 this.#take(index);
@@ -693,10 +709,9 @@ export class Gateway {
                 reply.ok === false ? replyError(reply) : new Error('The transaction ended before the write finished');
         }
         if (reply.ok === false) {
-            const err =
-                reply.code === TRANSACTION_ENDED_CODE && outer?.ended != null
-                    ? sameError(outer.ended)
-                    : replyError(reply);
+            const known = item.scope === undefined ? undefined : this.#outer.get(item.scope);
+            const cause = known?.ended ?? known?.failure ?? null;
+            const err = reply.code === TRANSACTION_ENDED_CODE && cause !== null ? sameError(cause) : replyError(reply);
             if (outer !== undefined && outer.savepoint !== null) {
                 outer.savepointError = err;
             }
