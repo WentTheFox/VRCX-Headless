@@ -3,7 +3,9 @@
  * of upstream's Feed and Game Log loaders, leaving out their config writes.
  * This compares each copy with its loader: the same `database.*` calls, with
  * the same arguments and the same conditions choosing between them, after
- * following each local variable back to what it is set from. A sync that
+ * following each local variable back to what it is set from; and the same
+ * statements after those calls (what is done with the rows, including the
+ * `finally` block). A sync that
  * changes a loader's query then fails here instead of leaving the reload
  * showing a different table from the one the loader would.
  */
@@ -29,8 +31,11 @@ type Pair = {
     store: string;
     loader: string;
     reload: string;
-    /** The copy reaches the store's ref through the store, `feedStore.feedTable`; upstream reads `feedTable.value`. */
-    storeRef: [copy: string, upstream: string];
+    /**
+     * The copy reaches the store's state through the store, `feedStore.feedTable`;
+     * upstream reads its own `feedTable.value`.
+     */
+    storeRefs: [copy: string, upstream: string][];
 };
 
 const PAIRS: Pair[] = [
@@ -39,18 +44,28 @@ const PAIRS: Pair[] = [
         store: 'useFeedStore',
         loader: 'feedTableLookup',
         reload: 'reloadFeedTable',
-        storeRef: ['feedStore.feedTable', 'feedTable.value']
+        storeRefs: [
+            ['feedStore.feedTable', 'feedTable.value'],
+            ['feedStore.feedTableData', 'feedTableData.value']
+        ]
     },
     {
         upstreamFile: 'stores/gameLog/index.js',
         store: 'useGameLogStore',
         loader: 'gameLogTableLookup',
-        reload: 'reloadGameLogTable',
-        storeRef: ['gameLogStore.gameLogTable', 'gameLogTable.value']
+        reload: 'lookupGameLogTable',
+        storeRefs: [
+            ['gameLogStore.gameLogTable', 'gameLogTable.value'],
+            ['gameLogStore.gameLogTableData', 'gameLogTableData.value'],
+            ['gameLogStore.gameLogIsFriend', 'gameLogIsFriend'],
+            ['gameLogStore.gameLogIsFavorite', 'gameLogIsFavorite']
+        ]
     }
 ];
 
 type DatabaseCall = { method: string; args: string[]; conditions: string[] };
+type Lookup = { calls: DatabaseCall[]; after: string[] };
+type StoreRefs = [string, string][];
 
 function isFunctionNode(node: ts.Node): boolean {
     return (
@@ -162,9 +177,9 @@ function expandLocal(identifier: ts.Identifier, fn: FunctionLike, seen: Set<ts.N
     }
 }
 
-/** The expression's tokens with each local variable replaced by what it holds. */
-function render(node: ts.Node, fn: FunctionLike, seen: Set<ts.Node>): string {
-    if (ts.isIdentifier(node) && !isPropertyName(node)) {
+/** The node's tokens, with each local variable replaced by what it holds unless `fn` is null. */
+function render(node: ts.Node, fn: FunctionLike | null, seen: Set<ts.Node>): string {
+    if (fn && ts.isIdentifier(node) && !isPropertyName(node)) {
         const local = expandLocal(node, fn, seen);
         if (local !== undefined) {
             return local;
@@ -178,23 +193,22 @@ function render(node: ts.Node, fn: FunctionLike, seen: Set<ts.Node>): string {
     return children.map((child) => render(child, fn, seen)).join(' ');
 }
 
-function canonical(text: string, storeRef?: [string, string]): string {
+function canonical(text: string, storeRefs: StoreRefs = []): string {
     let result = text
         .replace(/\s+/g, ' ')
         .replace(/ ?\. ?/g, '.')
         .replace(/([([]) /g, '$1')
-        .replace(/ ([)\],])/g, '$1')
+        .replace(/ ([)\],;])/g, '$1')
         .replace(/(\w) \(/g, '$1(')
         .trim();
-    if (storeRef) {
-        const [copy, upstream] = storeRef;
+    for (const [copy, upstream] of storeRefs) {
         result = result.replace(new RegExp(`\\b${copy.replace('.', '\\.')}\\b`, 'g'), upstream);
     }
     return result;
 }
 
 /** Each `database.*` call in the function, with its arguments and the conditions it runs under. */
-function databaseCalls(fn: FunctionLike, storeRef?: [string, string]): DatabaseCall[] {
+function databaseCalls(fn: FunctionLike, storeRefs: StoreRefs = []): DatabaseCall[] {
     const calls = findCalls(
         fn,
         (call) =>
@@ -203,7 +217,7 @@ function databaseCalls(fn: FunctionLike, storeRef?: [string, string]): DatabaseC
             call.expression.expression.text === 'database'
     );
     return calls.map((call) => {
-        const text = (node: ts.Node) => canonical(render(node, fn, new Set()), storeRef);
+        const text = (node: ts.Node) => canonical(render(node, fn, new Set()), storeRefs);
         const conditions: string[] = [];
         for (
             let child: ts.Node = call, parent = call.parent;
@@ -226,7 +240,46 @@ function databaseCalls(fn: FunctionLike, storeRef?: [string, string]): DatabaseC
     });
 }
 
-function upstreamCalls(pair: Pair): DatabaseCall[] {
+/**
+ * The statements after the last database call, each as its tokens: those
+ * after the statement holding the call in its block, then the `finally`
+ * block if that block is a `try`. Locals are kept by name here, since the
+ * calls' comparison already follows them.
+ */
+function statementsAfter(fn: FunctionLike, call: ts.CallExpression, storeRefs: StoreRefs = []): string[] {
+    // The statement holding the call in the function's body or a `try` block in it.
+    const isOuterBlock = (node: ts.Node) =>
+        ts.isBlock(node) && (node === fn.body || (ts.isTryStatement(node.parent) && node.parent.tryBlock === node));
+    let statement: ts.Node = call;
+    while (statement.parent && statement.parent !== fn && !isOuterBlock(statement.parent)) {
+        statement = statement.parent;
+    }
+    const block = statement.parent;
+    if (!block || !ts.isBlock(block)) {
+        throw new Error('found no block around the database call');
+    }
+    const text = (node: ts.Node) => canonical(render(node, null, new Set()), storeRefs);
+    const after = block.statements.slice(block.statements.indexOf(statement as ts.Statement) + 1).map(text);
+    const tryStatement = block.parent;
+    if (ts.isTryStatement(tryStatement) && tryStatement.finallyBlock) {
+        after.push(`finally ${text(tryStatement.finallyBlock)}`);
+    }
+    return after;
+}
+
+function lookupOf(fn: FunctionLike, what: string, storeRefs: StoreRefs = []): Lookup {
+    const calls = expectFound(databaseCalls(fn, storeRefs), `database calls in ${what}`);
+    const last = findCalls(
+        fn,
+        (call) =>
+            ts.isPropertyAccessExpression(call.expression) &&
+            ts.isIdentifier(call.expression.expression) &&
+            call.expression.expression.text === 'database'
+    ).at(-1);
+    return { calls, after: expectFound(statementsAfter(fn, last, storeRefs), `statements after the query in ${what}`) };
+}
+
+function upstreamCalls(pair: Pair): Lookup {
     const setup = findStoreSetup(parseUpstream(pair.upstreamFile), pair.store);
     if (!setup) {
         throw new Error(`found no ${pair.store} in ${pair.upstreamFile}`);
@@ -235,15 +288,15 @@ function upstreamCalls(pair: Pair): DatabaseCall[] {
     if (!loader) {
         throw new Error(`found no ${pair.loader} in ${pair.upstreamFile}`);
     }
-    return expectFound(databaseCalls(loader), `database calls in ${pair.loader}`);
+    return lookupOf(loader, pair.loader);
 }
 
-function reloadCalls(pair: Pair, source: ts.SourceFile): DatabaseCall[] {
+function reloadCalls(pair: Pair, source: ts.SourceFile): Lookup {
     const reload = findFunction(source, pair.reload);
     if (!reload) {
         throw new Error(`found no ${pair.reload} in ${source.fileName}`);
     }
-    return expectFound(databaseCalls(reload, pair.storeRef), `database calls in ${pair.reload}`);
+    return lookupOf(reload, pair.reload, pair.storeRefs);
 }
 
 function parseText(text: string): ts.SourceFile {
@@ -254,13 +307,13 @@ describe('table reload matches the upstream loaders', () => {
     const copy = parseSource(RELOAD_FILE);
 
     for (const pair of PAIRS) {
-        it(`${pair.reload} makes the database calls ${pair.loader} makes`, () => {
+        it(`${pair.reload} queries and handles the rows as ${pair.loader} does`, () => {
             expect(reloadCalls(pair, copy)).toEqual(upstreamCalls(pair));
         });
     }
 
     it('follows locals back to the store state they read', () => {
-        const [, lookup] = upstreamCalls(PAIRS[0]);
+        const [, lookup] = upstreamCalls(PAIRS[0]).calls;
         expect(lookup.method).toBe('lookupFeedDatabase');
         expect(lookup.args[1]).toBe('([] | Array.from(friendStore.localFavoriteFriends.values()))');
         expect(lookup.args[3]).toBe('feedTable.value.excludedUserIds');
@@ -285,6 +338,41 @@ describe('table reload matches the upstream loaders', () => {
         expect(changed).not.toBe(text);
         expect(reloadCalls(PAIRS[1], parseText(changed))).not.toEqual(upstreamCalls(PAIRS[1]));
     });
+
+    it('compares the statements after the query', () => {
+        expect(upstreamCalls(PAIRS[1]).after).toEqual([
+            'for(const row of rows) { row.isFriend = gameLogIsFriend(row); row.isFavorite = gameLogIsFavorite(row); }',
+            'gameLogTableData.value = rows;',
+            'finally { gameLogTable.value.loading = false; }'
+        ]);
+    });
+
+    const afterMutations: [name: string, pair: Pair, from: string, to: string][] = [
+        ['a row flag', PAIRS[1], 'row.isFavorite = gameLogStore.gameLogIsFavorite(row);', 'row.isFavorite = false;'],
+        ['the row loop', PAIRS[1], 'for (const row of rows) {', 'for (const row of rows.slice(1)) {'],
+        [
+            'a filter',
+            PAIRS[1],
+            'gameLogStore.gameLogTableData = rows;',
+            'gameLogStore.gameLogTableData = rows.filter((row) => row.isFriend);'
+        ],
+        [
+            'an early return',
+            PAIRS[0],
+            'feedStore.feedTableData = [];',
+            'if (rows.length === 0) {\n            return;\n        }\n        feedStore.feedTableData = [];'
+        ],
+        ['the assignment', PAIRS[0], '[...feedStore.feedTableData, ...rows]', '[...rows, ...feedStore.feedTableData]'],
+        ['the finally block', PAIRS[0], 'feedStore.feedTable.loading = false;', 'feedStore.feedTable.loading = true;']
+    ];
+    for (const [name, pair, from, to] of afterMutations) {
+        it(`fails when ${name} after the query changes`, () => {
+            const text = copy.getFullText();
+            const changed = text.replace(from, to);
+            expect(changed).not.toBe(text);
+            expect(reloadCalls(pair, parseText(changed))).not.toEqual(upstreamCalls(pair));
+        });
+    }
 
     it('fails when a function or its database calls are missing', () => {
         expect(() => reloadCalls({ ...PAIRS[0], reload: 'noSuchReload' }, copy)).toThrow(/found no noSuchReload/);
