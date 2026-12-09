@@ -145,15 +145,18 @@ const IGNORED_WRITE_KEYS = new Set([DATABASE_VERSION_KEY, PRIMARY_PASSWORD_KEY].
 
 /**
  * Keys only the server writes, matched by lowercased prefix: the friend-log
- * set-up marker, the friend-order marker and the saved group list the
- * `groupChange` rows are derived against. A client that signed in first could
- * otherwise mark set-up done that the server never did, or move a baseline.
+ * set-up marker, the friend-order marker, the friend-number counter and the
+ * saved group list the `groupChange` rows are derived against. A client that
+ * signed in first could otherwise mark set-up done that the server never did,
+ * or move a baseline; a stale client's own increment of the counter could give
+ * two friends the same number.
  * Clients still read them; their writes are answered ok and dropped.
  */
 export const SERVER_WRITTEN_CONFIG_PREFIXES: readonly string[] = [
     'friendloginit_',
     'vrcx_laststoretime_',
-    'vrcx_currentusergroups_'
+    'vrcx_currentusergroups_',
+    'vrcx_friendnumber_'
 ];
 
 export function isServerWrittenKey(key: unknown): boolean {
