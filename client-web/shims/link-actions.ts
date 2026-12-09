@@ -58,6 +58,8 @@ export async function setPipelineConnected(connected: boolean) {
 }
 
 let appliers: Promise<ObservedAppliers> | null = null;
+/** The appliers once loaded, so an observed message applies without waiting a turn. */
+let loadedAppliers: ObservedAppliers | null = null;
 /** Set once the appliers have loaded; the rules read the current user only after that. */
 let userStore: { currentUser?: { id?: unknown } } | null = null;
 
@@ -71,7 +73,7 @@ function loadObservedAppliers(): Promise<ObservedAppliers> {
     ]).then(([users, groups, notifications, user]) => {
         const notificationStore = notifications.useNotificationStore();
         userStore = user.useUserStore();
-        return {
+        const fns: ObservedAppliers = {
             applyUser: users.applyUser,
             applyCurrentUser: users.applyCurrentUser,
             applyPublicProfile: users.applyPublicProfile,
@@ -81,6 +83,8 @@ function loadObservedAppliers(): Promise<ObservedAppliers> {
             handleNotificationV2: (args) => notificationStore.handleNotificationV2(args),
             handleGroupUserInstances: groups.handleGroupUserInstances
         };
+        loadedAppliers = fns;
+        return fns;
     });
     appliers.catch(() => {
         appliers = null;
@@ -97,7 +101,7 @@ export function buildObservedActions(clientId: string): ObservedActions {
             const id = userStore?.currentUser?.id;
             return typeof id === 'string' ? id : null;
         },
-        appliers: loadObservedAppliers,
+        appliers: () => loadedAppliers ?? loadObservedAppliers(),
         withServerWrittenNotifications,
         setResyncMute: (muted) => setResyncing(muted)
     };

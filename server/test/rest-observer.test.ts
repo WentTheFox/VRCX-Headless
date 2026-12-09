@@ -60,8 +60,10 @@ describe('classifyResponse', () => {
         expect(classify('GET', 'auth/user/notifications?hidden=true&type=friendRequest')).toBe('hiddenFriendRequest');
     });
 
-    it("does not follow another user's group list, or any list while the server is signed out", () => {
+    it("does not follow another user's group list or group instances, or any list while the server is signed out", () => {
         expect(classify('GET', `users/${OTHER}/groups`)).toBeNull();
+        expect(classify('GET', `users/${OTHER}/instances/groups`)).toBeNull();
+        expect(classify('GET', `users/${ME}/instances/groups`, { currentUserId: null })).toBeNull();
         expect(classify('GET', `users/${ME}/groups`, { currentUserId: null })).toBeNull();
         expect(classify('PUT', `users/${OTHER}`)).toBeNull();
     });

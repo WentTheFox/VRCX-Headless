@@ -58,7 +58,7 @@ const ROUTES: { method: string; path: RegExp; kind: ObservedKind | 'favourites';
     { method: 'GET', path: new RegExp(`^/users/(${USER_ID})/groups$`), kind: 'groupList', me: true },
     { method: 'GET', path: /^\/auth\/user\/notifications$/, kind: 'notification' },
     { method: 'GET', path: /^\/notifications$/, kind: 'notificationV2' },
-    { method: 'GET', path: new RegExp(`^/users/(${USER_ID})/instances/groups$`), kind: 'groupInstances' },
+    { method: 'GET', path: new RegExp(`^/users/(${USER_ID})/instances/groups$`), kind: 'groupInstances', me: true },
     { method: 'POST', path: /^\/favorites$/, kind: 'favourites' },
     { method: 'DELETE', path: /^\/favorites\/[^/]+$/, kind: 'favourites' },
     { method: 'PUT', path: /^\/favorite\/group\/[^/]+\/[^/]+\/[^/]+$/, kind: 'favourites' },

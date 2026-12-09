@@ -22,9 +22,10 @@ describe.each([
     it('answers the server-written notification writes empty inside the scope', async () => {
         const results = withServerWrittenNotifications(() => [
             database.addNotificationToDatabase({ id: 'not_1' }),
+            database.addNotificationV2ToDatabase({ id: 'not_2' }),
             database.recordNotificationDelivery('not_1')
         ]);
-        expect(await Promise.all(results)).toEqual([undefined, undefined]);
+        expect(await Promise.all(results)).toEqual([undefined, undefined, undefined]);
         expect(rpcCall).not.toHaveBeenCalled();
     });
 

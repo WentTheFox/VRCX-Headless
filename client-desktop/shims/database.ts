@@ -8,7 +8,10 @@
  * through the main process rather than `fetch` directly).
  */
 import { rpcCall } from './agent-rpc.ts';
-import { isServerWrittenNotificationCall } from '../../client-web/shims/notification-write-scope.ts';
+import {
+    isServerWrittenNotificationCall,
+    isServerWrittenNotificationMethod
+} from '../../client-web/shims/notification-write-scope.ts';
 
 /**
  * Found live (2026-08-17): the server is the sole owner of `VRCX.sqlite3`
@@ -99,7 +102,7 @@ export const database = new Proxy(localOverrides, {
         if (typeof prop !== 'string') return undefined;
         if (prop in target) return target[prop];
         if (pipelineOnlyWrites.has(prop)) return () => {};
-        if (prop === 'addNotificationToDatabase' || prop === 'recordNotificationDelivery') {
+        if (isServerWrittenNotificationMethod(prop)) {
             // Checked at call time: the server has written it when an observed notification is applied.
             return (...args) =>
                 isServerWrittenNotificationCall(prop) ? Promise.resolve(undefined) : rpcCall('db', prop, args);

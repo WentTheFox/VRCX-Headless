@@ -21,7 +21,9 @@ function setUp({ signedIn = true } = {}) {
         handleNotification: vi.fn(() => {
             writesInScope.push(scopeDepth > 0 ? 'suppressed' : 'sent');
         }),
-        handleNotificationV2: vi.fn(),
+        handleNotificationV2: vi.fn(() => {
+            writesInScope.push(scopeDepth > 0 ? 'suppressed' : 'sent');
+        }),
         handleGroupUserInstances: vi.fn(async () => {})
     };
     const actions = {
@@ -68,7 +70,8 @@ describe('applyObserved', () => {
             message({ kind: 'hiddenFriendRequest', items: [{ id: 'frq_1', type: 'friendRequest' }] }),
             actions
         );
-        expect(writesInScope).toEqual(['suppressed', 'suppressed']);
+        await applyObserved(message({ kind: 'notificationV2', items: [{ id: 'not_2' }] }), actions);
+        expect(writesInScope).toEqual(['suppressed', 'suppressed', 'suppressed']);
         expect(fns.handleNotification.mock.calls).toEqual([
             [{ json: { id: 'not_1' }, params: { notificationId: 'not_1' } }],
             [{ json: { id: 'frq_1', type: 'ignoredFriendRequest' }, params: { notificationId: 'frq_1' } }]
@@ -168,6 +171,13 @@ describe('applyObserved', () => {
             message({ kind: 'user', items: [{ id: 'usr_1', displayName: 'One' }], by: 'desk-0002' }),
             actions
         );
+        expect(fns.applyUser).toHaveBeenCalledTimes(1);
+    });
+
+    it('applies in the dispatch itself once the functions have loaded, so frames keep their order', () => {
+        const { fns, actions } = setUp();
+        const loaded = { ...actions, appliers: () => fns };
+        void applyObserved(message({ kind: 'user', items: [{ id: 'usr_1', displayName: 'One' }] }), loaded);
         expect(fns.applyUser).toHaveBeenCalledTimes(1);
     });
 });

@@ -1,15 +1,25 @@
 /**
  * While a client applies a notification the server observed, the server has
- * already written it: `handleNotification` would otherwise send its two
- * writes again, from every client, for every notification on the page. Both
+ * already written it: `handleNotification` and `handleNotificationV2` would
+ * otherwise send their writes again, from every client, for every
+ * notification on the page. Both
  * database shims (`client-web/shims/database.ts`,
  * `client-desktop/shims/database.ts`) answer those writes with nothing while
- * the scope is open. `handleNotification` makes both calls before it returns,
- * so a synchronous scope covers them.
+ * the scope is open. Both handlers make their calls before they return, so a
+ * synchronous scope covers them.
  */
 
 /** The writes the server has made for a notification it applied. */
-const SERVER_WRITTEN = new Set(['addNotificationToDatabase', 'recordNotificationDelivery']);
+const SERVER_WRITTEN: ReadonlySet<string> = new Set([
+    'addNotificationToDatabase',
+    'addNotificationV2ToDatabase',
+    'recordNotificationDelivery'
+]);
+
+/** Whether `method` is one of the writes the server makes for a notification it applied. */
+export function isServerWrittenNotificationMethod(method: string): boolean {
+    return SERVER_WRITTEN.has(method);
+}
 
 let depth = 0;
 

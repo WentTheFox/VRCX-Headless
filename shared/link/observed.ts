@@ -37,8 +37,8 @@ export type ObservedActions = {
     clientId: string;
     isSignedIn: () => boolean;
     currentUserId: () => string | null;
-    /** Upstream's functions, loaded once. */
-    appliers: () => Promise<ObservedAppliers>;
+    /** Upstream's functions: a promise until they have loaded, then the functions themselves. */
+    appliers: () => ObservedAppliers | Promise<ObservedAppliers>;
     /** Runs `fn` with the client's notification writes answered empty: the server has written them. */
     withServerWrittenNotifications: <T>(fn: () => T) => T;
     /** Mutes or unmutes alerts, as a resync does. */
@@ -95,6 +95,8 @@ function applyCalls(
                     actions.withServerWrittenNotifications(() => fns.handleNotification(notificationArgs(json)))
             );
         case 'hiddenFriendRequest':
+            // Not `logPendingFriendRequestImport`, deliberately: it writes a friend-log row,
+            // which the server wrote when it applied the same answer; a client sees it at its next load.
             return items.map(
                 (json) => () =>
                     actions.withServerWrittenNotifications(() =>
@@ -102,7 +104,10 @@ function applyCalls(
                     )
             );
         case 'notificationV2':
-            return items.map((json) => () => fns.handleNotificationV2(notificationArgs(json)));
+            return items.map(
+                (json) => () =>
+                    actions.withServerWrittenNotifications(() => fns.handleNotificationV2(notificationArgs(json)))
+            );
         case 'groupInstances':
             return items.slice(0, 1).map((json) => () => fns.handleGroupUserInstances({ json }));
         default:
@@ -130,7 +135,12 @@ export async function applyObserved(
         mute(actions);
     }
     try {
-        const fns = await actions.appliers();
+        // Once loaded, the applies run in the dispatch itself, so `observed` and `vrc`
+        // frames take effect in the order they arrived (each arrives in a task of its
+        // own). Only the first message after the client starts waits for the load, and
+        // a `vrc` frame may overtake it then.
+        const loaded = actions.appliers();
+        const fns = loaded instanceof Promise ? await loaded : loaded;
         // Checked again: the sign-in may have ended while the functions loaded.
         if (!actions.isSignedIn()) {
             return;
