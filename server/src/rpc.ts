@@ -7,8 +7,11 @@
  *
  * The authenticated session (`server/src/http-auth.ts`) decides who may call
  * at all. On top of that, the `db` target refuses the facade methods only the
- * server may run (transactions, migrations) and clamps row limits
- * (`server/src/rpc-db-policy.ts`). `target`/`method` are still validated defensively — a bad
+ * server may run (transactions, migrations), clamps row limits, checks the
+ * arguments of the methods whose values reach SQL and runs `initUserTables`
+ * only for a user id the server confirms (`server/src/rpc-db-policy.ts`). The
+ * value sites themselves are bound parameters
+ * (`patches/security/parameterise-user-queries.patch`). `target`/`method` are still validated defensively — a bad
  * request should reach a `{ ok: false }` response, not a crash, and
  * `constructor`/other non-function properties are rejected the same way an
  * unknown method name is.
@@ -37,7 +40,7 @@ import { createApiKey, listApiKeys, revokeApiKey, SCOPES } from './api-keys.ts';
 import { getFreshEntity, getStoredEntity } from './entity-cache.ts';
 import { log } from './log.ts';
 import { decodeRpcValue } from './rpc-codec.ts';
-import { limitDbArguments, refuseDbMethod } from './rpc-db-policy.ts';
+import { checkDbArguments, limitDbArguments, refuseDbMethod, resolveInitUserTables } from './rpc-db-policy.ts';
 import { getUpdateInfo } from './update-release.ts';
 import { getStoredUser } from './user-cache.ts';
 import { checkForWebBundleUpdate } from './web-bundle.ts';
@@ -89,10 +92,46 @@ const targets: Record<string, (handle: import('./db.ts').DatabaseHandle, options
             : null
 };
 
+/** How long a client's `initUserTables` waits for VRChat before skipping. */
+const JAR_USER_TIMEOUT_MS = 10_000;
+
+/**
+ * The user the server's own cookie jar is signed in as, from VRChat, in
+ * process: no RPC policy applies to this call. A VRChat that doesn't answer
+ * within the timeout counts as no answer, so it can't hold the client's reply.
+ */
+async function fetchJarUserId(): Promise<string | null> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), JAR_USER_TIMEOUT_MS);
+    });
+    try {
+        // Imported here so loading the dispatcher doesn't pull in upstream's
+        // app config (and its `shared/utils` closure).
+        const { AppDebug } = await import('../../vrcx/src/services/appConfig.js');
+        const response = await Promise.race([
+            globalThis.WebApi?.Execute({
+                url: `${AppDebug.endpointDomain}/auth/user`,
+                method: 'GET'
+            }),
+            timeout
+        ]);
+        if (response?.Item1 !== 200) {
+            return null;
+        }
+        const id = JSON.parse(response.Item2)?.id;
+        return typeof id === 'string' ? id : null;
+    } catch {
+        return null;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
 export async function dispatchRpc(
     handle: import('./db.ts').DatabaseHandle,
     request: { target?: unknown; method?: unknown; args?: unknown },
-    options: { apiEnabled?: boolean } = {}
+    options: { apiEnabled?: boolean; getCurrentUser?: () => any } = {}
 ): Promise<{ ok: boolean; result?: any; error?: string }> {
     const { target, method, args } = request ?? {};
 
@@ -136,6 +175,27 @@ export async function dispatchRpc(
     }
     // Undo the client's Map/Set/undefined tags (`rpc-codec.ts`).
     const decodedArgs = Array.isArray(args) ? decodeRpcValue(args) : [];
+    if (target === 'db') {
+        const refusal = checkDbArguments(method, decodedArgs);
+        if (refusal) {
+            return { ok: false, error: refusal };
+        }
+        if (method === 'initUserTables') {
+            const decision = await resolveInitUserTables(decodedArgs[0], {
+                getCurrentUserId: () => options.getCurrentUser?.()?.id,
+                fetchJarUserId
+            });
+            if (decision === 'skip') {
+                // A client calls this after every login (`stores/auth.js`);
+                // an id the server didn't confirm changes nothing but must not
+                // fail that login.
+                log.warn('Skipped a client initUserTables for a user id the server did not confirm', {
+                    userId: typeof decodedArgs[0] === 'string' ? decodedArgs[0].slice(0, 64) : typeof decodedArgs[0]
+                });
+                return { ok: true, result: null };
+            }
+        }
+    }
     const callArgs = target === 'db' ? limitDbArguments(method, decodedArgs) : decodedArgs;
 
     try {

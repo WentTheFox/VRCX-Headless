@@ -16,9 +16,15 @@
  * can't ask for more rows than the UI ever could. A size that isn't a finite
  * number is dropped, which lets the method's own default apply.
  *
- * This is the start of the per-method classification proposed for the
- * single-owner sync work (each facade method gets a class); until then, every
- * method not refused here stays callable.
+ * Arguments: SQLite binds values but not identifiers. The values a client can
+ * reach are bound by `patches/security/parameterise-user-queries.patch`; the
+ * table prefix `initUserTables` builds cannot be, so it runs only for a user id
+ * the server confirms (`resolveInitUserTables`). `checkDbArguments` refuses
+ * malformed arguments to the methods that patch covers, a second layer that
+ * gives a clear error and still holds if a sync drops the patch.
+ *
+ * Until each database method is classified one by one, these argument checks
+ * live here, and every method not refused here stays callable.
  */
 import { tableAlter } from '../../vrcx/src/services/database/tableAlter.js';
 import { tableFixes } from '../../vrcx/src/services/database/tableFixes.js';
@@ -47,8 +53,93 @@ const SIZE_ARGUMENTS: Record<string, { index: number; min: number; max: number }
     lookupGameLogDatabase: { index: 2, min: 1, max: TABLE_MAX_SIZE_MAX },
     lookupNotificationDatabase: { index: 3, min: 1, max: TABLE_MAX_SIZE_MAX },
     searchFeedDatabase: { index: 3, min: 1, max: SEARCH_LIMIT_MAX },
-    searchGameLogDatabase: { index: 3, min: 1, max: SEARCH_LIMIT_MAX }
+    searchGameLogDatabase: { index: 3, min: 1, max: SEARCH_LIMIT_MAX },
+    getAvatarHistory: { index: 1, min: 1, max: TABLE_MAX_SIZE_MAX }
 };
+
+/**
+ * A VRChat user id: `usr_` and a UUID, or the 10-character id of an account
+ * created before VRChat moved to UUIDs. Neither shape can carry SQL.
+ */
+export const USER_ID_RE = /^(?:usr_[0-9a-f-]{36}|[0-9A-Za-z]{10})$/;
+
+function isUserId(value: unknown): boolean {
+    return typeof value === 'string' && USER_ID_RE.test(value);
+}
+
+/**
+ * Per-method argument checks, each returning why the call is refused, or null.
+ */
+const DB_ARGUMENT_CHECKS: Record<string, (args: unknown[]) => string | null> = {
+    getAllUserStats([userIds, displayNames]) {
+        if (!Array.isArray(userIds) || !Array.isArray(displayNames)) {
+            return 'userIds and displayNames must be arrays';
+        }
+        if (!userIds.every(isUserId)) {
+            return 'every userId must be a user id';
+        }
+        if (!displayNames.every((name) => typeof name === 'string')) {
+            return 'every displayName must be a string';
+        }
+        return null;
+    },
+    setFriendLogCurrentArray([rows]) {
+        if (!Array.isArray(rows)) {
+            return 'the rows must be an array';
+        }
+        if (!rows.every((row) => row && typeof row === 'object' && Number.isInteger(row.friendNumber))) {
+            return 'every friendNumber must be an integer';
+        }
+        return null;
+    },
+    getAvatarHistory([currentUserId]) {
+        return isUserId(currentUserId) ? null : 'currentUserId must be a user id';
+    },
+    deleteGameLogInstance([input]) {
+        const events = (input as { events?: unknown } | null)?.events;
+        if (!Array.isArray(events) || !events.every((event) => Number.isInteger(event))) {
+            return 'events must be an array of integers';
+        }
+        return null;
+    }
+};
+
+/**
+ * @param args Decoded call arguments
+ * @returns Why the call is refused, or null if its arguments may reach the facade
+ */
+export function checkDbArguments(method: string, args: unknown[]): string | null {
+    if (!Object.hasOwn(DB_ARGUMENT_CHECKS, method)) {
+        return null;
+    }
+    const refusal = DB_ARGUMENT_CHECKS[method](args);
+    return refusal ? `database.${method}: ${refusal}` : null;
+}
+
+/**
+ * Whether a client's `initUserTables(userId)` may run. The id becomes a table
+ * prefix in SQL text, so it must be well formed and the server's own account:
+ * the signed-in user, or, when that differs (a client that logged in before the
+ * server's stores did, or that has just switched the jar to another saved
+ * account), the user the server's own cookie jar answers for.
+ *
+ * @returns 'skip' to answer ok without touching the facade
+ */
+export async function resolveInitUserTables(
+    userId: unknown,
+    context: {
+        getCurrentUserId: () => string | null | undefined;
+        fetchJarUserId: () => Promise<string | null>;
+    }
+): Promise<'run' | 'skip'> {
+    if (typeof userId !== 'string' || !USER_ID_RE.test(userId)) {
+        return 'skip';
+    }
+    if (userId === context.getCurrentUserId()) {
+        return 'run';
+    }
+    return (await context.fetchJarUserId()) === userId ? 'run' : 'skip';
+}
 
 /**
  * @returns Why the call is refused, or null if it may run

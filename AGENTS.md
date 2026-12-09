@@ -262,7 +262,7 @@ pnpm run vrcx:bump <tag>                   # e.g. v2026.07.18, or origin/master 
 
 1. **A patch that no longer applies.** Re-apply its intent (its commit message) to upstream's new code. If upstream now does the same thing, drop the patch (`git -C vrcx am --skip`) and say so in the sync commit.
 2. **An overlay file upstream now ships too.** `vrcx:apply` refuses to replace an upstream file: rename the fork's file, or move the change into a patch.
-3. **`src/services/database/**` and `src/services/config.js`** have no patches; needing one means invariant 1 was broken.
+3. **`src/services/database/**` and `src/services/config.js`** have no patches; needing one means invariant 1 was broken. The one exception is `security/parameterise-user-queries`, which binds values upstream put into SQL text and changes no call site.
 4. **The CefSharp client** needs nothing: it is upstream's and unbuilt.
 
 ### 6.2 Change-detection checklist
@@ -287,6 +287,7 @@ These break the split *without* a patch conflict. Check every one. Run them in `
 - [ ] **New npm dependency in the server's closure?** Add it to `server/package.json` *and* `vrcx/package.json` (a patch); `node server/scripts/check-deps.ts` catches mismatches. Then `pnpm install` and commit `pnpm-lock.yaml`.
 - [ ] **New browser global at module or store-setup scope?** Fails at import time in Node (§3.7).
 - [ ] **A `database.*` method takes or returns a `Map`/`Set`, or a call passes `undefined` before another argument?** `server/src/rpc-codec.ts` tags these three (`server/test/rpc-seam-contract.test.ts`). Anything else JSON loses (a `Date`, binary, class instances) needs a decision.
+- [ ] **A new `${…}` in `src/services/database/` that reaches SQL text** fails `server/test/db-interpolation-contract.test.ts`: bind it in `patches/security/parameterise-user-queries.patch`, or, for a value the method escapes itself and no client can pass unchecked, add a reviewed entry. When upstream takes the patch, the sync drops it and the server's RPC argument checks stay.
 - [ ] **Regenerate `UPSTREAM_CHANGELOG.md`** with `pnpm run upstream-changelog` (set `GITHUB_TOKEN`) and commit it with the sync, or the Change Log dialog lacks the new upstream release.
 - [ ] **`Version` changed?** Nothing to do: the release planner restarts at `<new Version>.1.0` itself (§10).
 
