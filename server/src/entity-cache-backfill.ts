@@ -27,6 +27,7 @@
  * Server-owned and additive, like `seen_avatars`.
  */
 import sqliteService from '../../vrcx/src/services/sqlite.js';
+import { ShutdownError } from './db/gateway.ts';
 import { runAsSeparateCaller } from './db/scopes.ts';
 import { ensureTable, isValidId } from './entity-cache.ts';
 import { log } from './log.ts';
@@ -396,6 +397,19 @@ export function backfillEntityCache(userPrefix: string | undefined): Promise<voi
 }
 
 /**
+ * A backfill cut short by shutdown resumes from its cursor at the next start,
+ * so that is not worth a warning, as with the other work shutdown refuses.
+ */
+function logBackfillFailure(table: string, err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (err instanceof ShutdownError) {
+        log.debug(`${table} backfill stopped by shutdown: ${message}`);
+        return;
+    }
+    log.warn(`${table} backfill failed: ${message}`);
+}
+
+/**
  * Runs the backfill in the background after each login, when the user's
  * table prefix is known (same hook as `seen-avatars.ts`).
  *
@@ -408,7 +422,7 @@ export function installEntityCacheBackfill(database: Record<string, Function>, d
         // Background, not awaited: a large history must not delay login. A
         // caller of its own, so its statements are not counted as the login call's.
         runAsSeparateCaller(() => backfillEntityCache(dbVars.userPrefix)).catch((err) =>
-            log.warn(`entity_cache backfill failed: ${err instanceof Error ? err.message : String(err)}`)
+            logBackfillFailure('entity_cache', err)
         );
         return result;
     };

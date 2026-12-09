@@ -36,7 +36,7 @@ import { log } from './log.ts';
 // CLAUDE.md's trigger design happens often.
 const CACHE_TTL_MS = 30 * 60 * 1000;
 
-const DEFAULT_FORK_REPO = 'WentTheFox/VRCX-Headless';
+export const DEFAULT_FORK_REPO = 'WentTheFox/VRCX-Headless';
 const MAX_CACHED_REPOS = 20;
 
 /**

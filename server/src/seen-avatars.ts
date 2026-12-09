@@ -20,6 +20,7 @@
  */
 import sqliteService from '../../vrcx/src/services/sqlite.js';
 import { extractFileId } from '../../vrcx/src/shared/utils/fileUtils.js';
+import { ShutdownError } from './db/gateway.ts';
 import { runAsSeparateCaller } from './db/scopes.ts';
 import { log } from './log.ts';
 
@@ -203,6 +204,19 @@ export async function backfill(userPrefix: string) {
 }
 
 /**
+ * A backfill cut short by shutdown resumes from its cursor at the next start,
+ * so that is not worth a warning, as with the other work shutdown refuses.
+ */
+function logBackfillFailure(table: string, err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (err instanceof ShutdownError) {
+        log.debug(`${table} backfill stopped by shutdown: ${message}`);
+        return;
+    }
+    log.warn(`${table} backfill failed: ${message}`);
+}
+
+/**
  * @param database The real `database` facade
  */
 export function installSeenAvatars(database: Record<string, Function>, dbVars: { userPrefix: string }) {
@@ -214,9 +228,7 @@ export function installSeenAvatars(database: Record<string, Function>, dbVars: {
         const prefix = dbVars.userPrefix;
         // Background, not awaited: a large feed must not delay login. A caller
         // of its own, so its statements are not counted as the login call's.
-        runAsSeparateCaller(() => backfill(prefix)).catch((err) =>
-            log.warn(`seen_avatars backfill failed: ${err.message}`)
-        );
+        runAsSeparateCaller(() => backfill(prefix)).catch((err) => logBackfillFailure('seen_avatars', err));
         return result;
     };
 

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 
-import { startFakeVRChat, type FakeVRChat } from './fake-vrchat.ts';
+import { fakeFriend, startFakeVRChat, type FakeVRChat } from './fake-vrchat.ts';
 
 describe('fake VRChat', () => {
     let fake: FakeVRChat;
@@ -91,6 +91,42 @@ describe('fake VRChat', () => {
         expect(JSON.parse(frame.content)).toEqual({ userId: 'usr_x' });
         expect(fake.requests.at(-1)).toMatchObject({ method: 'UPGRADE', query: { auth: 'token' } });
         socket.close();
+    });
+
+    it('answers the friend list by page and state, each friend, and the current user with their ids', async () => {
+        const online = [1, 2, 3].map((n) => fakeFriend(n));
+        const offline = fakeFriend(4, { state: 'offline', location: 'offline' });
+        fake = await startFakeVRChat({ friends: [...online, offline] });
+        const login = await fetch(`${fake.apiBase}/auth/user`, {
+            headers: { Authorization: `Basic ${btoa(`${fake.account.username}:${fake.account.password}`)}` }
+        });
+        const cookie = login.headers.getSetCookie()[0].split(';')[0];
+        const get = async (path: string) =>
+            (await fetch(`${fake.apiBase}${path}`, { headers: { Cookie: cookie } })).json();
+
+        expect((await login.json()).onlineFriends).toEqual(online.map((f) => f.id));
+        expect((await get('/auth/user/friends?offline=false&n=2&offset=0')).map((f) => f.id)).toEqual([
+            online[0].id,
+            online[1].id
+        ]);
+        expect((await get('/auth/user/friends?offline=false&n=2&offset=2')).map((f) => f.id)).toEqual([online[2].id]);
+        expect((await get('/auth/user/friends?offline=true&n=50&offset=0')).map((f) => f.id)).toEqual([offline.id]);
+
+        const added = fakeFriend(5);
+        fake.addFriend(added);
+        fake.updateFriend(added.id, { bio: 'changed' });
+        expect(await get(`/users/${added.id}`)).toMatchObject({ id: added.id, bio: 'changed' });
+        expect(await get(`/user/${added.id}/friendStatus`)).toMatchObject({ isFriend: true });
+    });
+
+    it('dropSockets cuts every pipeline socket', async () => {
+        fake = await startFakeVRChat();
+        const socket = new WebSocket(`${fake.wsBase}/?auth=token`);
+        const closed = new Promise<number>((resolve) => socket.once('close', (code) => resolve(code)));
+        await fake.waitForSocket(5_000);
+
+        expect(fake.dropSockets()).toBe(1);
+        expect(await closed).toBe(1006);
     });
 
     it('refuses a proxied request for another host and lists it', async () => {

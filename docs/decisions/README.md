@@ -17,6 +17,11 @@ One record per architectural decision, in the short form of [MADR 4](https://adr
 | [0006](0006-database-worker-first.md)                   | The database worker is built first                        | accepted              |
 | [0007](0007-commit-the-spec-folder.md)                  | When the spec folder is committed                         | accepted              |
 | [0008](0008-keep-the-chosen-plan.md)                    | The chosen plan is kept over the smaller one              | accepted              |
+| [0009](0009-one-copy-of-shared-packages.md)             | One copy of each shared package                           | proposed              |
+| [0010](0010-server-game-log-replay.md)                  | The server writes game-log rows from the desktop's lines  | proposed              |
+| [0011](0011-device-cursor-as-log-position.md)           | The desktop reader's cursor is a position in the log file | proposed              |
+| [0012](0012-desktop-outbox-storage.md)                  | The desktop outbox lives in IndexedDB                     | proposed              |
 | [0013](0013-bound-parameters-for-database-rpc.md)       | Bound parameters for the `db` target's value sites        | accepted              |
 | [0014](0014-rpc-route-findings-are-defence-in-depth.md) | The reviewed RPC routes are low severity, fixed in order  | accepted              |
 | [0015](0015-upstream-transactions-as-savepoints.md)     | Upstream transactions run as savepoints in one user write | proposed              |
+| [0016](0016-resync-keeps-desktop-instance-state.md)     | The resync keeps a running game's instance state          | proposed              |

@@ -194,7 +194,7 @@ All in `server/src/globals.ts`:
 | `CloseEvent` | `websocket.js` reconnect | polyfill |
 | `navigator.onLine` | auto-login sees "offline" forever | `true` |
 | `speechSynthesis` | notification TTS | permanent stub (§9) |
-| `AppApi`, `LogWatcher`, `Discord`, `AssetBundleManager` | bare globals across `src/**` | `Proxy`: forwards to a connected desktop agent, else a logged no-op; `GetVersion()` returns `VERSION` |
+| `AppApi`, `LogWatcher`, `Discord`, `AssetBundleManager` | bare globals across `src/**` | `Proxy`: forwards to a connected desktop agent; answers from `server/src/native-answers.ts` when no agent is attached; `GetVersion()` returns `VERSION` |
 | `VRCXStorage` | desktop-owned, but read by several stores | in-memory `Map` stub |
 | `document` | a few stores; `@vue/runtime-dom` feature-checks `createElement` | minimal polyfill |
 | `history` | vue-router reads `history.state` once the `document` polyfill makes it think it's in a browser | polyfill (`mountHeadlessApp()` uses memory history) |
@@ -292,7 +292,7 @@ These break the split *without* a patch conflict. Check every one. Run them in `
 - [ ] **`window.SQLite` contract changed?** `git diff $OLD -- Dotnet/SQLite.cs src/services/sqlite.js`; mirror it in `server/src/db/connection.ts`.
 - [ ] **Vite `define` block changed?** New globals go in `server/src/globals.ts` *and* `server/vitest.config.ts`.
 - [ ] **New imports in the data layer?** `grep -rn "^import" src/services/database/ src/services/config.js src/services/sqlite.js`: anything beyond `../sqlite.js`, `../database` and aliased modules needs a decision.
-- [ ] **New `AppApi` methods used from stores/views?** For the web client, `node scripts/check-web-app-api.mts build/html-web` (CI's client bundle job) names each one the bundle calls that `client-web/shims/app-api.ts` neither answers nor lists as refused: answer it there, or add it to the script's refused list. The server's side stays a manual check.
+- [ ] **New `AppApi` methods used from stores/views?** For the server, `server/test/native-answers.test.ts` names each `AppApi`, `LogWatcher`, `Discord` or `AssetBundleManager` method the server's modules call that `server/src/native-answers.ts` does not answer: add it with its reason. For the web client, `node scripts/check-web-app-api.mts build/html-web` (CI's client bundle job) names each one the bundle calls that `client-web/shims/app-api.ts` neither answers nor lists as refused: answer it there, or add it to the script's refused list.
 - [ ] **New `speechSynthesis`/`window.crypto` use** in modules the server imports.
 - [ ] **Upstream restyled the "current instance" card?** `git diff $OLD -- src/components/dialogs/UserDialog/UserDialogInfoTab.vue src/components/InstanceUserList.vue src/components/InstanceInfo.vue src/components/InstanceActionBar.vue`. Port card changes into `overlay/src/components/InstanceCard.vue` (shared by the profile tab and the Current Instance page); `instanceCardDrift.test.js` fails if a sync re-inlines it. Without this, a restyle silently skips the page.
 - [ ] **Upstream changed `playNoty`, `playNotyAlarm`, or how alerts reach a sink?** Re-read `patches/fork-hooks/resync-alert-mute.patch` even if it applies: a resync must raise no alerts. `server/test/contract/alert-sinks.test.ts` fails on an alarm, flash, speech or toast call outside those two functions.

@@ -296,6 +296,8 @@ function isGlobalReference(node: ts.Expression, name: string): boolean {
  * Calls of a global object's methods, `AppApi.X(…)` for `objectName`
  * `AppApi`: through `window.`, `globalThis.` or `self.`, and through a local
  * alias (`const api = window.AppApi`) in the scope that declares it.
+ * Computed access with a non-literal key (`AppApi[name]()`) and
+ * destructuring (`const { Get } = LogWatcher`) are not seen.
  */
 export function findMemberCalls(scope: ts.Node, objectName: string): { method: string; call: ts.CallExpression }[] {
     const aliases = new Map<string, ts.Node>();

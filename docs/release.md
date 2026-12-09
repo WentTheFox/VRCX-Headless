@@ -53,6 +53,19 @@ The Release Plan workflow (`.github/workflows/release-plan.yaml`) keeps one open
    ```
    Without push access from a checkout, run the **Release Tag** workflow (`.github/workflows/release-tag.yaml`) on `main` instead: it computes and pushes the tag and dispatches both release workflows. Don't do both.
 
+### Release-candidate checks
+
+Run once against tagged builds, not in the test suite. Before the release that makes the server write the game log from the desktop's device channel, check a rollback to the release before it (where the server ingests as a dry run beside the desktop's own writes) and forward again (scenario S28):
+
+1. Run the server image and the desktop build of the new release, signed in, with the game running and a game session open on the server.
+2. Stop the server with events still in the desktop's outbox (cut the desktop's network for a minute while playing, so lines queue).
+3. Start the previous release's server image on the same database, and downgrade the desktop by hand to the previous release.
+4. Check: no game-log row twice and none missing (compare the session's rows with the VRChat log); the session flags the newer server left are ignored at boot; the older desktop discards the outbox of a stream the server does not know and replays from the server's cursor.
+5. Go forward again: the new server image on the same database, and the new desktop build.
+6. Check: no row twice and none missing; when the server answers `restart`, the desktop carries its state events and forwarded crash-relaunch lines into the new stream, sends `hello` again and replays from the server's cursor.
+
+Record the result in the release pull request.
+
 ### Changelog
 
 `CHANGELOG.md` is fork-only, newest first, one section per release split into "Requires a server redeploy" and "Client-only changes". Entries are merged PRs found through the GitHub API (no commit conventions needed); a direct push falls back to its subject and hash. `desktop-release.yaml` uses the section as the release body, falling back to `git log` for tags cut outside the release PR. Upstream changes live in `UPSTREAM_CHANGELOG.md` instead (§6.2).

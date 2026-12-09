@@ -35,8 +35,50 @@ export type FakeAccount = {
     password: string;
 };
 
+/** A friend of the fake's account, as VRChat's `LimitedUser` with the fields upstream reads. */
+export type FakeFriend = {
+    id: string;
+    displayName: string;
+    /** `online`, `active` or `offline`. */
+    state: string;
+    location: string;
+    status: string;
+    statusDescription: string;
+    bio: string;
+    [field: string]: unknown;
+};
+
+/** A friend with fixture values: `n` picks a stable id and name. */
+export function fakeFriend(n: number, fields: Partial<FakeFriend> = {}): FakeFriend {
+    const suffix = String(n).padStart(12, '0');
+    return {
+        id: `usr_00000000-0000-4000-9000-${suffix}`,
+        displayName: `Fixture Friend ${n}`,
+        state: 'online',
+        location: 'private',
+        status: 'active',
+        statusDescription: '',
+        bio: '',
+        bioLinks: [],
+        tags: [],
+        developerType: 'none',
+        isFriend: true,
+        last_platform: 'standalonewindows',
+        platform: 'standalonewindows',
+        currentAvatarImageUrl: '',
+        currentAvatarThumbnailImageUrl: '',
+        profilePicOverride: '',
+        userIcon: '',
+        friendKey: `fixture-key-${n}`,
+        last_login: new Date(0).toISOString(),
+        ...fields
+    };
+}
+
 export type FakeVRChatScript = {
     account?: Partial<FakeAccount>;
+    /** The account's friends at start; `addFriend` and `updateFriend` change the list later. */
+    friends?: FakeFriend[];
     /** Extra or replacement routes, keyed `METHOD /path`. */
     routes?: Record<string, FakeRoute>;
 };
@@ -61,8 +103,16 @@ export type FakeVRChat = {
     /** Pipeline sockets currently open. */
     sockets: () => number;
     setRoute: (key: string, route: FakeRoute) => void;
+    /** The account's friends as the fake answers them now. */
+    friends: FakeFriend[];
+    /** Adds a friend to the lists the fake answers; send the `friend-add` frame separately. */
+    addFriend: (friend: FakeFriend) => void;
+    /** Changes a friend's fields in every later answer. */
+    updateFriend: (id: string, fields: Partial<FakeFriend>) => FakeFriend;
     /** Sends a pipeline frame to every open socket, VRChat's `content` as a JSON string. */
     pushFrame: (frame: { type: string; content?: unknown } | string) => number;
+    /** Cuts every open pipeline socket without a close frame, as a dropped connection does. */
+    dropSockets: () => number;
     /** Resolves once a pipeline socket is open. */
     waitForSocket: (timeoutMs?: number) => Promise<void>;
     close: () => Promise<void>;
@@ -93,8 +143,9 @@ function readCookie(header: string | undefined, name: string): string | undefine
     return undefined;
 }
 
-/** The current-user object upstream reads at login; only the fields a fresh account has. */
-export function currentUserBody(account: FakeAccount) {
+/** The current-user object upstream reads at login; only the fields a fresh account has, and its friends' ids. */
+export function currentUserBody(account: FakeAccount, friends: FakeFriend[] = []) {
+    const ids = (state: string) => friends.filter((friend) => friend.state === state).map((friend) => friend.id);
     return {
         id: account.id,
         displayName: account.displayName,
@@ -108,10 +159,10 @@ export function currentUserBody(account: FakeAccount) {
         date_joined: '2020-01-01',
         developerType: 'none',
         friendKey: '',
-        friends: [],
-        onlineFriends: [],
-        activeFriends: [],
-        offlineFriends: [],
+        friends: friends.map((friend) => friend.id),
+        onlineFriends: ids('online'),
+        activeFriends: ids('active'),
+        offlineFriends: ids('offline'),
         hasLoggedInFromClient: true,
         homeLocation: '',
         isFriend: false,
@@ -149,7 +200,7 @@ export function currentUserBody(account: FakeAccount) {
  * friends, favourites, notifications or groups. Found by booting `serve`
  * against the fake and adding each request it logged as unhandled.
  */
-function defaultRoutes(account: FakeAccount): Record<string, FakeRoute> {
+function defaultRoutes(account: FakeAccount, friends: FakeFriend[]): Record<string, FakeRoute> {
     const isAuthed = (req: FakeRequest) => readCookie(req.headers.cookie, 'auth') === AUTH_COOKIE;
     const empty: FakeReply = { body: [] };
     return {
@@ -175,15 +226,23 @@ function defaultRoutes(account: FakeAccount): Record<string, FakeRoute> {
                 }
                 return {
                     headers: { 'Set-Cookie': `auth=${AUTH_COOKIE}; Path=/; HttpOnly` },
-                    body: currentUserBody(account)
+                    body: currentUserBody(account, friends)
                 };
             }
-            return isAuthed(req) ? { body: currentUserBody(account) } : vrchatError(401, 'Missing Credentials');
+            return isAuthed(req)
+                ? { body: currentUserBody(account, friends) }
+                : vrchatError(401, 'Missing Credentials');
         },
         'GET /auth': (req) =>
             isAuthed(req) ? { body: { ok: true, token: PIPELINE_TOKEN } } : vrchatError(401, 'Missing Credentials'),
         'GET /auth/permissions': empty,
-        'GET /auth/user/friends': empty,
+        'GET /auth/user/friends': (req) => {
+            const offline = req.query.offline === 'true';
+            const offset = Number(req.query.offset ?? 0);
+            const n = Number(req.query.n ?? 50);
+            const listed = friends.filter((friend) => (friend.state === 'offline') === offline);
+            return { body: listed.slice(offset, offset + n) };
+        },
         'GET /auth/user/notifications': empty,
         'GET /auth/user/playermoderations': empty,
         'GET /auth/user/avatarmoderations': empty,
@@ -229,7 +288,17 @@ async function readBody(req: http.IncomingMessage): Promise<string> {
  */
 export async function startFakeVRChat(script: FakeVRChatScript = {}): Promise<FakeVRChat> {
     const account: FakeAccount = { ...DEFAULT_ACCOUNT, ...script.account };
-    const routes = new Map<string, FakeRoute>(Object.entries(defaultRoutes(account)));
+    const friends: FakeFriend[] = [...(script.friends ?? [])];
+    const routes = new Map<string, FakeRoute>(Object.entries(defaultRoutes(account, friends)));
+    const userRoute = (id: string) => () => {
+        const friend = friends.find((entry) => entry.id === id);
+        return friend ? { body: friend } : vrchatError(404, 'User not found');
+    };
+    const friendStatus: FakeReply = { body: { isFriend: true, incomingRequest: false, outgoingRequest: false } };
+    for (const friend of friends) {
+        routes.set(`GET /users/${friend.id}`, userRoute(friend.id));
+        routes.set(`GET /user/${friend.id}/friendStatus`, friendStatus);
+    }
     for (const [key, route] of Object.entries(script.routes ?? {})) {
         routes.set(routeKey(key), route);
     }
@@ -322,6 +391,20 @@ export async function startFakeVRChat(script: FakeVRChatScript = {}): Promise<Fa
         setRoute(key, route) {
             routes.set(routeKey(key), route);
         },
+        friends,
+        addFriend(friend) {
+            friends.push(friend);
+            routes.set(`GET /users/${friend.id}`, userRoute(friend.id));
+            routes.set(`GET /user/${friend.id}/friendStatus`, friendStatus);
+        },
+        updateFriend(id, fields) {
+            const friend = friends.find((entry) => entry.id === id);
+            if (!friend) {
+                throw new Error(`No friend ${id} in the fake`);
+            }
+            Object.assign(friend, fields);
+            return friend;
+        },
         pushFrame(frame) {
             const data =
                 typeof frame === 'string'
@@ -335,6 +418,13 @@ export async function startFakeVRChat(script: FakeVRChatScript = {}): Promise<Fa
                 ws.send(data);
             }
             return sockets.size;
+        },
+        dropSockets() {
+            const count = sockets.size;
+            for (const ws of sockets) {
+                ws.terminate();
+            }
+            return count;
         },
         waitForSocket(timeoutMs = 30_000) {
             if (sockets.size > 0) {

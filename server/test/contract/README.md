@@ -11,7 +11,7 @@ A contract test compares something the fork relies on with what upstream's code 
 | Upstream functions     | `upstream-functions.test.ts`, with the facade check `pnpm run typecheck:upstream` (`upstream-facades.check.ts`)                                                                                                                                |
 | Database interpolation | `../db-interpolation-contract.test.ts`, on `db-interpolation-scan.ts`                                                                                                                                                                          |
 | Access lists           | `../rpc-client-calls.test.ts`                                                                                                                                                                                                                  |
-| Native answers         | the web client's half: `scripts/check-web-app-api.mts` on a built bundle, in CI's client bundle job. The server's half comes with the device channel's answer table.                                                                           |
+| Native answers         | the server's half: `../native-answers.test.ts`, on `module-closure.ts` (the files the server can load, by its own resolve hook). The web client's half: `scripts/check-web-app-api.mts` on a built bundle, in CI's client bundle job           |
 | Loaded modules         | `../boot.integration.test.ts`, on `boot-checks.ts` (unit tests in `boot-checks.test.ts`) and `../harness/one-copy.ts`: no missing module or export, no view module, declared dependencies at the lockfile's versions, one copy of each package |
 | Relay policy           | `relay-policy.test.ts`: every `handlePipeline` label on exactly one list of `shared/protocol/relay-policy.ts`                                                                                                                                  |
 | Router reload          | `router-reload.test.ts`: the table reload in `client-web/shims/table-reload.ts` against the Feed and Game Log loaders                                                                                                                          |
@@ -32,5 +32,4 @@ Each is added with the feature whose table it checks:
 - with the resync: **Login loaders**, **Alert sinks**;
 - with shared settings: **Settings table**, **Settings watchers**, **Config keys**;
 - with the temporary auto-accept list: **Auto-accept shim**;
-- with relayed toasts: **Relayed toasts**;
-- with the device channel's answer table: the server's half of **Native answers**.
+- with relayed toasts: **Relayed toasts**.

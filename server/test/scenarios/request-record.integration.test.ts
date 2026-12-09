@@ -2,12 +2,12 @@
  * The server is killed while a client's request runs, then restarted on the
  * same database, and the client repeats the request with the same id.
  *
- * - S20: a user write the gateway wraps is stored once, whether the kill came before or after it committed.
- * - S21: a change sent to VRChat is never sent again: the repeat is told the outcome is unknown.
+ * - A user write the gateway wraps is stored once, whether the kill came before or after it committed.
+ * - A change sent to VRChat is never sent again: the repeat is told the outcome is unknown.
  */
 import { randomUUID } from 'node:crypto';
 
-import { afterAll, beforeAll, expect } from 'vitest';
+import { afterAll, beforeAll, expect, test } from 'vitest';
 
 import {
     connect,
@@ -21,7 +21,6 @@ import {
     type ServerUnderTest,
     type Template
 } from '../harness/index.ts';
-import { scenario } from './scenario.ts';
 
 const AVATAR = 'avtr_00000000-0000-4000-8000-000000000020';
 
@@ -68,7 +67,7 @@ async function timeSpent(client: ScriptedClient): Promise<number> {
     return Number((await client.rpc('db', 'getAvatarTimeSpent', [AVATAR])).timeSpent);
 }
 
-scenario('S20', 'the server is killed during a wrapped write, and the client repeats it', async () => {
+test('the server is killed during a wrapped write, and the client repeats it', async () => {
     let server = await start();
     let client = await signedInClient(server);
     await client.rpc('db', 'addAvatarToHistory', [AVATAR]);
@@ -101,7 +100,7 @@ scenario('S20', 'the server is killed during a wrapped write, and the client rep
     await client.close();
 });
 
-scenario('S21', 'the server is killed during a change sent to VRChat, and the client repeats it', async () => {
+test('the server is killed during a change sent to VRChat, and the client repeats it', async () => {
     const path = `/users/${fake.account.id}`;
     // VRChat never answers, so the server is killed with the request in flight.
     fake.setRoute(`PUT ${path}`, () => new Promise(() => {}));
