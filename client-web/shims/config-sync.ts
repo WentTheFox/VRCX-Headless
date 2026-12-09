@@ -13,6 +13,8 @@ import { toast } from 'vue-sonner';
 
 import configRepository from '../../vrcx/src/services/config.js';
 
+import { SETTINGS_KEYS_BY_KEY } from '../../shared/protocol/settings-keys.ts';
+
 import type { ClientConfigRepository } from './config.ts';
 import { setStaleBaseHandler } from './config-repository.ts';
 
@@ -48,6 +50,15 @@ export function registerLiveSetting(
             liveSettings.splice(index, 1);
         }
     };
+}
+
+/**
+ * Only a setting's change can leave a store field stale. Every other key (the
+ * server's own data, such as `isGameNoVR` or the friend numbering) is read
+ * where it is used, so the refreshed cache is all it needs.
+ */
+function isSetting(key: string): boolean {
+    return SETTINGS_KEYS_BY_KEY.has(key.toLowerCase());
 }
 
 function promptReload() {
@@ -92,7 +103,7 @@ export async function revalidateConfigCache(): Promise<string[]> {
             }
         })
     );
-    if (changed.size > 0) {
+    if ([...changed].some(isSetting)) {
         promptReload();
     }
     return [...changed];
@@ -137,7 +148,7 @@ export function handleConfigFrame(frame: { key?: unknown; method?: unknown; valu
         // A late message: this client already holds this version or a newer one.
         return;
     }
-    if (!applyLive(frame.key, frame.value, removed)) {
+    if (!applyLive(frame.key, frame.value, removed) && isSetting(frame.key)) {
         promptReload();
     }
 }

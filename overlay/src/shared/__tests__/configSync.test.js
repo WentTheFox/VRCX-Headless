@@ -21,8 +21,8 @@ afterEach(() => vi.useRealTimers());
 
 describe('handleConfigFrame', () => {
     it('refreshes the config cache and asks for a reload', () => {
-        handleConfigFrame({ key: 'VRCX_a', method: 'setBool', value: true, version: 2 });
-        expect(configRepository.applyRemote).toHaveBeenCalledWith('VRCX_a', false, true, true, 2);
+        handleConfigFrame({ key: 'VRCX_hideNicknames', method: 'setBool', value: true, version: 2 });
+        expect(configRepository.applyRemote).toHaveBeenCalledWith('VRCX_hideNicknames', false, true, true, 2);
         vi.advanceTimersByTime(500);
         expect(toast.info).toHaveBeenCalledTimes(1);
         const [, options] = toast.info.mock.calls[0];
@@ -31,7 +31,7 @@ describe('handleConfigFrame', () => {
     });
 
     it('shows one toast for a burst of changes', () => {
-        for (const key of ['a', 'b', 'c']) {
+        for (const key of ['VRCX_hideNicknames', 'VRCX_dtHour12', 'VRCX_desktopToast']) {
             handleConfigFrame({ key, method: 'setString', value: 'x' });
         }
         vi.advanceTimersByTime(500);
@@ -49,6 +49,14 @@ describe('handleConfigFrame', () => {
         configRepository.applyRemote.mockReturnValueOnce(false);
         handleConfigFrame({ key: 'VRCX_old', method: 'setString', value: 'x', version: 1 });
         vi.advanceTimersByTime(500);
+        expect(toast.info).not.toHaveBeenCalled();
+    });
+
+    it('updates the cache silently for a key that is not a setting', () => {
+        handleConfigFrame({ key: 'isGameNoVR', method: 'setBool', value: true, version: 3 });
+        handleConfigFrame({ key: 'VRCX_friendNumber_usr_a', method: 'setInt', value: 4, version: 5 });
+        vi.advanceTimersByTime(500);
+        expect(configRepository.applyRemote).toHaveBeenCalledTimes(2);
         expect(toast.info).not.toHaveBeenCalled();
     });
 
@@ -73,15 +81,15 @@ describe('registerLiveSetting', () => {
     });
 
     it('still prompts when a handler declines or throws, or other keys changed', () => {
-        const off = registerLiveSetting(/^VRCX_live/, () => false);
-        handleConfigFrame({ key: 'VRCX_live2', method: 'setString', value: 'x' });
+        const off = registerLiveSetting(/^VRCX_desktopToast/, () => false);
+        handleConfigFrame({ key: 'VRCX_desktopToast', method: 'setString', value: 'x' });
         vi.advanceTimersByTime(500);
         expect(toast.info).toHaveBeenCalledTimes(1);
         off();
-        const off2 = registerLiveSetting('VRCX_boom', () => {
+        const off2 = registerLiveSetting('VRCX_hideNicknames', () => {
             throw new Error('nope');
         });
-        handleConfigFrame({ key: 'VRCX_boom', method: 'setString', value: 'x' });
+        handleConfigFrame({ key: 'VRCX_hideNicknames', method: 'setBool', value: true });
         vi.advanceTimersByTime(500);
         expect(toast.info).toHaveBeenCalledTimes(2);
         off2();

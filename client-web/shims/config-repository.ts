@@ -269,7 +269,8 @@ export class SharedClientConfigRepository {
             this.#versions.set(normalize(key), current.version);
             this.#variants.delete(key);
             this.#written.set(key, current.value);
-            this.#writtenWith.set(key, 'getString');
+            // `current.value` was read with the row's getter, so a later revalidation reads it the same way.
+            this.#writtenWith.set(key, SETTINGS_KEYS_BY_KEY.get(normalize(key))?.parse.getter ?? 'getString');
             staleBaseHandler?.(String(key), current);
             return false;
         }

@@ -239,11 +239,13 @@ export async function dispatchRpc(
         }
         if (CONFIG_GETTERS.includes(method)) {
             // The version beside the value, so the client has a base for any write it bases on what it read.
+            // The version is read first: a write landing between the two reads then pairs a newer value
+            // with an older version, whose next whole-value write is refused, never one that overwrites.
             return settle(
-                async () => ({
-                    value: await readConfigForClient(targetObject, method, key, decodedArgs[1]),
-                    version: await versions.getVersion(key)
-                }),
+                async () => {
+                    const version = await versions.getVersion(key);
+                    return { value: await readConfigForClient(targetObject, method, key, decodedArgs[1]), version };
+                },
                 { waitForStatements: true }
             );
         }

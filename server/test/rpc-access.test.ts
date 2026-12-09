@@ -368,6 +368,41 @@ describe('config versions over RPC', () => {
         expect(await call('getString', ['VRCX_unset', 'd'])).toEqual({ ok: true, result: { value: 'd', version: 0 } });
     });
 
+    it('never pairs a value with a version newer than it: a write between the two reads makes the base stale', async () => {
+        await handle.configRepository.setString(KEY, '["before"]');
+        const getVersion = handle.configVersions.getVersion;
+        const getString = handle.configRepository.getString;
+        let raced = false;
+        const raceOnce = async () => {
+            if (!raced) {
+                raced = true;
+                await handle.configRepository.setString(KEY, '["other device"]');
+            }
+        };
+        // Another device's write lands between the reply's two reads, whichever the read makes first.
+        handle.configVersions.getVersion = async (key: string) => {
+            const version = await getVersion(key);
+            await raceOnce();
+            return version;
+        };
+        handle.configRepository.getString = async (key: string, fallback: unknown) => {
+            const value = await getString.call(handle.configRepository, key, fallback);
+            await raceOnce();
+            return value;
+        };
+        let read;
+        try {
+            read = await call('getString', [KEY, '[]']);
+        } finally {
+            handle.configVersions.getVersion = getVersion;
+            handle.configRepository.getString = getString;
+        }
+        // A write based on a value older than the stored one is refused (one based on the newest may be too).
+        expect(read.result.value).toBe('["other device"]');
+        const write = await call('setString', [KEY, '["mine"]'], read.result.version);
+        expect(write).toMatchObject({ ok: false, code: 'staleBase' });
+    });
+
     it('refuses a whole-value write with no base, or an older one, with the current value and version', async () => {
         const first = await call('getString', [KEY, '[]']);
         expect(await call('setString', [KEY, '["a"]'], first.result.version)).toEqual({
