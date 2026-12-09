@@ -6,14 +6,32 @@
  */
 import { createServer } from 'node:http';
 
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CookieStore } from '../src/cookies.ts';
+import { AUTH_ROUTE_REFUSAL, buildExecutePolicy, SCHEME_REFUSAL } from '../src/rpc-access.ts';
+import { NO_SAVED_PASSWORD, PASSWORD_PLACEHOLDER, redactSavedCredentials } from '../src/saved-credentials.ts';
 import { describeFetchError, WebApiShim } from '../src/shims/webapi.ts';
+
+const recorders = vi.hoisted(() => ({ users: vi.fn(), entities: vi.fn(), discordIds: vi.fn() }));
+vi.mock('../src/user-cache.ts', async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    recordFromResponse: recorders.users
+}));
+vi.mock('../src/entity-cache.ts', async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    recordFromResponse: recorders.entities
+}));
+vi.mock('../src/discord-ids.ts', async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    recordFromResponseBody: recorders.discordIds
+}));
 
 let server: import('node:http').Server;
 let origin: string;
 let received: { method: string; url: string; headers: any; body: string }[];
+/** Where `/redirect-away` sends a request: another origin. */
+let redirectAwayTarget = '';
 
 beforeAll(async () => {
     received = [];
@@ -43,6 +61,16 @@ beforeAll(async () => {
             }
             if (req.url === '/redirect') {
                 res.writeHead(302, { Location: '/echo' });
+                res.end();
+                return;
+            }
+            if (req.url.startsWith('/redirect-to?')) {
+                res.writeHead(302, { Location: new URLSearchParams(req.url.slice('/redirect-to?'.length)).get('to') });
+                res.end();
+                return;
+            }
+            if (req.url === '/redirect-away') {
+                res.writeHead(302, { Location: redirectAwayTarget });
                 res.end();
                 return;
             }
@@ -224,5 +252,565 @@ describe('describeFetchError', () => {
         expect(describeFetchError(new TypeError('fetch failed', { cause: agg }))).toContain('ETIMEDOUT');
         expect(describeFetchError(new Error('boom'))).toBe('boom');
         expect(describeFetchError('str')).toBe('str');
+    });
+});
+
+describe('WebApiShim saved-password placeholder', () => {
+    // Fixture values only; nothing here is a real account.
+    const USERNAME = 'fixture user';
+    const STORED_PASSWORD = 'fixture-stored-pw:1';
+
+    let other: import('node:http').Server;
+    let otherOrigin: string;
+    let otherReceived: { url: string; headers: any }[];
+
+    beforeAll(async () => {
+        otherReceived = [];
+        other = createServer((req, res) => {
+            otherReceived.push({ url: req.url, headers: req.headers });
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end('{"ok":true}');
+        });
+        await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', () => resolve()));
+        otherOrigin = `http://127.0.0.1:${(other.address() as import('node:net').AddressInfo).port}`;
+        redirectAwayTarget = `${otherOrigin}/landed`;
+    });
+
+    afterAll(async () => {
+        await new Promise((resolve) => other.close(resolve));
+    });
+
+    function basic(username: string, password: string): string {
+        return `Basic ${btoa(`${encodeURIComponent(username)}:${encodeURIComponent(password)}`)}`;
+    }
+
+    function policyFor(expectedOrigin: () => string) {
+        return {
+            checkUrl: () => null,
+            substitutePassword: vi.fn(async (username: string, requestOrigin: string) =>
+                username === USERNAME && requestOrigin === expectedOrigin()
+                    ? { password: STORED_PASSWORD, userId: 'usr_fixture' }
+                    : null
+            )
+        };
+    }
+
+    it("sends the stored password in place of the placeholder to the entry's origin", async () => {
+        const policy = policyFor(() => origin);
+        const result = await createShim().Execute(
+            { url: `${origin}/echo`, headers: { Authorization: basic(USERNAME, PASSWORD_PLACEHOLDER) } },
+            policy
+        );
+
+        expect(result.Item1).toBe(200);
+        expect(received.at(-1).headers.authorization).toBe(basic(USERNAME, STORED_PASSWORD));
+        expect(policy.substitutePassword).toHaveBeenCalledWith(USERNAME, origin);
+    });
+
+    it('refuses without sending when the server has no password for that account at that origin', async () => {
+        const before = otherReceived.length;
+        const result = await createShim().Execute(
+            { url: `${otherOrigin}/echo`, headers: { Authorization: basic(USERNAME, PASSWORD_PLACEHOLDER) } },
+            policyFor(() => origin)
+        );
+
+        expect(result).toEqual({ Item1: -1, Item2: NO_SAVED_PASSWORD });
+        expect(otherReceived.length).toBe(before);
+        // Either would make upstream's relogin delete the saved login.
+        expect(result.Item2).not.toContain('Invalid Username/Email or Password');
+        expect(result.Item2).not.toContain('401');
+    });
+
+    it('drops the substituted header on a hop that leaves the origin', async () => {
+        const result = await createShim().Execute(
+            { url: `${origin}/redirect-away`, headers: { Authorization: basic(USERNAME, PASSWORD_PLACEHOLDER) } },
+            policyFor(() => origin)
+        );
+
+        expect(result.Item1).toBe(200);
+        expect(otherReceived.at(-1).url).toBe('/landed');
+        expect(otherReceived.at(-1).headers.authorization).toBeUndefined();
+    });
+
+    it('sends a typed password unchanged', async () => {
+        const policy = policyFor(() => origin);
+        const typed = basic(USERNAME, 'fixture-typed-pw');
+        await createShim().Execute({ url: `${origin}/echo`, headers: { Authorization: typed } }, policy);
+
+        expect(received.at(-1).headers.authorization).toBe(typed);
+        expect(policy.substitutePassword).not.toHaveBeenCalled();
+    });
+
+    it('with the primary password on, offers the placeholder and answers a click with a failure that keeps the login', async () => {
+        // A database from upstream's app with the primary password on: the
+        // stored password is ciphertext the server cannot use.
+        const storedRaw = JSON.stringify({
+            usr_a: {
+                user: { id: 'usr_a' },
+                loginParams: {
+                    username: USERNAME,
+                    password: 'fixture-ciphertext',
+                    endpoint: `${origin}/api/1`,
+                    websocket: ''
+                },
+                cookies: 'fixture-cookie-blob'
+            }
+        });
+        const configRepository = {
+            getBool: async (key: string, fallback: unknown) => (key === 'enablePrimaryPassword' ? true : fallback),
+            getString: async () => storedRaw
+        };
+        const loginParams = JSON.parse(redactSavedCredentials(storedRaw)).usr_a.loginParams;
+        // A non-empty password keeps upstream's relogin off the cookie path,
+        // whose 401 would delete the saved login.
+        expect(loginParams.password).toBe(PASSWORD_PLACEHOLDER);
+
+        const before = received.length;
+        const result = await createShim().Execute(
+            {
+                url: `${loginParams.endpoint}/auth/user`,
+                method: 'GET',
+                headers: { Authorization: basic(loginParams.username, loginParams.password) }
+            },
+            buildExecutePolicy(configRepository, { endpointDomain: `${origin}/api/1` })
+        );
+
+        expect(result).toEqual({ Item1: -1, Item2: NO_SAVED_PASSWORD });
+        expect(received.length).toBe(before);
+    });
+
+    it("leaves the server's own calls, which carry no policy, unchanged", async () => {
+        const header = basic(USERNAME, PASSWORD_PLACEHOLDER);
+        const result = await createShim().Execute({ url: `${origin}/echo`, headers: { Authorization: header } });
+
+        expect(result.Item1).toBe(200);
+        expect(received.at(-1).headers.authorization).toBe(header);
+    });
+});
+
+describe("WebApiShim and the server's session when a client logs in", () => {
+    // Fixture values only; nothing here is a real account.
+    const USERNAME = 'fixture user';
+    const PASSWORD = 'fixture-pw-right';
+    const OWNER = 'fixture owner';
+    const OWNER_PASSWORD = 'fixture-pw-owner';
+    const ACCOUNTS: Record<string, { password: string; id: string }> = {
+        [USERNAME]: { password: PASSWORD, id: 'usr_fixture' },
+        [OWNER]: { password: OWNER_PASSWORD, id: 'usr_owner' }
+    };
+
+    let api: import('node:http').Server;
+    let apiOrigin: string;
+    /** Whether the fake endpoint asks for a second factor. */
+    let twoFactor = false;
+    /** The Cookie header of each `auth/user` request the endpoint saw. */
+    let authUserCookies: (string | undefined)[];
+    let sessions: Map<string, { userId: string; pending: boolean }>;
+
+    const basic = (password: string, username = USERNAME) =>
+        `Basic ${btoa(`${encodeURIComponent(username)}:${encodeURIComponent(password)}`)}`;
+    /** A client's policy, whose saved logins are the fixture accounts at the fake endpoint. */
+    const policy = () => ({
+        checkUrl: () => null,
+        substitutePassword: async (username: string, requestOrigin: string) =>
+            Object.hasOwn(ACCOUNTS, username) && requestOrigin === apiOrigin
+                ? { password: ACCOUNTS[username].password, userId: ACCOUNTS[username].id }
+                : null
+    });
+
+    beforeAll(async () => {
+        // Behaves as VRChat does: a session cookie, when sent, decides who
+        // auth/user answers for, and the Basic header is then ignored.
+        api = createServer((req, res) => {
+            const json = (status: number, body: unknown, headers: Record<string, string> = {}) => {
+                res.writeHead(status, { 'Content-Type': 'application/json', ...headers });
+                res.end(JSON.stringify(body));
+            };
+            const cookies = new Map(
+                (req.headers.cookie ?? '')
+                    .split(';')
+                    .map((part) => part.trim().split('='))
+                    .filter(([name]) => name)
+                    .map(([name, value]) => [name, value])
+            );
+            const session = sessions.get(cookies.get('auth'));
+            if (req.url === '/api/1/auth/twofactorauth/totp/verify') {
+                if (!session?.pending) {
+                    json(401, {});
+                    return;
+                }
+                session.pending = false;
+                json(200, { verified: true }, { 'Set-Cookie': 'twoFactorAuth=fixture-device; Path=/' });
+                return;
+            }
+            if (req.url !== '/api/1/auth/user') {
+                json(404, {});
+                return;
+            }
+            authUserCookies.push(req.headers.cookie);
+            if (session) {
+                json(200, session.pending ? { requiresTwoFactorAuth: ['totp', 'otp'] } : { id: session.userId });
+                return;
+            }
+            const [username, password] = atob((req.headers.authorization ?? '').replace(/^Basic /, ''))
+                .split(':')
+                .map(decodeURIComponent);
+            const account = ACCOUNTS[username];
+            if (!account || account.password !== password) {
+                json(401, { error: { message: '"Invalid Username/Email or Password"', status_code: 401 } });
+                return;
+            }
+            const token = `authcookie_${sessions.size + 1}`;
+            sessions.set(token, { userId: account.id, pending: twoFactor });
+            json(200, twoFactor ? { requiresTwoFactorAuth: ['totp', 'otp'] } : { id: account.id }, {
+                'Set-Cookie': `auth=${token}; Path=/; HttpOnly`
+            });
+        });
+        await new Promise<void>((resolve) => api.listen(0, '127.0.0.1', () => resolve()));
+        apiOrigin = `http://127.0.0.1:${(api.address() as import('node:net').AddressInfo).port}`;
+    });
+
+    afterAll(async () => {
+        await new Promise((resolve) => api.close(resolve));
+    });
+
+    beforeEach(() => {
+        twoFactor = false;
+        authUserCookies = [];
+        sessions = new Map();
+    });
+
+    const authUser = (shim: WebApiShim, headers: Record<string, string> = {}, asClient = true) =>
+        shim.Execute({ url: `${apiOrigin}/api/1/auth/user`, method: 'GET', headers }, asClient ? policy() : undefined);
+    const verifyCode = (shim: WebApiShim, asClient = true) =>
+        shim.Execute(
+            { url: `${apiOrigin}/api/1/auth/twofactorauth/totp/verify`, method: 'POST', body: '{}' },
+            asClient ? policy() : undefined
+        );
+    /** Who the server's own session is signed in as. */
+    const jarUser = async (shim: WebApiShim) => JSON.parse((await authUser(shim, {}, false)).Item2).id;
+
+    /** A shim whose jar holds the server's own session, after a login with a second factor. */
+    async function serverSignedIn(): Promise<WebApiShim> {
+        const shim = createShim();
+        twoFactor = true;
+        await authUser(shim, { Authorization: basic(OWNER_PASSWORD, OWNER) }, false);
+        await verifyCode(shim, false);
+        twoFactor = false;
+        expect(await jarUser(shim)).toBe('usr_owner');
+        return shim;
+    }
+
+    it("sends a typed password without the server's session, so a wrong password fails, and keeps that session", async () => {
+        const shim = await serverSignedIn();
+
+        const result = await authUser(shim, { Authorization: basic('x', OWNER) });
+
+        expect(result.Item1).toBe(401);
+        expect(authUserCookies.at(-1) ?? '').not.toMatch(/\b(auth|twoFactorAuth)=/);
+        expect(await jarUser(shim)).toBe('usr_owner');
+    });
+
+    it('adds an account while signed in as another: a typed login switches the session', async () => {
+        const shim = await serverSignedIn();
+
+        const result = await authUser(shim, { Authorization: basic(PASSWORD) });
+
+        expect(JSON.parse(result.Item2).id).toBe('usr_fixture');
+        expect(await jarUser(shim)).toBe('usr_fixture');
+    });
+
+    it('adds an account that asks for a second factor', async () => {
+        const shim = await serverSignedIn();
+        twoFactor = true;
+
+        await authUser(shim, { Authorization: basic(PASSWORD) });
+        expect((await verifyCode(shim)).Item1).toBe(200);
+
+        expect(JSON.parse((await authUser(shim)).Item2).id).toBe('usr_fixture');
+        expect(await jarUser(shim)).toBe('usr_fixture');
+    });
+
+    it("switches to another saved account on a click, keeping the device's two-factor cookie", async () => {
+        const shim = await serverSignedIn();
+
+        const result = await authUser(shim, { Authorization: basic(PASSWORD_PLACEHOLDER) });
+
+        expect(JSON.parse(result.Item2).id).toBe('usr_fixture');
+        expect(authUserCookies.at(-1)).toMatch(/\btwoFactorAuth=fixture-device\b/);
+        expect(authUserCookies.at(-1)).not.toMatch(/\bauth=/);
+        expect(await jarUser(shim)).toBe('usr_fixture');
+    });
+
+    it('switches back again on a second click', async () => {
+        const shim = await serverSignedIn();
+        await authUser(shim, { Authorization: basic(PASSWORD_PLACEHOLDER) });
+
+        const result = await authUser(shim, { Authorization: basic(PASSWORD_PLACEHOLDER, OWNER) });
+
+        expect(JSON.parse(result.Item2).id).toBe('usr_owner');
+        expect(await jarUser(shim)).toBe('usr_owner');
+    });
+
+    it('keeps the session on a click of the account it already belongs to', async () => {
+        const shim = await serverSignedIn();
+        const before = sessions.size;
+
+        const result = await authUser(shim, { Authorization: basic(PASSWORD_PLACEHOLDER, OWNER) });
+
+        expect(JSON.parse(result.Item2).id).toBe('usr_owner');
+        expect(authUserCookies.at(-1)).toMatch(/\bauth=/);
+        expect(sessions.size).toBe(before);
+    });
+
+    it("sends a click without the session while the jar's account is not known", async () => {
+        const shim = await serverSignedIn();
+        // As after a restart: the jar is restored, no answer has named its user yet.
+        shim.SetCookies(shim.GetCookies());
+
+        await authUser(shim, { Authorization: basic(PASSWORD_PLACEHOLDER, OWNER) });
+
+        expect(authUserCookies.at(-1)).not.toMatch(/\bauth=/);
+        expect(await jarUser(shim)).toBe('usr_owner');
+    });
+
+    it('sends a click without the session once VRChat has ended it', async () => {
+        const shim = await serverSignedIn();
+        sessions.clear();
+        expect((await authUser(shim, {}, false)).Item1).toBe(401);
+
+        const result = await authUser(shim, { Authorization: basic(PASSWORD_PLACEHOLDER, OWNER) });
+
+        expect(authUserCookies.at(-1)).not.toMatch(/\bauth=/);
+        expect(JSON.parse(result.Item2).id).toBe('usr_owner');
+        expect(await jarUser(shim)).toBe('usr_owner');
+    });
+
+    it("drops a client's own Cookie header, in any case, and sends the jar's", async () => {
+        const shim = await serverSignedIn();
+
+        for (const name of ['Cookie', 'cookie', 'COOKIE']) {
+            const result = await authUser(shim, { [name]: 'auth=authcookie_forged' });
+            expect(JSON.parse(result.Item2).id).toBe('usr_owner');
+            expect(authUserCookies.at(-1)).not.toContain('authcookie_forged');
+        }
+    });
+});
+
+describe("WebApiShim and VRChat's pipeline token route", () => {
+    const policy = () => buildExecutePolicy({}, { endpointDomain: 'https://api.vrchat.cloud/api/1' });
+
+    it.each(['/api/1/auth', '/api/1/auth/', '/api/1/%61uth', '/API/1/AUTH', '/api/1//auth'])(
+        "refuses a client's redirect to %s without following it",
+        async (target) => {
+            const before = received.length;
+            const result = await createShim().Execute(
+                { url: `${origin}/redirect-to?to=${encodeURIComponent(target)}`, method: 'GET' },
+                policy()
+            );
+
+            expect(result).toEqual({ Item1: -1, Item2: AUTH_ROUTE_REFUSAL });
+            expect(received.slice(before).map((request) => request.url)).toEqual([
+                `/redirect-to?to=${encodeURIComponent(target)}`
+            ]);
+        }
+    );
+
+    it('refuses a first hop to the route with a method the server does not answer', async () => {
+        const before = received.length;
+        const result = await createShim().Execute({ url: `${origin}/api/1/auth`, method: 'POST', body: '' }, policy());
+
+        expect(result).toEqual({ Item1: -1, Item2: AUTH_ROUTE_REFUSAL });
+        expect(received.length).toBe(before);
+    });
+
+    it("follows the same redirect for the server's own calls", async () => {
+        const result = await createShim().Execute({ url: `${origin}/redirect-to?to=%2Fapi%2F1%2Fauth` });
+
+        expect(result.Item1).toBe(200);
+        expect(received.at(-1).url).toBe('/api/1/auth');
+    });
+});
+
+describe("WebApiShim and a client's URLs", () => {
+    let port: number;
+    let otherPort: number;
+    let otherServer: import('node:http').Server;
+    let otherReceived: { url: string; headers: any }[];
+
+    const clientPolicy = () => buildExecutePolicy({}, { endpointDomain: 'https://api.vrchat.cloud/api/1' });
+
+    beforeAll(async () => {
+        port = Number(new URL(origin).port);
+        otherReceived = [];
+        otherServer = createServer((req, res) => {
+            otherReceived.push({ url: req.url, headers: req.headers });
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end('{"other":true}');
+        });
+        await new Promise<void>((done) => otherServer.listen(0, '127.0.0.1', () => done()));
+        otherPort = (otherServer.address() as import('node:net').AddressInfo).port;
+    });
+
+    afterAll(async () => {
+        await new Promise((done) => otherServer.close(done));
+    });
+
+    it.each(['ftp://127.0.0.1/file', 'file:///etc/passwd', 'data:text/plain,hi', 'not a url'])(
+        'refuses a non-http URL: %s',
+        async (url) => {
+            const result = await createShim().Execute({ url }, clientPolicy());
+            expect(result).toEqual({ Item1: -1, Item2: SCHEME_REFUSAL });
+        }
+    );
+
+    it('refuses a redirect to a non-http URL without following it', async () => {
+        const before = received.length;
+        const result = await createShim().Execute(
+            { url: `http://127.0.0.1:${port}/redirect-to?to=${encodeURIComponent('file:///etc/passwd')}` },
+            clientPolicy()
+        );
+        expect(result).toEqual({ Item1: -1, Item2: SCHEME_REFUSAL });
+        expect(received.length).toBe(before + 1);
+    });
+
+    it('reaches another loopback port', async () => {
+        const result = await createShim().Execute({ url: `http://127.0.0.1:${otherPort}/models` }, clientPolicy());
+        expect(result).toEqual({ Item1: 200, Item2: '{"other":true}' });
+    });
+
+    it('sends the cookie jar only to hosts it matches: a redirect to another host carries no Cookie', async () => {
+        const shim = new WebApiShim({ cookies: new CookieStore(), userAgent: 'VRCX 2026.07.18' });
+        const policy = clientPolicy();
+        await shim.Execute({ url: `http://127.0.0.1:${port}/set-cookie` }, policy);
+        await shim.Execute({ url: `http://127.0.0.1:${port}/echo` }, policy);
+        expect(received.at(-1).headers.cookie).toContain('auth=token123');
+
+        const result = await shim.Execute(
+            {
+                url: `http://127.0.0.1:${port}/redirect-to?to=${encodeURIComponent(`http://localhost:${otherPort}/landed`)}`
+            },
+            policy
+        );
+        expect(result.Item1).toBe(200);
+        expect(received.at(-1).headers.cookie).toContain('auth=token123');
+        expect(otherReceived.at(-1)).toMatchObject({ url: '/landed' });
+        expect(otherReceived.at(-1).headers.cookie).toBeUndefined();
+    });
+});
+
+describe('WebApiShim caches learn from the VRChat API only', () => {
+    const USER_ID = 'usr_00000000-0000-4000-8000-000000000001';
+    const userBody = JSON.stringify({ id: USER_ID, displayName: 'Planted', discordId: '123456789012345678' });
+    let vrchat: import('node:http').Server;
+    let vrchatOrigin: string;
+    let elsewhere: import('node:http').Server;
+    let elsewhereOrigin: string;
+    let savedDebug: unknown;
+
+    /** Serves a user at `/api/1/users/…` and redirects `/api/1/redirect-to?to=…`. */
+    function fakeApi() {
+        return createServer((req, res) => {
+            if (req.url.startsWith('/api/1/redirect-to?')) {
+                res.writeHead(302, { Location: new URLSearchParams(req.url.split('?')[1]).get('to') });
+                res.end();
+                return;
+            }
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(req.url.startsWith('/api/1/users/') ? userBody : '{}');
+        });
+    }
+
+    async function listen(server: import('node:http').Server): Promise<string> {
+        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+        return `http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}`;
+    }
+
+    function recorded(): number {
+        return (
+            recorders.users.mock.calls.length +
+            recorders.entities.mock.calls.length +
+            recorders.discordIds.mock.calls.length
+        );
+    }
+
+    beforeAll(async () => {
+        vrchat = fakeApi();
+        elsewhere = fakeApi();
+        vrchatOrigin = await listen(vrchat);
+        elsewhereOrigin = await listen(elsewhere);
+        savedDebug = globalThis.$debug;
+        // The server's API endpoint, as upstream's AppDebug publishes it.
+        globalThis.$debug = { endpointDomain: `${vrchatOrigin}/api/1` };
+    });
+
+    afterAll(async () => {
+        globalThis.$debug = savedDebug;
+        await new Promise((resolve) => vrchat.close(resolve));
+        await new Promise((resolve) => elsewhere.close(resolve));
+    });
+
+    beforeEach(() => {
+        recorders.users.mockClear();
+        recorders.entities.mockClear();
+        recorders.discordIds.mockClear();
+    });
+
+    it('records a plain VRChat response in all three', async () => {
+        const url = `${vrchatOrigin}/api/1/users/${USER_ID}`;
+        const result = await createShim().Execute({ url, method: 'GET' });
+
+        expect(result).toEqual({ Item1: 200, Item2: userBody });
+        expect(recorders.users).toHaveBeenCalledWith(expect.objectContaining({ url }), result);
+        expect(recorders.entities).toHaveBeenCalledWith(expect.objectContaining({ url }), result);
+        expect(recorders.discordIds).toHaveBeenCalledWith(userBody);
+    });
+
+    it("classifies the URL fetched after a redirect within VRChat's origin, not the one asked for", async () => {
+        const fetched = `${vrchatOrigin}/api/1/users/${USER_ID}`;
+        await createShim().Execute({
+            url: `${vrchatOrigin}/api/1/redirect-to?to=${encodeURIComponent(`/api/1/users/${USER_ID}`)}`,
+            method: 'GET'
+        });
+
+        expect(recorders.users).toHaveBeenCalledWith(expect.objectContaining({ url: fetched }), expect.anything());
+    });
+
+    it('stores nothing from another host', async () => {
+        const result = await createShim().Execute({ url: `${elsewhereOrigin}/api/1/users/${USER_ID}`, method: 'GET' });
+
+        expect(result.Item2).toBe(userBody);
+        expect(recorded()).toBe(0);
+    });
+
+    it('stores nothing from a VRChat URL redirected to another host', async () => {
+        const result = await createShim().Execute({
+            url: `${vrchatOrigin}/api/1/redirect-to?to=${encodeURIComponent(`${elsewhereOrigin}/api/1/users/${USER_ID}`)}`,
+            method: 'GET'
+        });
+
+        expect(result.Item2).toBe(userBody);
+        expect(recorded()).toBe(0);
+    });
+
+    it('stores nothing from another host that redirected back to VRChat', async () => {
+        const result = await createShim().Execute({
+            url: `${elsewhereOrigin}/api/1/redirect-to?to=${encodeURIComponent(`${vrchatOrigin}/api/1/users/${USER_ID}`)}`,
+            method: 'GET'
+        });
+
+        expect(result.Item2).toBe(userBody);
+        expect(recorded()).toBe(0);
+    });
+
+    it("applies the same rule to a client's request", async () => {
+        const policy = buildExecutePolicy({}, { endpointDomain: `${vrchatOrigin}/api/1` });
+
+        await createShim().Execute({ url: `${elsewhereOrigin}/api/1/users/${USER_ID}`, method: 'GET' }, policy);
+        expect(recorded()).toBe(0);
+
+        await createShim().Execute({ url: `${vrchatOrigin}/api/1/users/${USER_ID}`, method: 'GET' }, policy);
+        expect(recorders.users).toHaveBeenCalledTimes(1);
+        expect(recorders.discordIds).toHaveBeenCalledTimes(1);
     });
 });

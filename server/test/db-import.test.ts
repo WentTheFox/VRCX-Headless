@@ -201,6 +201,84 @@ describe('applyPendingImport', () => {
         expect(readdirSync(backupDirectoryFor(serverDb))).toHaveLength(1);
     });
 
+    it("carries the server's revoked sessions into the imported database", async () => {
+        makeDatabase(serverDb, { VRCX_databaseVersion: '18' });
+        const db = new DatabaseSync(serverDb);
+        db.exec('CREATE TABLE revoked_session (jti TEXT PRIMARY KEY, exp INTEGER)');
+        db.prepare('INSERT INTO revoked_session (jti, exp) VALUES (?, ?)').run('jti-logged-out', 4102444800000);
+        db.close();
+        const incoming = path.join(dir, 'desktop.sqlite3');
+        makeDatabase(incoming, { VRCX_databaseVersion: '17' });
+        stageImportFile(incoming, serverDb);
+
+        expect(await applyPendingImport(serverDb)).toBe(true);
+
+        const swapped = new DatabaseSync(serverDb, { readOnly: true });
+        try {
+            expect(swapped.prepare('SELECT jti, exp FROM revoked_session').all()).toEqual([
+                { jti: 'jti-logged-out', exp: 4102444800000 }
+            ]);
+        } finally {
+            swapped.close();
+        }
+    });
+
+    /** Creates `revoked_session` in `file` holding `rows`. */
+    function addRevoked(file: string, rows: [string, number][]) {
+        const db = new DatabaseSync(file);
+        db.exec('CREATE TABLE revoked_session (jti TEXT PRIMARY KEY, exp INTEGER)');
+        for (const [jti, exp] of rows) {
+            db.prepare('INSERT INTO revoked_session (jti, exp) VALUES (?, ?)').run(jti, exp);
+        }
+        db.close();
+    }
+
+    function readRevoked(file: string) {
+        const db = new DatabaseSync(file, { readOnly: true });
+        try {
+            return db.prepare('SELECT jti, exp FROM revoked_session ORDER BY jti').all();
+        } finally {
+            db.close();
+        }
+    }
+
+    it("keeps a revocation the imported database marks expired, and drops the imported database's own list", async () => {
+        makeDatabase(serverDb, { VRCX_databaseVersion: '18', VRCX_ServerSessionSecret: 'SESSION' });
+        addRevoked(serverDb, [['jti-logged-out', 4102444800000]]);
+        const incoming = path.join(dir, 'desktop.sqlite3');
+        makeDatabase(incoming, { VRCX_databaseVersion: '17' });
+        // Expired rows are pruned at startup, which would make the logged-out
+        // token valid again under the carried-over secret.
+        addRevoked(incoming, [
+            ['jti-logged-out', 0],
+            ['jti-from-elsewhere', 4102444800000]
+        ]);
+        stageImportFile(incoming, serverDb);
+
+        expect(await applyPendingImport(serverDb)).toBe(true);
+
+        expect(readRevoked(serverDb)).toEqual([{ jti: 'jti-logged-out', exp: 4102444800000 }]);
+    });
+
+    it("merges the server's revocations into the imported list when no session secret is carried over", async () => {
+        makeDatabase(serverDb, { VRCX_databaseVersion: '18' });
+        addRevoked(serverDb, [['jti-logged-out', 4102444800000]]);
+        const incoming = path.join(dir, 'desktop.sqlite3');
+        makeDatabase(incoming, { VRCX_databaseVersion: '17', VRCX_ServerSessionSecret: 'IMPORTED' });
+        addRevoked(incoming, [
+            ['jti-logged-out', 0],
+            ['jti-imported', 4102444800000]
+        ]);
+        stageImportFile(incoming, serverDb);
+
+        expect(await applyPendingImport(serverDb)).toBe(true);
+
+        expect(readRevoked(serverDb)).toEqual([
+            { jti: 'jti-imported', exp: 4102444800000 },
+            { jti: 'jti-logged-out', exp: 4102444800000 }
+        ]);
+    });
+
     it('applies onto a server that has no database yet', async () => {
         const incoming = path.join(dir, 'desktop.sqlite3');
         makeDatabase(incoming, { VRCX_databaseVersion: '17' });

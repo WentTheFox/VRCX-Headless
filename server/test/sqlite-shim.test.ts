@@ -3,6 +3,10 @@
  * contract. Each case pins a behaviour of Dotnet/SQLite.cs that the unmodified
  * `src/services/**` data layer depends on.
  */
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { PacedSQLite } from '../src/shims/sqlite-pacer.ts';
@@ -110,6 +114,30 @@ describe('ExecuteInsert', () => {
         sqlite.ExecuteNonQuery('CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT UNIQUE)');
         expect(sqlite.ExecuteInsert('INSERT OR IGNORE INTO t (name) VALUES (@n)', { '@n': 'a' })).toBe(1);
         expect(sqlite.ExecuteInsert('INSERT OR IGNORE INTO t (name) VALUES (@n)', { '@n': 'a' })).toBe(0);
+    });
+});
+
+describe('PRAGMA synchronous', () => {
+    let dir: string;
+
+    beforeEach(() => {
+        dir = mkdtempSync(path.join(tmpdir(), 'vrcx-sqlite-sync-'));
+    });
+
+    afterEach(() => {
+        rmSync(dir, { recursive: true, force: true });
+    });
+
+    it('is FULL on a file database and on a read-only open', () => {
+        const file = path.join(dir, 'VRCX.sqlite3');
+        const writer = new SQLiteShim().open(file);
+        writer.ExecuteNonQuery('CREATE TABLE t (v INTEGER)');
+        expect(writer.Execute('PRAGMA synchronous')).toEqual([[2]]);
+        writer.close();
+
+        const reader = new SQLiteShim().open(file, { readOnly: true });
+        expect(reader.Execute('PRAGMA synchronous')).toEqual([[2]]);
+        reader.close();
     });
 });
 

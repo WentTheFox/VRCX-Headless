@@ -24,6 +24,7 @@ Everything here is on top of upstream VRCX, which keeps working as before. This 
 - **Browser client** (`PLATFORM=web`): the same Vue UI, served from any device, kept in sync with the server over an event stream. Settings are shared across devices.
 - **Electron desktop client** for Linux and Windows. By default it is upstream's desktop app (local database, local VRChat login). Headless mode, where it connects to your server instead, is opt-in. A .NET sidecar provides the machine-local parts either way: game log tailing, VR overlay, Discord Rich Presence, registry access, screenshots and game launch. The CefSharp client is gone.
 - **Opt-in headless mode with a one-time transfer.** In the desktop client's status bar, "Local" offers to move your local database to a server (it replaces what that server has, after a backup there) or to join a server that already has your data. The server keeps its own login secrets and resumes your VRChat session from the imported cookies. Switching back is not built yet.
+- **Saved VRChat passwords stay on the server**; clients log in with a placeholder the server completes.
 - **TOTP login** for the server, with first-time enrollment from the browser or CLI.
 - **Optional single sign-on** (OpenID Connect, built for passkey-only providers like Pocket ID) that replaces the code login when `VRCX_OIDC_*` is set: a link in the browser, a device login in the desktop app. Details in [`server/README.md`](./server/README.md).
 - **Multiple servers** on the desktop client: a server switcher, a remembered default and a setup screen.
@@ -44,7 +45,8 @@ Everything here is on top of upstream VRCX, which keeps working as before. This 
 - **Game log as a second notification source**, so notifications still arrive when the VRChat pipeline is down.
 - **Automatic VRChat settings backup**, stored server-side.
 - **Automatic database safety backups**: before `serve` opens `VRCX.sqlite3` and runs migrations, it writes a gzip-compressed copy to `backups/` next to the database and keeps the newest few (`VRCX_DB_BACKUPS`, default 5, `0` disables). The HTTP listener comes up first and holds requests until the database is ready, so a restart does not refuse connections during the copy.
-- **Fork update checker**: Settings shows the upstream VRCX version the fork is based on, and the repository to update from is configurable.
+- **Fork update checker**: Settings shows the upstream VRCX version the fork is based on, and the server operator can set the repository to update from (`VRCX_UPDATE_REPO`).
+- **Browser requests checked for origin**: the server refuses a browser's state-changing request that does not come from its own pages. Over HTTPS or on `localhost`, browsers need no setting behind a reverse proxy. Over plain HTTP at another address (a LAN IP, say) the server checks `Origin` instead, so behind a plain-HTTP proxy that rewrites `Host`, set `VRCX_PUBLIC_ORIGIN` to the public URL (see [Behind a reverse proxy](./server/README.md#behind-a-reverse-proxy)).
 - **Web client auto-updates**: a running server installs a newer PATCH release's browser bundle by itself (SHA-256 verified, no restart or redeploy), so browser users get UI fixes without pulling a new image. `VRCX_WEB_BUNDLE_UPDATE=0` opts out.
 
 ### Desktop client features

@@ -12,13 +12,19 @@
  *    then exits with {@link IMPORT_EXIT_CODE} so its supervisor restarts it.
  * 2. {@link applyPendingImport} runs at the next `serve` start, after the write lock is taken and before anything opens
  *    the database. It backs up the current database, carries the server's own secrets (the keys in
- *    {@link SERVER_OWNED_CONFIG_KEYS}) over into the incoming one, and swaps the files. Startup then continues as
- *    normal: mounting the app migrates an older schema, and the imported cookies and `lastUserLoggedIn` let the server
- *    resume the VRChat session without a new login.
+ *    {@link SERVER_OWNED_CONFIG_KEYS}) and its revoked sessions over into the incoming one, and swaps the files.
+ *    Startup then continues as normal: mounting the app migrates an older schema, and the imported cookies and
+ *    `lastUserLoggedIn` let the server resume the VRChat session without a new login.
  *
  * Why the secrets are carried over: they live in the `configs` table of the
  * database being replaced. Without them every signed-in client token and API
- * key stops working and the TOTP secret has to be enrolled again.
+ * key stops working and the TOTP secret has to be enrolled again. The
+ * revoked sessions (`revoked_session`) go with them, or the import would
+ * make logged-out tokens valid again. Once the server's session secret is
+ * carried over, its revocation list is the only one that describes tokens
+ * that secret signed, so it replaces the imported database's list outright:
+ * an imported row for the same token (say one already marked expired) must
+ * not win and get the revocation pruned at startup.
  */
 
 import { createHash } from 'node:crypto';
@@ -28,14 +34,16 @@ import { pipeline } from 'node:stream/promises';
 
 import { backupDatabaseBeforeStartup } from './db-backup.ts';
 import { readTargetDatabaseVersion } from './db.ts';
+import { CREATE_REVOKED_SESSION_TABLE, SESSION_SECRET_CONFIG_KEY } from './http-auth.ts';
 import { log } from './log.ts';
+import { SERVER_SECRET_CONFIG_KEYS } from './rpc-access.ts';
 import { SQLiteShim } from './shims/sqlite.ts';
 
 /** Exit code after a staged import: non-zero so `on-failure` supervisors restart too (EX_TEMPFAIL). */
 export const IMPORT_EXIT_CODE = 75;
 
-/** Config keys that belong to the server, not to the data being imported. */
-export const SERVER_OWNED_CONFIG_KEYS = ['VRCX_ServerTotpSecret', 'VRCX_ServerSessionSecret', 'VRCX_ServerApiKeys'];
+/** Config keys that belong to the server, not to the data being imported: its secrets. */
+export const SERVER_OWNED_CONFIG_KEYS = SERVER_SECRET_CONFIG_KEYS;
 
 /** Default upload cap: a heavily used VRCX database is a few hundred MB. */
 export const DEFAULT_IMPORT_MAX_BYTES = 4 * 1024 * 1024 * 1024;
@@ -230,7 +238,7 @@ export function stageImportFile(file: string, databasePath: string): { bytes: nu
     }
 }
 
-function readConfigKeys(file: string, keys: string[]): Map<string, string> {
+function readConfigKeys(file: string, keys: readonly string[]): Map<string, string> {
     const found = new Map();
     const sqlite = new SQLiteShim();
     try {
@@ -251,18 +259,68 @@ function readConfigKeys(file: string, keys: string[]): Map<string, string> {
     return found;
 }
 
-function writeConfigKeys(file: string, values: Map<string, string>) {
-    if (values.size === 0) {
+/** @returns The `[jti, exp]` rows of `revoked_session`, none if the table is missing */
+function readRevokedSessions(file: string): [string, number][] {
+    const sqlite = new SQLiteShim();
+    try {
+        sqlite.open(file, { readOnly: true });
+        const tables = sqlite.Execute("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'revoked_session'");
+        if (tables.length === 0) {
+            return [];
+        }
+        return sqlite.Execute('SELECT jti, exp FROM revoked_session') as [string, number][];
+    } finally {
+        sqlite.close();
+    }
+}
+
+/**
+ * @param replaceRevoked Clear the imported `revoked_session` first, because the server's own list is the authority for
+ *   the session secret being carried over. Otherwise the server's rows are merged in, each keeping the later expiry.
+ */
+function writeServerState(
+    file: string,
+    values: Map<string, string>,
+    revoked: [string, number][],
+    { replaceRevoked }: { replaceRevoked: boolean }
+) {
+    if (values.size === 0 && revoked.length === 0 && !replaceRevoked) {
         return;
     }
     const sqlite = new SQLiteShim();
     try {
         sqlite.open(file);
-        for (const [key, value] of values) {
-            sqlite.ExecuteNonQuery('INSERT OR REPLACE INTO configs (`key`, `value`) VALUES (@key, @value)', {
-                '@key': configRowKey(key),
-                '@value': value
-            });
+        // One transaction: a commit per row makes a long revocation list slow
+        // to carry over, and a failure part-way leaves none of it written.
+        sqlite.ExecuteNonQuery('BEGIN');
+        try {
+            if (revoked.length > 0 || replaceRevoked) {
+                sqlite.ExecuteNonQuery(CREATE_REVOKED_SESSION_TABLE);
+                if (replaceRevoked) {
+                    sqlite.ExecuteNonQuery('DELETE FROM revoked_session');
+                }
+                for (const [jti, exp] of revoked) {
+                    sqlite.ExecuteNonQuery(
+                        'INSERT INTO revoked_session (jti, exp) VALUES (@jti, @exp) ' +
+                            'ON CONFLICT (jti) DO UPDATE SET exp = max(coalesce(exp, 0), coalesce(excluded.exp, 0))',
+                        { '@jti': jti, '@exp': exp }
+                    );
+                }
+            }
+            for (const [key, value] of values) {
+                sqlite.ExecuteNonQuery('INSERT OR REPLACE INTO configs (`key`, `value`) VALUES (@key, @value)', {
+                    '@key': configRowKey(key),
+                    '@value': value
+                });
+            }
+            sqlite.ExecuteNonQuery('COMMIT');
+        } catch (err) {
+            try {
+                sqlite.ExecuteNonQuery('ROLLBACK');
+            } catch {
+                // SQLite may already have rolled back; the error that caused it is the one to report.
+            }
+            throw err;
         }
         // Folds the WAL into the file so renaming the main file alone is enough.
         sqlite.Execute('PRAGMA wal_checkpoint(TRUNCATE)');
@@ -298,9 +356,11 @@ export async function applyPendingImport(databasePath: string, { keep = 1 }: { k
 
     const hadDatabase = existsSync(databasePath);
     let owned: Map<string, string> = new Map();
+    let revoked: [string, number][] = [];
     if (hadDatabase) {
         try {
             owned = readConfigKeys(databasePath, SERVER_OWNED_CONFIG_KEYS);
+            revoked = readRevokedSessions(databasePath);
         } catch (err) {
             log.warn('Could not read the server secrets from the current database', {
                 message: err instanceof Error ? err.message : String(err)
@@ -311,7 +371,7 @@ export async function applyPendingImport(databasePath: string, { keep = 1 }: { k
         await backupDatabaseBeforeStartup(databasePath, { keep: Math.max(1, keep) });
     }
 
-    writeConfigKeys(pending, owned);
+    writeServerState(pending, owned, revoked, { replaceRevoked: owned.has(SESSION_SECRET_CONFIG_KEY) });
 
     rmSync(`${databasePath}-wal`, { force: true });
     rmSync(`${databasePath}-shm`, { force: true });

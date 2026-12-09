@@ -231,6 +231,8 @@ describe('useVRCXUpdaterStore.checkForForkUpdate', () => {
         setActivePinia(createPinia());
         const store = useVRCXUpdaterStore();
         await flushPromises();
+        // Loading asks the server once which repository is in effect.
+        const callsAtLoad = globalThis.updateService.getUpdateInfo.mock.calls.length;
 
         expect(store.canSelfUpdate).toBe(false);
         expect(store.forkUpdateStatus).toBe('unsupported');
@@ -238,7 +240,7 @@ describe('useVRCXUpdaterStore.checkForForkUpdate', () => {
         await store.checkForForkUpdate({ force: true });
 
         expect(store.forkUpdateStatus).toBe('unsupported');
-        expect(globalThis.updateService.getUpdateInfo).not.toHaveBeenCalled();
+        expect(globalThis.updateService.getUpdateInfo).toHaveBeenCalledTimes(callsAtLoad);
         expect(globalThis.AppApi.DownloadUpdate).not.toHaveBeenCalled();
         delete window.electron.getCanSelfUpdate;
     });
@@ -271,5 +273,124 @@ describe('useVRCXUpdaterStore start-up announcement', () => {
         expect(store.changeLogDialog.visible).toBe(false);
         expect(store.whatsNewDialog.visible).toBeFalsy();
         expect(mocks.configRepository.setString).toHaveBeenCalledWith('VRCX_lastVRCXVersion', 'VRCX 2026.11.14');
+    });
+});
+
+describe('useVRCXUpdaterStore.setForkUpdateRepo', () => {
+    test('a write the server refuses shows an error and restores the previous repository', async () => {
+        mocks.configRepository.getString.mockImplementation((_key, defaultValue) =>
+            Promise.resolve(defaultValue ?? '')
+        );
+        mocks.configRepository.setString.mockResolvedValue(undefined);
+        globalThis.LINUX = false;
+        globalThis.AppApi = { GetVersion: vi.fn().mockResolvedValue('VRCX Headless 2026.11.14') };
+
+        setActivePinia(createPinia());
+        const store = useVRCXUpdaterStore();
+        await flushPromises();
+        vi.clearAllMocks();
+        const before = store.forkUpdateRepoUrl;
+        mocks.configRepository.setString.mockRejectedValue(new Error('Config key is read-only: VRCX_forkUpdateRepo'));
+
+        const saved = await store.setForkUpdateRepo('https://github.com/someone/elsewhere');
+
+        expect(saved).toBe(false);
+        expect(store.forkUpdateRepoUrl).toBe(before);
+        expect(mocks.toast.error).toHaveBeenCalledWith('message.vrcx_updater.fork_repo_refused');
+    });
+});
+
+describe('useVRCXUpdaterStore Check Now and the update repository', () => {
+    const defaultRepo = 'WentTheFox/VRCX-Headless';
+    const refusal = new Error('Config key is read-only: VRCX_forkUpdateRepo');
+
+    function inSyncInfo(repoLocked) {
+        return {
+            serverVersion: '20260718.11.0',
+            release: { tag: 'v20260718.11.0', assets: [] },
+            repo: defaultRepo,
+            repoLocked
+        };
+    }
+
+    async function loadStore() {
+        setActivePinia(createPinia());
+        const store = useVRCXUpdaterStore();
+        await flushPromises();
+        return store;
+    }
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mocks.configRepository.getString.mockImplementation((_key, defaultValue) =>
+            Promise.resolve(defaultValue ?? '')
+        );
+        mocks.configRepository.setString.mockImplementation((key) =>
+            key === 'VRCX_forkUpdateRepo' ? Promise.reject(refusal) : Promise.resolve(undefined)
+        );
+        globalThis.LINUX = true;
+        globalThis.AppApi = {
+            GetVersion: vi.fn().mockResolvedValue('VRCX Headless 20260718.11.0'),
+            DownloadUpdate: vi.fn().mockResolvedValue(undefined),
+            CheckUpdateProgress: vi.fn().mockResolvedValue(0)
+        };
+        window.electron = {
+            getArch: vi.fn().mockResolvedValue('x64'),
+            getNoUpdater: vi.fn().mockResolvedValue(false),
+            restartApp: vi.fn()
+        };
+        globalThis.updateService = { getUpdateInfo: vi.fn().mockResolvedValue(inSyncInfo(true)) };
+    });
+
+    afterAll(() => {
+        globalThis.LINUX = false;
+        delete globalThis.updateService;
+        delete window.electron;
+    });
+
+    test('with the field unchanged, runs the check against a server that refuses the write, with no error toast', async () => {
+        const store = await loadStore();
+
+        await store.checkForForkUpdate({ force: true, repoInput: store.forkUpdateRepoUrl });
+
+        expect(mocks.configRepository.setString).not.toHaveBeenCalledWith('VRCX_forkUpdateRepo', expect.anything());
+        expect(globalThis.updateService.getUpdateInfo).toHaveBeenCalledWith({ force: true });
+        expect(store.forkUpdateStatus).toBe('in-sync');
+        expect(mocks.toast.error).not.toHaveBeenCalled();
+    });
+
+    test('asks the server first when loading could not learn whether the repository is locked', async () => {
+        globalThis.updateService.getUpdateInfo.mockRejectedValueOnce(new Error('offline'));
+        const store = await loadStore();
+
+        await store.checkForForkUpdate({ force: true, repoInput: 'https://github.com/someone/elsewhere' });
+
+        expect(store.forkUpdateRepoLocked).toBe(true);
+        expect(mocks.configRepository.setString).not.toHaveBeenCalledWith('VRCX_forkUpdateRepo', expect.anything());
+        expect(store.forkUpdateStatus).toBe('in-sync');
+        expect(mocks.toast.error).not.toHaveBeenCalled();
+    });
+
+    test('shows the locked server repository, not a stored value the server ignores', async () => {
+        mocks.configRepository.getString.mockImplementation((key, defaultValue) =>
+            Promise.resolve(key === 'VRCX_forkUpdateRepo' ? 'someone/elsewhere' : (defaultValue ?? ''))
+        );
+
+        const store = await loadStore();
+
+        expect(store.forkUpdateRepoLocked).toBe(true);
+        expect(store.forkUpdateRepoUrl).toBe(`https://github.com/${defaultRepo}`);
+    });
+
+    test('on a server that lets clients choose, writes only a repository that differs from the one in effect', async () => {
+        mocks.configRepository.setString.mockResolvedValue(undefined);
+        globalThis.updateService.getUpdateInfo.mockResolvedValue(inSyncInfo(false));
+        const store = await loadStore();
+
+        await store.checkForForkUpdate({ force: true, repoInput: store.forkUpdateRepoUrl });
+        expect(mocks.configRepository.setString).not.toHaveBeenCalledWith('VRCX_forkUpdateRepo', expect.anything());
+
+        await store.checkForForkUpdate({ force: true, repoInput: 'https://github.com/someone/elsewhere' });
+        expect(mocks.configRepository.setString).toHaveBeenCalledWith('VRCX_forkUpdateRepo', 'someone/elsewhere');
     });
 });

@@ -16,11 +16,51 @@
  * `Error` object instead would be swallowed: `$throw` in
  * `src/services/request.js` does `typeof error === 'string' ? error :
  * JSON.stringify(error)`, and an Error stringifies to `{}`.
+ *
+ * Responses also feed the server's caches of users, worlds, avatars and groups
+ * and its Discord-id table, but only those fetched from the VRChat API origin
+ * the server uses (`vrchat-origin.ts`) without leaving it on any hop: a
+ * client's request can reach any host, which could otherwise plant
+ * rows that every client and the public API then read.
  */
 import { recordFromResponseBody } from '../discord-ids.ts';
 import { recordFromResponse as recordEntityFromResponse } from '../entity-cache.ts';
 import { recordFromResponse as recordUserFromResponse } from '../user-cache.ts';
 import { log } from '../log.ts';
+import type { ExecutePolicy } from '../rpc-access.ts';
+import { NO_SAVED_PASSWORD, PASSWORD_PLACEHOLDER } from '../saved-credentials.ts';
+import { vrchatApiOrigin } from '../vrchat-origin.ts';
+
+type ExecuteResult = { Item1: number; Item2: string };
+
+/**
+ * What `#send` learnt about the request it made: the URL of the last hop, and
+ * whether every hop went to the VRChat API origin.
+ */
+type SendOutcome = {
+    result: ExecuteResult;
+    finalUrl: string;
+    stayedOnOrigin: boolean;
+    /** Whether the request went without the jar's `auth` cookie and no response set a new one. */
+    sessionNotSent: boolean;
+};
+
+/**
+ * Cookies a client's login with a typed password goes without, as upstream
+ * clears the cookies before it logs in. VRChat answers `auth/user` from the
+ * session cookie and ignores the Basic header when one is sent, so with the
+ * jar's session attached the login would land in whichever account the jar
+ * holds: adding an account while signed in as another would not switch.
+ */
+const PASSWORD_LOGIN_OMITTED_COOKIES = ['auth', 'twoFactorAuth'];
+
+/**
+ * What a saved-account login goes without when the jar is signed in as
+ * another account (or as no one the shim knows), so the click switches
+ * accounts. The device's `twoFactorAuth` cookie stays, as it does for
+ * upstream's saved-account login.
+ */
+const SWITCH_LOGIN_OMITTED_COOKIES = ['auth'];
 
 /** Matches Dotnet/WebApi.cs:86. */
 const MAX_REDIRECTS = 20;
@@ -31,6 +71,56 @@ const MAX_REDIRECTS = 20;
  * rather than silently doing the wrong thing.
  */
 const UPLOAD_FLAGS = ['uploadImage', 'uploadImageLegacy', 'uploadImagePrint', 'uploadFilePUT'];
+
+/**
+ * A `Basic` header's username and password, decoded as upstream encodes them
+ * (`btoa` of the URI-encoded `username:password`, `src/stores/auth.js`'s
+ * `authLogin`).
+ */
+function decodeBasic(value: unknown): { username: string; password: string } | null {
+    const match = typeof value === 'string' ? /^Basic\s+(\S+)$/i.exec(value) : null;
+    if (!match) {
+        return null;
+    }
+    try {
+        const decoded = atob(match[1]);
+        const colon = decoded.indexOf(':');
+        if (colon < 0) {
+            return null;
+        }
+        return {
+            username: decodeURIComponent(decoded.slice(0, colon)),
+            password: decodeURIComponent(decoded.slice(colon + 1))
+        };
+    } catch {
+        return null;
+    }
+}
+
+/** The username of a `Basic` header whose password is the saved-password placeholder. */
+function placeholderLoginUser(value: string): string | null {
+    const login = decodeBasic(value);
+    return login?.password === PASSWORD_PLACEHOLDER ? login.username : null;
+}
+
+function authorizationOf(headers: Record<string, unknown>): unknown {
+    const key = Object.keys(headers).find((name) => name.toLowerCase() === 'authorization');
+    return key === undefined ? undefined : headers[key];
+}
+
+function isAuthUserGet(options: Record<string, any>): boolean {
+    const url = URL.parse(String(options.url));
+    return !!url && String(options.method ?? 'GET').toUpperCase() === 'GET' && /\/auth\/user\/?$/.test(url.pathname);
+}
+
+/** The username and password of a client's `auth/user` login with a password it typed (not the placeholder). */
+function typedPasswordLogin(options: Record<string, any>, headers: Record<string, unknown>) {
+    if (!isAuthUserGet(options)) {
+        return null;
+    }
+    const login = decodeBasic(authorizationOf(headers));
+    return login && login.password && login.password !== PASSWORD_PLACEHOLDER ? login : null;
+}
 
 function parseHeaders(headers: unknown): Record<string, string> {
     if (!headers || typeof headers !== 'object') {
@@ -69,13 +159,23 @@ export function describeFetchError(err: any): string {
 export class WebApiShim {
     #cookies: import('../cookies.ts').CookieStore;
     #userAgent: string;
+    /**
+     * The account the jar's session belongs to, from the last `auth/user`
+     * answer that named one, or null once the session may have changed since.
+     */
+    #sessionUser: { origin: string; id: string } | null = null;
 
     constructor({ cookies, userAgent }: { cookies: import('../cookies.ts').CookieStore; userAgent: string }) {
         this.#cookies = cookies;
         this.#userAgent = userAgent;
     }
 
-    async Execute(options: Record<string, any>): Promise<{ Item1: number; Item2: string }> {
+    /**
+     * @param rpcPolicy Given for a client's call over RPC only: it decides
+     *   where each hop may go, and completes a login that carries the
+     *   saved-password placeholder
+     */
+    async Execute(options: Record<string, any>, rpcPolicy?: ExecutePolicy): Promise<ExecuteResult> {
         try {
             const upload = UPLOAD_FLAGS.find((flag) => options?.[flag]);
             if (upload) {
@@ -85,10 +185,44 @@ export class WebApiShim {
                     Item2: `${upload} is not supported by the headless server yet`
                 };
             }
-            return this.#observe(options, await this.#send(options));
+            const { result, finalUrl, stayedOnOrigin, sessionNotSent } = await this.#send(options, rpcPolicy);
+            if (!sessionNotSent) {
+                this.#noteSessionUser(options, result, finalUrl);
+            }
+            const apiOrigin = vrchatApiOrigin();
+            const trusted = stayedOnOrigin && apiOrigin !== null && URL.parse(finalUrl)?.origin === apiOrigin;
+            return this.#observe(options, result, { finalUrl, trusted });
         } catch (err) {
             // Mirrors the catch-all at Dotnet/WebApi.cs:499.
             return { Item1: -1, Item2: describeFetchError(err) };
+        }
+    }
+
+    /**
+     * Remembers whose session the jar holds from a `GET auth/user` that
+     * answered with a user id.
+     */
+    #noteSessionUser(options: Record<string, any>, result: ExecuteResult, finalUrl: string) {
+        const origin = URL.parse(finalUrl)?.origin;
+        if (!origin || !isAuthUserGet({ ...options, url: finalUrl })) {
+            return;
+        }
+        if (result.Item1 === 401) {
+            // The session ended at VRChat: a saved-account click must not
+            // send its dead cookie as if it were still that account's.
+            this.#sessionUser = null;
+            return;
+        }
+        if (result.Item1 !== 200) {
+            return;
+        }
+        try {
+            const id = JSON.parse(result.Item2)?.id;
+            if (typeof id === 'string' && id) {
+                this.#sessionUser = { origin, id };
+            }
+        } catch {
+            // not a user
         }
     }
 
@@ -111,10 +245,12 @@ export class WebApiShim {
     SetCookies(blob: string) {
         this.#cookies.deserialize(blob);
         this.#cookies.save();
+        this.#sessionUser = null;
     }
 
     ClearCookies() {
         this.#cookies.clear();
+        this.#sessionUser = null;
     }
 
     /**
@@ -146,22 +282,32 @@ export class WebApiShim {
         return this.#userAgent;
     }
 
-    async #send(options: Record<string, any>): Promise<{ Item1: number; Item2: string }> {
+    async #send(options: Record<string, any>, rpcPolicy?: ExecutePolicy): Promise<SendOutcome> {
+        const refused = (result: ExecuteResult): SendOutcome => ({
+            result,
+            finalUrl: String(options.url),
+            stayedOnOrigin: false,
+            sessionNotSent: true
+        });
         const method = String(options.method ?? 'GET').toUpperCase();
         const headers = parseHeaders(options.headers);
 
         const userAgent = this.#userAgentFor(options.url);
         if (userAgent === null) {
-            return {
+            return refused({
                 Item1: -1,
                 Item2: 'Avatar database lookups are disabled: api.avtrdb.com requires a contact in the User-Agent. Set AVTRDB_CONTACT on the server (email, Discord or URL).'
-            };
+            });
         }
 
         const outgoing: Record<string, string> = { 'User-Agent': userAgent };
         let contentType = null;
         for (const [key, value] of Object.entries(headers)) {
             if (value === undefined || value === null) {
+                continue;
+            }
+            // The jar is the only source of cookies; upstream never sends its own.
+            if (rpcPolicy && key.toLowerCase() === 'cookie') {
                 continue;
             }
             // Dotnet/WebApi.cs:445 — Content-Type belongs on the body, not the
@@ -182,9 +328,54 @@ export class WebApiShim {
         let url = String(options.url);
         let redirects = 0;
 
+        // The origin a substituted password may be sent to; other hops go without it.
+        let savedPasswordOrigin: string | null = null;
+        let authorizationKey: string | null = null;
+        // The jar keeps whatever session the login's answer sets, as it does
+        // for the server's own login: a client's login switches the account.
+        let omittedCookies: string[] = [];
+        if (rpcPolicy) {
+            authorizationKey = Object.keys(outgoing).find((key) => key.toLowerCase() === 'authorization') ?? null;
+            const username = authorizationKey ? placeholderLoginUser(outgoing[authorizationKey]) : null;
+            if (username !== null) {
+                const origin = URL.parse(url)?.origin ?? null;
+                const saved = origin ? await rpcPolicy.substitutePassword(username, origin) : null;
+                if (!saved) {
+                    return refused({ Item1: -1, Item2: NO_SAVED_PASSWORD });
+                }
+                outgoing[authorizationKey] =
+                    `Basic ${btoa(`${encodeURIComponent(username)}:${encodeURIComponent(saved.password)}`)}`;
+                savedPasswordOrigin = origin;
+                const sameAccount =
+                    saved.userId !== null &&
+                    this.#sessionUser?.origin === origin &&
+                    this.#sessionUser.id === saved.userId;
+                if (!sameAccount) {
+                    omittedCookies = SWITCH_LOGIN_OMITTED_COOKIES;
+                }
+            } else if (typedPasswordLogin(options, headers)) {
+                omittedCookies = PASSWORD_LOGIN_OMITTED_COOKIES;
+            }
+        }
+        let sessionNotSent = omittedCookies.includes('auth');
+
+        const apiOrigin = vrchatApiOrigin();
+        let stayedOnOrigin = true;
+
         for (;;) {
-            const cookieHeader = this.#cookies.headerFor(url);
+            // Every hop, so a redirect cannot take a client's request where its first URL may not go.
+            const refusal = rpcPolicy?.checkUrl(url);
+            if (refusal) {
+                return refused({ Item1: -1, Item2: refusal });
+            }
+            // Once a hop leaves the origin, a redirect back cannot vouch for
+            // what the other host chose to send there.
+            stayedOnOrigin &&= apiOrigin !== null && URL.parse(url)?.origin === apiOrigin;
+            const cookieHeader = this.#cookies.headerFor(url, omittedCookies);
             const requestHeaders = { ...outgoing };
+            if (savedPasswordOrigin && URL.parse(url)?.origin !== savedPasswordOrigin) {
+                delete requestHeaders[authorizationKey];
+            }
             if (cookieHeader) {
                 requestHeaders.Cookie = cookieHeader;
             }
@@ -199,9 +390,15 @@ export class WebApiShim {
             });
 
             const setCookie = response.headers.getSetCookie?.() ?? [];
+            const authBefore = this.#cookies.valueFor(url, 'auth');
             if (setCookie.length > 0) {
                 this.#cookies.store(setCookie, url);
                 this.#cookies.save();
+            }
+            if (this.#cookies.valueFor(url, 'auth') !== authBefore) {
+                // A new session, perhaps waiting for a second factor: its user is known once `auth/user` names it.
+                this.#sessionUser = null;
+                sessionNotSent = false;
             }
 
             const location = response.headers.get('location');
@@ -212,11 +409,11 @@ export class WebApiShim {
                 continue;
             }
 
-            return await this.#readBody(response);
+            return { result: await this.#readBody(response), finalUrl: url, stayedOnOrigin, sessionNotSent };
         }
     }
 
-    async #readBody(response: Response): Promise<{ Item1: number; Item2: string }> {
+    async #readBody(response: Response): Promise<ExecuteResult> {
         const responseContentType = response.headers.get('content-type') ?? '';
 
         if (responseContentType.includes('image/') || responseContentType.includes('application/octet-stream')) {
@@ -229,22 +426,30 @@ export class WebApiShim {
             };
         }
 
-        const text = await response.text();
-        // Side channel: remember any Discord id VRChat shows us (server-owned
-        // `discord_ids` table). Fire-and-forget; never affects the response.
-        recordFromResponseBody(text);
-        return { Item1: response.status, Item2: text };
+        return { Item1: response.status, Item2: await response.text() };
     }
 
     /**
      * Side channels for the persistent caches (`user-cache.ts`,
-     * `entity-cache.ts`), run on the final result of every `Execute`. Kept out
-     * of `#readBody` because they need the request (to tell `users/{id}` from
-     * `worlds/{id}`, or either from any other JSON).
+     * `entity-cache.ts`) and the Discord-id table (`discord-ids.ts`), run on
+     * the final result of every `Execute`. Only a response that came from the
+     * VRChat API origin on every hop is `trusted`; any other host could
+     * answer `users/usr_…` with a user of its own making. The caches classify
+     * the URL actually fetched, not the one asked for. Fire-and-forget; never
+     * affects the response.
      */
-    #observe(options: Record<string, any>, result: { Item1: number; Item2: string }) {
-        recordUserFromResponse(options, result);
-        recordEntityFromResponse(options, result);
+    #observe(
+        options: Record<string, any>,
+        result: ExecuteResult,
+        { finalUrl, trusted }: { finalUrl: string; trusted: boolean }
+    ): ExecuteResult {
+        if (!trusted) {
+            return result;
+        }
+        const fetched = { ...options, url: finalUrl };
+        recordUserFromResponse(fetched, result);
+        recordEntityFromResponse(fetched, result);
+        recordFromResponseBody(result.Item2);
         return result;
     }
 }

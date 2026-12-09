@@ -53,7 +53,7 @@
                     "retry": "Retry",
                     "check_now": "Check Now",
                     "repo": "Update from GitHub repository",
-                    "repo_locked": "Set by the server (VRCX_UPDATE_REPO) and can't be changed here.",
+                    "repo_locked": "Set by the server's operator (VRCX_UPDATE_REPO) and can't be changed here.",
                     "unsupported": "Self-update isn't available: this isn't an installed build (on Linux, it only works when running from the AppImage)."
                 },
                 "application": {
@@ -203,6 +203,7 @@
     "message": {
         "vrcx_updater": {
             "fork_repo_invalid": "Enter a GitHub repository URL like https://github.com/owner/repo",
+            "fork_repo_refused": "The server didn't save the update repository: {message}",
             "fork_check_failed": "Couldn't check for a fork update: {message}",
             "fork_mismatch": "This client ({client}) doesn't match the connected server ({server}) and couldn't be updated automatically — this may cause issues until it's updated manually.",
             "fork_install_failed": "Fork update failed: {message} — the client version may now be mismatched with the server."

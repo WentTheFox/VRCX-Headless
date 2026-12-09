@@ -53,8 +53,11 @@ export function installGroupInstanceRelay(webApiInstance: import('./shims/webapi
     }
     (webApiInstance as any).__vrcxGroupInstanceRelayPatched = true;
     const originalExecute = webApiInstance.Execute.bind(webApiInstance);
-    webApiInstance.Execute = async (options) => {
-        const result = await originalExecute(options);
+    // Every argument goes through: a client's Execute carries its RPC policy
+    // second, and dropping it would run the client's request as the server's.
+    webApiInstance.Execute = async (...args) => {
+        const result = await originalExecute(...args);
+        const [options] = args;
         if (
             result.Item1 !== -1 &&
             typeof options?.url === 'string' &&

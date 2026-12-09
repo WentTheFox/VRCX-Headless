@@ -131,7 +131,7 @@ game-log forwarding. Instance ids are deliberately not exposed.
 server's in-memory user cache; VRChat is never queried. The list form takes up
 to 50 ids and returns `{ users: { <id>: {…} }, missing: [ids not cached] }`; the
 single form resolves a user in this order: in-memory cache, then the persistent `public_user_cache` table (server-owned,
-like `discord_ids`; it holds the full user objects the server has seen, written from every VRChat response, but the
+like `discord_ids`; it holds the full user objects the server has seen, written from VRChat responses only, but the
 API only ever returns the four fields above; rows under 24 h old are used as is), then a live VRChat
 `users/{id}` fetch which is stored in that table (needs a logged-in server; concurrent requests share one fetch and a
 failure is not retried for 5 minutes). A stale row is served if VRChat fails. `404` if none has the user.
@@ -175,7 +175,8 @@ Your friend list from the server's in-memory friend store; VRChat is never queri
 
 `/me`, `/users` and `/friends` entries carry `discordId`: the user's Discord user id, or `null`. VRChat only
 returns it for users who linked Discord and allow it to be shown, so many users stay `null`. The server records
-every id it sees in any VRChat response (`server/src/discord-ids.ts`) into a server-owned `discord_ids` table
+every id it sees in a VRChat response (`server/src/discord-ids.ts`; learned from VRChat responses only: a response
+from another host, or one that left VRChat's API origin on a redirect, is ignored) into a server-owned `discord_ids` table
 (`user_id`, `discord_id`, `first_seen`, `last_seen`; global, additive, ignored by the desktop app), so the id
 survives restarts and is returned even for users no longer in the cache. A user who later unlinks Discord keeps
 their last known id. Nothing extra is fetched from VRChat.

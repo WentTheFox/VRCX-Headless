@@ -76,8 +76,8 @@ This is headless mode. The Electron client also has a **local mode** (`VRCX_Desk
 | VRChat REST API + cookie jar | **server** | Credentials never reach a client |
 | VRChat pipeline WebSocket | **server** | Frames re-broadcast to clients verbatim |
 | Polling daemon (`updateLoop`) | **server** | Runs once, not per client |
-| Settings (`configRepository`) | **server** | Shared across devices; small device-local allowlist |
-| Served web client bundle | **server**, installed at runtime | `server/src/web-bundle.ts` pulls a newer PATCH's bundle from release assets; the image's `build/html-web` is the fallback (§9) |
+| Settings (`configRepository`) | **server** | Shared across devices; the server's own keys are hidden from clients (`server/src/rpc-access.ts`) |
+| Served web client bundle | **server**, installed at runtime | `server/src/web-bundle.ts` pulls a newer PATCH's bundle from release assets and serves only a bundle of the server's own MINOR; the image's `build/html-web` is the fallback (§9) |
 | Rendering, dialogs, search, dashboards | **client** | |
 | Game log, VR overlay, Discord RPC, registry, screenshots, game launch | **desktop client** | Provided to the server over the agent channel |
 | `VRCXStorage` (`VRCX.json`) | **desktop client** | Machine-local (window geometry etc.) |
@@ -145,7 +145,7 @@ A behavioural port of `Dotnet/SQLite.cs` onto `node:sqlite` (`server/test/sqlite
 | **Unknown named parameters are ignored** | System.Data.SQLite allows them; `node:sqlite` throws | `setAllowUnknownNamedParameters(true)` |
 | **Error text is SQLite's own** | `handleSQLiteError` string-matches it | no wrapping |
 
-Parameters are coerced (`undefined`→null, `boolean`→0/1, `Date`→`toJSON()`, anything else throws). PRAGMAs mirror `SQLite.cs`: `locking_mode=NORMAL`, `busy_timeout=5000`, `journal_mode=WAL`.
+Parameters are coerced (`undefined`→null, `boolean`→0/1, `Date`→`toJSON()`, anything else throws). PRAGMAs mirror `SQLite.cs`: `locking_mode=NORMAL`, `busy_timeout=5000`, `journal_mode=WAL`; plus `synchronous=FULL`, set explicitly although it is the build's default, so an acknowledged write survives a power loss.
 
 `window.SQLite` sits behind a time-slicer (`server/src/shims/sqlite-pacer.ts`), because `node:sqlite` runs synchronously and an upstream loop of un-awaited writes would hold the event loop for seconds. Statements run at once until the current turn has used 50 ms, then queue and run in 50 ms slices. A transaction belongs to the `database` facade call that issued its `BEGIN` (an `AsyncLocalStorage` scope from `scopeDatabaseCalls`, installed in `server/src/db.ts`): its owner's statements run uncut, everyone else's wait until it closes, and an owner silent for 5 s while others wait is rolled back. Server code holding `handle.sqlite` directly stays synchronous. `serve`, `pipeline` and `login` flush the queue (`flushPacedSQLite`) before closing.
 
@@ -203,7 +203,7 @@ Where the split happens; inspect these on every upstream sync.
 | SQL transport | `src/services/sqlite.js` (only `window.SQLite` caller) | `node:sqlite` via `server/src/shims/sqlite.ts` | unused (DB/config are proxied) | unused |
 | DB repository | `src/services/database/index.js` (~190 methods) | unmodified; `server/src/feed-dedup.ts` wraps the feed writes, `addFriendLogHistory` and `groupChange` notifications with a near-duplicate check that tells the server's write from each client's (`X-Vrcx-Client`, `server/src/rpc-caller.ts`) | `Proxy` → `rpc('db', …)`, `client-web/shims/database.ts` | same over IPC, `client-desktop/shims/database.ts`, chosen by `database-dispatch.js` (local mode keeps upstream's module) |
 | Config KV | `src/services/config.js` | unmodified | RPC + write-through cache, `client-web/shims/config.ts` | same, `client-desktop/shims/config.ts`, via `config-dispatch.js` |
-| VRChat HTTP | `src/services/webapi.js` (only `window.WebApi` caller) | `fetch` + tough-cookie | proxied via the server's `webapi` RPC target, `client-web/shims/webapi-target.ts` | same, `client-desktop/shims/webapi-target.ts` |
+| VRChat HTTP | `src/services/webapi.js` (only `window.WebApi` caller) | `fetch` + tough-cookie | proxied via the server's `webapi` RPC target, `Execute` only, `client-web/shims/webapi-target.ts` | same, `client-desktop/shims/webapi-target.ts` |
 | Pipeline WS | `src/services/websocket.js` (`handlePipeline`) | unmodified, the account's only pipeline connection | `/api/stream` via an `AppDebug.websocketDomain` override (`client-web/bootstrap.ts`) | `client-desktop/shims/pipeline-relay.ts` swaps `window.WebSocket` for a relay; `src-electron/serverConnection.js` holds the real `/api/stream` socket (the renderer can't send its `Authorization` header). A second, direct VRChat connection would invalidate the server's session |
 | Daemon | `src/stores/updateLoop.js` | VRChat-API polling runs here only | no-op, `client-web/shims/update-loop.ts` | in headless mode `client-desktop/shims/update-loop.ts` (via `update-loop-dispatch.js`; local mode keeps upstream's loop) runs only the local checks upstream gates on `LINUX` (game/SteamVR running, `LogWatcher.GetLogLines`, `vrInit`) |
 | Native globals | `src/plugins/interopApi.js` | n/a | `WEB` branch calls `installWebGlobals()` (`client-web/shims/install-globals.ts`) | Electron branch calls `installDesktopGlobals()` (`client-desktop/shims/install-globals.ts`): in headless mode RPC `WebApi`, no `SQLite`, pipeline relay; in local mode nothing, upstream's lines stand; `AppApi` etc. stay native |
@@ -262,7 +262,7 @@ pnpm run vrcx:bump <tag>                   # e.g. v2026.07.18, or origin/master 
 
 1. **A patch that no longer applies.** Re-apply its intent (its commit message) to upstream's new code. If upstream now does the same thing, drop the patch (`git -C vrcx am --skip`) and say so in the sync commit.
 2. **An overlay file upstream now ships too.** `vrcx:apply` refuses to replace an upstream file: rename the fork's file, or move the change into a patch.
-3. **`src/services/database/**` and `src/services/config.js`** have no patches; needing one means invariant 1 was broken.
+3. **`src/services/database/**` and `src/services/config.js`** have no patches; needing one means invariant 1 was broken. The one exception is `security/parameterise-user-queries`, which binds values upstream put into SQL text and changes no call site.
 4. **The CefSharp client** needs nothing: it is upstream's and unbuilt.
 
 ### 6.2 Change-detection checklist
@@ -287,6 +287,7 @@ These break the split *without* a patch conflict. Check every one. Run them in `
 - [ ] **New npm dependency in the server's closure?** Add it to `server/package.json` *and* `vrcx/package.json` (a patch); `node server/scripts/check-deps.ts` catches mismatches. Then `pnpm install` and commit `pnpm-lock.yaml`.
 - [ ] **New browser global at module or store-setup scope?** Fails at import time in Node (§3.7).
 - [ ] **A `database.*` method takes or returns a `Map`/`Set`, or a call passes `undefined` before another argument?** `server/src/rpc-codec.ts` tags these three (`server/test/rpc-seam-contract.test.ts`). Anything else JSON loses (a `Date`, binary, class instances) needs a decision.
+- [ ] **A new `${…}` in `src/services/database/` that reaches SQL text** fails `server/test/db-interpolation-contract.test.ts`: bind it in `patches/security/parameterise-user-queries.patch`, or, for a value the method escapes itself and no client can pass unchecked, add a reviewed entry. When upstream takes the patch, the sync drops it and the server's RPC argument checks stay.
 - [ ] **Regenerate `UPSTREAM_CHANGELOG.md`** with `pnpm run upstream-changelog` (set `GITHUB_TOKEN`) and commit it with the sync, or the Change Log dialog lacks the new upstream release.
 - [ ] **`Version` changed?** Nothing to do: the release planner restarts at `<new Version>.1.0` itself (§10).
 
@@ -312,7 +313,7 @@ pnpm run server -- migrate --db=<copy>    # "Already at version N" or a clean mi
 pnpm run server -- tables --db=<copy>
 ```
 
-Optionally diff its `sqlite_schema` against a fresh `migrate --create --user=<usr_...>`. Expect only `DEFAULT` clauses on columns upstream added with `ALTER TABLE`, and server-created tables (`cookies`, `notification_delivery`, `public_user_cache`, `entity_cache`).
+Optionally diff its `sqlite_schema` against a fresh `migrate --create --user=<usr_...>`. Expect only `DEFAULT` clauses on columns upstream added with `ALTER TABLE`, and server-created tables (`cookies`, `notification_delivery`, `public_user_cache`, `entity_cache`, `revoked_session`).
 
 ---
 
@@ -341,7 +342,7 @@ Environment: `VRCX_DATABASE`, `VRCX_DATA_DIR`, `VRCX_LOG_LEVEL` (`debug|info|war
 
 `--user` is needed only to create tables for an account the database has never seen; `login` does it automatically.
 
-**Credentials are stored as upstream stores them:** without a primary password, `savedCredentials` holds the password in plaintext (`src/stores/auth.js`). Don't "fix" it here. Treat `VRCX.sqlite3` as a secret.
+**Credentials are stored as upstream stores them, and never sent to a client (`server/src/saved-credentials.ts`):** without a primary password, `savedCredentials` holds the password in plaintext (`src/stores/auth.js`). Don't "fix" it here. Treat `VRCX.sqlite3` as a secret.
 
 ---
 

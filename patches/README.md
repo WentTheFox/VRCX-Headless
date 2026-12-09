@@ -59,5 +59,6 @@ The fork's English strings live in `overlay/src/localization/fork/en.json`, laid
 - `friends-and-users/`: Add a patch here when it changes friend sync, presence, the friend log, the sidebar, the user dialog or avatar lookups.
 - `current-instance/`: Add a patch here when it changes the Current Instance page or the instance card it shares with the profile tab (drift test: `src/components/__tests__/instanceCardDrift.test.js`).
 - `activity/`: Add a patch here when it changes the Activity tab's sessions, caches or counting.
+- `security/`: Add a patch here when it closes a security hole in upstream's own code. Offer it upstream, and drop it at the sync after upstream takes it.
 - `other-features/`: Add a patch here only when it fits no other topic.
 - `upstream-test-fixes/`: Add a patch here when it only makes upstream's own tests pass at the pinned commit (no fork logic). Upstream's formatting is never fixed (AGENTS.md §2, invariant 7).

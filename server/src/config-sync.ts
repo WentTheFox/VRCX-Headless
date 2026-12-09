@@ -6,11 +6,13 @@
  * call and the `?client=` query on its stream socket; both carry the same
  * per-instance id the client generated, so the writer is skipped.
  *
- * Only writes that went through `/api/rpc` are relayed. The device-local keys
- * never reach the server (see the client config shims), and the server's own
- * writes are not settings changes.
+ * Only writes that went through `/api/rpc` are relayed; the server's own
+ * writes are not settings changes. A frame never carries what a client could
+ * not read: server-only keys and writes the server ignored send none, and a
+ * saved-login change is sent without its value, so clients re-read it.
  */
 
+import { checkConfigWrite, isServerOnlyKey, normalizeConfigKey } from './rpc-access.ts';
 import { decodeRpcValue } from './rpc-codec.ts';
 
 export const CONFIG_CHANGED_TYPE = 'vrcx-headless-config-changed';
@@ -23,6 +25,9 @@ const WRITE_METHODS = new Set(['setString', 'setBool', 'setInt', 'setFloat', 'se
  * every other window ask for a reload over a value it is about to compute itself.
  */
 const DERIVED_KEY_PREFIXES = ['VRCX_currentUserGroups_'];
+
+/** Its value holds passwords, so clients re-read it rather than receive it. */
+const SAVED_CREDENTIALS_KEY = normalizeConfigKey('savedCredentials');
 
 /** Past this size the value is left out and clients re-read the key instead. */
 const MAX_INLINE_VALUE_BYTES = 64 * 1024;
@@ -56,12 +61,15 @@ export function configChangeFrame(
     if (DERIVED_KEY_PREFIXES.some((prefix) => key.startsWith(prefix))) {
         return null;
     }
+    if (isServerOnlyKey(key) || checkConfigWrite(request.method, key) !== 'allow') {
+        return null;
+    }
     const frame: { type: string; key: string; method: string; value?: unknown } = {
         type: CONFIG_CHANGED_TYPE,
         key,
         method: request.method
     };
-    if (request.method !== 'remove' && value !== undefined) {
+    if (request.method !== 'remove' && value !== undefined && normalizeConfigKey(key) !== SAVED_CREDENTIALS_KEY) {
         const serialized = JSON.stringify(value);
         if (serialized !== undefined && Buffer.byteLength(serialized) <= MAX_INLINE_VALUE_BYTES) {
             frame.value = value;

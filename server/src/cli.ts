@@ -29,6 +29,7 @@ import { acquireLock, installLockReleaseOnExit, isLocked, releaseLock, waitForFo
 import { log } from './log.ts';
 import { resolveDatabasePath } from './paths.ts';
 import { ask, askHidden } from './prompt.ts';
+import { warnPrimaryPasswordStored } from './rpc-access.ts';
 import {
     loginWithCredentials,
     logoutSession,
@@ -42,7 +43,8 @@ import {
 import { fenceSQLite, flushPacedSQLite } from './shims/sqlite.ts';
 import { generateTotpSecret, totpProvisioningUri, verifyTotpCode } from './totp.ts';
 import { checkForUpdate } from './update-check.ts';
-import { assertUpdateRepoEnv } from './update-release.ts';
+import { publicOriginFromEnv } from './request-origin.ts';
+import { assertUpdateRepoEnv, warnIgnoredUpdateRepo } from './update-release.ts';
 import { checkForWebBundleUpdate } from './web-bundle.ts';
 import { installWebApi } from './webapi-init.ts';
 import { userRequest } from '../../vrcx/src/api';
@@ -132,7 +134,8 @@ Options:
                         terminates TLS in front of \`serve\` (nginx, Caddy, …)
                         — without it, the session cookie never gets the
                         \`Secure\` flag in that deployment, since \`serve\`'s
-                        own listener genuinely is plain HTTP
+                        own listener genuinely is plain HTTP. Also trusts
+                        X-Forwarded-Host for the browser Origin check
 
 Environment:
   VRCX_DATABASE        Absolute path to VRCX.sqlite3
@@ -152,7 +155,9 @@ Environment:
                        Base32 TOTP secret for \`serve\`, instead of \`setup-totp\`
   VRCX_SERVER_HOST     HTTP/WS bind address                (default: 0.0.0.0)
   VRCX_SERVER_PORT     HTTP/WS bind port                   (default: 9000)
-  VRCX_UPDATE_REPO     GitHub repo clients update from; locks the setting
+  VRCX_UPDATE_REPO     GitHub repo clients update from (default: this fork)
+  VRCX_ALLOW_CLIENT_UPDATE_REPO
+                       1 lets clients choose the update repo in Settings
   VRCX_WEB_BUNDLE_UPDATE
                        0 disables the automatic web client bundle update
                        (default: on); \`update-web-bundle\` still works
@@ -160,6 +165,10 @@ Environment:
   VRCX_SERVER_TLS_KEY  PEM private key file, instead of --tls-key
   VRCX_SERVER_TRUST_PROXY
                        1 to trust X-Forwarded-Proto, instead of --trust-proxy
+  VRCX_PUBLIC_ORIGIN   The URL browsers use to reach \`serve\` (e.g.
+                       https://vrcx.example.org). Browsers send no
+                       Sec-Fetch-Site over plain HTTP except to localhost;
+                       there, set it when a reverse proxy rewrites Host
   VRCX_OIDC_ISSUER     OpenID Connect provider URL (e.g. https://id.example.com);
                        turns on "Sign in with ...", which REPLACES the TOTP code
   VRCX_OIDC_CLIENT_ID  Its public (PKCE) client's ID
@@ -485,9 +494,9 @@ async function main() {
     }
 
     if (command === 'update-web-bundle') {
-        // Same config path as `serve`'s automatic check (it reads the shared
-        // VRCX_forkUpdateRepo setting when VRCX_UPDATE_REPO is unset), so the
-        // database has to be open.
+        // Same config path as `serve`'s automatic check (with
+        // VRCX_ALLOW_CLIENT_UPDATE_REPO=1 it reads the shared
+        // VRCX_forkUpdateRepo setting), so the database has to be open.
         const handle = await openDatabase({ ...openOptions, create: false });
         try {
             const result = await checkForWebBundleUpdate({
@@ -649,6 +658,7 @@ async function main() {
         const tls = resolveTlsOptions(flags);
         const trustProxy = resolveTrustProxy(flags);
         const oidc = loadOidcConfig(); // throws on a half-configured setup
+        const publicOrigin = publicOriginFromEnv(); // throws on a value that is not a URL
         const databasePath = openOptions.databasePath
             ? path.resolve(openOptions.databasePath)
             : resolveDatabasePath().databasePath;
@@ -714,6 +724,7 @@ async function main() {
             ({ server, streamClientCount, closeSockets, useHttps } = await createHttpServer(handle, {
                 tls,
                 trustProxy,
+                publicOrigin,
                 oidc,
                 apiEnabled: isApiEnabled(),
                 ready,
@@ -756,6 +767,8 @@ async function main() {
             }
 
             Object.assign(handle, await openDatabase({ ...openOptions, create: false }));
+            await warnIgnoredUpdateRepo(handle.configRepository);
+            await warnPrimaryPasswordStored(handle.configRepository);
             // Before the stores load: a change to how sessions are counted
             // must not leave old cached numbers in place (`activity-cache.ts`).
             await resetActivityCacheIfRulesChanged(handle);
