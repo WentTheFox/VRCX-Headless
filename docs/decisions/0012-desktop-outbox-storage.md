@@ -1,23 +1,46 @@
 ---
 status: proposed
 date: 2026-12-09
+decision-makers: owner
 ---
 
-# Where the desktop reader keeps its outbox
+# Keep the desktop outbox in IndexedDB, unless the hand checks or the Linux cache folder rule it out
 
-## Context and question
+## Context and Problem Statement
 
-The desktop reader stores the events it has not yet sent to the server in an outbox on disk ([06 §3](../specs/single-owner-sync/06-device-channel.md), "Outbox"). Most of them can be read again from the VRChat log, but the non-replayable ones cannot: a game start or stop with its exact time, and the crash-relaunch row. The spec stores the outbox in IndexedDB in the desktop renderer, written with strict durability, and names a fallback, an append-only file written through the main process ([09 §6](../specs/single-owner-sync/09-tests.md), SP6).
+The desktop reader stores the events it has not yet sent to the server in an outbox on disk ([06 §3](../specs/single-owner-sync/06-device-channel.md), "Outbox"). Most of them can be read again from the VRChat log, but the non-replayable ones cannot: a game start or stop with its exact time, and the crash-relaunch row. The spec stores the outbox in IndexedDB in the desktop renderer, written with strict durability, and names a fallback, an append-only file written through the main process (the spike list in [09 §6](../specs/single-owner-sync/09-tests.md)).
 
-Question: does IndexedDB in the desktop renderer keep its data across restarts and updates of the client?
+Does IndexedDB in the desktop renderer keep its data across restarts and updates of the client? It passes if events written before a restart and before an update are read back.
 
-Pass: events written before a restart and before an update are read back.
+## Considered Options
 
-## Status
+- IndexedDB in the main window's renderer, on both OSes
+- An append-only file written through the main process, on both OSes
+- IndexedDB on Windows, and the file under the config folder (`~/.config/VRCX/`, `getVRCXPath()`) on Linux
 
-Proposed. The code reading below gives a provisional answer; the hand checks under "Still to verify by hand" decide it. They need release builds on Windows (NSIS installer) and Linux (AppImage) and could not be run where this record was written.
+## Decision Outcome
 
-## What the code says
+Not taken yet. Provisionally: IndexedDB, because the code reading under "More Information" finds nothing in Electron's handling of restarts and updates that would lose it. The profile path is fixed and outside the app, the main window uses the default persistent session, and the origin is the same for every install location. The hand checks below decide it; they need release builds on Windows (NSIS installer) and Linux (AppImage) and could not be run where this record was written.
+
+If the hand checks pass, IndexedDB is acceptable, with two conditions for the reader: it asks for `{ durability: 'strict' }` on every write rather than relying on Chromium's default, and it calls `navigator.storage.persist()` once at start and logs the answer. Whether risk 1 is acceptable is the open question below.
+
+Open question for the owner: if every step passes on both OSes, is a Linux outbox under `~/.cache` acceptable? Losing it loses only the non-replayable events not yet sent, since the log is replayed from the server's cursor, but those are exactly the events the outbox exists to keep. The alternative keeps IndexedDB on Windows and puts the outbox in the fallback file under the config folder on Linux (`~/.config/VRCX/`, `getVRCXPath()`), which no cleaner treats as disposable; or uses the file on both OSes so there is one code path. Moving the whole Electron profile out of `~/.cache` is not an option: upstream chose the path, and moving it would lose every existing user's session data.
+
+When the decision is taken, record which option and, for the file, its location; if it is the file, [06 §3](../specs/single-owner-sync/06-device-channel.md)'s outbox paragraph changes in the same pull request to name it.
+
+### Consequences
+
+- Good, because IndexedDB needs no main-process code or IPC, and with strict durability a committed write survives a process kill and should survive a power loss (hand step 7).
+- Bad, because of the risks around it rather than in it:
+
+1. **Linux keeps the profile in a cache folder.** `~/.cache` is, by the XDG spec, data that may be deleted: cleaners such as BleachBit empty it, and some setups mount it on tmpfs. The outbox would go with it. macOS's `~/Library/Caches` is the same, and the system may purge it when the disk is low. Windows uses the roaming `%APPDATA%`, which is not cleaned.
+2. **The profile is shared with upstream VRCX's Electron build.** Upstream uses the same `getElectronUserDataPath()`, so on Linux an upstream VRCX AppImage and this client open the same profile and the same `file://` origin. They cannot run at once (the single-instance lock is per profile), and if upstream ships an older Electron, its Chromium opens a profile a newer one wrote, which Chromium does not support. Upstream does not use IndexedDB today, so nothing it does would delete the outbox, but a downgrade can leave storage unreadable.
+3. **Eviction under disk pressure.** Chromium may evict "best-effort" storage when the disk runs low, unless `navigator.storage.persist()` was granted. Electron grants permission requests by default when no handler is set, and `main.js` sets none, so `persist()` is expected to return `true`; the hand check records it.
+4. **Rollback across Chromium versions.** A release that moves to a newer Electron may migrate the IndexedDB backing store, and an older build may not open the result. The fork updater does not install older releases, but a person can.
+
+## More Information
+
+### What the code says
 
 Read from upstream at the pinned commit plus the fork's patches (`vrcx/src-electron/main.js`, `forkUpdater.js`, `windowsUpdateScript.js`, `electron-builder.config.js`), Electron 45.
 
@@ -39,25 +62,12 @@ None of these is inside the install folder or the AppImage, so replacing the app
 
 **What an update replaces.**
 
-- Windows: `windowsUpdateScript.js` waits for the old process, kills it with `taskkill /F` if it has not exited, runs the downloaded NSIS installer, and starts the new exe. electron-builder's one-click NSIS installer replaces the install folder; it does not delete app data by default (`deleteAppDataOnUninstall` is unset), and the folder it would delete is its own, named after the app, not `%APPDATA%\VRCX`. An update can therefore hard-kill the app: committed transactions must survive a process kill, which IndexedDB's log-structured store does once a transaction's `complete` has fired.
+- Windows: `windowsUpdateScript.js` waits for the old process, kills it with `taskkill /F` if it has not exited, runs the downloaded NSIS installer, and starts the new exe. electron-builder's one-click NSIS installer replaces the install folder; it does not delete app data by default (`deleteAppDataOnUninstall` is unset), and the folder it would delete is its own, named after the app, not `%APPDATA%\VRCX`. An update can therefore hard-kill the app: committed transactions must survive a process kill, which IndexedDB's backing store does once a transaction's `complete` has fired.
 - Linux: `Update.DownloadUpdate` renames the old AppImage aside and moves the new one into place, then `forkUpdater.js` relaunches it. `~/.cache/VRCX/ElectronUserData` is not touched.
 
 **One instance per profile.** `app.requestSingleInstanceLock()` is held per `userData`, so two copies of the client never open the database at once.
 
-## Provisional answer
-
-IndexedDB should survive a normal restart, a hard kill after a committed write, an update on both OSes, a moved AppImage and a reinstall over the top: the profile path is fixed, outside the app, in the default persistent session, and the origin is the same for every install location.
-
-The risks are not in Electron's handling of restarts and updates but around it:
-
-1. **Linux keeps the profile in a cache folder.** `~/.cache` is, by the XDG spec, data that may be deleted: cleaners such as BleachBit empty it, and some setups mount it on tmpfs. The outbox would go with it. macOS's `~/Library/Caches` is the same, and the system may purge it when the disk is low. Windows uses the roaming `%APPDATA%`, which is not cleaned.
-2. **The profile is shared with upstream VRCX's Electron build.** Upstream uses the same `getElectronUserDataPath()`, so on Linux an upstream VRCX AppImage and this client open the same profile and the same `file://` origin. They cannot run at once (the single-instance lock is per profile), and if upstream ships an older Electron, its Chromium opens a profile a newer one wrote, which Chromium does not support. Upstream does not use IndexedDB today, so nothing it does would delete the outbox, but a downgrade can leave storage unreadable.
-3. **Eviction under disk pressure.** Chromium may evict "best-effort" storage when the disk runs low, unless `navigator.storage.persist()` was granted. Electron grants permission requests by default when no handler is set, and `main.js` sets none, so `persist()` is expected to return `true`; the hand check records it.
-4. **Rollback across Chromium versions.** A release that moves to a newer Electron may migrate the IndexedDB backing store, and an older build may not open the result. The fork updater does not install older releases, but a person can.
-
-If the hand checks pass, IndexedDB is acceptable, with two conditions for the reader: it asks for `{ durability: 'strict' }` on every write rather than relying on Chromium's default, and it calls `navigator.storage.persist()` once at start and logs the answer. Whether risk 1 is acceptable is the open question below.
-
-## Still to verify by hand
+### Still to verify by hand
 
 Release builds only (not `pnpm run dev-linux`), on Windows with the NSIS installer and on Linux with the AppImage. Open DevTools from the tray menu ("DevTools"), paste the snippet below into the console of the main window, then:
 
@@ -144,11 +154,3 @@ globalThis.outboxCheck = (() => {
   return { read, write, writeOne, remove };
 })();
 ```
-
-## Open question for the owner
-
-If every step passes on both OSes: is a Linux outbox under `~/.cache` acceptable? Losing it loses only the non-replayable events not yet sent, since the log is replayed from the server's cursor, but those are exactly the events the outbox exists to keep. The alternative keeps IndexedDB on Windows and puts the outbox in the fallback file under the config folder on Linux (`~/.config/VRCX/`, `getVRCXPath()`), which no cleaner treats as disposable; or uses the file on both OSes so there is one code path. Moving the whole Electron profile out of `~/.cache` is not an option: upstream chose the path, and moving it would lose every existing user's session data.
-
-## Decision
-
-Not yet taken. When it is: IndexedDB or the file fallback, and for the fallback the file's location under `userData` or the config folder; if the fallback is chosen, [06 §3](../specs/single-owner-sync/06-device-channel.md)'s outbox paragraph changes in the same pull request to name it.
