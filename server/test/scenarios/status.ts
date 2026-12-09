@@ -66,7 +66,8 @@ export const SCENARIOS = {
     S32: expected('device-ingest'),
     S33: expected('device-ingest-dry-run'),
     S34: expected('commit-gate'),
-    S35: expected('sync-channel'),
+    // Passes: a resume over the replay limit is refused whole, and the web client catches up once.
+    S35: { waitsFor: 'sync-channel', state: 'passing' },
     S36: expected('access-control'),
     S37: expected('access-control'),
     S38: expected('commit-gate'),

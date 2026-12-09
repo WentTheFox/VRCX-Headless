@@ -4,8 +4,10 @@ import { describe, expect, it, vi } from 'vitest';
 // which shim, not what the shims do (their own tests cover that).
 const mocks = vi.hoisted(() => ({
     installUnhandledRejectionReporting: vi.fn(),
-    installPipelineRelay: vi.fn()
+    installPipelineRelay: vi.fn(),
+    rpcCall: vi.fn()
 }));
+vi.mock('../../client-web/shims/rpc-client.ts', () => ({ rpcCall: mocks.rpcCall }));
 const sentinel = (name) => ({ sentinel: name });
 
 vi.mock('../../vrcx/src/shared/utils/unhandledRejectionReporting.js', () => ({
@@ -42,6 +44,18 @@ describe('installWebGlobals', () => {
         expect(window.UserCache).toEqual(sentinel('web UserCache'));
         expect(window.EntityCache).toEqual(sentinel('web EntityCache'));
         expect(mocks.installUnhandledRejectionReporting).toHaveBeenCalled();
+    });
+});
+
+describe("the web client's WebApi", () => {
+    it('answers the pipeline token request itself, with no RPC', async () => {
+        const { webApiTarget } = await vi.importActual<typeof import('../../client-web/shims/webapi-target.ts')>(
+            '../../client-web/shims/webapi-target.ts'
+        );
+        window.WebApi = webApiTarget;
+        const reply = await window.WebApi.Execute({ url: 'https://api.vrchat.cloud/api/1/auth', method: 'GET' });
+        expect(JSON.parse(reply.Item2)).toEqual({ ok: true, token: 'headless' });
+        expect(mocks.rpcCall).not.toHaveBeenCalled();
     });
 });
 

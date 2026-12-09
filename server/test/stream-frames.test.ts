@@ -1,5 +1,5 @@
 /**
- * Guards the web and desktop clients against drifting apart on `/api/stream`.
+ * Guards the desktop client's reading of `/api/stream`, until it moves to the sync link.
  *
  * Both read the same stream through different transports, and both must apply
  * the server's synthetic frames themselves and keep them from `handlePipeline`
@@ -57,9 +57,8 @@ describe('stream frames', () => {
         expect(isInternalFrame(JSON.stringify({ type: 'friend-online', content: '{}' }))).toBe(false);
     });
 
-    it('is the only path both clients use for synthetic frames', () => {
-        expect(read('client-web/bootstrap.ts')).toContain('tapInternalFrame');
-        expect(read('client-web/bootstrap.ts')).toContain('isInternalFrame');
+    it('is the path the desktop client uses for synthetic frames', () => {
+        // The web client is on the sync link, which has no synthetic frames.
         expect(read('client-desktop/shims/pipeline-relay.ts')).toContain('tapInternalFrame');
     });
 });
@@ -94,8 +93,8 @@ describe('group instances frame', () => {
 });
 
 describe('stream reconnect wiring', () => {
-    it('arms the reconnector on close in both clients, not only on open', () => {
-        for (const file of ['client-web/bootstrap.ts', 'client-desktop/shims/pipeline-relay.ts']) {
+    it('arms the reconnector on close in the desktop client, not only on open', () => {
+        for (const file of ['client-desktop/shims/pipeline-relay.ts']) {
             const source = read(file);
             expect(source, file).toContain('reconnector.onOpen()');
             expect(source, file).toContain('reconnector.onClose()');

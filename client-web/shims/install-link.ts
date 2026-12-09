@@ -1,0 +1,56 @@
+/**
+ * Puts the web client on the sync link: upstream's pipeline socket becomes
+ * the link's stand-in (`AppDebug.websocketDomain` is pointed at its
+ * sentinel), and the link carries the server's events over `/api/sync` and
+ * every RPC. Installed before the app loads; started once the session
+ * exists, since the server refuses a socket without one.
+ */
+import { createLink, type Link } from '../../shared/link/link.ts';
+import { createPipelineStandIn, STAND_IN_SENTINEL } from '../../shared/link/stand-in.ts';
+import { createBrowserTransport } from '../../shared/link/transport-browser.ts';
+import { AppDebug } from '../../vrcx/src/services/appConfig.js';
+import { buildWebLinkActions, setPipelineConnected } from './link-actions.ts';
+import { clientId, setRpcLink } from './rpc-client.ts';
+
+/** A reload at most this often on a protocol mismatch, so a server serving a stale bundle cannot loop the page. */
+const MISMATCH_RELOAD_INTERVAL_MS = 60_000;
+const MISMATCH_RELOAD_KEY = 'vrcx-sync-mismatch-reload';
+
+function reloadForNewBundle() {
+    const last = Number(globalThis.sessionStorage?.getItem(MISMATCH_RELOAD_KEY) ?? 0);
+    if (Date.now() - last < MISMATCH_RELOAD_INTERVAL_MS) {
+        console.error('The server speaks another sync protocol, and reloading did not fix it');
+        return;
+    }
+    globalThis.sessionStorage?.setItem(MISMATCH_RELOAD_KEY, String(Date.now()));
+    globalThis.location.reload();
+}
+
+export function installLink({
+    WebSocketImpl = globalThis.WebSocket,
+    validate = false
+}: { WebSocketImpl?: typeof WebSocket; validate?: boolean } = {}): Link {
+    let link: Link | null = null;
+    const standIn = createPipelineStandIn({
+        NativeWebSocket: WebSocketImpl,
+        onHoldOverflow: () => link?.requestCatchUp(),
+        onOpened: () => void setPipelineConnected(link?.state === 'connected').catch(() => {})
+    });
+    link = createLink({
+        transport: createBrowserTransport({ WebSocketImpl }),
+        actions: buildWebLinkActions({
+            standIn,
+            // The server serves the bundle of its own version, so a reload loads a matching client.
+            onProtocolMismatch: reloadForNewBundle,
+            // As a refused session does at start-up: the page asks for a code again.
+            onSessionEnded: () => globalThis.location.reload()
+        }),
+        clientId,
+        validate
+    });
+    setRpcLink(link);
+    globalThis.WebSocket = standIn.WebSocket as unknown as typeof WebSocket;
+    AppDebug.websocketDomain = STAND_IN_SENTINEL;
+    globalThis.addEventListener?.('online', () => link.nudge());
+    return link;
+}

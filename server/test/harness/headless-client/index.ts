@@ -11,6 +11,7 @@ import { generateTotpCode } from '../../../src/totp.ts';
 import { clientEnv, repoRoot } from '../launcher.ts';
 import { connect, waitFor, type HarnessServer } from '../scripted-client.ts';
 import type { ClientRecord } from './recorder.ts';
+import type { SyncCommand } from './main.ts';
 
 export type HeadlessClientKind = 'web' | 'desktop';
 
@@ -23,6 +24,8 @@ export type HeadlessClient = {
     getState: (path: string) => Promise<any>;
     getRecords: () => Promise<ClientRecord[]>;
     callAction: (store: string, action: string, args?: unknown[]) => Promise<any>;
+    /** The web client only: drops its sync connection, or refuses or allows the next ones. */
+    syncControl: (command: SyncCommand) => Promise<void>;
     waitForState: (path: string, predicate: (value: any) => boolean, timeoutMs?: number) => Promise<any>;
     stop: () => Promise<void>;
 };
@@ -145,6 +148,7 @@ export async function startHeadlessClient(
         getState,
         getRecords: () => ask('getRecords', []),
         callAction: (store, action, args = []) => ask('callAction', [store, action, args]),
+        syncControl: (command) => ask('syncControl', [command]),
         async waitForState(path, predicate, waitMs = 30_000) {
             let value: any;
             await waitFor(async () => predicate((value = await getState(path))), waitMs);

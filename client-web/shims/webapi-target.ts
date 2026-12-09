@@ -20,8 +20,27 @@
  */
 import { rpcCall } from './rpc-client.ts';
 
+/**
+ * The server answers a pipeline-token request (`GET <endpoint>/auth`)
+ * itself, and the token is not used: upstream's socket is the link's
+ * stand-in. Answering here, without a request, lets upstream open it even
+ * while the server cannot be reached, so held frames are not stuck.
+ */
+const LOCAL_AUTH_REPLY = { Item1: 200, Item2: '{"ok":true,"token":"headless"}' };
+
+export function isPipelineTokenRequest(options: { url?: unknown; method?: unknown } | null | undefined): boolean {
+    if (typeof options?.url !== 'string' || String(options.method ?? 'GET').toUpperCase() !== 'GET') {
+        return false;
+    }
+    const path = URL.parse(options.url)?.pathname ?? options.url.split('?')[0];
+    return path.endsWith('/auth');
+}
+
 export const webApiTarget = {
     async Execute(options) {
+        if (isPipelineTokenRequest(options)) {
+            return { ...LOCAL_AUTH_REPLY };
+        }
         // §3.5's contract for the real WebApi.Execute (server/src/shims/webapi.ts)
         // is load-bearing here too: it must never throw, always resolving to
         // {Item1, Item2} even on failure, with Item2 a *string* — src/services/webapi.js:39

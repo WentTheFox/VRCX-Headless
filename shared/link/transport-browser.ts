@@ -7,10 +7,11 @@
 import type { LinkTransport, RpcTransportResult, TransportHandlers } from './transport.ts';
 
 export function createBrowserTransport({
-    origin = globalThis.location?.origin ?? '',
+    origin = '',
     WebSocketImpl = globalThis.WebSocket,
     fetchImpl = (...args: Parameters<typeof fetch>) => globalThis.fetch(...args)
 }: {
+    /** The server's origin; the page's own when empty, and RPC then goes to a relative URL. */
     origin?: string;
     /** Captured before the shims replace `window.WebSocket` with the stand-in. */
     WebSocketImpl?: typeof WebSocket;
@@ -20,7 +21,8 @@ export function createBrowserTransport({
 
     function open(query: string, handlers: TransportHandlers) {
         close();
-        const url = `${origin.replace(/^http/, 'ws')}/api/sync?${query}`;
+        const base = origin || globalThis.location.origin;
+        const url = `${base.replace(/^http/, 'ws')}/api/sync?${query}`;
         const current = new WebSocketImpl(url);
         socket = current;
         const live = () => socket === current;
@@ -52,7 +54,7 @@ export function createBrowserTransport({
         { timeoutMs }: { timeoutMs: number }
     ): Promise<RpcTransportResult> {
         try {
-            const response = await fetchImpl(`${origin}/api/rpc`, {
+            const response = await fetchImpl(origin ? `${origin}/api/rpc` : '/api/rpc', {
                 method: 'POST',
                 credentials: 'same-origin',
                 headers: { 'Content-Type': 'application/json', ...headers },
