@@ -6,7 +6,7 @@
 
 **Spec tasks covered:** 0.1a, 0.1b, 0.1c, 0.2, 0.3, 0.4, 0.6 ([10 §2](../10-delivery-plan.md)). Scenarios S36, S37, S42, S43, S44 ([09 §2](../09-tests.md)). Decisions taken on 9 December 2026: D14 (bound parameters), D15 (severity), 0a-R1 (`getAvatarHistory` covered) and 0a-R2 (which ids `initUserTables` accepts); while this plan was built, the same day, 0a-R4 (as recommended), 0a-R5 (the address policy dropped, which makes 0a-R3 moot) and 0a-R6 to 0a-R10 ([10 §8](../10-delivery-plan.md)). None is open.
 
-**Status (9 December 2026): implemented** on branch `feat/server-access-hardening`, P0S-01 to P0S-11 with P0T-01 (af3cd377) ahead of them. P0S-06 was built and then dropped. Each pull request below has a **Status** line naming its commits and where the code departed from the plan; the plan text under it is kept as written, so references stay stable, and the spec ([13](../13-access-control.md)) describes what was built.
+**Status (9 December 2026): implemented** on branch `feat/server-access-hardening`, P0S-01 to P0S-11 with P0T-01 on its own branch, `feat/release-planner-wire-modules` (d115f7f3), ahead of them. P0S-06 was built and then dropped. The branch's history was squashed into eight commits by topic before review, so the commits named below are the squashed ones. Each pull request below has a **Status** line naming its commits and where the code departed from the plan; the plan text under it is kept as written, so references stay stable, and the spec ([13](../13-access-control.md)) describes what was built.
 
 **Prerequisites:** P0T-01, the release planner (0.14), merges first: [10 §2](../10-delivery-plan.md) orders phase 0 "0.14 first, then the rest in the order the phase 0 plans give". Nothing else. The scenario versions of S36, S37, S42, S43 and S44 need the server harness (the 0.11a harness PR in phase-0b) and the client and device harnesses (the 0.11b and 0.11c PRs in phase-0b). Until those land, every case here is a unit or integration test in `server/test` (Vitest, `pnpm run test:server`), or, for the upstream patch, an overlay `*.fork.test.js` (`pnpm test`). When 0.11c adds the scenario files, these five go in as ordinary tests, not expected failures ([09 §1](../09-tests.md)).
 
@@ -20,7 +20,7 @@
 
 ### P0S-01 `db` target: bound-parameters patch, table-prefix rule, RPC type checks and the scan
 
-- **Status: implemented** in 0b0b0875 (the patch, all five sites), 1293dd5f (table-prefix rule, type checks, scan) and f7f5186a (scan and prefix rule tightened). Departures (decision 0a-R10): `USER_ID_RE` also accepts VRChat's legacy 10-character ids (`^(?:usr_[0-9a-f-]{36}|[0-9A-Za-z]{10})$`); a skipped `initUserTables` is logged, and `fetchJarUserId` gives up after 10 seconds; the scan has no `bound-value` entries keyed on an argument, since such an entry would also cover a later unbound use of it, and instead skips a `const` template whose every read is a bound parameter's value (with a fixture, `bound-search.js`, that proves an unbound use still fails); its header says it sees template literals only.
+- **Status: implemented** in 08cf18a9 (the patch, all five sites, the table-prefix rule, type checks and scan). Departures (decision 0a-R10): `USER_ID_RE` also accepts VRChat's legacy 10-character ids (`^(?:usr_[0-9a-f-]{36}|[0-9A-Za-z]{10})$`); a skipped `initUserTables` is logged, and `fetchJarUserId` gives up after 10 seconds; the scan has no `bound-value` entries keyed on an argument, since such an entry would also cover a later unbound use of it, and instead skips a `const` template whose every read is a bound parameter's value (with a fixture, `bound-search.js`, that proves an unbound use still fails); its header says it sees template literals only.
 - **Spec:** 0.1a, all four parts ([13 §1.1, §4.4](../13-access-control.md); [10 §6.1](../10-delivery-plan.md) for the patch; [appendix A §8](../appendix-a-database-methods.md)). Decisions D14, 0a-R1, 0a-R2. Scenario S42.
 - **Depends on:** nothing in this plan. The scan of part 4 was a separate PR (P0S-03) in the first draft of this plan; it is folded in here because its rule, "no method argument reaches SQL text except the table prefix", only passes once the patch has bound the value sites, and a patch without the scan would not stop the next sync from adding a new site.
 
@@ -116,7 +116,7 @@
 
 ### P0S-02 Update repository fixed by the operator
 
-- **Status: implemented** in cc7d73cb, then 0ca17a91, 937ba874, c1dfaf77 and 444be1b3 for Settings. Departures (decision 0a-R9): the plan's error toast alone left Check Now broken on a default server, which always wrote the field first and was refused. The desktop client now asks for the update information when the store loads (and again before a write if that failed), shows the server's repository while locked, never writes while locked, and writes only a repository that differs from the one in effect. Settings' watcher refreshes the field when the lock arrives; that line is in `patches/updater/fork-update-settings.patch` (fork-added lines), replacing a store-side trick of 937ba874 that could race. The test mounts the real System tab (`SystemTab.fork.test.js`) instead of a hand-copied watcher.
+- **Status: implemented** in f82ee2ed. Departures (decision 0a-R9): the plan's error toast alone left Check Now broken on a default server, which always wrote the field first and was refused. The desktop client now asks for the update information when the store loads (and again before a write if that failed), shows the server's repository while locked, never writes while locked, and writes only a repository that differs from the one in effect. Settings' watcher refreshes the field when the lock arrives; that line is in `patches/updater/fork-update-settings.patch` (fork-added lines), replacing an earlier store-side trick that could race. The test mounts the real System tab (`SystemTab.fork.test.js`) instead of a hand-copied watcher.
 - **Spec:** 0.1b, [13 §4.6](../13-access-control.md). Scenario S44.
 - **Depends on:** nothing. P0S-04 builds on it.
 
@@ -186,7 +186,7 @@ The database-interpolation scan was a PR of its own in the first draft of this p
 
 ### P0S-04 RPC access: method allow-lists, server-only and read-only keys, one read function, the local `/auth` answer
 
-- **Status: implemented** in facb2fd8 and 71c77df5. Decision 0a-R4 was taken as recommended. Departure: the local `/auth` answer checked only the first URL and compared the path as written, so 71c77df5 checks every hop of a client's `Execute`, refuses (rather than follows) a hop or a non-`GET` that reaches the route, and compares paths after decoding, resolving dot segments, folding case and dropping repeated and trailing slashes ([13 §4.1](../13-access-control.md)).
+- **Status: implemented** in 4a6773f6. Decision 0a-R4 was taken as recommended. Departure: the local `/auth` answer checked only the first URL and compared the path as written, so it now checks every hop of a client's `Execute`, refuses (rather than follows) a hop or a non-`GET` that reaches the route, and compares paths after decoding, resolving dot segments, folding case and dropping repeated and trailing slashes ([13 §4.1](../13-access-control.md)).
 - **Spec:** 0.1c, first part ([13 §4.1](../13-access-control.md) methods and `/auth`, §4.2 keys, §4.3, §4.4 other targets). Scenario S36, apart from `savedCredentials`.
 - **Depends on:** P0S-02 (absorbs its key check). Decision 0a-R4, taken as recommended on 9 December 2026 ([13 §4.2](../13-access-control.md)).
 
@@ -265,7 +265,7 @@ The database-interpolation scan was a PR of its own in the first draft of this p
 
 ### P0S-05 Saved credentials: redaction, placeholder login, merge on write
 
-- **Status: implemented** in 26a078d4, revised by 54a37ab5, and settled by 7c95a588 (decision 0a-R6). Departures: the placeholder stands for every stored password, the primary password on or off, since an empty one sent upstream's `relogin` down the cookie path, whose 401 deleted the saved login and its ciphertext; with the primary password on, substitution answers "No saved password for this account on the server". The merge keeps a stored password only while the entry's username and endpoint origin are unchanged, and prefers an id-keyed entry over a legacy name-keyed one. A typed-password login and a saved-account click to another account go without the jar's `auth` cookie, which makes account switching work, and a client's `Cookie` header is dropped (`findStoredPassword` became `findStoredLogin`, returning the entry's user id for that check). Stricter designs were built in between and removed by 7c95a588: pinning a login's websocket (54a37ab5), allowing an endpoint, websocket or account change only with a freshly typed password (efd9b99d), and checking that password against a login the client had just made (94d7a6fe, d856d0e2, with `VRCX_ALLOW_CLIENT_CUSTOM_ENDPOINT`). Each turned up a new hole, and every client is the owner, so a signed-in client may now change which account or endpoint the saved logins use. The headless primary-password test (`primaryPasswordHeadless.fork.test.js`) and upstream auth-store flows (`auth.fork.test.js`) stay.
+- **Status: implemented** in 6235a3c7 (decision 0a-R6). Departures: the placeholder stands for every stored password, the primary password on or off, since an empty one sent upstream's `relogin` down the cookie path, whose 401 deleted the saved login and its ciphertext; with the primary password on, substitution answers "No saved password for this account on the server". The merge keeps a stored password only while the entry's username and endpoint origin are unchanged, and prefers an id-keyed entry over a legacy name-keyed one. A typed-password login and a saved-account click to another account go without the jar's `auth` cookie, which makes account switching work, and a client's `Cookie` header is dropped (`findStoredPassword` became `findStoredLogin`, returning the entry's user id for that check). Stricter designs were built along the way and removed before the squash: pinning a login's websocket, allowing an endpoint, websocket or account change only with a freshly typed password, and checking that password against a login the client had just made (with `VRCX_ALLOW_CLIENT_CUSTOM_ENDPOINT`). Each turned up a new hole, and every client is the owner, so a signed-in client may now change which account or endpoint the saved logins use. The headless primary-password test (`primaryPasswordHeadless.fork.test.js`) and upstream auth-store flows (`auth.fork.test.js`) stay.
 - **Spec:** 0.1c, second part ([13 §4.1](../13-access-control.md) placeholder, §4.2 `savedCredentials`, `enablePrimaryPassword`). Scenario S43, and S36's `savedCredentials` part.
 - **Depends on:** P0S-04.
 
@@ -343,7 +343,7 @@ The database-interpolation scan was a PR of its own in the first draft of this p
 
 ### P0S-06 `Execute` address policy, checked at connect time
 
-- **Status: dropped** (decision 0a-R5). Built in cab1220b, extended in 44914909 (Alibaba and GCP IPv6 metadata, NAT64 and 6to4) and c86f2704 (NAT64 read in its /96 form only), then removed in 131e41d3: `server/src/address-policy.ts`, the undici dispatcher and proxy pre-check, `undici` in `server/package.json`, and `VRCX_RPC_BLOCK_PRIVATE` and `VRCX_RPC_ALLOWED_PRIVATE_HOSTS`. It was likely to cause problems with proxies and unusual networks for little benefit, since every caller is the signed-in owner, and 0a-R3 is moot. What stays, in `buildExecutePolicy` (`server/src/rpc-access.ts`): `http:` and `https:` only, checked on every hop; the token route refused on every hop (P0S-04); the substituted `Authorization` dropped off-origin (P0S-05). Client requests use the global `fetch`. Nothing below is in the code.
+- **Status: dropped** (decision 0a-R5). Built, extended (Alibaba and GCP IPv6 metadata, NAT64 and 6to4) and then removed before the squash, so no commit carries it: `server/src/address-policy.ts`, the undici dispatcher and proxy pre-check, `undici` in `server/package.json`, and `VRCX_RPC_BLOCK_PRIVATE` and `VRCX_RPC_ALLOWED_PRIVATE_HOSTS`. It was likely to cause problems with proxies and unusual networks for little benefit, since every caller is the signed-in owner, and 0a-R3 is moot. What stays, in `buildExecutePolicy` (`server/src/rpc-access.ts`): `http:` and `https:` only, checked on every hop; the token route refused on every hop (P0S-04); the substituted `Authorization` dropped off-origin (P0S-05). Client requests use the global `fetch`. Nothing below is in the code.
 - **Spec:** 0.1c, third part ([13 §4.1](../13-access-control.md) URL policy, §7 undici). Part of S36.
 - **Depends on:** P0S-05 (extends the policy object `Execute` takes). Decision 0a-R3, moot since 0a-R5.
 
@@ -400,7 +400,7 @@ The database-interpolation scan was a PR of its own in the first draft of this p
 
 ### P0S-07 VRChat-host rule for the caches and the Discord-id table
 
-- **Status: implemented** in 31eaa6ef, with dce5e39d pinning that `vrchatApiOrigin` follows the `AppDebug` upstream's auth store sets. As planned.
+- **Status: implemented** in a8348977, with a test pinning that `vrchatApiOrigin` follows the `AppDebug` upstream's auth store sets. As planned.
 - **Spec:** 0.2, [13 §4.5](../13-access-control.md).
 - **Depends on:** nothing logically. It edits `shims/webapi.ts` like P0S-05 and P0S-06, so merge it after P0S-06, or before P0S-05 and rebase them.
 
@@ -440,7 +440,7 @@ The database-interpolation scan was a PR of its own in the first draft of this p
 
 ### P0S-08 `PRAGMA synchronous=FULL`, set explicitly
 
-- **Status: implemented** in 899cf2d1. As planned.
+- **Status: implemented** in fd73f4bd. As planned.
 - **Spec:** 0.3, [07 §5](../07-database-worker.md).
 - **Depends on:** nothing. Can merge at any time.
 
@@ -462,7 +462,7 @@ The database-interpolation scan was a PR of its own in the first draft of this p
 
 ### P0S-09 Request hardening: Origin and content type; bearer-only `/api/import` and `/api/session/refresh`
 
-- **Status: implemented** in 6709ba5c, then cb9f33cb and b0f87a07 (decision 0a-R7). Departure: `Sec-Fetch-Site` is authoritative when present (`same-origin` passes, anything else is refused, whatever `Origin` says), and `Origin` against `expectedOrigin` is only the fallback. As planned, a TLS-terminating proxy that keeps `Host` without `--trust-proxy` (Caddy's default) and `pnpm run dev-web` refused every browser request. Browsers send the header only to HTTPS and `localhost` origins, so `VRCX_PUBLIC_ORIGIN` matters only for plain-HTTP access through a proxy that rewrites `Host`; R7 shrinks to that case.
+- **Status: implemented** in bb37df5c (decision 0a-R7). Departure: `Sec-Fetch-Site` is authoritative when present (`same-origin` passes, anything else is refused, whatever `Origin` says), and `Origin` against `expectedOrigin` is only the fallback. As planned, a TLS-terminating proxy that keeps `Host` without `--trust-proxy` (Caddy's default) and `pnpm run dev-web` refused every browser request. Browsers send the header only to HTTPS and `localhost` origins, so `VRCX_PUBLIC_ORIGIN` matters only for plain-HTTP access through a proxy that rewrites `Host`; R7 shrinks to that case.
 - **Spec:** 0.4, first part ([13 §4.7](../13-access-control.md): "Origin and content type", the bearer-only `PUT /api/import` and the bearer-only `/api/session/refresh`). Scenario S37, apart from revocation.
 - **Depends on:** nothing in this plan.
 
@@ -522,7 +522,7 @@ The database-interpolation scan was a PR of its own in the first draft of this p
 
 ### P0S-10 Revocations survive a restart; sockets close with their session and follow a refresh
 
-- **Status: implemented** in 7566eb56, 5b526b34, 444be1b3 and 81d4b034. Departures (decision 0a-R8): for 30 seconds after a refresh, refreshing the old token again returns the same new token, so tabs refreshing together keep one session; a logout with the old token in that window ends the new one too. Revocation and its listeners run before the database write is awaited, and a second revocation of the same token does nothing, so a logout and a refresh racing cannot leave sockets open. Revocations load before the server accepts any request. The import carries them in one transaction and keeps its original error if the rollback fails.
+- **Status: implemented** in bb37df5c. Departures (decision 0a-R8): for 30 seconds after a refresh, refreshing the old token again returns the same new token, so tabs refreshing together keep one session; a logout with the old token in that window ends the new one too. Revocation and its listeners run before the database write is awaited, and a second revocation of the same token does nothing, so a logout and a refresh racing cannot leave sockets open. Revocations load before the server accepts any request. The import carries them in one transaction and keeps its original error if the rollback fails.
 - **Spec:** 0.4, second part ([13 §4.7](../13-access-control.md) from "Sockets end with their session", [07 §7](../07-database-worker.md) `revoked_session`). Scenario S37, revocation part.
 - **Depends on:** P0S-09 (same files; independent logic).
 
@@ -573,7 +573,7 @@ The database-interpolation scan was a PR of its own in the first draft of this p
 
 ### P0S-11 Web bundle: serve only an installed bundle of the server's MINOR
 
-- **Status: implemented** in a8e48c4b. Addition: 0123b9c2 makes `/api/update-info`'s `webClient` name the installed bundle only while it is the one served, and null when the image's own is.
+- **Status: implemented** in dc3db22c. Addition: it also makes `/api/update-info`'s `webClient` name the installed bundle only while it is the one served, and null when the image's own is.
 - **Spec:** 0.6.
 - **Depends on:** nothing. Can merge at any time.
 
