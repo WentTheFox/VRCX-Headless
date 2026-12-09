@@ -1,0 +1,206 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { createLink } from '../../../shared/link/link.ts';
+import { fakeActions, FakeTransport, quietLog } from './fakes.ts';
+
+beforeEach(() => {
+    vi.useFakeTimers();
+});
+
+afterEach(() => {
+    vi.useRealTimers();
+});
+
+function setUp(random = () => 0.5) {
+    const transport = new FakeTransport();
+    const actions = fakeActions();
+    const link = createLink({ transport, actions, clientId: 'client-aaaa', random, log: quietLog });
+    return { transport, actions, link };
+}
+
+describe('link state', () => {
+    it('connects with the protocol and client id, and no epoch the first time', async () => {
+        const { transport, link, actions } = setUp();
+        await link.start();
+        expect(Object.fromEntries(transport.lastQuery)).toEqual({ protocol: '1', client: 'client-aaaa' });
+        expect(actions.onStateChange).toHaveBeenLastCalledWith('connecting');
+        transport.hello({ seq: 7 });
+        expect(link.state).toBe('connected');
+        expect(actions.setPipelineConnected).toHaveBeenLastCalledWith(true);
+        // The first connection catches nothing up: the sign-in loads the state.
+        expect(actions.interimCatchUp).not.toHaveBeenCalled();
+    });
+
+    it('resumes with the epoch and the last seq', async () => {
+        const { transport, link, actions } = setUp();
+        await link.start();
+        transport.hello({ seq: 3 });
+        transport.send({ t: 'vrc', seq: 4, raw: 'a' });
+        transport.closeFromServer(1006);
+        expect(link.state).toBe('reconnecting');
+        expect(actions.setPipelineConnected).toHaveBeenLastCalledWith(false);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(Object.fromEntries(transport.lastQuery)).toEqual({
+            protocol: '1',
+            client: 'client-aaaa',
+            epoch: 'epoch-1',
+            after: '4'
+        });
+        transport.hello({ seq: 4, resumed: true });
+        expect(actions.interimCatchUp).not.toHaveBeenCalled();
+    });
+
+    it('catches up once when a later connection cannot resume', async () => {
+        const { transport, link, actions } = setUp();
+        await link.start();
+        transport.hello();
+        transport.closeFromServer(1006);
+        await vi.advanceTimersByTimeAsync(1_000);
+        transport.hello({ epoch: 'epoch-2', seq: 50, resumed: false });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(actions.interimCatchUp).toHaveBeenCalledTimes(1);
+        expect(link.lastSeq).toBe(50);
+        expect(link.epoch).toBe('epoch-2');
+    });
+
+    it('catches up on a resync message', async () => {
+        const { transport, link, actions } = setUp();
+        await link.start();
+        transport.hello();
+        transport.send({ t: 'resync', reason: 'pipeline' });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(actions.interimCatchUp).toHaveBeenCalledTimes(1);
+    });
+
+    it('backs off 1 s doubling to 10 s, with jitter, and resets on hello', async () => {
+        const { transport, link } = setUp(() => 1);
+        await link.start();
+        const delays: number[] = [];
+        for (let i = 0; i < 6; i++) {
+            const opensBefore = transport.opens.length;
+            transport.closeFromServer(1006);
+            let waited = 0;
+            while (transport.opens.length === opensBefore) {
+                await vi.advanceTimersByTimeAsync(100);
+                waited += 100;
+            }
+            delays.push(waited);
+        }
+        // random() = 1 is the full +20%.
+        expect(delays).toEqual([1200, 2400, 4800, 9600, 12000, 12000]);
+        transport.hello();
+        transport.closeFromServer(1006);
+        await vi.advanceTimersByTimeAsync(1_100);
+        expect(transport.opens).toHaveLength(7);
+        await vi.advanceTimersByTimeAsync(100);
+        expect(transport.opens).toHaveLength(8);
+    });
+
+    it('reconnects after 45 s with nothing received', async () => {
+        const { transport, link } = setUp();
+        await link.start();
+        transport.hello();
+        await vi.advanceTimersByTimeAsync(44_000);
+        transport.send({ t: 'hb', seq: 0 });
+        await vi.advanceTimersByTimeAsync(44_000);
+        expect(transport.opens).toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(transport.closes).toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(10);
+        expect(transport.opens).toHaveLength(2);
+    });
+
+    it('reconnects after 4001 and 4003', async () => {
+        const { transport, link } = setUp();
+        await link.start();
+        for (const code of [4001, 4003]) {
+            transport.hello();
+            transport.closeFromServer(code);
+            await vi.advanceTimersByTimeAsync(1_200);
+        }
+        expect(transport.opens).toHaveLength(3);
+    });
+
+    it('stops when another connection takes its client id (4004)', async () => {
+        const { transport, link } = setUp();
+        await link.start();
+        transport.hello();
+        transport.closeFromServer(4004);
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(transport.opens).toHaveLength(1);
+        expect(link.state).toBe('stopped');
+    });
+
+    it('stops and reports a session that ended (4005)', async () => {
+        const { transport, link, actions } = setUp();
+        await link.start();
+        transport.hello();
+        transport.closeFromServer(4005);
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(transport.opens).toHaveLength(1);
+        expect(actions.onSessionEnded).toHaveBeenCalledTimes(1);
+    });
+
+    it('enters versionMismatch on 4002, reports the reason, and refuses RPC without sending', async () => {
+        const { transport, link, actions } = setUp();
+        await link.start();
+        transport.closeFromServer(4002, JSON.stringify({ client: 'newer', serverVersion: '20261114.9' }));
+        expect(link.state).toBe('versionMismatch');
+        expect(actions.onProtocolMismatch).toHaveBeenCalledWith({ client: 'newer', serverVersion: '20261114.9' });
+        await expect(link.rpc('db', 'x', [])).rejects.toThrow(/versionMismatch/);
+        expect(transport.rpcCalls).toEqual([]);
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(transport.opens).toHaveLength(1);
+    });
+
+    it('treats a hello with another protocol as a mismatch', async () => {
+        const { transport, link, actions } = setUp();
+        await link.start();
+        transport.hello({ protocol: 2 });
+        expect(link.state).toBe('versionMismatch');
+        expect(actions.onProtocolMismatch).toHaveBeenCalledWith({ client: 'older', serverVersion: '20261114.10' });
+    });
+
+    it('reconnects at once when nudged while waiting', async () => {
+        const { transport, link } = setUp();
+        await link.start();
+        transport.closeFromServer(1006);
+        link.nudge();
+        expect(transport.opens).toHaveLength(2);
+    });
+});
+
+describe('link rpc', () => {
+    it('sends the call with the client id and decodes the reply', async () => {
+        const { transport, link } = setUp();
+        transport.rpcResult = {
+            kind: 'reply',
+            status: 200,
+            body: JSON.stringify({ ok: true, result: { __rpcType: 'Set', values: [1] } })
+        };
+        const result = await link.rpc('db', 'lookup', [new Map([['a', 1]])]);
+        expect(result).toEqual(new Set([1]));
+        expect(transport.rpcCalls[0].headers).toEqual({ 'X-Vrcx-Client': 'client-aaaa' });
+        expect(JSON.parse(transport.rpcCalls[0].body)).toEqual({
+            target: 'db',
+            method: 'lookup',
+            args: [{ __rpcType: 'Map', entries: [['a', 1]] }]
+        });
+    });
+
+    it('reports a refusal, a lost answer, 401, 413 and an error reply', async () => {
+        const { transport, link } = setUp();
+        const cases: [typeof transport.rpcResult, RegExp][] = [
+            [{ kind: 'refused' }, /Could not reach/],
+            [{ kind: 'unknown', error: 'reset' }, /Lost the VRCX server's answer/],
+            [{ kind: 'reply', status: 401, body: '' }, /Not authenticated/],
+            [{ kind: 'reply', status: 413, body: '' }, /too large/],
+            [{ kind: 'reply', status: 200, body: '{"ok":false,"error":"nope"}' }, /nope/],
+            [{ kind: 'reply', status: 502, body: '<html>' }, /without JSON/]
+        ];
+        for (const [result, pattern] of cases) {
+            transport.rpcResult = result;
+            await expect(link.rpc('db', 'x')).rejects.toThrow(pattern);
+        }
+    });
+});
