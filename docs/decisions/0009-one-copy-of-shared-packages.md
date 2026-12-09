@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: proposed
 date: 2026-12-09
 decision-makers: owner
 ---
@@ -33,7 +33,7 @@ A dependency's own dependency at two versions is allowed: no module outside that
 
 ## Decision Outcome
 
-Chosen option: the first rule everywhere, and the second for the developer install only, because the shared packages have one copy in both installs. The one duplicate the hoisted layout makes is a devtools bridge that holds no server state. A lockfile comparison step was the fallback in case the shared packages had two copies, and they do not, so it is not added.
+Not taken yet: the owner decides it once the image step has run. Proposed: the first rule everywhere, and the second for the developer install only, because the shared packages have one copy in both installs. The one duplicate the hoisted layout makes is a devtools bridge that holds no server state. A lockfile comparison step was the fallback in case the shared packages had two copies, and they do not, so it is not added.
 
 ### Consequences
 
