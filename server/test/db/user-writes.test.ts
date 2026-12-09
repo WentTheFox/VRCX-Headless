@@ -20,7 +20,7 @@ import {
 } from '../../src/db/user-writes.ts';
 import { FEED_DEDUP_METHODS } from '../../src/feed-dedup.ts';
 import { repoRoot } from '../../src/globals.ts';
-import { SERVER_ONLY_DB_METHODS } from '../../src/rpc-db-policy.ts';
+import { SERVER_ONLY_DB_METHODS } from '../../src/http/rpc-db-policy.ts';
 
 let dir: string;
 let handle: DatabaseHandle;

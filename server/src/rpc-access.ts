@@ -4,7 +4,7 @@
  * objects directly and are not restricted; only calls arriving over RPC are.
  *
  * - Methods: every target has an allow-list, and a method not on it gets the same `Unknown RPC method` error as a
- *   misspelt one. The `db` target keeps the rules of `rpc-db-policy.ts`, which refuse what only the server runs.
+ *   misspelt one. The `db` target keeps the rules of `http/rpc-db-policy.ts`, which refuse what only the server runs.
  * - Config keys are compared lowercased, as `configRepository` stores them, so a case variant cannot slip past. A
  *   server-only key reads as the caller's default and cannot be written. A read-only key reads as stored (or as its
  *   override) and a write to it is ignored or refused.
@@ -31,7 +31,7 @@ export const REQUEST_METHODS: readonly string[] = access.REQUEST_METHODS;
 /**
  * Per target, the methods a client may call: the shared lists themselves, so
  * the request schema and this check read one array. `db` is decided by
- * `rpc-db-policy.ts` instead.
+ * `http/rpc-db-policy.ts` instead.
  */
 export const CLIENT_TARGET_METHODS: Readonly<Record<string, readonly string[]>> = {
     webapi: WEBAPI_METHODS,
@@ -89,7 +89,7 @@ export function isDoNotStore(target: string, method: string, args: unknown[], en
 /**
  * Whether a client may call `method` on `target`. For `db`, every facade
  * method is a candidate (`Object.prototype` names never are), and
- * `rpc-db-policy.ts` then refuses the server-only ones with its own error.
+ * `http/rpc-db-policy.ts` then refuses the server-only ones with its own error.
  */
 export function isMethodAllowed(target: string, method: string): boolean {
     if (target === 'db') {

@@ -27,8 +27,9 @@
  *   the caller's default and cannot be written; the schema version and primary-password flag ignore writes; the update
  *   repository refuses them unless the operator allows client choice.
  * - `db` refuses the facade methods only the server runs, clamps row limits, checks the arguments of the methods whose
- *   values reach SQL and runs `initUserTables` only for a user id the server confirms (`server/src/rpc-db-policy.ts`).
- *   The value sites themselves are bound parameters (`patches/security/parameterise-user-queries.patch`).
+ *   values reach SQL and runs `initUserTables` only for a user id the server confirms
+ *   (`server/src/http/rpc-db-policy.ts`). The value sites themselves are bound parameters
+ *   (`patches/security/parameterise-user-queries.patch`).
  *
  * Every reply is `{ ok, result }` or `{ ok: false, error }`, one error
  * contract, so a client-side RPC proxy only has to handle it once. Every call
@@ -54,7 +55,7 @@ import {
     readConfigForClient
 } from './rpc-access.ts';
 import { decodeRpcValue } from '../../shared/protocol/codec.ts';
-import { checkDbArguments, limitDbArguments, refuseDbMethod, resolveInitUserTables } from './rpc-db-policy.ts';
+import { checkDbArguments, limitDbArguments, refuseDbMethod, resolveInitUserTables } from './http/rpc-db-policy.ts';
 import { isSavedCredentialsJson, mergeSavedCredentials } from './saved-credentials.ts';
 import { getUpdateInfo } from './update-release.ts';
 import { getStoredUser } from './user-cache.ts';

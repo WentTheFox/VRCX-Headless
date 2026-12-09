@@ -29,7 +29,7 @@ import { environment, type BenchmarkResult } from './environment.ts';
 /** The thresholds this benchmark is read against, for the report only. */
 const BLOCK_THRESHOLD_MS = 50;
 
-/** The largest sizes a client may ask for (`server/src/rpc-db-policy.ts`, upstream's settings limits). */
+/** The largest sizes a client may ask for (`server/src/http/rpc-db-policy.ts`, upstream's settings limits). */
 const TABLE_MAX_SIZE_MAX = 10_000;
 const SEARCH_LIMIT_MAX = 100_000;
 
