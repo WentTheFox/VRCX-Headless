@@ -214,6 +214,9 @@ if (desktop) {
     installFakeDesktopPreload(origin, session, mainProcessFetch, mainProcessWebSocket);
     const { installDesktopGlobals } = await import('../../../../client-desktop/shims/install-globals.ts');
     installDesktopGlobals();
+    // The desktop's link, for its state and position; it counts no hellos or resyncs.
+    const { installedRpcLink } = await import('../../../../client-desktop/shims/agent-rpc.ts');
+    sync.link = installedRpcLink();
 } else {
     const { installWebGlobals } = await import('../../../../client-web/shims/install-globals.ts');
     installWebGlobals();

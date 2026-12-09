@@ -84,6 +84,22 @@ Formatters never touch upstream's code, only the fork's lines in it. Lines you a
 
 CI runs these on every pull request. A change fails `vrcx:check` if `patches/` is not exactly what `vrcx:export` produces, so always run `export` after touching `vrcx/`.
 
+### The soak
+
+`pnpm run soak` runs the real server against the fake VRChat for an hour, restarting it every five minutes, while a browser and a desktop headless client follow it, friends change state every two seconds and the browser writes a row every five. It is a script, not a test file, so no test command runs it; `soak.yaml` runs it nightly and opens or comments on an issue labelled `soak` when it fails. For a quick local run:
+
+```bash
+pnpm run soak -- --minutes=3 --restart-every=1 --out=soak-report.json
+```
+
+It exits non-zero on a failure and writes a JSON report (`soak-report.json` by default) with one entry per check:
+
+- **no duplicate row**: per table (the feeds, friend log, notifications and game log), rows equal in every column but the id, with how many copies each has, and each table's row count. Any duplicate is a write that landed twice; an empty friend log means the check read the wrong tables, and fails too.
+- **no client stuck**: each client's link state and last `seq` against the hub's, 30 s after the last restart.
+- **server memory**: RSS after the first restart and after the last, and the growth, which must stay under 20 MB.
+
+`restarts` and `writes` (sent, and failed because the link could not confirm them) say what the run did; `error`, when present, is a failure of the run itself, such as a client that never loaded.
+
 ### Git hooks
 
 `pnpm install` switches on local hooks (`.githooks/`, run by `scripts/git-hooks.mts`) that run the same checks before CI sees the change. `pre-commit` runs only the checks your staged files call for, such as `vrcx:stale`, `format:check`, `lint`, `typecheck`, the upstream-lines format check and `vrcx:check` (a few seconds). `pre-push` repeats them, which also catches commits made with `--no-verify`, and adds the server tests when `server/` changed and the app tests when overlay, patch or client files changed (about a minute). `git commit --no-verify` or `git push --no-verify` skips them once; CI still runs everything. A fresh clone without `node_modules` or `vrcx/` gets a warning and skips them. `pnpm run hooks:install` sets `core.hooksPath` by hand. When CI gains a check, add it to the `CHECKS` list in `scripts/git-hooks.mts`.

@@ -37,6 +37,11 @@ export function rpcLinkState(): Link['state'] | null {
     return link?.state ?? null;
 }
 
+/** The installed link, or null before one is installed: for a test harness to read its position. */
+export function installedRpcLink(): Link | null {
+    return link;
+}
+
 /** A link used only for its RPC, never started. */
 function rpcOnlyLink(): Link {
     return createLink({
