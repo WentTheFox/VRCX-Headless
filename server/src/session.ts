@@ -62,14 +62,10 @@ export async function loginWithCredentials(
     }: { username: string; password: string; endpoint?: string; websocket?: string },
     { timeoutMs = 120_000 }: { timeoutMs?: number } = {}
 ): Promise<any> {
-    stores.auth.loginForm.value = {
-        ...stores.auth.loginForm.value,
-        username,
-        password,
-        endpoint,
-        websocket,
-        saveCredentials: true
-    };
+    // The store unwraps its `loginForm` ref, so the form's fields are set on
+    // it directly: assigning `.value` here only added a stray property, and
+    // `login()` sent an empty username to the default endpoint.
+    Object.assign(stores.auth.loginForm, { username, password, endpoint, websocket, saveCredentials: true });
     await stores.auth.login();
     await waitUntil(
         () => watchState.isLoggedIn,
