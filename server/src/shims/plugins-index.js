@@ -3,7 +3,7 @@
  *
  * The real barrel also re-exports `./components` (raw `.vue` SFC imports —
  * cannot even parse under Node) and `./sentry` / `./router` (the 629-file
- * component/view closure — see CLAUDE.md § "The store-graph problem").
+ * component/view closure — see AGENTS.md §4 "The store graph").
  * Two data-layer edges reach this file: `src/stores/settings/appearance.js`
  * for `loadLocalizedStrings`, and `src/stores/index.js` (the real barrel,
  * phase 2b step 4) for `getSentry`/`isSentryOptedIn`.
