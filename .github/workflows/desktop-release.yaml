@@ -139,12 +139,6 @@ jobs:
       - name: Build the Vue app (PLATFORM=linux, i.e. the Electron client)
         run: pnpm run prod-linux
 
-      # Fails if an alias missed and the real SQLite-backed modules were
-      # bundled (`SQLite is not defined` at runtime); see
-      # scripts/check-client-bundle.js.
-      - name: Check the client bundle has no native SQLite
-        run: node scripts/check-client-bundle.js vrcx/build/html
-
       # electron-builder treats CSC_LINK/WIN_CSC_LINK being merely SET
       # (even to an empty string) as "sign, with this identity" --
       # found live on the first dry run, unsigned builds broke with

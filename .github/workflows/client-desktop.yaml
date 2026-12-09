@@ -78,16 +78,6 @@ jobs:
       - name: Build the Vue app (PLATFORM=linux)
         run: pnpm run prod-linux
 
-      # Fails if an alias missed and the real SQLite-backed modules were
-      # bundled (`SQLite is not defined` at runtime); see
-      # scripts/check-client-bundle.js.
-      - name: Check the client bundle has no native SQLite
-        # A plain file scan that takes under a second; node has hung after
-        # printing its result on the Ubuntu runner (desktop job), which held it for
-        # its full timeout. Fail fast instead.
-        timeout-minutes: 2
-        run: node scripts/check-client-bundle.js vrcx/build/html
-
       # Downloads a self-contained .NET runtime (network access, a
       # separate step from the dotnet build above) then runs
       # electron-builder — produces vrcx/build/VRCX_<version>_x64.AppImage.
@@ -197,4 +187,4 @@ jobs:
         # printing its result on the Ubuntu runner (desktop job), which held it for
         # its full timeout. Fail fast instead.
         timeout-minutes: 2
-        run: node scripts/check-client-bundle.js vrcx/build/html build/html-web
+        run: node scripts/check-client-bundle.js build/html-web

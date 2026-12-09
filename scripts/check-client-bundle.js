@@ -1,12 +1,16 @@
-// Fails when a built client bundle still contains the native SQLite binding.
+// Fails when a built *web* client bundle still contains the native SQLite binding.
 //
-// The split clients must never open SQLite themselves: `src/services/sqlite.js`
+// The web client must never open SQLite itself: `src/services/sqlite.js`
 // (the only `window.SQLite` caller) is reachable only through the aliased
-// `config.js`/`database` modules (client-web/aliases.js,
-// client-desktop/aliases.js). If an alias silently misses, the real module is
-// bundled and the app dies at runtime with `SQLite is not defined`, while every
-// unit test and type check stays green. That happened on Windows builds when
-// the alias lookup compared backslash and forward-slash paths (2026-11-30).
+// `config.js`/`database` modules (client-web/aliases.js). If an alias silently
+// misses, the real module is bundled and the app dies at runtime with
+// `SQLite is not defined`, while every unit test and type check stays green.
+// That happened on Windows builds when the alias lookup compared backslash and
+// forward-slash paths (2026-11-30).
+//
+// Not for the desktop bundle: since local mode became the desktop default
+// (client-desktop/shims/*-dispatch.js) it carries the real SQLite service on
+// purpose, to open the database itself until the user moves to a server.
 //
 // Usage: node scripts/check-client-bundle.js <dir> [<dir>...]
 const fs = require('fs');
