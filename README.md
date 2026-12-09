@@ -78,6 +78,8 @@ pnpm run vrcx:apply              # upstream + the fork's patches and files, in v
 pnpm install --frozen-lockfile
 ```
 
+The `--recursive` matters: without it `vrcx/` is an empty folder and nothing builds or runs. If you already cloned without it, run `git submodule update --init` first. GitHub's "Download ZIP" and the source archives of a release do not contain the submodule either, so use `git clone`.
+
 Run `pnpm run vrcx:apply` again after every pull. The server: [`server/README.md`](server/README.md). The desktop client: [`client-desktop/README.md`](client-desktop/README.md). Contributing: [`AGENTS.md`](AGENTS.md).
 
 ## About VRCX itself
