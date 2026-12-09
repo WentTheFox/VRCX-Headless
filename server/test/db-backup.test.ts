@@ -112,6 +112,28 @@ describe('backupDatabaseBeforeStartup', () => {
         }
     });
 
+    it('writes no backup when the request record cannot be emptied in the copy', async () => {
+        const source = createWalDatabase();
+        try {
+            source.exec('CREATE TABLE rpc_request (id TEXT PRIMARY KEY, reply TEXT)');
+            source.exec("INSERT INTO rpc_request VALUES ('one', 'a stored reply')");
+            source.exec("CREATE TRIGGER keep BEFORE DELETE ON rpc_request BEGIN SELECT RAISE(ABORT, 'kept'); END");
+            expect(await backupDatabaseBeforeStartup(databasePath)).toBeNull();
+            // Neither the snapshot, its work file, nor a raw copy in its place.
+            expect(readdirSync(backupDirectoryFor(databasePath))).toEqual([]);
+        } finally {
+            source.close();
+        }
+    });
+
+    it('writes no raw copy of an unreadable database whose bytes name the request record', async () => {
+        // Straddles the scanner's first read (1 MiB plus the name's length), so a split name must still be found.
+        const filler = Buffer.alloc(1024 * 1024 + 6, 'z');
+        writeFileSync(databasePath, Buffer.concat([filler, Buffer.from('rpc_request reply')]));
+        expect(await backupDatabaseBeforeStartup(databasePath)).toBeNull();
+        expect(readdirSync(backupDirectoryFor(databasePath))).toEqual([]);
+    });
+
     it('compresses a text-heavy database to a small fraction of its size', async () => {
         const db = new DatabaseSync(databasePath);
         db.exec('CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)');

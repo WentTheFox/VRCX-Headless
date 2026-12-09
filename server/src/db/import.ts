@@ -357,6 +357,7 @@ export async function applyPendingImport(databasePath: string, { keep = 1 }: { k
     const hadDatabase = existsSync(databasePath);
     let owned: Map<string, string> = new Map();
     let revoked: [string, number][] = [];
+    let backedUp = false;
     if (hadDatabase) {
         try {
             owned = readConfigKeys(databasePath, SERVER_OWNED_CONFIG_KEYS);
@@ -368,7 +369,8 @@ export async function applyPendingImport(databasePath: string, { keep = 1 }: { k
         }
         // An import replaces everything, so the backup is not optional even
         // when startup backups are switched off.
-        await backupDatabaseBeforeStartup(databasePath, { keep: Math.max(1, keep) });
+        // Null when no copy could be made without the request record; the import still goes ahead.
+        backedUp = (await backupDatabaseBeforeStartup(databasePath, { keep: Math.max(1, keep) })) !== null;
     }
 
     writeServerState(pending, owned, revoked, { replaceRevoked: owned.has(SESSION_SECRET_CONFIG_KEY) });
@@ -379,7 +381,7 @@ export async function applyPendingImport(databasePath: string, { keep = 1 }: { k
     rmSync(`${pending}-shm`, { force: true });
     renameSync(pending, databasePath);
     log.info(
-        `Applied the staged database import${hadDatabase ? ' (the previous database is in backups/)' : ''}; ` +
+        `Applied the staged database import${backedUp ? ' (the previous database is in backups/)' : ''}; ` +
             `kept ${owned.size} server secret(s).`
     );
     return true;

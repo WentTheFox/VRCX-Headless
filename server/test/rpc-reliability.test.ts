@@ -15,6 +15,7 @@ import type { Gateway } from '../src/db/gateway.ts';
 import { lookup, prune, RECORD_LIFETIME_MS, RECORD_TRUSTED_FOR_MS, recordPending } from '../src/db/rpc-request.ts';
 import { createHttpServer } from '../src/http-server.ts';
 import { LARGE_REPLY_BYTES, LARGE_REPLY_KEPT_MS, recordKind, RpcReliability } from '../src/http/rpc-reliability.ts';
+import { log } from '../src/log.ts';
 import { isDoNotStore } from '../src/rpc-access.ts';
 import { dispatchRpc } from '../src/rpc.ts';
 
@@ -313,17 +314,75 @@ describe('replies not stored in full', () => {
 });
 
 describe('the do-not-store list', () => {
-    it('covers a new API key and VRChat sign-in replies, nothing else', () => {
-        const execute = (url: string) => [{ url, method: 'POST' }];
-        expect(isDoNotStore('apikeys', 'create', [])).toBe(true);
-        expect(isDoNotStore('apikeys', 'revoke', [])).toBe(false);
-        expect(
-            isDoNotStore('webapi', 'Execute', execute('https://api.vrchat.cloud/api/1/auth/twofactorauth/totp/verify'))
-        ).toBe(true);
-        expect(isDoNotStore('webapi', 'Execute', execute('https://api.vrchat.cloud/api/1/auth'))).toBe(true);
-        expect(isDoNotStore('webapi', 'Execute', execute('https://api.vrchat.cloud/api/1/authors'))).toBe(false);
-        expect(isDoNotStore('webapi', 'Execute', execute('https://api.vrchat.cloud/api/1/users/usr_x'))).toBe(false);
-        expect(isDoNotStore('webapi', 'Execute', execute('not a url'))).toBe(false);
+    const OWN = 'http://127.0.0.1:4000/proxy/api/1';
+    const stored = (url: string) => !isDoNotStore('webapi', 'Execute', [{ url, method: 'POST' }], OWN);
+
+    it('covers a new API key, nothing else of apikeys', () => {
+        expect(isDoNotStore('apikeys', 'create', [], OWN)).toBe(true);
+        expect(isDoNotStore('apikeys', 'revoke', [], OWN)).toBe(false);
+    });
+
+    it("covers VRChat's sign-in routes, however the path is spelt", () => {
+        expect(stored('https://api.vrchat.cloud/api/1/auth/twofactorauth/totp/verify')).toBe(false);
+        expect(stored('https://api.vrchat.cloud/api/1/auth')).toBe(false);
+        expect(stored('https://api.vrchat.cloud//api/1//auth/user')).toBe(false);
+        expect(stored('https://api.vrchat.cloud/API/1/Auth/user')).toBe(false);
+        expect(stored('https://api.vrchat.cloud/api/1/users/../auth/user')).toBe(false);
+        expect(stored('https://api.vrchat.cloud/api/1/authors')).toBe(true);
+        expect(stored('https://api.vrchat.cloud/api/1/users/usr_x')).toBe(true);
+        expect(stored('not a url')).toBe(true);
+    });
+
+    it('covers the sign-in routes under the configured endpoint, on its origin only', () => {
+        expect(stored(`${OWN}/auth/user`)).toBe(false);
+        expect(stored('http://127.0.0.1:4000/proxy/api/1//auth')).toBe(false);
+        expect(stored(`${OWN}/authors`)).toBe(true);
+        expect(stored('http://127.0.0.1:5000/proxy/api/1/auth')).toBe(true);
+    });
+});
+
+describe('when the record and the run could disagree', () => {
+    it('keeps the committed reply when a statement the write left running fails after its COMMIT', async () => {
+        const warn = vi.spyOn(log, 'warn');
+        replaceMethod('setUserMemo', async () => {
+            await globalThis.SQLite.ExecuteNonQuery(
+                "INSERT INTO memos (user_id, edited_at, memo) VALUES ('usr_late', 'e', 'kept')"
+            );
+        });
+        // Once the request's record is in the transaction, the call (its scope) issues one more statement on the
+        // next turn: by then the gateway has posted the COMMIT, so the statement runs after it.
+        const execute = gateway.ExecuteNonQuery.bind(gateway);
+        vi.spyOn(gateway, 'ExecuteNonQuery').mockImplementation(async (sql, args) => {
+            const result = await execute(sql, args);
+            if (sql.startsWith('INSERT OR IGNORE INTO rpc_request')) {
+                setImmediate(() => void execute('INSERT INTO no_such_table (v) VALUES (1)', null).catch(() => {}));
+            }
+            return result;
+        });
+        const id = newId();
+        const reply = await send(reliability, memo('a'), id);
+        expect(warn).toHaveBeenCalledWith('A statement a stored write left running failed after it committed', {
+            message: 'no such table: no_such_table'
+        });
+        expect(reply.body).toEqual({ ok: true, result: null });
+        expect(await lookup(gateway, id)).toMatchObject({ state: 'done', ok: true });
+        expect(await memoRows()).toEqual(['usr_late=kept']);
+    });
+
+    it('warns and leaves the row pending when the finished request cannot be recorded', async () => {
+        const warn = vi.spyOn(log, 'warn');
+        // A reply JSON cannot store.
+        replaceMethod('addFriendLogHistory', async () => 1n);
+        const id = newId();
+        const reply = await send(reliability, db('addFriendLogHistory', [{}]), id);
+        expect(reply.body).toEqual({ ok: true, result: 1n });
+        expect(warn).toHaveBeenCalledWith('Could not record a finished request', { message: expect.any(String) });
+        expect(await lookup(gateway, id)).toMatchObject({ state: 'pending' });
+        // Never run twice: a repeat after a restart is told the outcome is unknown.
+        const restarted = new RpcReliability(handle, { now: () => clock });
+        expect((await send(restarted, db('addFriendLogHistory', [{}]), id)).body).toMatchObject({
+            code: 'unknownOutcome'
+        });
     });
 });
 

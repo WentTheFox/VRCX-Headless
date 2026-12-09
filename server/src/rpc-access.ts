@@ -50,21 +50,38 @@ export const CLIENT_TARGET_METHODS: Readonly<Record<string, readonly string[]>> 
  */
 export const DO_NOT_STORE_METHODS: readonly string[] = ['apikeys.create'];
 
-/** VRChat's sign-in routes, whose replies may carry a credential. */
-const CREDENTIAL_PATH = /^\/api\/1\/auth(\/|$)/;
+/**
+ * Whether `url` is one of VRChat's sign-in routes (`auth` and below), whose
+ * replies may carry a credential: on VRChat itself, or under the server's
+ * configured endpoint, compared as {@link isAuthRoute} compares them.
+ *
+ * @param endpointDomain The server's `AppDebug.endpointDomain`
+ */
+export function isCredentialRoute(url: unknown, endpointDomain: string): boolean {
+    const parsed = typeof url === 'string' ? URL.parse(url) : null;
+    if (!parsed) {
+        return false;
+    }
+    const path = normalizeRoutePath(parsed.pathname);
+    const under = (prefix: string) => path === prefix || path.startsWith(`${prefix}/`);
+    if (under(VRCHAT_AUTH_PATH)) {
+        return true;
+    }
+    const own = URL.parse(endpointDomain);
+    return !!own && parsed.origin === own.origin && under(normalizeRoutePath(`${own.pathname}/auth`));
+}
 
-/** Whether the reply to this call must not be stored in the request record. */
-export function isDoNotStore(target: string, method: string, args: unknown[]): boolean {
+/**
+ * Whether the reply to this call must not be stored in the request record.
+ *
+ * @param endpointDomain The server's `AppDebug.endpointDomain`
+ */
+export function isDoNotStore(target: string, method: string, args: unknown[], endpointDomain: string): boolean {
     if (DO_NOT_STORE_METHODS.includes(`${target}.${method}`)) {
         return true;
     }
     if (target === 'webapi' && method === 'Execute') {
-        const url = (args[0] as { url?: unknown } | undefined)?.url;
-        try {
-            return typeof url === 'string' && CREDENTIAL_PATH.test(new URL(url).pathname);
-        } catch {
-            return false;
-        }
+        return isCredentialRoute((args[0] as { url?: unknown } | undefined)?.url, endpointDomain);
     }
     return false;
 }

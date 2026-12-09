@@ -40,12 +40,15 @@
  */
 
 import {
+    closeSync,
     copyFileSync,
     createReadStream,
     createWriteStream,
     existsSync,
     mkdirSync,
+    openSync,
     readdirSync,
+    readSync,
     renameSync,
     rmSync,
     statSync
@@ -138,7 +141,18 @@ export async function backupDatabaseBeforeStartup(
     const hasStashedWal = stashWal(databasePath, walStash);
 
     const snapshotPath = `${destination}.work`;
-    if (writeSqliteSnapshot(databasePath, snapshotPath)) {
+    const snapshot = writeSqliteSnapshot(databasePath, snapshotPath);
+    if (snapshot === 'notEmptied' || (snapshot === 'failed' && mayHoldRequestReplies(databasePath, walStash))) {
+        // No backup rather than one holding clients' stored replies, which a restore would answer repeats from.
+        rmSync(snapshotPath, { force: true });
+        rmSync(walStash, { force: true });
+        log.warn(
+            `No startup backup of ${databasePath} was written: its request record (rpc_request) could not be ` +
+                'left out of the copy.'
+        );
+        return null;
+    }
+    if (snapshot === 'written') {
         const snapshotBytes = statSync(snapshotPath).size;
         rmSync(walStash, { force: true });
         try {
@@ -191,9 +205,12 @@ async function gzipFile(source: string, destination: string): Promise<void> {
 }
 
 /**
- * @returns Whether the snapshot was written
+ * @returns `written`; `failed` when SQLite could not snapshot the database
+ *   (nothing is left at `destination`); `notEmptied` when the snapshot was
+ *   written but its request record could not be emptied (it is still there,
+ *   for the caller to delete)
  */
-function writeSqliteSnapshot(databasePath: string, destination: string): boolean {
+function writeSqliteSnapshot(databasePath: string, destination: string): 'written' | 'failed' | 'notEmptied' {
     let sqlite: SQLiteShim | undefined;
     try {
         // Read-write, not read-only: opening read-write lets SQLite recover a
@@ -211,12 +228,56 @@ function writeSqliteSnapshot(databasePath: string, destination: string): boolean
         // is not something `VACUUM` should leave, but make sure a failed
         // attempt cannot be mistaken for an older, valid backup.
         rmSync(destination, { force: true });
-        return false;
+        return 'failed';
     } finally {
         sqlite?.close();
     }
-    emptyRequestRecord(destination);
-    return true;
+    try {
+        emptyRequestRecord(destination);
+    } catch (err) {
+        log.warn('Could not empty the request record in the startup backup', {
+            message: err instanceof Error ? err.message : String(err)
+        });
+        return 'notEmptied';
+    }
+    return 'written';
+}
+
+/** The table's name as its schema row stores it; found in the raw bytes when SQLite cannot read the file. */
+const REQUEST_TABLE_NAME = Buffer.from('rpc_request');
+
+/**
+ * Whether a raw copy of the database could carry the request record: it can
+ * be emptied only in a SQLite snapshot, so a file or WAL whose bytes name the
+ * table at all is treated as holding replies.
+ */
+function mayHoldRequestReplies(databasePath: string, walStash: string): boolean {
+    return [databasePath, walStash].some((file) => existsSync(file) && fileContains(file, REQUEST_TABLE_NAME));
+}
+
+function fileContains(file: string, needle: Buffer): boolean {
+    const chunk = Buffer.alloc(1024 * 1024 + needle.length);
+    const fd = openSync(file, 'r');
+    try {
+        let carried = 0;
+        let position = 0;
+        for (;;) {
+            const read = readSync(fd, chunk, carried, chunk.length - carried, position);
+            if (read === 0) {
+                return false;
+            }
+            position += read;
+            const filled = carried + read;
+            if (chunk.subarray(0, filled).includes(needle)) {
+                return true;
+            }
+            // Keep the tail, so a name split across two reads is still found.
+            carried = Math.min(needle.length - 1, filled);
+            chunk.copy(chunk, 0, filled - carried, filled);
+        }
+    } finally {
+        closeSync(fd);
+    }
 }
 
 /**
