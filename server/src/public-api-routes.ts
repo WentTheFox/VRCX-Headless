@@ -146,7 +146,7 @@ function computeTogether(
             });
         }
     }
-    return results.sort((x, y) => y.start.localeCompare(x.start));
+    return results.toSorted((x, y) => y.start.localeCompare(x.start));
 }
 
 const ref = (name) => ({ $ref: `#/components/schemas/${name}` });
@@ -288,6 +288,11 @@ export type Route = {
 };
 
 const MAX_IDS = 50;
+
+/** A JSON body's number, read with the same bounds as a query parameter. */
+function numberParam(value: unknown, fallback: number, max: number) {
+    return intParam(typeof value === 'number' ? String(value) : null, fallback, max);
+}
 
 /** @param friend A friend store context */
 function publicFriend(friend: any) {
@@ -569,12 +574,10 @@ export const routes: Route[] = [
                     body: { ok: false, error: `body must include "ids": [1-${MAX_IDS} distinct "usr_…" ids]` }
                 };
             }
-            const num = (value, fallback, max) =>
-                intParam(typeof value === 'number' ? String(value) : null, fallback, max);
-            const days = Math.max(1, num(body.days, MAX_DAYS, MAX_DAYS));
-            const maxOthers = typeof body.maxOthers === 'number' ? num(body.maxOthers, 0, 1e6) : null;
-            const limit = Math.max(1, num(body.limit, DEFAULT_LIMIT, MAX_LIMIT));
-            const offset = num(body.offset, 0, 1e9);
+            const days = Math.max(1, numberParam(body.days, MAX_DAYS, MAX_DAYS));
+            const maxOthers = typeof body.maxOthers === 'number' ? numberParam(body.maxOthers, 0, 1e6) : null;
+            const limit = Math.max(1, numberParam(body.limit, DEFAULT_LIMIT, MAX_LIMIT));
+            const offset = numberParam(body.offset, 0, 1e9);
             const all = computeTogether(handle, await resolveSelfId(handle, getCurrentUser), {
                 userIds: new Set(ids),
                 days,
@@ -757,9 +760,9 @@ export const routes: Route[] = [
                 };
             }
             const friends = getFriends()
-                .map((friend) => ({ ...publicFriend(friend), ...noteFor(friend.id) }))
+                .map((friend) => Object.assign(publicFriend(friend), noteFor(friend.id)))
                 .filter((friend) => !states || states.includes(friend.state))
-                .sort(
+                .toSorted(
                     (x, y) =>
                         x.displayName.localeCompare(y.displayName, undefined, { sensitivity: 'base' }) ||
                         x.id.localeCompare(y.id)

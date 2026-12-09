@@ -131,7 +131,9 @@ export function writeEntities(type: 'world' | 'avatar' | 'group', entities: any[
             .filter((entity) => entity && isValidId(type, entity.id))
             // A real response replaces a backfilled row's partial data. The
             // writer merges over the stored object, and `undefined` is dropped
-            // when it is serialized, so this clears the flag.
+            // when it is serialized, so this clears the flag. A copy, because
+            // the entity objects belong to the response upstream also reads.
+            // oxlint-disable-next-line oxc/no-map-spread
             .map((entity) => ({ ...entity, $backfilled: undefined })),
         type
     );

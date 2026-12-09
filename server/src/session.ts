@@ -88,7 +88,7 @@ export async function loginWithCredentials(
 export async function restoreSession(
     stores: ReturnType<typeof import('../../vrcx/src/stores/index.js').createGlobalStores>,
     { timeoutMs = 30_000 }: { timeoutMs?: number } = {}
-): Promise<any | null> {
+): Promise<any> {
     await stores.auth.autoLoginAfterMounted();
     try {
         await waitUntil(() => watchState.isLoggedIn, timeoutMs, 'Timed out waiting for session restore');
@@ -231,10 +231,23 @@ export async function scheduleSessionRestoreRetries(
             attempt,
             nextAttemptInMs: delay
         });
-        timer = setTimeout(tick, delay);
+        schedule(delay);
     }
 
-    timer = setTimeout(tick, retryDelaysMs[0]);
+    // A config write can still throw: log it and keep retrying, rather than
+    // leave an unhandled rejection and a loop that has stopped for good.
+    function schedule(delay: number) {
+        timer = setTimeout(() => {
+            tick().catch((err) => {
+                log.error('VRChat session restore retry failed', { attempt, message: err.message });
+                if (!stopped) {
+                    schedule(retryDelaysMs[attempt] ?? steadyStateMs);
+                }
+            });
+        }, delay);
+    }
+
+    schedule(retryDelaysMs[0]);
 
     return () => {
         stopped = true;

@@ -31,12 +31,13 @@ import {
 function computeSessionsSnapshot(payload) {
     const sourceRevision = payload.sourceRevision || '';
     if (payload.sourceType === 'self_gamelog') {
+        // The sessions are built fresh for this call, so they are extended in place.
         const sessions = buildSessionsFromGamelog(payload.rows, payload.mergeGapMs, payload.nowMs).map(
-            (session, index, list) => ({
-                ...session,
-                isOpenTail: index === list.length - 1 && payload.mayHaveOpenTail === true,
-                sourceRevision
-            })
+            (session, index, list) =>
+                Object.assign(session, {
+                    isOpenTail: index === list.length - 1 && payload.mayHaveOpenTail === true,
+                    sourceRevision
+                })
         );
         return { sessions, pendingSessionStartAt: null };
     }
@@ -44,11 +45,7 @@ function computeSessionsSnapshot(payload) {
     const result = buildSessionsFromEvents(payload.events, payload.initialStart);
     return {
         pendingSessionStartAt: result.pendingSessionStartAt,
-        sessions: result.sessions.map((session) => ({
-            ...session,
-            isOpenTail: false,
-            sourceRevision
-        }))
+        sessions: result.sessions.map((session) => Object.assign(session, { isOpenTail: false, sourceRevision }))
     };
 }
 

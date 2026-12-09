@@ -15,7 +15,7 @@ require.cache[require.resolve('electron')] = {
     id: 'electron',
     filename: 'electron',
     loaded: true,
-    exports: { app: { getVersion: () => '1.0.0' }, BrowserWindow: class {} }
+    exports: { app: { getVersion: () => '1.0.0' }, BrowserWindow: function BrowserWindow() {} }
 } as any;
 
 const forkUpdaterModule = require('../../vrcx/src-electron/forkUpdater.js');

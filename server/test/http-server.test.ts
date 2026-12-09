@@ -35,8 +35,8 @@ async function startServer(
     return { dir, handle, server, origin, secret };
 }
 
-async function post(origin: string, path: string, body: any, headers: Record<string, string> = {}) {
-    const response = await fetch(`${origin}${path}`, {
+async function post(origin: string, route: string, body: any, headers: Record<string, string> = {}) {
+    const response = await fetch(`${origin}${route}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...headers },
         body: JSON.stringify(body)
@@ -723,8 +723,8 @@ describe('cookie requests must be same-origin JSON', () => {
         return login.body.token;
     }
 
-    async function send(method: string, path: string, headers: Record<string, string>, body?: string) {
-        const response = await fetch(`${ctx.origin}${path}`, { method, headers, body });
+    async function send(method: string, route: string, headers: Record<string, string>, body?: string) {
+        const response = await fetch(`${ctx.origin}${route}`, { method, headers, body });
         return { status: response.status, body: await response.json().catch(() => null) };
     }
 

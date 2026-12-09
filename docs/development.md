@@ -76,7 +76,7 @@ dotnet test tests/dotnet/VRCX.Tests
 node scripts/check-fixtures.mts     # tests/fixtures/ holds no real user ids or display names
 pnpm run vrcx:check                 # the pin is upstream, every patch applies, patches/ is what export writes
 node scripts/check-web-app-api.mts build/html-web   # after build-web: every AppApi call is answered or refused on purpose
-node scripts/coverage.mts --base=main    # coverage floors, and 70% of the fork lines you add
+node scripts/coverage.mts --base=main    # coverage floors (upstream's src/ and the fork's TypeScript), and 70% of the fork lines you add
 ```
 
 Formatters never touch upstream's code, only the fork's lines in it. Lines you add to an upstream file are held to upstream's style; the files upstream ships keep theirs.
@@ -91,6 +91,7 @@ CI runs these on every pull request. A change fails `vrcx:check` if `patches/` i
 
 - Branch from `main` and open the PR against `main` (`gh repo set-default WentTheFox/VRCX-Headless` once, or `gh pr create` targets upstream).
 - When you add or change a user-visible feature, add one short bullet to "What this fork adds" in the README. New features only, not bug fixes.
+- A pull request that adds or upgrades a dependency with a known vulnerability of high severity or worse fails dependency review (`dependency-review.yaml`); `audit.yaml` runs `pnpm audit` weekly and opens an issue for what it finds.
 - Don't bump versions: the Release Plan workflow derives the next release from the changed paths ([`release.md`](release.md)).
 
 ## Syncing with upstream

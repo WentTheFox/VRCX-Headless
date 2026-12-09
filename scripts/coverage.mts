@@ -20,10 +20,12 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 
 /**
- * Floors, set on 2026-12-09 about 1.5 points under the measured numbers
- * (root 23.65/23.44/20.31/18.80, server 57.63/56.96/59.35/51.04 for
- * lines/statements/branches/functions). Raise them as coverage grows; lower
- * one only with a reason in the commit.
+ * Floors, set on 2026-12-09 under the measured numbers (root
+ * 24.41/24.18/21.07/19.32, server 70.52/70.09/68.04/64.71 for
+ * lines/statements/branches/functions): about 1.5 points for the root suite,
+ * and about 2.5 for the server suite over the fork's TypeScript, which moves
+ * by about a point between runs. Raise them as coverage grows; lower one only
+ * with a reason in the commit.
  */
 const suites = [
     {
@@ -38,15 +40,41 @@ const suites = [
         cwd: '.',
         config: 'server/vitest.config.ts',
         include: [
-            'server/src/**/*.js',
-            'server/scripts/**/*.js',
-            'client-web/**/*.js',
-            'client-desktop/**/*.js',
+            'server/src/**/*.ts',
+            'server/scripts/**/*.ts',
+            'server/*.ts',
+            'server/*.mts',
+            'client-web/**/*.ts',
+            'client-desktop/**/*.ts',
+            'scripts/**/*.{ts,mts}',
+            // TODO: add 'shared/**/*.ts' when the shared protocol folder is created.
             // Its fork branches (WEB, Electron) are compiled out of the root
             // suite, which defines WINDOWS as true: server/test/interop-api.test.ts.
             'vrcx/src/plugins/interopApi.js'
         ],
-        thresholds: { lines: 56, statements: 55, branches: 57, functions: 49 }
+        // Passing an exclude list replaces Vitest's defaults, so this one is
+        // complete on its own.
+        exclude: [
+            '**/*.test.ts',
+            'server/test/**',
+            '**/*.d.ts',
+            'server/vitest*.config.ts',
+            // Command-line scripts that run only as their own process (from
+            // package.json, the git hooks or CI), never imported by a test:
+            // in-process coverage cannot see them, so an edit to one would
+            // fail the changed-line check however it was tested. A script a
+            // test imports stays measured.
+            'scripts/check-client-bundle.ts',
+            'scripts/check-coverage-delta.mts',
+            'scripts/check-upstream-format.mts',
+            'scripts/coverage.mts',
+            'scripts/dotnet-format.mts',
+            'scripts/git-hooks.mts',
+            'scripts/vrcx-patches.mts',
+            'server/scripts/check-update-tests.ts',
+            'server/scripts/generate-openapi.ts'
+        ],
+        thresholds: { lines: 68, statements: 68, branches: 66, functions: 63 }
     }
 ];
 
@@ -76,6 +104,7 @@ for (const suite of suites) {
             '--coverage.reporter=json',
             '--coverage.reporter=text-summary',
             ...suite.include.map((pattern) => `--coverage.include=${pattern}`),
+            ...(suite.exclude ?? []).map((pattern) => `--coverage.exclude=${pattern}`),
             ...Object.entries(suite.thresholds).map(([metric, min]) => `--coverage.thresholds.${metric}=${min}`)
         ],
         join(root, suite.cwd)
