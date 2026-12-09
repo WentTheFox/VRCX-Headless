@@ -26,6 +26,7 @@ export const UPDATE_METHODS: readonly string[] = access.UPDATE_METHODS;
 export const USERCACHE_METHODS: readonly string[] = access.USERCACHE_METHODS;
 export const ENTITYCACHE_METHODS: readonly string[] = access.ENTITYCACHE_METHODS;
 export const APIKEYS_METHODS: readonly string[] = access.APIKEYS_METHODS;
+export const REQUEST_METHODS: readonly string[] = access.REQUEST_METHODS;
 
 /**
  * Per target, the methods a client may call: the shared lists themselves, so
@@ -38,8 +39,35 @@ export const CLIENT_TARGET_METHODS: Readonly<Record<string, readonly string[]>> 
     update: UPDATE_METHODS,
     usercache: USERCACHE_METHODS,
     entitycache: ENTITYCACHE_METHODS,
-    apikeys: APIKEYS_METHODS
+    apikeys: APIKEYS_METHODS,
+    request: REQUEST_METHODS
 };
+
+/**
+ * Calls whose reply must never be written to the request record, because it
+ * carries a secret: a new API key, shown once. A repeat of one is told it was
+ * done, without the reply.
+ */
+export const DO_NOT_STORE_METHODS: readonly string[] = ['apikeys.create'];
+
+/** VRChat's sign-in routes, whose replies may carry a credential. */
+const CREDENTIAL_PATH = /^\/api\/1\/auth(\/|$)/;
+
+/** Whether the reply to this call must not be stored in the request record. */
+export function isDoNotStore(target: string, method: string, args: unknown[]): boolean {
+    if (DO_NOT_STORE_METHODS.includes(`${target}.${method}`)) {
+        return true;
+    }
+    if (target === 'webapi' && method === 'Execute') {
+        const url = (args[0] as { url?: unknown } | undefined)?.url;
+        try {
+            return typeof url === 'string' && CREDENTIAL_PATH.test(new URL(url).pathname);
+        } catch {
+            return false;
+        }
+    }
+    return false;
+}
 
 /**
  * Whether a client may call `method` on `target`. For `db`, every facade

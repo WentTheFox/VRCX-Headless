@@ -51,6 +51,7 @@ import {
     statSync
 } from 'node:fs';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { pipeline } from 'node:stream/promises';
 import { createGzip } from 'node:zlib';
 
@@ -202,7 +203,6 @@ function writeSqliteSnapshot(databasePath: string, destination: string): boolean
         sqlite = new SQLiteShim();
         sqlite.open(databasePath);
         sqlite.ExecuteNonQuery(`VACUUM INTO '${destination.replaceAll("'", "''")}'`);
-        return true;
     } catch (err) {
         log.warn('Could not snapshot the database with SQLite', {
             message: err instanceof Error ? err.message : String(err)
@@ -214,6 +214,27 @@ function writeSqliteSnapshot(databasePath: string, destination: string): boolean
         return false;
     } finally {
         sqlite?.close();
+    }
+    emptyRequestRecord(destination);
+    return true;
+}
+
+/**
+ * Empties the request record in a snapshot: a restored backup must not answer
+ * a client's repeat with a reply from before the restore, and the replies
+ * should not sit in a file kept for days. Overwritten, not just freed.
+ */
+function emptyRequestRecord(snapshotPath: string): void {
+    // A plain connection: the shim would turn the snapshot's journal to WAL.
+    const db = new DatabaseSync(snapshotPath);
+    try {
+        const exists = db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'rpc_request'").get();
+        if (exists !== undefined) {
+            db.exec('PRAGMA secure_delete = ON');
+            db.exec('DELETE FROM rpc_request');
+        }
+    } finally {
+        db.close();
     }
 }
 

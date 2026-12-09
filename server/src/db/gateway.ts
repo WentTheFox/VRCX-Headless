@@ -265,10 +265,19 @@ export class Gateway {
      * without error, rolled back otherwise. `fn`'s own `BEGIN`, `COMMIT` and
      * `ROLLBACK` become a savepoint (see the rules above).
      *
+     * `beforeCommit` adds rows of the caller's own to the same transaction,
+     * such as the record of the request that made the write: it runs with
+     * `fn`'s result once `fn`'s statements have settled, and if it or one of
+     * its statements fails, the whole transaction rolls back.
+     *
      * @throws The error `fn` or one of its statements failed with; a failed
      *   `BEGIN IMMEDIATE` (`database is locked`) before `fn` runs at all
      */
-    runInTransaction<T>(scope: Scope, fn: () => T | Promise<T>): Promise<T> {
+    runInTransaction<T>(
+        scope: Scope,
+        fn: () => T | Promise<T>,
+        { beforeCommit }: { beforeCommit?: (result: T) => unknown } = {}
+    ): Promise<T> {
         return runInScope(scope, async () => {
             await this.#hold('statement', 'ExecuteNonQuery', 'BEGIN IMMEDIATE', null, {}, true);
             const outer: Outer = { savepoint: null, savepointError: null, ended: null, state: 'open', failure: null };
@@ -281,6 +290,16 @@ export class Gateway {
                 }
                 if (outer.ended !== null) {
                     throw outer.ended;
+                }
+                if (beforeCommit !== undefined) {
+                    await beforeCommit(result);
+                    const failedBeforeCommit = await settled(scope);
+                    if (failedBeforeCommit !== null) {
+                        throw failedBeforeCommit;
+                    }
+                    if (outer.ended !== null) {
+                        throw outer.ended;
+                    }
                 }
                 outer.state = 'committing';
                 await this.#hold('statement', 'ExecuteNonQuery', 'COMMIT', null, {}, true);

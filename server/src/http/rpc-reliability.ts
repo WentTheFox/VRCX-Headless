@@ -1,0 +1,321 @@
+/**
+ * `/api/rpc` with request ids: a client that lost a reply sends the same
+ * request again with the same `X-Vrcx-Request`, and is answered without the
+ * call running twice.
+ *
+ * - A repeat while the first run is still going waits for it, reads too, so a retry never starts a slow query twice.
+ * - A user write the gateway wraps stores its record in its own transaction: after a crash both exist or neither does.
+ * - Any other write, and a request to VRChat that is not a `GET`, is recorded `pending` before it runs and `done` after.
+ *   A repeat that finds `pending` with nothing running means the server stopped in the middle: the outcome is unknown,
+ *   and it is not run again.
+ * - Reads and `GET`s to VRChat are not recorded.
+ * - A request with no id (the desktop app's reachability check, scripts) runs unrecorded, as before.
+ * - One id names one call: a repeat whose target, method or arguments differ is refused.
+ */
+import { createHash } from 'node:crypto';
+import { clearInterval, setInterval } from 'node:timers';
+
+import { rpcReplacer } from '../../../shared/protocol/codec.ts';
+import {
+    RequestId,
+    RequestStatusArgs,
+    type RequestStatusReplyType,
+    type RpcReplyCodeType
+} from '../../../shared/protocol/rpc.ts';
+import type { DatabaseHandle } from '../db/database.ts';
+import { Gateway } from '../db/gateway.ts';
+import {
+    createRpcRequestTable,
+    lookup,
+    prune,
+    RECORD_TRUSTED_FOR_MS,
+    recordDone,
+    recordInTransaction,
+    recordPending,
+    recordRefused,
+    type RpcRequestRow,
+    type StoredReply
+} from '../db/rpc-request.ts';
+import { isWrappedUserWrite, READ_PREFIXES } from '../db/user-writes.ts';
+import { log } from '../log.ts';
+import { CONFIG_GETTERS, isDoNotStore } from '../rpc-access.ts';
+import { dispatchRpc, type DispatchOptions } from '../rpc.ts';
+
+/** A reply body larger than this is kept in memory only, for {@link LARGE_REPLY_KEPT_MS}. */
+export const LARGE_REPLY_BYTES = 64 * 1024;
+export const LARGE_REPLY_KEPT_MS = 60_000;
+export const PRUNE_INTERVAL_MS = 60 * 60 * 1000;
+
+type Reply = { ok: boolean; result?: any; error?: string; code?: RpcReplyCodeType; status?: number };
+
+/** What `/api/rpc` sends: the HTTP status, the body, and whether this request ran the call itself. */
+export type RpcHttpReply = { httpStatus: number; body: Reply; ran: boolean };
+
+/** How a call is recorded: not at all, in its write's own transaction, or `pending` then `done`. */
+export type RecordKind = 'none' | 'transaction' | 'twoStep';
+
+type Request = { target?: unknown; method?: unknown; args?: unknown };
+
+export function recordKind(handle: DatabaseHandle, request: Request): RecordKind {
+    const { target, method } = request;
+    const args = Array.isArray(request.args) ? request.args : [];
+    if (typeof target !== 'string' || typeof method !== 'string') {
+        return 'none';
+    }
+    switch (target) {
+        case 'db':
+            if (READ_PREFIXES.some((prefix) => method.startsWith(prefix))) {
+                return 'none';
+            }
+            return isWrappedUserWrite(method) && handle.sql instanceof Gateway ? 'transaction' : 'twoStep';
+        case 'config':
+            return CONFIG_GETTERS.includes(method) ? 'none' : 'twoStep';
+        case 'webapi': {
+            const verb = (args[0] as { method?: unknown } | undefined)?.method;
+            return typeof verb === 'string' && verb.toUpperCase() !== 'GET' ? 'twoStep' : 'none';
+        }
+        case 'apikeys':
+            return method === 'list' ? 'none' : 'twoStep';
+        default:
+            return 'none';
+    }
+}
+
+/** SHA-256 of the target, method and arguments as the client encoded them. */
+export function requestDigest(request: Request): string {
+    return createHash('sha256')
+        .update(JSON.stringify([request.target ?? null, request.method ?? null, request.args ?? null]))
+        .digest('hex');
+}
+
+function coded(code: RpcReplyCodeType, error: string, status?: number | null): Reply {
+    return status === null || status === undefined ? { ok: false, error, code } : { ok: false, error, code, status };
+}
+
+const ID_MISMATCH = coded(
+    'idMismatch',
+    'This request id was used for a different call, or was already declared not saved'
+);
+
+export class RpcReliability {
+    readonly #handle: DatabaseHandle;
+    readonly #dispatch: typeof dispatchRpc;
+    readonly #now: () => number;
+    /** Runs in progress, by request id. */
+    readonly #inFlight = new Map<string, { digest: string; promise: Promise<Reply> }>();
+    /** Replies too large for the record, by request id. */
+    readonly #large = new Map<string, { body: Reply; expiresAt: number }>();
+    #pruneTimer: ReturnType<typeof setInterval> | null = null;
+
+    constructor(
+        handle: DatabaseHandle,
+        { dispatch = dispatchRpc, now = Date.now }: { dispatch?: typeof dispatchRpc; now?: () => number } = {}
+    ) {
+        this.#handle = handle;
+        this.#dispatch = dispatch;
+        this.#now = now;
+    }
+
+    get #sql() {
+        return this.#handle.sql;
+    }
+
+    /** Creates the table and prunes it, now and every hour. */
+    async start(): Promise<void> {
+        await createRpcRequestTable(this.#sql);
+        await this.#prune();
+        this.#pruneTimer ??= setInterval(() => void this.#prune(), PRUNE_INTERVAL_MS);
+        this.#pruneTimer.unref();
+    }
+
+    stop() {
+        if (this.#pruneTimer !== null) {
+            clearInterval(this.#pruneTimer);
+            this.#pruneTimer = null;
+        }
+    }
+
+    async #prune() {
+        try {
+            const now = this.#now();
+            await prune(this.#sql, now);
+            for (const [id, kept] of this.#large) {
+                if (kept.expiresAt <= now) {
+                    this.#large.delete(id);
+                }
+            }
+        } catch (err) {
+            log.warn('Could not prune the request record', { message: errorText(err) });
+        }
+    }
+
+    /**
+     * Answers one `/api/rpc` request.
+     *
+     * @param header The `X-Vrcx-Request` header as Node gives it
+     */
+    async handle(request: Request, header: string | string[] | undefined, options: DispatchOptions = {}) {
+        request ??= {};
+        const dispatchOptions: DispatchOptions = {
+            ...options,
+            requestStatus: (id, heldFor) => this.status(id, heldFor)
+        };
+        if (request.target === 'request' && request.method === 'status') {
+            const parsed = RequestStatusArgs.safeParse(request.args);
+            if (!parsed.success) {
+                return reply(400, { ok: false, error: 'request.status takes a request id and a duration in ms' });
+            }
+        }
+        const id = Array.isArray(header) ? header[0] : header;
+        if (id === undefined) {
+            return reply(200, await this.#dispatch(this.#handle, request, dispatchOptions), true);
+        }
+        if (!RequestId.safeParse(id).success) {
+            return reply(400, { ok: false, error: 'X-Vrcx-Request must be a UUID' });
+        }
+        const digest = requestDigest(request);
+        const running = this.#inFlight.get(id);
+        if (running !== undefined) {
+            return running.digest === digest ? reply(200, await running.promise) : reply(200, ID_MISMATCH);
+        }
+        let ran = false;
+        const promise = this.#run(id, digest, request, dispatchOptions, () => {
+            ran = true;
+        });
+        this.#inFlight.set(id, { digest, promise });
+        try {
+            return reply(200, await promise, ran);
+        } finally {
+            this.#inFlight.delete(id);
+        }
+    }
+
+    async #run(
+        id: string,
+        digest: string,
+        request: Request,
+        options: DispatchOptions,
+        markRan: () => void
+    ): Promise<Reply> {
+        const kind = recordKind(this.#handle, request);
+        if (kind === 'none') {
+            markRan();
+            return this.#dispatch(this.#handle, request, options);
+        }
+        const row = await lookup(this.#sql, id);
+        if (row !== null) {
+            return this.#replay(row, digest);
+        }
+        markRan();
+        if (kind === 'twoStep') {
+            await recordPending(this.#sql, id, digest, this.#now());
+            const result = await this.#dispatch(this.#handle, request, options);
+            await recordDone(this.#sql, id, this.#toStored(id, request, result)).catch((err) =>
+                log.warn('Could not record a finished request', { message: errorText(err) })
+            );
+            return result;
+        }
+        let recorded = false;
+        const result = await this.#dispatch(this.#handle, request, {
+            ...options,
+            recordInTransaction: async (inTransaction) => {
+                await recordInTransaction(
+                    this.#sql,
+                    id,
+                    digest,
+                    this.#toStored(id, request, inTransaction),
+                    this.#now()
+                );
+                recorded = true;
+            }
+        });
+        if (!result.ok || !recorded) {
+            // The transaction rolled back, or the call never reached one (refused before it ran):
+            // what it stored is nothing, and the record says how it failed.
+            await recordInTransaction(this.#sql, id, digest, this.#toStored(id, request, result), this.#now()).catch(
+                (err) => log.warn('Could not record a finished request', { message: errorText(err) })
+            );
+        }
+        return result;
+    }
+
+    /** A repeat of a request the record already holds. */
+    #replay(row: RpcRequestRow, digest: string): Reply {
+        if (row.state === 'refused' || row.digest !== digest) {
+            return ID_MISMATCH;
+        }
+        if (row.state === 'pending') {
+            return coded('unknownOutcome', 'The server stopped while this request ran; its outcome is unknown');
+        }
+        if (row.reply !== null) {
+            return JSON.parse(row.reply);
+        }
+        if (row.noBody === 'large') {
+            const kept = this.#large.get(row.id);
+            if (kept !== undefined && kept.expiresAt > this.#now()) {
+                return kept.body;
+            }
+            return coded('bodyUnavailable', 'This request was done; its reply is no longer available', row.status);
+        }
+        return coded('doneNoBody', 'This request was done; its reply cannot be shown again', row.status);
+    }
+
+    /** What is stored of a reply; a large body is kept in memory instead. */
+    #toStored(id: string, request: Request, body: Reply): StoredReply {
+        let status = 200;
+        let ok = body.ok;
+        if (request.target === 'webapi' && body.ok && typeof body.result?.Item1 === 'number') {
+            // VRChat's answer, not the server's: a refused change is not saved.
+            status = body.result.Item1;
+            ok = status >= 200 && status < 300;
+        }
+        const args = Array.isArray(request.args) ? request.args : [];
+        if (body.ok && isDoNotStore(request.target as string, request.method as string, args)) {
+            return { status, ok, reply: null, noBody: 'doNotStore' };
+        }
+        const text = JSON.stringify(body, rpcReplacer);
+        if (Buffer.byteLength(text) > LARGE_REPLY_BYTES) {
+            this.#large.set(id, { body: JSON.parse(text), expiresAt: this.#now() + LARGE_REPLY_KEPT_MS });
+            return { status, ok, reply: null, noBody: 'large' };
+        }
+        return { status, ok, reply: text, noBody: null };
+    }
+
+    /**
+     * `request.status`: what became of a request whose reply the client lost.
+     * With no record, the id is refused from now on, so a copy still in
+     * transit cannot run after the client was told it was not saved.
+     *
+     * @param heldFor How long the client has held the id, in ms
+     */
+    async status(id: string, heldFor: number): Promise<RequestStatusReplyType> {
+        if (this.#inFlight.has(id)) {
+            return { state: 'running' };
+        }
+        const row = await lookup(this.#sql, id);
+        if (row?.state === 'done') {
+            const answer: RequestStatusReplyType = { state: 'done', ok: row.ok === true };
+            if (row.status !== null) {
+                answer.status = row.status;
+            }
+            const error = row.reply === null ? undefined : JSON.parse(row.reply)?.error;
+            if (typeof error === 'string') {
+                answer.error = error;
+            }
+            return answer;
+        }
+        if (row?.state === 'pending') {
+            return { state: 'interrupted' };
+        }
+        await recordRefused(this.#sql, id, this.#now());
+        return heldFor < RECORD_TRUSTED_FOR_MS ? { state: 'none' } : { state: 'expired' };
+    }
+}
+
+function reply(httpStatus: number, body: Reply, ran = false): RpcHttpReply {
+    return { httpStatus, body, ran };
+}
+
+function errorText(err: unknown): string {
+    return err instanceof Error ? err.message : String(err);
+}

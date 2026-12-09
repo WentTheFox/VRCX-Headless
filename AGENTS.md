@@ -82,6 +82,7 @@ This is headless mode. The Electron client also has a **local mode** (`VRCX_Desk
 | Rendering, dialogs, search, dashboards | **client** | |
 | Game log, VR overlay, Discord RPC, registry, screenshots, game launch | **desktop client** | Provided to the server over the agent channel |
 | `VRCXStorage` (`VRCX.json`) | **desktop client** | Machine-local (window geometry etc.) |
+| Request record (`rpc_request`) | **server** | A repeat of an `/api/rpc` request with the same `X-Vrcx-Request` id is answered from the record instead of running twice; kept 24 hours (`server/src/http/rpc-reliability.ts`) |
 
 **Language:** the fork's own code in `server/`, `shared/`, `client-web/`, `client-desktop/` and `scripts/` is TypeScript (`.ts`, `.mts` for the entry scripts that run outside a `"type": "module"` package). Node runs it by type stripping and Vite bundles it, so nothing emits JS: use only erasable syntax (no `enum`, `namespace` or parameter properties; `erasableSyntaxOnly` enforces it), `import type` for types, and write the `.ts` extension on relative imports of fork files. Imports of upstream's `.js` keep `.js`. Typing is deliberately loose (`strict` off); `pnpm run typecheck` runs `tsc -p .` over it in CI, and `tsc -p tsconfig.protocol.json` over `shared/protocol` with every strict flag on, since both clients and the server depend on it. `overlay/` stays JavaScript: its files are copied into upstream's tree, where Electron's main process and upstream's tooling expect `.js`.
 
@@ -331,7 +332,7 @@ pnpm run server -- migrate --db=<copy>    # "Already at version N" or a clean mi
 pnpm run server -- tables --db=<copy>
 ```
 
-Optionally diff its `sqlite_schema` against a fresh `migrate --create --user=<usr_...>`. Expect only `DEFAULT` clauses on columns upstream added with `ALTER TABLE`, and server-created tables (`cookies`, `notification_delivery`, `public_user_cache`, `entity_cache`, `revoked_session`).
+Optionally diff its `sqlite_schema` against a fresh `migrate --create --user=<usr_...>`. Expect only `DEFAULT` clauses on columns upstream added with `ALTER TABLE`, and server-created tables (`cookies`, `notification_delivery`, `public_user_cache`, `entity_cache`, `revoked_session`, `rpc_request`).
 
 ---
 

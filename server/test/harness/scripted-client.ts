@@ -39,6 +39,17 @@ export type ScriptedClient = {
     /** A request with the browser's same-origin headers and the session cookie. */
     request: (method: string, path: string, body?: unknown) => Promise<HttpReply>;
     rpc: (target: RpcTarget, method: string, args?: unknown[], options?: { dropReply?: boolean }) => Promise<any>;
+    /**
+     * One RPC attempt carrying `X-Vrcx-Request`, as the link sends it; the
+     * HTTP status and the reply as sent, or null with `dropReply`.
+     */
+    rpcAttempt: (
+        target: RpcTarget | 'request',
+        method: string,
+        args: unknown[],
+        requestId: string,
+        options?: { dropReply?: boolean }
+    ) => Promise<{ status: number; body: any } | null>;
     stream: () => Promise<ClientStream>;
     /** Throws until the server has a resumable sync channel, so a scenario that needs it fails as expected. */
     resume: () => never;
@@ -159,6 +170,18 @@ export async function connect(
                 throw new Error(`RPC ${target}.${method} failed: ${reply.status} ${parsed.error ?? reply.body}`);
             }
             return decodeRpcValue(parsed.result);
+        },
+        async rpcAttempt(target, method, args, requestId, { dropReply = false } = {}) {
+            const reply = await send(new URL('/api/rpc', origin), 'POST', {
+                headers: {
+                    ...sameOriginHeaders(origin, cookie),
+                    'X-Vrcx-Client': clientId,
+                    'X-Vrcx-Request': requestId
+                },
+                body: JSON.stringify({ target, method, args }, rpcReplacer),
+                dropReply
+            });
+            return reply === null ? null : { status: reply.status, body: JSON.parse(reply.body || '{}') };
         },
         async stream() {
             const url = new URL(`/api/stream?client=${encodeURIComponent(clientId)}`, origin);

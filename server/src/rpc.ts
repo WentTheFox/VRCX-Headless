@@ -6,7 +6,9 @@
  * `webapi` (the server's `globalThis.WebApi`, so clients reach VRChat with the
  * server's cookie jar and never talk to `api.vrchat.cloud` themselves),
  * `update` (the server-driven desktop updater), the user and entity caches,
- * and `apikeys` when the external API is enabled.
+ * `apikeys` when the external API is enabled, and `request`, which tells a
+ * client that lost a reply what became of its request
+ * (`http/rpc-reliability.ts`, which also wraps this dispatcher).
  *
  * The authenticated session (`server/src/http-auth.ts`) decides who may call
  * at all. What a caller may then ask is decided here, for RPC calls only; the
@@ -61,10 +63,19 @@ import { runInScope, Scope, settled } from './db/scopes.ts';
 import { isWrappedUserWrite } from './db/user-writes.ts';
 import { checkForWebBundleUpdate } from './web-bundle.ts';
 
-const targets: Record<
-    string,
-    (handle: import('./db/database.ts').DatabaseHandle, options: { apiEnabled?: boolean }) => any
-> = {
+export type DispatchOptions = {
+    apiEnabled?: boolean;
+    getCurrentUser?: () => any;
+    /** Answers `request.status` from the request record (`http/rpc-reliability.ts`) */
+    requestStatus?: (id: string, heldFor: number) => Promise<unknown>;
+    /**
+     * Adds the request's record to a wrapped user write's transaction, with
+     * the reply it is about to get. Not called for any other call.
+     */
+    recordInTransaction?: (reply: { ok: true; result: any }) => Promise<void>;
+};
+
+const targets: Record<string, (handle: import('./db/database.ts').DatabaseHandle, options: DispatchOptions) => any> = {
     db: (handle) => handle.database,
     config: (handle) => handle.configRepository,
     webapi: () => globalThis.WebApi,
@@ -108,7 +119,11 @@ const targets: Record<
                   create: (input) => createApiKey(handle, input ?? {}),
                   revoke: (id) => revokeApiKey(handle, String(id))
               }
-            : null
+            : null,
+    // What became of an earlier request whose reply the client lost. Only
+    // where requests are recorded.
+    request: (_handle, options) =>
+        options.requestStatus ? { status: (id, heldFor) => options.requestStatus(id, heldFor) } : null
 };
 
 /** How long a client's `initUserTables` waits for VRChat before skipping. */
@@ -150,7 +165,7 @@ async function fetchJarUserId(): Promise<string | null> {
 export async function dispatchRpc(
     handle: import('./db/database.ts').DatabaseHandle,
     request: { target?: unknown; method?: unknown; args?: unknown },
-    options: { apiEnabled?: boolean; getCurrentUser?: () => any } = {}
+    options: DispatchOptions = {}
 ): Promise<{ ok: boolean; result?: any; error?: string }> {
     const { target, method, args } = request ?? {};
 
@@ -263,7 +278,12 @@ export async function dispatchRpc(
         // keep other callers out of the transaction; a direct connection
         // (tests, short commands) runs the call as it is.
         const gateway = handle.sql;
-        return settle((scope) => gateway.runInTransaction(scope, call), { waitForStatements });
+        const record = options.recordInTransaction;
+        const beforeCommit =
+            record === undefined
+                ? undefined
+                : (result: unknown) => record({ ok: true, result: result === undefined ? null : result });
+        return settle((scope) => gateway.runInTransaction(scope, call, { beforeCommit }), { waitForStatements });
     }
     return settle(call, { waitForStatements });
 }

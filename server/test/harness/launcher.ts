@@ -256,14 +256,28 @@ export async function startServer({
     }
 }
 
+/**
+ * Starts `serve` again on the files of a server that has exited, as a
+ * supervisor restarts a killed process: same database, a new port and TOTP
+ * secret. The caller still removes the scratch directory once.
+ */
+export async function restartServer(
+    previous: ServerUnderTest,
+    { template, env: extraEnv = {}, preloads = [], timeoutMs = BOOT_TIMEOUT_MS }: StartServerOptions = {}
+): Promise<ServerUnderTest> {
+    await previous.exited;
+    return startServerIn(previous.scratch, template, extraEnv, preloads, timeoutMs, { copyTemplate: false });
+}
+
 async function startServerIn(
     scratch: ScratchDir,
     template: Template | undefined,
     extraEnv: NodeJS.ProcessEnv,
     preloads: string[],
-    timeoutMs: number
+    timeoutMs: number,
+    { copyTemplate = true }: { copyTemplate?: boolean } = {}
 ): Promise<ServerUnderTest> {
-    if (template) {
+    if (template && copyTemplate) {
         cpSync(template.scratch.dataDir, scratch.dataDir, {
             recursive: true,
             filter: (source) => !source.endsWith('.lock')

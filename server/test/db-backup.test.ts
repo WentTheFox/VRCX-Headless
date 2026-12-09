@@ -87,6 +87,31 @@ describe('backupDatabaseBeforeStartup', () => {
         }
     });
 
+    it('leaves the request record empty in the copy, and the source untouched', async () => {
+        const source = createWalDatabase();
+        try {
+            source.exec('CREATE TABLE rpc_request (id TEXT PRIMARY KEY, reply TEXT)');
+            source.exec(`INSERT INTO rpc_request VALUES ('one', 'a stored reply ${'x'.repeat(200)}')`);
+            const backup = await backupDatabaseBeforeStartup(databasePath);
+            const bytes = gunzipSync(readFileSync(backup));
+            // Overwritten, not just unlinked from the table.
+            expect(bytes.includes(Buffer.from('a stored reply'))).toBe(false);
+            const restored = path.join(dir, 'restored.sqlite3');
+            writeFileSync(restored, bytes);
+            const db = new DatabaseSync(restored, { readOnly: true });
+            try {
+                expect(db.prepare('SELECT COUNT(*) AS n FROM rpc_request').get()).toEqual({ n: 0 });
+                expect(db.prepare('SELECT COUNT(*) AS n FROM t').get()).toEqual({ n: 2 });
+            } finally {
+                db.close();
+            }
+            expect(source.prepare('SELECT COUNT(*) AS n FROM rpc_request').get()).toEqual({ n: 1 });
+            expect(readdirSync(backupDirectoryFor(databasePath))).toEqual([path.basename(backup)]);
+        } finally {
+            source.close();
+        }
+    });
+
     it('compresses a text-heavy database to a small fraction of its size', async () => {
         const db = new DatabaseSync(databasePath);
         db.exec('CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)');

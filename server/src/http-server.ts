@@ -56,7 +56,7 @@ import { pipelineRelay } from './pipeline-relay.ts';
 import { handlePublicApi } from './public-api.ts';
 import { configChangeFrame, normalizeClientId } from './config-sync.ts';
 import { rpcReplacer } from '../../shared/protocol/codec.ts';
-import { dispatchRpc } from './rpc.ts';
+import { RpcReliability } from './http/rpc-reliability.ts';
 import { runAsRpcClient } from './rpc-caller.ts';
 import { checkForUpdateSafe } from './update-check.ts';
 import { getUpdateInfo } from './update-release.ts';
@@ -288,6 +288,10 @@ function readJsonBody(req: http.IncomingMessage, limit: number = MAX_BODY_BYTES)
  * the arguments they send.
  */
 const jsonReplacer = rpcReplacer;
+
+function isRpcPath(url: string | undefined): boolean {
+    return new URL(url ?? '/', 'http://localhost').pathname === '/api/rpc';
+}
 
 function sendJson(res: http.ServerResponse, status: number, body: any, headers: Record<string, string> = {}) {
     const payload = JSON.stringify(body, jsonReplacer);
@@ -580,10 +584,13 @@ export async function createHttpServer(
         trustProxy,
         publicOrigin
     });
+    // Request ids and the record of what each one did (`http/rpc-reliability.ts`).
+    const reliability = new RpcReliability(handle);
     // Tells the other clients about a config write; see config-sync.ts.
     const requestOptions = {
         ...options,
         originContext,
+        reliability,
         onConfigWrite: (request, originClientId) => {
             const frame = configChangeFrame(request);
             if (frame === null) {
@@ -603,10 +610,20 @@ export async function createHttpServer(
     // on the socket, so the client's own timeout is the only limit.
     // Revoked sessions are loaded before anything is let through, so a token
     // revoked before a restart is never accepted after it.
-    const gate: Promise<void> | null = ready !== null ? ready.then(() => loadRevokedSessions(handle)) : null;
+    // The request record's table exists before the first `/api/rpc` call runs.
+    const startReliability = () =>
+        reliability.start().catch((err) => {
+            log.error('Could not set up the request record; recorded RPC calls will fail', {
+                message: err instanceof Error ? err.message : String(err)
+            });
+        });
+    const gate: Promise<void> | null =
+        ready !== null ? ready.then(() => loadRevokedSessions(handle)).then(startReliability) : null;
     if (gate === null) {
         await loadRevokedSessions(handle);
+        await startReliability();
     }
+    let shuttingDown = false;
     let gateState: 'pending' | 'ready' | 'failed' = gate !== null ? 'pending' : 'ready';
     if (gate !== null) {
         gate.then(
@@ -638,6 +655,12 @@ export async function createHttpServer(
         });
     };
     const requestListener = (req, res) => {
+        // A held `/api/rpc` call could not be told apart from one that ran, so
+        // it is answered at once: the client retries it, knowing nothing ran.
+        if ((gateState === 'pending' || shuttingDown) && isRpcPath(req.url)) {
+            sendJson(res, 503, { ok: false, code: 'notStarted', error: 'The server is starting or stopping' });
+            return;
+        }
         if (gateState === 'ready') {
             dispatch(req, res);
         } else if (gateState === 'failed') {
@@ -834,6 +857,11 @@ export async function createHttpServer(
         server,
         streamClientCount: () => streamClients.size,
         closeSockets,
+        /** From now on `/api/rpc` answers `notStarted`; called before the sockets close. */
+        beginShutdown: () => {
+            shuttingDown = true;
+            reliability.stop();
+        },
         useHttps
     };
 }
@@ -1118,11 +1146,17 @@ async function handleRequest(
         }
         const body = await readJsonBody(req, MAX_RPC_BODY_BYTES);
         const clientId = normalizeClientId(req.headers['x-vrcx-client']);
-        const result = await runAsRpcClient(clientId, () => dispatchRpc(handle, body, options));
-        if (result.ok) {
+        const reliability: RpcReliability = options.reliability ?? new RpcReliability(handle);
+        const {
+            httpStatus,
+            body: reply,
+            ran
+        } = await runAsRpcClient(clientId, () => reliability.handle(body, req.headers['x-vrcx-request'], options));
+        // A repeat answered from the record changed nothing to tell anyone about.
+        if (ran && reply.ok) {
             options.onConfigWrite?.(body, clientId);
         }
-        sendJson(res, 200, result);
+        sendJson(res, httpStatus, reply);
         return;
     }
 

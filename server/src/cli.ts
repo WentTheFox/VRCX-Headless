@@ -785,10 +785,11 @@ async function main() {
         let server: import('node:http').Server;
         let streamClientCount: () => number;
         let closeSockets: (force?: boolean) => void;
+        let beginShutdown: () => void;
         let useHttps: boolean;
 
         try {
-            ({ server, streamClientCount, closeSockets, useHttps } = await createHttpServer(handle, {
+            ({ server, streamClientCount, closeSockets, beginShutdown, useHttps } = await createHttpServer(handle, {
                 tls,
                 trustProxy,
                 publicOrigin,
@@ -947,6 +948,8 @@ async function main() {
         // still open after a short grace.
         const servers = [server, publicServer].filter(Boolean);
         const closed = Promise.all(servers.map((s) => new Promise((resolve) => s.close(resolve))));
+        // A client's call arriving from here on is told nothing ran, so it retries against the next start.
+        beginShutdown();
         closeSockets();
         for (const s of servers) {
             s.closeIdleConnections();
