@@ -1,0 +1,415 @@
+/**
+ * A desktop device that speaks the device channel directly: `hello`, numbered
+ * batches of log lines and game-state events, keep-alives, and the seat
+ * actions. Scenarios drive it where they need exact control over what a
+ * device sends: a batch whose reply is lost and is sent again, a device that
+ * restarts with its outbox, a new stream after the server answers `restart`.
+ *
+ * It signs in as the desktop does, with a TOTP code on `POST /api/login`, and
+ * sends the session as `Authorization: Bearer`: the device routes refuse a
+ * cookie session.
+ *
+ * Its input lines are LogWatcher's own output for a fixture (`fixtureLines`,
+ * `readLogDump`), so what it sends is what a real reader would forward.
+ *
+ * Until the server has the device routes, every call fails with a
+ * `DeviceRequestError`; the scenarios that need them are expected failures
+ * until then.
+ */
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+
+import { generateTotpCode } from '../../src/totp.ts';
+import {
+    DEVICE_ROUTES,
+    READER_BATCH_MAX,
+    type DeviceBatch,
+    type DeviceBatchReply,
+    type DeviceEvent,
+    type DeviceHello,
+    type DeviceHelloReply,
+    type DeviceLine,
+    type DeviceLogEvent,
+    type DeviceNotificationEvent,
+    type DevicePlatform,
+    type DeviceStateEvent
+} from './device-types.ts';
+import { repoRoot } from './launcher.ts';
+import type { HarnessServer } from './scripted-client.ts';
+
+/** A device route answered something other than a 200 with JSON. */
+export class DeviceRequestError extends Error {
+    status: number;
+    body: string;
+    constructor(route: string, status: number, body: string) {
+        super(`${route} answered ${status}: ${body.slice(0, 200)}`);
+        this.name = 'DeviceRequestError';
+        this.status = status;
+        this.body = body;
+    }
+}
+
+/** An event before it has a number. */
+export type UnnumberedEvent =
+    | Omit<DeviceLogEvent, 'n'>
+    | Omit<DeviceNotificationEvent, 'n'>
+    | Omit<DeviceStateEvent, 'n'>;
+
+export type GameState = { gameRunning: boolean; steamVRRunning: boolean };
+
+export type DeviceRequest = { route: string; body: unknown; status: number | null; reply: unknown };
+
+/** What survives a restart of the desktop client: the stream and its outbox. */
+export type RememberedDevice = {
+    deviceId: string;
+    streamId: string;
+    outbox: DeviceEvent[];
+    /** The highest number given to an event so far. */
+    highestN: number;
+    lastN: number;
+    nextN: number;
+    state: GameState;
+};
+
+export type ScriptedDeviceOptions = {
+    server: HarnessServer;
+    /** Log lines the device replays after its first `hello`, from LogWatcher's output for a fixture. */
+    lines?: DeviceLine[];
+    /** Events per batch; the reader sends at most 500. */
+    batchSize?: number;
+    streamId?: string;
+    deviceId?: string;
+    name?: string;
+    platform?: DevicePlatform;
+    state?: GameState;
+    /** A bearer session to reuse; one is made with a TOTP code otherwise. */
+    token?: string;
+    /** Carried over from `restart()`. */
+    remembered?: RememberedDevice;
+};
+
+export type ScriptedDevice = {
+    readonly deviceId: string;
+    readonly streamId: string;
+    /** Events not yet acknowledged, in number order. */
+    readonly outbox: DeviceEvent[];
+    /** The `lastN` the server last reported, from a `hello` or an acknowledgement. */
+    readonly lastN: number;
+    readonly state: GameState;
+    /** Every device request made, with its status (null when the reply was dropped) and reply. */
+    readonly requests: DeviceRequest[];
+    /** The last `hello` reply. */
+    readonly lastHello: DeviceHelloReply | null;
+
+    login: () => Promise<string>;
+    /** Sends `hello`. On success, appends a `state` event marked `initial` unless told not to. */
+    hello: (options?: { initial?: boolean }) => Promise<DeviceHelloReply>;
+    /**
+     * A start: `hello`, then the input lines after the server's cursor as replayed lines, then the `initial`
+     * state event, in the reader's order.
+     */
+    start: () => Promise<DeviceHelloReply>;
+    queueLines: (lines: DeviceLine[], options?: { replay?: boolean }) => DeviceEvent[];
+    queueNotifications: (lines: DeviceLine[]) => DeviceEvent[];
+    /** A game-state change: updates the device's state and queues a `state` event. */
+    queueState: (state: Partial<GameState> & { at?: string; initial?: boolean }) => DeviceStateEvent;
+    queueEvents: (events: UnnumberedEvent[]) => DeviceEvent[];
+    /**
+     * Sends the next batch from the outbox, starting after `lastN`. With `dropReply`, the connection is cut once the
+     * request is written: the server does the work and the device never hears back, as on a lost reply.
+     *
+     * @returns The reply, or null when it was dropped
+     */
+    sendBatch: (options?: { dropReply?: boolean; first?: number }) => Promise<DeviceBatchReply | null>;
+    /** Sends the last batch again, byte for byte, as a retry after a lost reply does. */
+    resend: (options?: { dropReply?: boolean }) => Promise<DeviceBatchReply | null>;
+    /** An empty batch, the idle keep-alive. */
+    keepAlive: () => Promise<DeviceBatchReply>;
+    /** Sends batches until the outbox is empty, or the server answers `wait` or `restart`. */
+    flush: (options?: { maxRequests?: number }) => Promise<DeviceBatchReply[]>;
+    /**
+     * Starts a new stream after an overflow or a `restart`: a new stream id, numbering from 1, and an empty outbox.
+     *
+     * @returns The non-replayable events (state events) the reader carries into the new stream, for the scenario to
+     *   queue again in the order it is testing
+     */
+    newStream: () => UnnumberedEvent[];
+    /** What a restart of the desktop client keeps. */
+    remember: () => RememberedDevice;
+    /** A new instance, as after a restart of the desktop client: the same device, stream and outbox. */
+    restart: (options?: Partial<Omit<ScriptedDeviceOptions, 'server' | 'remembered'>>) => ScriptedDevice;
+    releaseSeat: () => Promise<{ released: boolean }>;
+    forget: () => Promise<{ forgotten: boolean }>;
+};
+
+/** Each line of a LogDump output file (one JSON array per line). */
+export function readLogDump(file: string): DeviceLine[] {
+    return readFileSync(file, 'utf8')
+        .split('\n')
+        .filter((line) => line.trim() !== '')
+        .map((line) => JSON.parse(line) as DeviceLine);
+}
+
+/** A recorded fixture's LogWatcher output, from `tests/fixtures/vrchat-logs/<name>.expected.json`. */
+export function fixtureLines(name: string): DeviceLine[] {
+    const base = name.replace(/\.(txt|expected\.json)$/, '');
+    const file = path.join(repoRoot, 'tests', 'fixtures', 'vrchat-logs', `${base}.expected.json`);
+    return JSON.parse(readFileSync(file, 'utf8')) as DeviceLine[];
+}
+
+/** A log line's time as milliseconds; the lines carry no zone and are read as UTC, as the fake LogWatcher does. */
+function lineTime(line: DeviceLine): number {
+    const value = line[1];
+    return Date.parse(/(?:Z|[+-]\d\d:?\d\d)$/.test(value) ? value : `${value}Z`);
+}
+
+type SendResult = { status: number; body: string } | null;
+
+function post(url: URL, headers: Record<string, string>, body: string, dropReply = false): Promise<SendResult> {
+    return new Promise((resolve, reject) => {
+        const req = http.request(url, {
+            method: 'POST',
+            headers: {
+                ...headers,
+                'Content-Type': 'application/json',
+                'Content-Length': String(Buffer.byteLength(body))
+            }
+        });
+        if (dropReply) {
+            req.once('finish', () => {
+                req.destroy();
+                resolve(null);
+            });
+            req.once('error', () => {});
+        } else {
+            req.once('error', reject);
+            req.once('response', (res) => {
+                let text = '';
+                res.setEncoding('utf8');
+                res.on('data', (chunk) => (text += chunk));
+                res.once('end', () => resolve({ status: res.statusCode ?? 0, body: text }));
+            });
+        }
+        req.end(body);
+    });
+}
+
+/**
+ * @param options See {@link ScriptedDeviceOptions}
+ */
+export function createScriptedDevice(options: ScriptedDeviceOptions): ScriptedDevice {
+    const { server, remembered } = options;
+    const batchSize = options.batchSize ?? READER_BATCH_MAX;
+    const deviceId = remembered?.deviceId ?? options.deviceId ?? randomUUID();
+    const name = options.name ?? 'Scripted device';
+    const platform = options.platform ?? 'windows';
+    const lines = options.lines ?? [];
+    const requests: DeviceRequest[] = [];
+
+    let streamId = remembered?.streamId ?? options.streamId ?? randomUUID();
+    let outbox: DeviceEvent[] = remembered ? structuredClone(remembered.outbox) : [];
+    let highestN = remembered?.highestN ?? 0;
+    let lastN = remembered?.lastN ?? 0;
+    let nextN = remembered?.nextN ?? 1;
+    let state: GameState = { ...(remembered?.state ?? options.state ?? { gameRunning: false, steamVRRunning: false }) };
+    let token = options.token ?? null;
+    let lastHello: DeviceHelloReply | null = null;
+    let lastBatchBody: string | null = null;
+
+    async function login(): Promise<string> {
+        const reply = await post(
+            new URL('/api/login', server.origin),
+            {},
+            JSON.stringify({ code: generateTotpCode(server.totpSecret) })
+        );
+        const parsed = JSON.parse(reply.body || '{}');
+        if (reply.status !== 200 || typeof parsed.token !== 'string') {
+            throw new DeviceRequestError('/api/login', reply.status, reply.body);
+        }
+        token = parsed.token;
+        return token;
+    }
+
+    async function call<T>(
+        route: string,
+        payload: unknown,
+        { dropReply = false, raw }: { dropReply?: boolean; raw?: string } = {}
+    ) {
+        if (!token) {
+            await login();
+        }
+        const body = raw ?? JSON.stringify(payload);
+        const entry: DeviceRequest = { route, body: JSON.parse(body), status: null, reply: null };
+        requests.push(entry);
+        const result = await post(new URL(route, server.origin), { Authorization: `Bearer ${token}` }, body, dropReply);
+        if (result === null) {
+            return null;
+        }
+        entry.status = result.status;
+        let parsed: unknown;
+        try {
+            parsed = JSON.parse(result.body);
+        } catch {
+            parsed = undefined;
+        }
+        entry.reply = parsed ?? result.body;
+        if (result.status !== 200 || parsed === undefined) {
+            throw new DeviceRequestError(route, result.status, result.body);
+        }
+        return parsed as T;
+    }
+
+    function number(event: UnnumberedEvent): DeviceEvent {
+        // The outbox decides, unless it was lost with the stream kept; then the server's nextN does.
+        const n = Math.max(nextN, highestN + 1, lastN + 1);
+        highestN = n;
+        const numbered = { ...event, n } as DeviceEvent;
+        outbox.push(numbered);
+        return numbered;
+    }
+
+    const queueEvents = (events: UnnumberedEvent[]) => events.map(number);
+
+    function queueState({ at, initial = false, ...change }: Partial<GameState> & { at?: string; initial?: boolean }) {
+        state = { ...state, ...change };
+        return number({ kind: 'state', at: at ?? new Date().toISOString(), initial, ...state }) as DeviceStateEvent;
+    }
+
+    function acknowledge(reply: DeviceBatchReply | null) {
+        if (reply && 'acked' in reply) {
+            lastN = Math.max(lastN, reply.acked);
+            outbox = outbox.filter((event) => event.n > lastN);
+        }
+    }
+
+    async function sendBody(body: string, dropReply: boolean) {
+        lastBatchBody = body;
+        const reply = await call<DeviceBatchReply>(DEVICE_ROUTES.events, null, { dropReply, raw: body });
+        acknowledge(reply);
+        return reply;
+    }
+
+    function batchBody(events: DeviceEvent[], first: number): string {
+        const batch: DeviceBatch = { deviceId, stream: streamId, first, ...state, events };
+        return JSON.stringify(batch);
+    }
+
+    async function sendBatch({ dropReply = false, first }: { dropReply?: boolean; first?: number } = {}) {
+        // The reader drops what the server already has, so a batch starts after lastN.
+        outbox = outbox.filter((event) => event.n > lastN);
+        const events = outbox.slice(0, batchSize);
+        return sendBody(batchBody(events, first ?? events[0]?.n ?? lastN + 1), dropReply);
+    }
+
+    const device: ScriptedDevice = {
+        get deviceId() {
+            return deviceId;
+        },
+        get streamId() {
+            return streamId;
+        },
+        get outbox() {
+            return outbox;
+        },
+        get lastN() {
+            return lastN;
+        },
+        get state() {
+            return { ...state };
+        },
+        get requests() {
+            return requests;
+        },
+        get lastHello() {
+            return lastHello;
+        },
+        login,
+        async hello({ initial = true } = {}) {
+            const hello: DeviceHello = { deviceId, name, platform, stream: streamId, ...state };
+            const reply = await call<DeviceHelloReply>(DEVICE_ROUTES.hello, hello);
+            lastHello = reply;
+            lastN = reply.lastN;
+            nextN = reply.nextN;
+            outbox = outbox.filter((event) => event.n > lastN);
+            if (initial) {
+                queueState({ initial: true });
+            }
+            return reply;
+        },
+        async start() {
+            const reply = await device.hello({ initial: false });
+            // LogWatcher is started a second before the cursor and skips lines at or before that time.
+            const from = Date.parse(reply.cursor) - 1000;
+            device.queueLines(
+                lines.filter((line) => lineTime(line) > from),
+                { replay: true }
+            );
+            queueState({ initial: true });
+            return reply;
+        },
+        queueLines: (items, { replay = false } = {}) =>
+            queueEvents(items.map((item) => ({ kind: 'log', replay, item }))),
+        queueNotifications: (items) => queueEvents(items.map((item) => ({ kind: 'notification-log', item }))),
+        queueState,
+        queueEvents,
+        sendBatch,
+        async resend({ dropReply = false } = {}) {
+            if (lastBatchBody === null) {
+                throw new Error('No batch has been sent yet');
+            }
+            return sendBody(lastBatchBody, dropReply);
+        },
+        async keepAlive() {
+            return sendBody(batchBody([], lastN + 1), false);
+        },
+        async flush({ maxRequests = 1000 } = {}) {
+            const replies: DeviceBatchReply[] = [];
+            for (let i = 0; i < maxRequests && outbox.some((event) => event.n > lastN); i++) {
+                const reply = await sendBatch();
+                replies.push(reply);
+                if ('restart' in reply || reply.wait) {
+                    break;
+                }
+            }
+            return replies;
+        },
+        newStream() {
+            const kept = outbox
+                .filter((event): event is DeviceStateEvent => event.kind === 'state')
+                .map(({ n: _n, ...event }) => event as UnnumberedEvent);
+            streamId = randomUUID();
+            outbox = [];
+            highestN = 0;
+            lastN = 0;
+            nextN = 1;
+            lastBatchBody = null;
+            return kept;
+        },
+        remember: () => ({
+            deviceId,
+            streamId,
+            outbox: structuredClone(outbox),
+            highestN,
+            lastN,
+            nextN,
+            state: { ...state }
+        }),
+        restart: (overrides = {}) =>
+            createScriptedDevice({
+                server,
+                lines,
+                batchSize,
+                name,
+                platform,
+                // The desktop keeps its session across a restart.
+                token: token ?? undefined,
+                ...overrides,
+                remembered: device.remember()
+            }),
+        releaseSeat: () => call<{ released: boolean }>(DEVICE_ROUTES.releaseSeat, { deviceId }),
+        forget: () => call<{ forgotten: boolean }>(DEVICE_ROUTES.forget, { deviceId })
+    };
+    return device;
+}

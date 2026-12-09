@@ -1,0 +1,237 @@
+/**
+ * The scripted device against a stand-in for the device routes, which keeps
+ * the numbering rules of the device channel: per stream, `lastN` moves only
+ * forward, an overlap is skipped, and a gap or an unknown stream is answered
+ * with `restart`. The real routes are tested by the device scenarios.
+ */
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+
+import { generateTotpSecret } from '../../src/totp.ts';
+import type { DeviceBatch, DeviceEvent, DeviceHello } from './device-types.ts';
+import { createScriptedDevice, DeviceRequestError, fixtureLines, readLogDump } from './scripted-device.ts';
+
+type Stream = { lastN: number; events: DeviceEvent[] };
+
+const TOKEN = 'bearer-token';
+const CURSOR = '2026-02-14T19:58:20.000Z';
+
+let server: http.Server;
+let origin: string;
+const totpSecret = generateTotpSecret();
+let streams: Map<string, Stream>;
+let seen: { path: string; authorization?: string; body: any }[];
+let refuseAll = false;
+
+function reply(res: http.ServerResponse, status: number, body: unknown) {
+    res.writeHead(status, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(body));
+}
+
+function handle(path: string, body: any, res: http.ServerResponse) {
+    if (path === '/api/device/hello') {
+        const hello = body as DeviceHello;
+        const stream = streams.get(hello.stream) ?? { lastN: 0, events: [] };
+        streams.set(hello.stream, stream);
+        reply(res, 200, { seat: true, cursor: CURSOR, lastN: stream.lastN, nextN: stream.lastN + 1 });
+        return;
+    }
+    if (path === '/api/device/events') {
+        const batch = body as DeviceBatch;
+        const stream = streams.get(batch.stream);
+        if (!stream || batch.first > stream.lastN + 1) {
+            reply(res, 200, { restart: true });
+            return;
+        }
+        if (batch.events.some((event, i) => event.n !== batch.first + i)) {
+            reply(res, 400, { ok: false, error: 'numbers do not follow one another' });
+            return;
+        }
+        batch.events.forEach((event) => {
+            if (event.n > stream.lastN) {
+                stream.events.push(event);
+                stream.lastN = event.n;
+            }
+        });
+        reply(res, 200, { acked: stream.lastN });
+        return;
+    }
+    if (path === '/api/device/release-seat') {
+        reply(res, 200, { released: true });
+        return;
+    }
+    if (path === '/api/device/forget') {
+        reply(res, 200, { forgotten: false });
+        return;
+    }
+    reply(res, 404, { ok: false, error: 'Not found' });
+}
+
+beforeAll(async () => {
+    server = http.createServer((req, res) => {
+        let text = '';
+        req.setEncoding('utf8');
+        req.on('data', (chunk) => (text += chunk));
+        req.on('end', () => {
+            const body = text ? JSON.parse(text) : undefined;
+            seen.push({ path: req.url, authorization: req.headers.authorization, body });
+            if (req.url === '/api/login') {
+                reply(res, 200, { ok: true, token: TOKEN });
+                return;
+            }
+            if (refuseAll || req.headers.authorization !== `Bearer ${TOKEN}`) {
+                reply(res, 404, { ok: false, error: 'Not found' });
+                return;
+            }
+            handle(req.url, body, res);
+        });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+
+afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())));
+
+beforeEach(() => {
+    streams = new Map();
+    seen = [];
+    refuseAll = false;
+});
+
+const line = (second: number): string[] => [
+    'output_log_2026-02-14_19-58-02.txt',
+    `2026-02-14T19:58:${String(second).padStart(2, '0')}`,
+    'event',
+    `line ${second}`
+];
+
+describe('scripted device', () => {
+    it('signs in with a TOTP code and sends the session as a bearer token', async () => {
+        const device = createScriptedDevice({ server: { origin, totpSecret } });
+        await device.hello();
+        expect(seen[0].path).toBe('/api/login');
+        expect(seen[0].body.code).toMatch(/^\d{6}$/);
+        expect(seen[1]).toMatchObject({ path: '/api/device/hello', authorization: `Bearer ${TOKEN}` });
+        expect(seen[1].body).toMatchObject({ deviceId: device.deviceId, stream: device.streamId, platform: 'windows' });
+    });
+
+    it('replays the lines after the cursor at start, then the initial state', async () => {
+        const device = createScriptedDevice({
+            server: { origin, totpSecret },
+            lines: [line(10), line(19), line(20), line(30)],
+            state: { gameRunning: true, steamVRRunning: false }
+        });
+        await device.start();
+        // Started a second before the cursor (19:58:20), so the line at :19 is at the limit and skipped.
+        expect(device.outbox.map((event) => event.kind)).toEqual(['log', 'log', 'state']);
+        expect(device.outbox.map((event) => event.n)).toEqual([1, 2, 3]);
+        expect(device.outbox[0]).toMatchObject({ replay: true, item: line(20) });
+        expect(device.outbox[2]).toMatchObject({ initial: true, gameRunning: true });
+
+        const replies = await device.flush();
+        expect(replies).toEqual([{ acked: 3 }]);
+        expect(device.outbox).toEqual([]);
+        expect(streams.get(device.streamId).events).toHaveLength(3);
+    });
+
+    it('splits the outbox into batches and carries the game state on each', async () => {
+        const device = createScriptedDevice({ server: { origin, totpSecret }, batchSize: 2 });
+        await device.hello({ initial: false });
+        device.queueLines([line(1), line(2), line(3)]);
+        device.queueState({ gameRunning: true });
+        expect(await device.flush()).toEqual([{ acked: 2 }, { acked: 4 }]);
+        const batches = seen.filter((entry) => entry.path === '/api/device/events').map((entry) => entry.body);
+        expect(batches.map((batch) => batch.first)).toEqual([1, 3]);
+        expect(batches[1]).toMatchObject({ gameRunning: true, steamVRRunning: false });
+    });
+
+    it('sends a batch again after a lost reply, which the server reads as an overlap', async () => {
+        const device = createScriptedDevice({ server: { origin, totpSecret } });
+        await device.hello({ initial: false });
+        device.queueLines([line(1), line(2)]);
+        expect(await device.sendBatch({ dropReply: true })).toBeNull();
+        expect(device.outbox).toHaveLength(2);
+
+        await expect.poll(() => streams.get(device.streamId).lastN).toBe(2);
+        expect(await device.resend()).toEqual({ acked: 2 });
+        expect(device.outbox).toEqual([]);
+        expect(streams.get(device.streamId).events).toHaveLength(2);
+    });
+
+    it('keeps its stream and outbox across a restart, and numbers on from them', async () => {
+        const device = createScriptedDevice({ server: { origin, totpSecret } });
+        await device.hello({ initial: false });
+        device.queueLines([line(1), line(2)]);
+        await device.sendBatch();
+        device.queueLines([line(3)]);
+
+        const restarted = device.restart();
+        expect(restarted.streamId).toBe(device.streamId);
+        expect(restarted.deviceId).toBe(device.deviceId);
+        expect(restarted.outbox.map((event) => event.n)).toEqual([3]);
+        await restarted.hello();
+        expect(restarted.outbox.map((event) => event.n)).toEqual([3, 4]);
+        expect(await restarted.flush()).toEqual([{ acked: 4 }]);
+        // The restart reused the session: only one login.
+        expect(seen.filter((entry) => entry.path === '/api/login')).toHaveLength(1);
+    });
+
+    it('starts a new stream after a restart reply, keeping only the state events', async () => {
+        const device = createScriptedDevice({ server: { origin, totpSecret } });
+        await device.hello({ initial: false });
+        device.queueLines([line(1)]);
+        device.queueState({ gameRunning: true, at: '2026-02-14T19:58:05.000Z' });
+        // A batch that leaves a gap after what the server has.
+        expect(await device.sendBatch({ first: 5 })).toEqual({ restart: true });
+
+        const oldStream = device.streamId;
+        const kept = device.newStream();
+        expect(device.streamId).not.toBe(oldStream);
+        expect(kept).toEqual([
+            { kind: 'state', at: '2026-02-14T19:58:05.000Z', initial: false, gameRunning: true, steamVRRunning: false }
+        ]);
+        await device.hello({ initial: false });
+        device.queueEvents(kept);
+        expect(device.outbox.map((event) => event.n)).toEqual([1]);
+        expect(await device.flush()).toEqual([{ acked: 1 }]);
+    });
+
+    it('sends an empty batch as the keep-alive, and the seat actions', async () => {
+        const device = createScriptedDevice({ server: { origin, totpSecret } });
+        await device.hello({ initial: false });
+        expect(await device.keepAlive()).toEqual({ acked: 0 });
+        expect(seen.at(-1).body).toMatchObject({ first: 1, events: [] });
+        expect(await device.releaseSeat()).toEqual({ released: true });
+        expect(await device.forget()).toEqual({ forgotten: false });
+    });
+
+    it('fails every call while the server has no device routes', async () => {
+        refuseAll = true;
+        const device = createScriptedDevice({ server: { origin, totpSecret } });
+        const error = await device.hello().catch((err) => err);
+        expect(error).toBeInstanceOf(DeviceRequestError);
+        expect(error.status).toBe(404);
+        await expect(device.sendBatch()).rejects.toBeInstanceOf(DeviceRequestError);
+        expect(device.requests.map((request) => request.status)).toEqual([404, 404]);
+    });
+
+    it('reads its input from a fixture and from LogDump output', async () => {
+        const lines = fixtureLines('output_log_2026-02-14_19-58-02');
+        expect(lines.length).toBeGreaterThan(0);
+        expect(lines[0][0]).toBe('output_log_2026-02-14_19-58-02.txt');
+
+        const { writeFileSync, mkdtempSync, rmSync } = await import('node:fs');
+        const os = await import('node:os');
+        const path = await import('node:path');
+        const dir = mkdtempSync(path.join(os.tmpdir(), 'vrcx-logdump-'));
+        try {
+            const file = path.join(dir, 'dump.jsonl');
+            writeFileSync(file, `${lines.map((item) => JSON.stringify(item)).join('\n')}\n`);
+            expect(readLogDump(file)).toEqual(lines);
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+});

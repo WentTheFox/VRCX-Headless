@@ -45,6 +45,41 @@ await client.stop();
 - The desktop variant gets a fake preload (`fake-preload.ts`): `window.vrcxDesktopAgent` in headless mode, carrying RPC and the stream with a bearer token as the main process does, and inert native objects that record their calls.
 - Dialogs are declined, and toasts, greetings and UI actions are recorded instead of shown (`stubs/`).
 
+## The scripted device
+
+`createScriptedDevice({ server, lines, batchSize, streamId })` (`scripted-device.ts`) is a desktop device speaking the device channel directly. It signs in with a TOTP code on `POST /api/login` and sends the session as `Authorization: Bearer`, as the desktop does; the device routes refuse a cookie session.
+
+```ts
+const device = createScriptedDevice({ server, lines: fixtureLines('output_log_2026-02-14_19-58-02') });
+await device.start(); // hello, the lines after the server's cursor as replayed lines, then the `initial` state event
+await device.flush(); // batches of at most 500 until the outbox is empty, or the server answers `wait` or `restart`
+
+device.queueState({ gameRunning: false }); // a game-state change, with the device's time
+await device.sendBatch({ dropReply: true }); // the server does the work; the reply is lost
+await device.resend(); // the same batch again, which the server reads as an overlap
+
+const again = device.restart(); // a restart of the desktop client: same device, stream, outbox and session
+const kept = device.newStream(); // after `restart: true`: a new stream; the state events it carries over are returned
+```
+
+- Input lines are LogWatcher's own output: `fixtureLines(name)` reads a fixture's `.expected.json` (`tests/fixtures/vrchat-logs/`), and `readLogDump(file)` reads the output of `tests/dotnet/LogDump` for any log directory.
+- `device.requests` lists every device request with its status and reply. A route that answers anything but a 200 with JSON throws a `DeviceRequestError`: until the server has the device routes, every call does, which is what the device scenarios' expected failures rely on.
+- The message types are local (`device-types.ts`) until the protocol's shared schemas exist.
+
+## The fake LogWatcher
+
+`createFakeLogWatcher({ items, notifications })` (`fake-logwatcher.ts`) stands in for the desktop's native `LogWatcher` in the device reader's tests. The test plays VRChat: `write(items)` appends lines to the log and `pass()` runs one pass of the watcher thread. It keeps the native rules the reader depends on: nothing is read before `SetDateTill()`, and lines at or before its time are skipped; `Get()` runs a pass and drains a list, at most 1,000 at a time; lines read after the first pass also go to the queue `GetLogLines()` drains; `Reset()` clears the list at the next pass and reads the log again as a first pass; `GetNotificationLog(since)` is stateless.
+
+## The large database
+
+`generateLargeDatabase({ seed, path, friends = 3000, years = 4 })` (`large-db.ts`) runs `migrate --create` for the fake VRChat's account into a new file, then fills the friend list, the friend log, the friend feed and the game log with a seeded generator: about 1.4 million rows and 450 MB at full size, in about a minute on a desktop. The same seed always gives the same bytes. The rows are written with `node:sqlite` directly, not through the server.
+
+```sh
+node server/test/harness/large-db.ts --out=<path> [--seed=1] [--friends=3000] [--years=4]
+```
+
+The integration workflow caches the file between runs (keyed on the generator, the seed and upstream's schema) and passes its path to the large-database scenarios in `VRCX_LARGE_DATABASE`.
+
 ## The guards
 
 On a developer machine the server's defaults are the live `VRCX.sqlite3` and the internet. The launcher:
