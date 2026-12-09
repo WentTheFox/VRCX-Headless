@@ -66,3 +66,4 @@ other-features/gallery-profile-pic-override.patch
 upstream-test-fixes/upstream-tests-vs-upstream-code.patch
 upstream-test-fixes/send-invite-columns-lazy-t.patch
 split-seams/preload-oidc-sign-in.patch
+split-seams/desktop-opt-in-headless-mode.patch

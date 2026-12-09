@@ -11,12 +11,13 @@
  * node --import ./server/register-hooks.mjs server/src/cli.js <command>
  * or, from the repo root:  npm run server -- <command>
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { clearActivityCache, resetActivityCacheIfRulesChanged } from './activity-cache.js';
 import { mountHeadlessApp } from './app.js';
 import { backupDatabaseBeforeStartup, resolveBackupCount } from './db-backup.js';
+import { applyPendingImport, hasPendingImport, ImportError, IMPORT_EXIT_CODE, stageImportFile } from './db-import.js';
 import { migrate, openDatabase, readTargetDatabaseVersion } from './db.js';
 import { buildServerVersion, buildUserAgent, readForkVersion, readVersion } from './globals.js';
 import { installGroupInstanceRelay } from './group-instance-relay.js';
@@ -78,6 +79,14 @@ Database:
                         \`.pre-dedupe-<timestamp>.bak\` copy next to the
                         database. Refuses while \`serve\`/\`pipeline\` hold the
                         write lock, unless --force is given.
+  import <file>         Replace this server's database with a VRCX.sqlite3 from
+                        a desktop client (a closed database or a VACUUM INTO
+                        snapshot). The current database is backed up first and
+                        the server's TOTP/session secrets and API keys are
+                        kept. While \`serve\` runs the file is only staged and
+                        applied when it next starts; otherwise it is applied
+                        at once. The desktop client's "Switch to headless
+                        server" does the same over HTTP.
   check-update [--force] [--json]
                         Check GitHub for a newer upstream VRCX release and
                         whether this fork already has a matching release.
@@ -285,13 +294,16 @@ function lockLossSignal() {
  * already logged that).
  *
  * @param {Promise<void>} lockLost
+ * @param {Promise<void>} [importStaged] Resolves once a database import is staged: a clean stop, so it is applied on
+ *   restart
  * @returns {Promise<boolean>} Whether it was the lock: the process must then exit non-zero, with nothing to flush
  */
-function waitForShutdown(lockLost) {
+function waitForShutdown(lockLost, importStaged = new Promise(() => {})) {
     return new Promise((resolve) => {
         process.on('SIGINT', () => resolve(false));
         process.on('SIGTERM', () => resolve(false));
         void lockLost.then(() => resolve(true));
+        void importStaged.then(() => resolve(false));
     });
 }
 
@@ -619,6 +631,37 @@ async function main() {
         }
     }
 
+    if (command === 'import') {
+        const file = positional[1];
+        if (!file) {
+            console.error('Usage: import <file>\n');
+            return 2;
+        }
+        const databasePath = openOptions.databasePath
+            ? path.resolve(openOptions.databasePath)
+            : resolveDatabasePath().databasePath;
+        try {
+            const staged = stageImportFile(path.resolve(file), databasePath);
+            console.log(`Staged ${staged.bytes} bytes (schema version ${staged.version}).`);
+        } catch (err) {
+            // `main()` prints a plain message for an Error; the status code is for HTTP.
+            throw err instanceof ImportError ? new Error(err.message) : err;
+        }
+        if (isLocked(databasePath).locked) {
+            console.log('serve/pipeline is running: the import is applied the next time serve starts.');
+            return 0;
+        }
+        mkdirSync(path.dirname(databasePath), { recursive: true });
+        acquireLock(databasePath);
+        try {
+            await applyPendingImport(databasePath, { keep: resolveBackupCount({ flags }) });
+        } finally {
+            releaseLock(databasePath);
+        }
+        console.log(`Imported into ${databasePath}.`);
+        return 0;
+    }
+
     if (command === 'serve') {
         const tls = resolveTlsOptions(flags);
         const trustProxy = resolveTrustProxy(flags);
@@ -631,7 +674,7 @@ async function main() {
         // into a directory that does not exist either. Let `openDatabase()`
         // produce its usual "No VRCX database at ..." error first, so a fresh
         // install still gets that instead of an ENOENT from the lock.
-        if (!existsSync(databasePath)) {
+        if (!existsSync(databasePath) && !hasPendingImport(databasePath)) {
             await openDatabase({ ...openOptions, create: false });
         }
 
@@ -660,6 +703,17 @@ async function main() {
         };
         /** @type {Awaited<ReturnType<typeof bootstrapSession>>['stores'] | null} */
         let stores = null;
+        // `PUT /api/import` (db-import.js) stages a database and stops the
+        // server so the next start swaps it in.
+        let importWasStaged = false;
+        /** @type {() => void} */
+        let markImportStaged = () => {};
+        const importStaged = new Promise((resolve) => {
+            markImportStaged = () => {
+                importWasStaged = true;
+                resolve(undefined);
+            };
+        });
 
         /** @type {(value?: any) => void} */
         let markReady;
@@ -689,6 +743,7 @@ async function main() {
                 oidc,
                 apiEnabled: isApiEnabled(),
                 ready,
+                onImportStaged: markImportStaged,
                 getCurrentUser: () => stores?.user.currentUser,
                 getCachedUser: (id) => stores?.user.cachedUsers.get(id),
                 fetchUser: (id) =>
@@ -709,6 +764,10 @@ async function main() {
             console.log(
                 `Listening on ${useHttps ? 'https' : 'http'}://${host}:${port}; requests wait for the database.`
             );
+
+            // A database staged by `PUT /api/import` or the `import` command
+            // replaces the current one before anything opens it.
+            await applyPendingImport(databasePath, { keep: resolveBackupCount({ flags }) });
 
             // Before `openDatabase`: mounting the app below runs the migration
             // layer, so this is the last point where the database is untouched.
@@ -807,9 +866,13 @@ async function main() {
             );
         }
 
-        const lostLock = await waitForShutdown(lockLoss.lost);
+        const lostLock = await waitForShutdown(lockLoss.lost, importStaged);
 
-        console.log(`\nShutting down (${streamClientCount()} stream client(s) connected).`);
+        console.log(
+            importWasStaged
+                ? '\nA database import is staged; stopping to apply it (a supervisor must restart this process).'
+                : `\nShutting down (${streamClientCount()} stream client(s) connected).`
+        );
         // `close()` only resolves once every connection has ended, and browser
         // tabs hold WebSocket and keep-alive connections open indefinitely, so
         // it used to hang until the container's stop timeout SIGKILLed us.
@@ -836,6 +899,9 @@ async function main() {
         }
         releaseLock(handle.databasePath);
         handle.close();
+        if (importWasStaged && !lostLock) {
+            return IMPORT_EXIT_CODE;
+        }
         return lostLock ? 1 : 0;
     }
 

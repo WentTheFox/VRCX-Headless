@@ -23,6 +23,7 @@ import { WebSocketServer } from 'ws';
 import { desktopAgent } from './agent.js';
 import { API_KEYS_PAGE } from './api-keys-page.js';
 import { createApiKey, listApiKeys, revokeApiKey, SCOPES } from './api-keys.js';
+import { ImportError, receiveImport } from './db-import.js';
 import { groupInstanceRelay } from './group-instance-relay.js';
 import {
     checkTotpCode,
@@ -75,6 +76,9 @@ const MAX_BODY_BYTES = 1024 * 1024; // 1 MiB: every route but a signed-in /api/r
  * never rebuilt. The size is only read once the session has been checked.
  */
 const MAX_RPC_BODY_BYTES = 64 * 1024 * 1024;
+
+/** How long one request may take to arrive; only `PUT /api/import` bodies come close. */
+const IMPORT_REQUEST_TIMEOUT_MS = 30 * 60 * 1000;
 
 const CONTENT_TYPES = {
     '.html': 'text/html;charset=utf-8',
@@ -498,6 +502,9 @@ async function handleOidcRoute(handle, req, res, secure, oidc, url) {
  *   set — trusting it unconditionally would let anyone who can reach the
  *   listener directly (bypassing the proxy) claim their own plain-HTTP
  *   request was secure.
+ * @param {() => void} [options.onImportStaged] Called once a database import
+ *   (`PUT /api/import`, db-import.js) is staged and answered; `serve` shuts
+ *   down so the staged file is swapped in on the next start.
  * @param {Promise<void>} [options.ready] Resolves once the database is open
  *   and the app is mounted. When given, the listener may start earlier
  *   (`serve` does, so clients connect during the startup database backup
@@ -607,6 +614,10 @@ export async function createHttpServer(handle, options = {}) {
     const server = useHttps
         ? https.createServer({ cert: options.tls.cert, key: options.tls.key }, requestListener)
         : http.createServer(requestListener);
+    // Node's default (5 minutes for the whole request) would cut off a
+    // database upload (`PUT /api/import`) on a slow link. Headers still have
+    // their own, shorter limit.
+    server.requestTimeout = IMPORT_REQUEST_TIMEOUT_MS;
 
     const wss = new WebSocketServer({ noServer: true });
     /** @type {Set<import('ws').WebSocket>} */
@@ -987,6 +998,36 @@ async function handleRequest(handle, req, res, secure, options = {}) {
     if (req.method === 'POST' && url.pathname === '/api/logout') {
         await destroySession(handle, readSessionToken(req));
         sendJson(res, 200, { ok: true }, { 'Set-Cookie': expiredSessionCookieHeader(secure) });
+        return;
+    }
+
+    // The desktop client's one-time "switch to headless" transfer of its local
+    // database (db-import.js). Streamed, so it bypasses readJsonBody's limits.
+    if (req.method === 'PUT' && url.pathname === '/api/import') {
+        if (!(await validateSession(handle, readSessionToken(req)))) {
+            sendJson(res, 401, { ok: false, error: 'Not authenticated' });
+            return;
+        }
+        try {
+            const sha = req.headers['x-vrcx-sha256'];
+            const staged = await receiveImport(req, handle.databasePath, {
+                expectedSha256: typeof sha === 'string' ? sha : undefined
+            });
+            const restarting = typeof options.onImportStaged === 'function';
+            sendJson(res, 200, { ok: true, ...staged, restarting });
+            if (restarting) {
+                // After the response is out, so the client sees the success.
+                res.once('close', () => options.onImportStaged());
+            }
+        } catch (err) {
+            if (!(err instanceof ImportError)) {
+                throw err;
+            }
+            log.warn('Database import rejected', { message: err.message });
+            sendJson(res, err.status, { ok: false, error: err.message }, { Connection: 'close' });
+            // The rest of a rejected upload is not worth reading.
+            res.once('finish', () => req.destroy());
+        }
         return;
     }
 

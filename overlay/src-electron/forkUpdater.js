@@ -8,6 +8,7 @@
  */
 const path = require('path');
 const fs = require('fs');
+const { LOCAL_UPDATE_SOURCE_URL, fetchLocalUpdateInfo } = require('./localUpdateSource');
 const { spawn } = require('child_process');
 const { app, BrowserWindow } = require('electron');
 const { buildWindowsUpdateScript } = require('./windowsUpdateScript');
@@ -263,28 +264,43 @@ async function checkAndInstallForkUpdate() {
 
 async function checkAndInstallForkUpdateInner() {
     logFork('checkAndInstallForkUpdate starting');
+    // `--no-updater` and a `.no-updater` file next to the app opt out of updates (upstream's
+    // own updater honours them); this updater used to ignore both.
+    if (process.argv.includes('--no-updater') || fs.existsSync(path.join(host.rootDir, '.no-updater'))) {
+        logFork('Updates are disabled (--no-updater or .no-updater), skipping');
+        return false;
+    }
     host.serverConnection.loadServers();
     const defaultServer = host.serverConnection.getDefaultServer();
-    if (!defaultServer?.url) {
+    // Local mode has no server to ask: the newest release comes straight from GitHub.
+    const isLocalMode =
+        !defaultServer?.url &&
+        require('./desktopMode').getDesktopMode(host.interopApi.getDotNetObject('VRCXStorage')) === 'local';
+    if (!defaultServer?.url && !isLocalMode) {
         logFork('No default server configured, skipping');
         return false;
     }
+    const sourceUrl = isLocalMode ? LOCAL_UPDATE_SOURCE_URL : defaultServer.url;
     updateSplashStatus('Checking for updates…');
     let info;
     try {
-        // A short, explicit timeout — this runs before any window exists,
-        // so a hung network request here would hang the whole app's
-        // startup, not just fail one check. 5s is generous for a same-
-        // network health check but short enough that a genuinely
-        // unreachable server doesn't noticeably delay opening the app.
-        const { status, body } = await host.serverConnection.fetchJson(`${defaultServer.url}/api/update-info`, {
-            signal: AbortSignal.timeout(5000)
-        });
-        if (status !== 200 || !body?.serverVersion) {
-            logFork(`Unexpected /api/update-info response: status=${status} body=${JSON.stringify(body)}`);
-            return false;
+        if (isLocalMode) {
+            info = await fetchLocalUpdateInfo();
+        } else {
+            // A short, explicit timeout — this runs before any window exists,
+            // so a hung network request here would hang the whole app's
+            // startup, not just fail one check. 5s is generous for a same-
+            // network health check but short enough that a genuinely
+            // unreachable server doesn't noticeably delay opening the app.
+            const { status, body } = await host.serverConnection.fetchJson(`${sourceUrl}/api/update-info`, {
+                signal: AbortSignal.timeout(5000)
+            });
+            if (status !== 200 || !body?.serverVersion) {
+                logFork(`Unexpected /api/update-info response: status=${status} body=${JSON.stringify(body)}`);
+                return false;
+            }
+            info = body;
         }
-        info = body;
     } catch (err) {
         logFork(`Fork update check failed: ${err?.message ?? err}`);
         return false;
@@ -375,7 +391,7 @@ async function checkAndInstallForkUpdateInner() {
     }, 300);
     try {
         const hashString = parseSha256Digest(asset.digest, asset.name);
-        host.assertUpdateDownload(asset.downloadUrl, defaultServer.url);
+        host.assertUpdateDownload(asset.downloadUrl, sourceUrl);
         await appApi.DownloadUpdate(asset.downloadUrl, hashString, asset.size);
     } catch (err) {
         logFork(`Fork update download failed: ${err?.message ?? err}`);

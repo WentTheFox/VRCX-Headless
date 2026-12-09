@@ -65,4 +65,27 @@ describe('installDesktopGlobals', () => {
         expect(mocks.installPipelineRelay).toHaveBeenCalled();
         expect(mocks.installUnhandledRejectionReporting).toHaveBeenCalled();
     });
+
+    it('leaves the native SQLite and WebApi alone in local mode, and checks for updates through the main process', async () => {
+        const nativeWebApi = { native: 'WebApi' };
+        const nativeSqlite = { native: 'SQLite' };
+        window.WebApi = nativeWebApi;
+        window.SQLite = nativeSqlite;
+        delete window.UserCache;
+        mocks.installPipelineRelay.mockClear();
+        const getLocalUpdateInfo = vi.fn(async () => ({ serverVersion: 'local', release: null }));
+        window.vrcxDesktopAgent = { mode: 'local', getLocalUpdateInfo };
+        try {
+            installDesktopGlobals();
+            expect(await window.updateService.getUpdateInfo()).toEqual({ serverVersion: 'local', release: null });
+            expect(getLocalUpdateInfo).toHaveBeenCalledOnce();
+        } finally {
+            delete window.vrcxDesktopAgent;
+        }
+
+        expect(window.WebApi).toBe(nativeWebApi);
+        expect(window.SQLite).toBe(nativeSqlite);
+        expect(window.UserCache).toBeUndefined();
+        expect(mocks.installPipelineRelay).not.toHaveBeenCalled();
+    });
 });

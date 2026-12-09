@@ -26,7 +26,16 @@ pnpm run build-electron        # x64; or build-electron-arm64
 
 The `PLATFORM=linux`/`LINUX` naming is upstream's and means "Electron", not the host OS; see `AGENTS.md` §1 for what each OS supports.
 
-## First run
+## Local and headless mode
+
+The desktop client has two modes, kept in `VRCX.json` as `VRCX_DesktopMode`:
+
+- **`local`** (the default for a new install): upstream's desktop app. `VRCX.sqlite3` and the VRChat login live on this machine. The status bar shows **Local**, which opens the way to the other mode.
+- **`headless`**: a headless server owns both and this client relays to it (everything below). An install that already had a server stays in this mode.
+
+The status bar's **Local** entry offers **Move my data to a server** (sends a snapshot of this database to the server, which replaces its own data after a backup, then the app reopens as its client) and **Use a server that already has my data** (connect only; nothing is sent). Both ask for the server URL and a current 6-digit code, and the server must already have TOTP set up. The local database is never changed or deleted. There is no way back in the UI yet. See [`server/README.md`](../server/README.md#importing-a-desktop-database) for what the server does with it.
+
+## First run (headless mode)
 
 There is no bundled server. Without a valid stored session the client opens its setup page (`overlay/client-desktop/setup.html`):
 

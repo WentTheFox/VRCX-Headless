@@ -1,5 +1,6 @@
 <template>
-    <Popover v-model:open="open">
+    <LocalModeStatus v-if="isLocalMode" />
+    <Popover v-else v-model:open="open">
         <PopoverTrigger as-child>
             <TooltipWrapper :content="tooltipContent" side="top">
                 <div
@@ -297,6 +298,7 @@
     import qrcode from 'qrcode-generator';
 
     import HeadlessApiKeysDialog from '@/components/HeadlessApiKeysDialog.vue';
+    import LocalModeStatus from '@/components/LocalModeStatus.vue';
     import { Button } from '@/components/ui/button';
     import { Input } from '@/components/ui/input';
     import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -315,6 +317,9 @@
     //    web client does its own sign-in, so there is nothing to pair here.
     const agent = window.vrcxDesktopAgent;
     const isDesktop = Boolean(agent);
+    // The desktop's opt-in server mode is off: upstream's local app, which has no server to show
+    // (src-electron/desktopMode.js). LocalModeStatus is where it can be turned on.
+    const isLocalMode = agent?.mode === 'local';
 
     const WEB_SERVERS_KEY = 'vrcx_headless_servers';
 
@@ -663,6 +668,9 @@
     }
 
     onMounted(() => {
+        if (isLocalMode) {
+            return;
+        }
         refreshStatus();
         if (!isDesktop) {
             window.addEventListener('online', refreshWebStatus);

@@ -576,11 +576,15 @@ function completeSession(normalizedUrl, token) {
 }
 
 /**
+ * Trades a TOTP code for a session token, without making that server the
+ * active one (`completeSession` does that). The mode switch uses this: it
+ * must reach the server before the desktop stops being a local client.
+ *
  * @param {string} url
  * @param {string} code The 6-digit TOTP code from the user's authenticator app
- * @returns {Promise<{ ok: true } | { ok: false; error: string }>}
+ * @returns {Promise<{ ok: true; url: string; token: string } | { ok: false; error: string }>}
  */
-async function connectToServer(url, code) {
+async function requestLoginToken(url, code) {
     const normalizedUrl = String(url).replace(/\/+$/, '');
     let response;
     try {
@@ -601,7 +605,20 @@ async function connectToServer(url, code) {
             error: response.body?.error ?? `Login failed (${response.status})`
         };
     }
-    completeSession(normalizedUrl, response.body.token);
+    return { ok: true, url: normalizedUrl, token: response.body.token };
+}
+
+/**
+ * @param {string} url
+ * @param {string} code The 6-digit TOTP code from the user's authenticator app
+ * @returns {Promise<{ ok: true } | { ok: false; error: string }>}
+ */
+async function connectToServer(url, code) {
+    const login = await requestLoginToken(url, code);
+    if (!login.ok) {
+        return login;
+    }
+    completeSession(login.url, login.token);
     return { ok: true };
 }
 
@@ -910,6 +927,8 @@ function install(hostDeps) {
         getServerUrl: () => serverUrl,
         getServerToken: () => serverToken,
         fetchJson,
+        requestLoginToken,
+        upsertServer,
         loadServers,
         getDefaultServer,
         connectDefaultServer

@@ -97,6 +97,13 @@ export function headlessAliasPlugin(aliasMapSource = aliases, packageAliasMapSou
             // (`SQLite is not defined` at runtime, main layout never rendered).
             // Linux never showed it, so CI and the Docker build stayed green.
             const target = aliasMap.get(path.normalize(resolved));
+            // A replacement may import the module it replaces, to choose
+            // between the two at run time (client-desktop's dispatchers: local
+            // mode keeps upstream's module). Everyone else still gets the
+            // replacement.
+            if (target && importer && path.normalize(importer.split('?')[0]) === target) {
+                return null;
+            }
             return target ?? null;
         }
     };

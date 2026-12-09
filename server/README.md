@@ -108,6 +108,7 @@ pnpm run server -- login
 - `login` / `whoami` / `logout`: VRChat session (`logout` keeps saved credentials)
 - `pipeline`: stream VRChat pipeline events
 - `setup-totp`: set the TOTP secret protecting `serve`
+- `import <file>`: replace this server's database with a desktop `VRCX.sqlite3` (see [Importing a desktop database](#importing-a-desktop-database))
 - `serve`: start the HTTP/WS server and the `updateLoop` daemon
 
 Options: `--db=PATH`, `--user=ID`, `--create`, `--force`, `--apply`, `--json`, `--username=NAME`, `--endpoint=URL`, `--websocket=URL`, `--tls-cert=PATH`, `--tls-key=PATH`, `--db-backups=N`.
@@ -229,6 +230,16 @@ Cookies and saved credentials use the .NET app's format, so both can read the fi
 > **Back up `VRCX.sqlite3` before pointing the server at a real install**, and never run the desktop app and the server on the same file at once. VRCX assumes it is the only writer.
 
 `serve` and `pipeline` take an exclusive lock (`<database>.lock`, a PID file) when they open the database, so a second one on the same file refuses to start ("already running (pid N)"). `migrate` refuses to run under a live writer unless `--force`. The lock is released on a clean shutdown and cleaned up after a crash. It also works between containers sharing a volume: the holder refreshes it every 10 s, and another container's lock counts as held until it has gone 60 s without a refresh, so after a hard kill (`docker kill`, OOM, power loss) the restarted `serve` waits up to a minute. If a server finds its lock taken over (e.g. the process was suspended for over a minute), it exits non-zero rather than write alongside the new holder. Delete `<database>.lock` by hand only if you're sure nothing uses the database. An upstream desktop build knows nothing of this lock, hence the warning above.
+
+## Importing a desktop database
+
+The desktop client's "Local" status-bar entry can move its database here (`PUT /api/import`, signed in with a session token), and `import <file>` does the same from a file. Either way:
+
+1. The file is checked (SQLite integrity, a VRCX `configs` table, a schema version this server can read) and staged next to the database as `<database>.import-pending`. A file from a newer VRCX than the server is refused: update the server first.
+2. `serve` then **stops with exit code 75 and expects to be restarted**. Docker's `restart: unless-stopped` (or `on-failure`) does that; a bare `pnpm run server -- serve` has to be started again by hand. `import <file>` with no `serve` running applies the file at once.
+3. On that start, before anything opens the database, the current database is backed up to `backups/` (even with `VRCX_DB_BACKUPS=0`), the server's own TOTP secret, session secret and API keys are copied into the incoming file, and the files are swapped. Signed-in clients and API keys keep working; the imported cookies and saved login let the server resume the VRChat session. VRChat may still ask for a new 2FA code from a new IP: use `login`.
+
+The server's data is **replaced**, not merged. `VRCX_IMPORT_MAX_BYTES` caps an upload (default 4 GiB). The server must already have TOTP set up (open its web page once) so the desktop can sign in. A file you copy by hand should be closed cleanly or a `VACUUM INTO` snapshot: a `-wal` next to it is not read.
 
 ## Security notes
 

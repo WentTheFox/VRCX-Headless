@@ -4,7 +4,8 @@
  * objects. That branch calls this last, through a dynamic import so a
  * CefSharp build leaves `client-desktop/**` out of the bundle.
  *
- * Phase 5: the desktop build stops opening VRCX.sqlite3 and
+ * In headless mode (the desktop's opt-in server mode; `./mode.js`), phase 5:
+ * the desktop build stops opening VRCX.sqlite3 and
  * talking to api.vrchat.cloud directly (§1's ownership table —
  * "the .NET side stops opening it entirely"), both now
  * server-owned exactly like the web client. window.SQLite is no
@@ -28,6 +29,7 @@
  * this.
  */
 import { installUnhandledRejectionReporting } from '../../vrcx/src/shared/utils/unhandledRejectionReporting.js';
+import { isLocalDesktopMode } from './mode.js';
 import { entityCacheTarget } from './entity-cache-target.js';
 import { installPipelineRelay } from './pipeline-relay.js';
 import { updateService } from './update-service.js';
@@ -35,6 +37,15 @@ import { userCacheTarget } from './user-cache-target.js';
 import { webApiTarget } from './webapi-target.js';
 
 export function installDesktopGlobals() {
+    // Local mode is upstream's desktop app: its `SQLite`/`WebApi` stay, and
+    // nothing here applies (no server to relay to, update through GitHub).
+    if (isLocalDesktopMode()) {
+        // The fork update check (Settings) has no server to ask; the main process asks GitHub.
+        window.updateService = {
+            getUpdateInfo: () => window.vrcxDesktopAgent.getLocalUpdateInfo()
+        };
+        return;
+    }
     installPipelineRelay();
     window.UserCache = userCacheTarget;
     window.EntityCache = entityCacheTarget;

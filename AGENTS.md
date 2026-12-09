@@ -68,6 +68,8 @@ For host-OS checks use `src/shared/utils/hostOs.js` (`isHostWindows()`/`isHostLi
 
 ### Who owns what
 
+This is headless mode. The Electron client also has a **local mode** (`VRCX_DesktopMode`, `src-electron/desktopMode.js`), the default for a new install, in which it is upstream's desktop app: the machine owns `VRCX.sqlite3` and the VRChat session through the native `SQLite`/`WebApi`. The client picks one at startup (the main process passes `--vrcx-mode=` to the preload, `vrcxDesktopAgent.mode`), and the status bar's "Local" entry switches a local install to headless once, sending its database to the server (`server/src/db-import.js`). Everything below the table about desktop clients talking to the server describes headless mode.
+
 | Concern | Owner | Notes |
 |---|---|---|
 | `VRCX.sqlite3` (read + write) | **server** | .NET never opens it |
@@ -196,12 +198,12 @@ Where the split happens; inspect these on every upstream sync.
 | Seam | Upstream file | Server | Web client | Desktop client |
 |---|---|---|---|---|
 | SQL transport | `src/services/sqlite.js` (only `window.SQLite` caller) | `node:sqlite` via `server/src/shims/sqlite.js` | unused (DB/config are proxied) | unused |
-| DB repository | `src/services/database/index.js` (~190 methods) | unmodified; `server/src/feed-dedup.js` wraps the feed writes, `addFriendLogHistory` and `groupChange` notifications with a near-duplicate check that tells the server's write from each client's (`X-Vrcx-Client`, `server/src/rpc-caller.js`) | `Proxy` → `rpc('db', …)`, `client-web/shims/database.js` | same over IPC, `client-desktop/shims/database.js` |
-| Config KV | `src/services/config.js` | unmodified | RPC + write-through cache, `client-web/shims/config.js` | same, `client-desktop/shims/config.js` |
+| DB repository | `src/services/database/index.js` (~190 methods) | unmodified; `server/src/feed-dedup.js` wraps the feed writes, `addFriendLogHistory` and `groupChange` notifications with a near-duplicate check that tells the server's write from each client's (`X-Vrcx-Client`, `server/src/rpc-caller.js`) | `Proxy` → `rpc('db', …)`, `client-web/shims/database.js` | same over IPC, `client-desktop/shims/database.js`, chosen by `database-dispatch.js` (local mode keeps upstream's module) |
+| Config KV | `src/services/config.js` | unmodified | RPC + write-through cache, `client-web/shims/config.js` | same, `client-desktop/shims/config.js`, via `config-dispatch.js` |
 | VRChat HTTP | `src/services/webapi.js` (only `window.WebApi` caller) | `fetch` + tough-cookie | proxied via the server's `webapi` RPC target, `client-web/shims/webapi-target.js` | same, `client-desktop/shims/webapi-target.js` |
 | Pipeline WS | `src/services/websocket.js` (`handlePipeline`) | unmodified, the account's only pipeline connection | `/api/stream` via an `AppDebug.websocketDomain` override (`client-web/bootstrap.js`) | `client-desktop/shims/pipeline-relay.js` swaps `window.WebSocket` for a relay; `src-electron/serverConnection.js` holds the real `/api/stream` socket (the renderer can't send its `Authorization` header). A second, direct VRChat connection would invalidate the server's session |
-| Daemon | `src/stores/updateLoop.js` | VRChat-API polling runs here only | no-op, `client-web/shims/update-loop.js` | `client-desktop/shims/update-loop.js` runs only the local checks upstream gates on `LINUX` (game/SteamVR running, `LogWatcher.GetLogLines`, `vrInit`) |
-| Native globals | `src/plugins/interopApi.js` | n/a | `WEB` branch calls `installWebGlobals()` (`client-web/shims/install-globals.js`) | Electron branch calls `installDesktopGlobals()` (`client-desktop/shims/install-globals.js`): RPC `WebApi`, no `SQLite`, pipeline relay; `AppApi` etc. stay native |
+| Daemon | `src/stores/updateLoop.js` | VRChat-API polling runs here only | no-op, `client-web/shims/update-loop.js` | in headless mode `client-desktop/shims/update-loop.js` (via `update-loop-dispatch.js`; local mode keeps upstream's loop) runs only the local checks upstream gates on `LINUX` (game/SteamVR running, `LogWatcher.GetLogLines`, `vrInit`) |
+| Native globals | `src/plugins/interopApi.js` | n/a | `WEB` branch calls `installWebGlobals()` (`client-web/shims/install-globals.js`) | Electron branch calls `installDesktopGlobals()` (`client-desktop/shims/install-globals.js`): in headless mode RPC `WebApi`, no `SQLite`, pipeline relay; in local mode nothing, upstream's lines stand; `AppApi` etc. stay native |
 | Native capabilities → server | `Dotnet/AppApi/**`, `LogWatcher.cs`, `Discord.cs`, `AssetBundleManager.cs` | agent-aware `Proxy` polyfills (§3.7) | n/a | `server/src/agent.js` ↔ `/api/agent` WS ↔ `interopApi.callMethod` |
 
 ### Alias map (`server/aliases.js`)
