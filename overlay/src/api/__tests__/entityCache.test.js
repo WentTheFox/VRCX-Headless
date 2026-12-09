@@ -44,6 +44,8 @@ describe('worldRequest.getWorld', () => {
         expect(mocks.request).not.toHaveBeenCalled();
         expect(result.json.name).toBe('Fresh');
         expect(result.json.$lastFetch).toBe(5);
+        // A fresh-cache answer is a live answer, so it clears the flags too.
+        expect(result.json).toMatchObject({ $unavailable: false, $rebuiltFromHistory: false });
         expect(result.ref.applied).toBe(true);
     });
 
@@ -57,7 +59,13 @@ describe('worldRequest.getWorld', () => {
         expect(getFresh).toHaveBeenCalledWith('world', WORLD);
         expect(result.json.name).toBe('Live');
         expect(globalThis.EntityCache.get).not.toHaveBeenCalled();
-        expect(mocks.applyWorld).toHaveBeenCalledWith({ id: WORLD, name: 'Live' });
+        // A live answer clears any unavailable flags an earlier answer left on the cached ref.
+        expect(mocks.applyWorld).toHaveBeenCalledWith({
+            id: WORLD,
+            name: 'Live',
+            $unavailable: false,
+            $rebuiltFromHistory: false
+        });
     });
 
     test('force skips the cache-first window but keeps the gone fallback', async () => {
@@ -81,7 +89,20 @@ describe('worldRequest.getWorld', () => {
         expect(globalThis.EntityCache.get).toHaveBeenCalledWith('world', WORLD);
         expect(result.json.name).toBe('Old');
         expect(result.json.$lastFetch).toBe(3);
+        expect(result.json).toMatchObject({ $unavailable: true, $rebuiltFromHistory: false });
         expect(result.ref.applied).toBe(true);
+    });
+
+    test('flags a stored copy that was rebuilt from history', async () => {
+        globalThis.EntityCache = {
+            getFresh: vi.fn(async () => null),
+            get: vi.fn(async () => ({ ...storedWorld, backfilled: true }))
+        };
+        mocks.request.mockRejectedValue(httpError(404));
+
+        const result = await worldRequest.getWorld({ worldId: WORLD });
+
+        expect(result.json).toMatchObject({ $unavailable: true, $rebuiltFromHistory: true });
     });
 
     test('falls back for request.js’s repeat-failure -1 as well', async () => {
@@ -130,6 +151,26 @@ describe('avatarRequest.getAvatar', () => {
         expect(mocks.request).not.toHaveBeenCalled();
         expect(result.json.name).toBe('Fresh');
         expect(result.json.$lastFetch).toBe(7);
+        expect(result.json).toMatchObject({ $unavailable: false, $rebuiltFromHistory: false });
+    });
+
+    test('asks VRChat when nothing is fresh, then returns live data with the flags cleared', async () => {
+        const getFresh = vi.fn(async () => null);
+        globalThis.EntityCache = { getFresh, get: vi.fn() };
+        mocks.request.mockResolvedValue({ id: AVATAR, name: 'Live' });
+
+        const result = await avatarRequest.getAvatar({ avatarId: AVATAR });
+
+        expect(getFresh).toHaveBeenCalledWith('avatar', AVATAR);
+        expect(globalThis.EntityCache.get).not.toHaveBeenCalled();
+        // The dialog's ref is the shared avatar cache entry, so a live answer has
+        // to clear whatever an earlier unavailable one merged into it.
+        expect(result.json).toEqual({
+            id: AVATAR,
+            name: 'Live',
+            $unavailable: false,
+            $rebuiltFromHistory: false
+        });
     });
 
     test('serves the last stored copy for a private/deleted avatar', async () => {
@@ -141,6 +182,7 @@ describe('avatarRequest.getAvatar', () => {
         expect(globalThis.EntityCache.get).toHaveBeenCalledWith('avatar', AVATAR);
         expect(result.json.name).toBe('Old');
         expect(result.json.$lastFetch).toBe(3);
+        expect(result.json.$unavailable).toBe(true);
     });
 
     test('rethrows when the cache has nothing', async () => {

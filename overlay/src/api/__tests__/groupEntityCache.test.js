@@ -45,7 +45,7 @@ describe('groupRequest.getGroup', () => {
             method: 'GET',
             params: { includeRoles: true }
         });
-        expect(result.json).toMatchObject({ name: 'Live', $unavailable: false });
+        expect(result.json).toMatchObject({ name: 'Live', $unavailable: false, $rebuiltFromHistory: false });
         expect(result.ref.applied).toBe(true);
     });
 
@@ -56,8 +56,22 @@ describe('groupRequest.getGroup', () => {
         const result = await groupRequest.getGroup({ groupId: GROUP });
 
         expect(globalThis.EntityCache.get).toHaveBeenCalledWith('group', GROUP);
-        expect(result.json).toMatchObject({ name: 'Old', $lastFetch: 3, $unavailable: true });
+        expect(result.json).toMatchObject({
+            name: 'Old',
+            $lastFetch: 3,
+            $unavailable: true,
+            $rebuiltFromHistory: false
+        });
         expect(result.ref.applied).toBe(true);
+    });
+
+    test('flags a stored copy that was rebuilt from history', async () => {
+        globalThis.EntityCache = { getFresh: vi.fn(), get: vi.fn(async () => ({ ...storedGroup, backfilled: true })) };
+        mocks.request.mockRejectedValue(httpError(404));
+
+        const result = await groupRequest.getGroup({ groupId: GROUP });
+
+        expect(result.json).toMatchObject({ $unavailable: true, $rebuiltFromHistory: true });
     });
 
     test('falls back to the in-memory group when the server has no copy', async () => {

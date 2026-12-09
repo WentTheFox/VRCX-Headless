@@ -144,6 +144,8 @@ describe('backfillEntityCache', () => {
             authorName: 'A',
             releaseStatus: 'private'
         });
+        // The client says a copy rebuilt from history is missing most details.
+        expect((await getStoredEntity('group', GROUP)).backfilled).toBe(true);
         // Old rows stay usable (no expiry), and backfilled rows are never fresh.
         expect((await getStoredEntity('world', WORLD)).fetchedAt).toBe(Date.parse('2026-01-02T00:00:00.000Z'));
     });
@@ -158,6 +160,10 @@ describe('backfillEntityCache', () => {
 
         await backfillEntityCache(PREFIX);
 
+        expect(await getStoredEntity('world', WORLD)).toMatchObject({
+            entity: { id: WORLD, name: 'Live Name', authorId: 'usr_live' },
+            backfilled: false
+        });
         expect((await getStoredEntity('world', WORLD)).entity).toEqual({
             id: WORLD,
             name: 'Live Name',

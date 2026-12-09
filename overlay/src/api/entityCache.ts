@@ -17,7 +17,32 @@ import type { Json } from '../types/vrcx';
 // Groups use only `getStoredEntity` (see `group.ts`).
 export type EntityType = 'world' | 'avatar' | 'group';
 
-export type StoredEntity = { entity: Json<any>; fetchedAt: number };
+// `backfilled`: rebuilt from the server's history, not saved from VRChat.
+export type StoredEntity = { entity: Json<any>; fetchedAt: number; backfilled?: boolean };
+
+/**
+ * Flags on a world/avatar/group VRChat answered for, clearing any left by an
+ * earlier unavailable answer (`applyWorld`/`applyAvatar`/`applyGroup` merge
+ * into the cached ref).
+ */
+export const LIVE_ENTITY_FLAGS = Object.freeze({ $unavailable: false, $rebuiltFromHistory: false });
+
+/**
+ * The JSON for an entity VRChat says is gone, built from its stored copy:
+ * flagged `$unavailable` (and `$rebuiltFromHistory` when the copy was rebuilt
+ * from the server's history) so the dialogs can say so
+ * (`components/dialogs/UnavailableEntityNotice.vue`).
+ *
+ * @param stored
+ */
+export function unavailableEntityJson(stored: StoredEntity): Json<any> {
+    return {
+        ...stored.entity,
+        $lastFetch: stored.fetchedAt,
+        $unavailable: true,
+        $rebuiltFromHistory: Boolean(stored.backfilled)
+    };
+}
 
 /**
  * @param method `getFresh` (short window) or `get` (long window)
@@ -34,7 +59,7 @@ async function lookup(method: 'getFresh' | 'get', type: EntityType, id: string):
         if (stored?.entity?.id !== id) {
             return null;
         }
-        return { entity: stored.entity, fetchedAt: stored.fetchedAt };
+        return { entity: stored.entity, fetchedAt: stored.fetchedAt, backfilled: Boolean(stored.backfilled) };
     } catch {
         // a cache miss, not an error
         return null;

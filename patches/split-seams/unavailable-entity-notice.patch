@@ -1,0 +1,221 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Say in the dialogs when a group, world or avatar is a stored copy
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+When VRChat says a group, world or avatar is deleted or private, its dialog
+opens from the copy the server stored instead. Nothing on the page said so.
+A copy rebuilt from history (the game log, friends' locations,
+notifications) has little more than a name, so the dialog looked broken:
+"Members 0", "Created —", an empty Info tab. Found opening a deleted group
+from an old invite.
+
+The fallback paths now flag the JSON `$unavailable` (worlds and avatars
+were not flagged before), plus `$rebuiltFromHistory` when the server's copy
+came from history; a live answer clears both, since the apply functions
+merge into the cached ref. The group, world and avatar dialogs show the
+fork's UnavailableEntityNotice under their header card: that VRChat no
+longer has it, and whether this is the last saved copy (and when) or a
+partial one rebuilt from the logs.
+
+These are edits to the request functions that already hold the fallback
+(entity-cache, group-stored-copy) and one line per dialog; the notice
+itself is an overlay component.
+
+Patch-Topic: split-seams
+Patch-Name: unavailable-entity-notice
+---
+ src/api/avatar.ts                                   | 13 ++++++++++---
+ src/api/group.ts                                    |  8 ++++----
+ src/api/world.ts                                    | 13 ++++++++++---
+ .../dialogs/AvatarDialog/AvatarDialog.vue           |  2 ++
+ src/components/dialogs/GroupDialog/GroupDialog.vue  |  2 ++
+ src/components/dialogs/WorldDialog/WorldDialog.vue  |  2 ++
+ 6 files changed, 30 insertions(+), 10 deletions(-)
+
+diff --git a/src/api/avatar.ts b/src/api/avatar.ts
+index 7d099116be14d61ef681189cc8c9a9d967d02ecb..55560e1a20908427906d7107f52c805e34fef934 100644
+--- a/src/api/avatar.ts
++++ b/src/api/avatar.ts
+@@ -19,7 +19,13 @@ import type { Json } from '../types/vrcx';
+ import { patchAndRefetchActiveQuery, queryKeys } from '../queries';
+ import { request } from '../services/request';
+ import { applyCurrentUser } from '../coordinators/userCoordinator';
+-import { getFreshEntity, getStoredEntity, isUnavailableEntityError } from './entityCache';
++import {
++    getFreshEntity,
++    getStoredEntity,
++    isUnavailableEntityError,
++    LIVE_ENTITY_FLAGS,
++    unavailableEntityJson
++} from './entityCache';
+ 
+ const avatarReq = {
+     /**
+@@ -34,7 +40,7 @@ const avatarReq = {
+         if (!options.force) {
+             const stored = await getFreshEntity('avatar', params.avatarId);
+             if (stored) {
+-                const json = { ...stored.entity, $lastFetch: stored.fetchedAt } as Json<Avatar>;
++                const json = { ...stored.entity, $lastFetch: stored.fetchedAt, ...LIVE_ENTITY_FLAGS } as Json<Avatar>;
+                 return {
+                     json,
+                     params
+@@ -45,6 +51,7 @@ const avatarReq = {
+             const json = await request(`avatars/${params.avatarId}`, {
+                 method: 'GET'
+             });
++            Object.assign(json, LIVE_ENTITY_FLAGS);
+             return {
+                 json,
+                 params
+@@ -57,7 +64,7 @@ const avatarReq = {
+             if (!stored) {
+                 throw err;
+             }
+-            const json = { ...stored.entity, $lastFetch: stored.fetchedAt } as Json<Avatar>;
++            const json = unavailableEntityJson(stored) as Json<Avatar>;
+             return {
+                 json,
+                 params
+diff --git a/src/api/group.ts b/src/api/group.ts
+index d9a34af0135de03888e85663d94d84431a3862c4..ffeb5a5e0d02528bb85767faf5933a7f21e27dba 100644
+--- a/src/api/group.ts
++++ b/src/api/group.ts
+@@ -81,7 +81,7 @@ import { useGroupStore, useUserStore } from '../stores';
+ import { applyGroup } from '../coordinators/groupCoordinator';
+ import { queryClient } from '../queries';
+ import { request } from '../services/request';
+-import { getStoredEntity, isUnavailableEntityError } from './entityCache';
++import { getStoredEntity, isUnavailableEntityError, LIVE_ENTITY_FLAGS, unavailableEntityJson } from './entityCache';
+ 
+ function getCurrentUserId() {
+     return useUserStore().currentUser.id;
+@@ -117,7 +117,7 @@ type GroupLogsParams = GetGroupAuditLogs['path'] &
+ async function getUnavailableGroup(groupId: string): Promise<any | null> {
+     const stored = await getStoredEntity('group', groupId);
+     if (stored) {
+-        return { ...stored.entity, $lastFetch: stored.fetchedAt, $unavailable: true };
++        return unavailableEntityJson(stored);
+     }
+     const cached = useGroupStore().cachedGroups.get(groupId);
+     if (cached?.name) {
+@@ -177,8 +177,8 @@ const groupReq = {
+                     includeRoles: params.includeRoles || false
+                 }
+             });
+-            // Fork (VRCX-Headless): clear the flag below once VRChat answers again.
+-            json.$unavailable = false;
++            // Fork (VRCX-Headless): clear the flags below once VRChat answers again.
++            Object.assign(json, LIVE_ENTITY_FLAGS);
+         } catch (err) {
+             // Fork (VRCX-Headless): a deleted/private group (403/404, or
+             // request.js's -1 bail for a repeat of one) opens from the last copy
+diff --git a/src/api/world.ts b/src/api/world.ts
+index e053a5b06367fecc4accb2a58eab2fbf236c6652..9df4c57b6300c270e2cc40c7e2abf855a1d80cc9 100644
+--- a/src/api/world.ts
++++ b/src/api/world.ts
+@@ -17,7 +17,13 @@ import type { Json } from '../types/vrcx';
+ import { patchAndRefetchActiveQuery, queryKeys } from '../queries';
+ import { request } from '../services/request';
+ import { applyWorld } from '../coordinators/worldCoordinator';
+-import { getFreshEntity, getStoredEntity, isUnavailableEntityError } from './entityCache';
++import {
++    getFreshEntity,
++    getStoredEntity,
++    isUnavailableEntityError,
++    LIVE_ENTITY_FLAGS,
++    unavailableEntityJson
++} from './entityCache';
+ 
+ const worldReq = {
+     /**
+@@ -32,7 +38,7 @@ const worldReq = {
+         if (!options.force) {
+             const stored = await getFreshEntity('world', params.worldId);
+             if (stored) {
+-                const json = { ...stored.entity, $lastFetch: stored.fetchedAt } as Json<World>;
++                const json = { ...stored.entity, $lastFetch: stored.fetchedAt, ...LIVE_ENTITY_FLAGS } as Json<World>;
+                 return {
+                     json,
+                     params,
+@@ -44,6 +50,7 @@ const worldReq = {
+             const json = await request(`worlds/${params.worldId}`, {
+                 method: 'GET'
+             });
++            Object.assign(json, LIVE_ENTITY_FLAGS);
+             return {
+                 json,
+                 params,
+@@ -57,7 +64,7 @@ const worldReq = {
+             if (!stored) {
+                 throw err;
+             }
+-            const json = { ...stored.entity, $lastFetch: stored.fetchedAt } as Json<World>;
++            const json = unavailableEntityJson(stored) as Json<World>;
+             return {
+                 json,
+                 params,
+diff --git a/src/components/dialogs/AvatarDialog/AvatarDialog.vue b/src/components/dialogs/AvatarDialog/AvatarDialog.vue
+index 082c2e8aef26c9cbe362662a2ad5e96613f7a4ee..3fb975e773cf318de91aee404ee6dba172a84db0 100644
+--- a/src/components/dialogs/AvatarDialog/AvatarDialog.vue
++++ b/src/components/dialogs/AvatarDialog/AvatarDialog.vue
+@@ -346,6 +346,7 @@
+                         </div>
+                     </div>
+                 </div>
++                <UnavailableEntityNotice :entity="avatarDialog.ref" kind="avatar" />
+ 
+                 <div class="rounded-xl bg-(--profile-card) p-3 mt-2.5">
+                     <div
+@@ -748,6 +749,7 @@
+ 
+     import AvatarPerformanceTab from './AvatarPerformanceTab.vue';
+     import DialogJsonTab from '../DialogJsonTab.vue';
++    import UnavailableEntityNotice from '../UnavailableEntityNotice.vue';
+     import ImageCropDialog from '../ImageCropDialog.vue';
+     import { showUserDialog } from '../../../coordinators/userCoordinator';
+ 
+diff --git a/src/components/dialogs/GroupDialog/GroupDialog.vue b/src/components/dialogs/GroupDialog/GroupDialog.vue
+index 50518e3428bb217729dbb26c754d4afc6ffc877a..de48abca43cb113a302d3fb3f02103f17c25fc5f 100644
+--- a/src/components/dialogs/GroupDialog/GroupDialog.vue
++++ b/src/components/dialogs/GroupDialog/GroupDialog.vue
+@@ -421,6 +421,7 @@
+                     </div>
+                 </div>
+             </div>
++            <UnavailableEntityNotice :entity="groupDialog.ref" kind="group" />
+ 
+             <!-- Stats card -->
+             <div class="rounded-xl bg-(--profile-card) p-3 mt-2.5">
+@@ -718,6 +719,7 @@
+     import { formatJsonVars } from '../../../shared/utils/base/ui';
+ 
+     import DialogJsonTab from '../DialogJsonTab.vue';
++    import UnavailableEntityNotice from '../UnavailableEntityNotice.vue';
+     import GroupDialogInfoTab from './GroupDialogInfoTab.vue';
+     import { useGroupDialogCommands } from './useGroupDialogCommands';
+     import GroupDialogMembersTab from './GroupDialogMembersTab.vue';
+diff --git a/src/components/dialogs/WorldDialog/WorldDialog.vue b/src/components/dialogs/WorldDialog/WorldDialog.vue
+index 380fdbd1009e37ddc379bc2af7fc069cb964906d..ab267e595a13f3e6d1ee0b5ab39ffb2583aecd8e 100644
+--- a/src/components/dialogs/WorldDialog/WorldDialog.vue
++++ b/src/components/dialogs/WorldDialog/WorldDialog.vue
+@@ -319,6 +319,7 @@
+                     </div>
+                 </div>
+             </div>
++            <UnavailableEntityNotice :entity="worldDialog.ref" kind="world" />
+             <WorldDialogInfo />
+         </div>
+ 
+@@ -462,6 +463,7 @@
+     import { useWorldDialogCommands } from './useWorldDialogCommands';
+ 
+     import DialogJsonTab from '../DialogJsonTab.vue';
++    import UnavailableEntityNotice from '../UnavailableEntityNotice.vue';
+     import ImageCropDialog from '../ImageCropDialog.vue';
+     import WorldDialogInfo from './WorldDialogInfo.vue';
+     import WorldDialogInstancesTab from './WorldDialogInstancesTab.vue';
