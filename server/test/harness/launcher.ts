@@ -219,6 +219,8 @@ export type ServerUnderTest = {
     port: number;
     totpSecret: string;
     scratch: ScratchDir;
+    /** The template it started from; its fake is the server's proxy. */
+    template?: Template;
     child: ChildProcess;
     /** Everything the child wrote, stdout and stderr interleaved. */
     logs: () => string;
@@ -248,12 +250,39 @@ export async function startServer({
     timeoutMs = BOOT_TIMEOUT_MS
 }: StartServerOptions = {}): Promise<ServerUnderTest> {
     const scratch = makeScratchDir();
+    if (template) {
+        cpSync(template.scratch.dataDir, scratch.dataDir, {
+            recursive: true,
+            filter: (source) => !source.endsWith('.lock')
+        });
+    }
     try {
-        return await startServerIn(scratch, template, extraEnv, preloads, timeoutMs);
+        return await startServerIn(scratch, template, extraEnv, preloads, timeoutMs, {
+            port: await freePort(),
+            totpSecret: generateTotpSecret()
+        });
     } catch (err) {
         scratch.remove();
         throw err;
     }
+}
+
+/**
+ * Starts `serve` again on a stopped or killed server's database, port and
+ * TOTP secret, as an operator's restart does: clients keep their address and
+ * their sessions, which the database holds.
+ *
+ * @param [options] The environment and preloads for the new process; the previous ones are not kept
+ */
+export async function restartServer(
+    previous: ServerUnderTest,
+    { template = previous.template, env = {}, preloads = [], timeoutMs = BOOT_TIMEOUT_MS }: StartServerOptions = {}
+): Promise<ServerUnderTest> {
+    await previous.kill();
+    return startServerIn(previous.scratch, template, env, preloads, timeoutMs, {
+        port: previous.port,
+        totpSecret: previous.totpSecret
+    });
 }
 
 async function startServerIn(
@@ -261,16 +290,9 @@ async function startServerIn(
     template: Template | undefined,
     extraEnv: NodeJS.ProcessEnv,
     preloads: string[],
-    timeoutMs: number
+    timeoutMs: number,
+    { port, totpSecret }: { port: number; totpSecret: string }
 ): Promise<ServerUnderTest> {
-    if (template) {
-        cpSync(template.scratch.dataDir, scratch.dataDir, {
-            recursive: true,
-            filter: (source) => !source.endsWith('.lock')
-        });
-    }
-    const port = await freePort();
-    const totpSecret = generateTotpSecret();
     const env = harnessEnv(
         scratch,
         {
@@ -327,6 +349,7 @@ async function startServerIn(
         port,
         totpSecret,
         scratch,
+        template,
         child,
         logs: () => output,
         exited,

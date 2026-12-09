@@ -2,7 +2,7 @@
  * Summarises the JUnit files of an integration run as a Markdown table: each
  * test with its state (passed, expected failure, skipped, failed). A test
  * named after a scenario takes its expected-failure state from `status.ts`,
- * since Vitest reports a `test.fails` that failed as passed.
+ * since an expected failure that stopped at a missing feature passes.
  *
  *     node server/test/scenarios/report.ts scenarios-*.xml >> "$GITHUB_STEP_SUMMARY"
  */
