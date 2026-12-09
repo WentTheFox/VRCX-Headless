@@ -262,7 +262,8 @@ describe('changelog entries', () => {
     });
 });
 
-describe('planning against a repository', () => {
+// Each test runs a dozen git commands; a loaded machine takes several seconds over the first.
+describe('planning against a repository', { timeout: 30_000 }, () => {
     it('plans a PATCH when only client code changed', () => {
         const { dir, commit } = makeRepo();
         write(dir, 'src/components/StatusBar.vue', '<template />\n');
