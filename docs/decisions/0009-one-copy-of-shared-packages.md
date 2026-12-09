@@ -21,7 +21,7 @@ A dependency's own dependency at two versions is allowed: no module outside that
 
 ## Measured
 
-- **Developer install** (`server/test/one-copy.integration.test.ts`, a `serve` boot logged in to the fake VRChat): 1,546 resolutions, 27 packages. Every package in the first rule had one copy: the eight above plus `dayjs`, `tough-cookie` and `ws`. Two transitive packages were loaded at two versions, which is allowed: `@vue/devtools-api` (6.6.4 for `vue-i18n`, 8.2.1 for `pinia` and `vue-router`) and `nostics` (1.2.0 for `pinia`, 1.3.0 for `vue-router`). Nothing was loaded twice at one version.
+- **Developer install** (`server/test/boot.integration.test.ts`, a `serve` boot logged in to the fake VRChat): 1,546 resolutions, 27 packages. Every package in the first rule had one copy: the eight above plus `dayjs`, `tough-cookie` and `ws`. Two transitive packages were loaded at two versions, which is allowed: `@vue/devtools-api` (6.6.4 for `vue-i18n`, 8.2.1 for `pinia` and `vue-router`) and `nostics` (1.2.0 for `pinia`, 1.3.0 for `vue-router`). Nothing was loaded twice at one version.
 - **Image install**, reproduced locally with the Dockerfile's own install command (`pnpm install --prod --frozen-lockfile --filter ./server --config.node-linker=hoisted`) and its `/app` layout, on Windows rather than Alpine. A `serve` boot with no VRChat session made 1,551 resolutions over 27 packages. The first rule held. One package broke the second: `@vue/devtools-api` 6.6.4 is hoisted for `vue-i18n`, and `pinia` and `vue-router` each get their own nested copy of 8.2.1. That package only talks to the browser's Vue devtools, which the server never has.
 - **The built image**: not measured here, as Docker is not available on the machine that wrote this record. `server-docker.yaml`'s "Smoke-test the web client" step boots the image with the recorder and runs `node server/test/harness/one-copy.ts` on the record, and fails the image build if the first rule fails.
 
@@ -37,7 +37,7 @@ Chosen option: the first rule everywhere, and the second for the developer insta
 
 ### Consequences
 
-- Good, because a second copy of a shared package, or of any package the server's or upstream's code imports, fails `pnpm run test:integration one-copy` locally and the image build in CI.
+- Good, because a second copy of a shared package, or of any package the server's or upstream's code imports, fails `pnpm run test:integration test/boot.integration` locally and the image build in CI.
 - Good, because the image check prints any same-version duplicate, so a new one shows up in the build log.
 - Bad, because the image check does not fail on a duplicate of a dependency's own dependency. If that package ever held state the server relies on, it would have to join the first rule's list.
 - Unverified: the image step has not run yet. Its first CI run confirms or corrects the image figures above.

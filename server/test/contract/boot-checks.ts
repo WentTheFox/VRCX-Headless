@@ -11,6 +11,33 @@ import { fileURLToPath } from 'node:url';
 import { packageOf, isBareSpecifier, type ModuleRecord } from '../harness/one-copy.ts';
 import { expectFound } from './scan.ts';
 
+export type RunningServer = {
+    child: { exitCode: number | null; signalCode: NodeJS.Signals | null };
+    exited: Promise<number | null>;
+    logs: () => string;
+    stop: () => Promise<number | null>;
+};
+
+/**
+ * Waits `ms` after "Serving on", then stops the server. Throws if it exited
+ * on its own during the wait: a timer that throws after boot kills it with a
+ * stack the log checks need not recognise, and stopping a dead server
+ * reports nothing.
+ */
+export async function settleThenStop(server: RunningServer, ms: number): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    const settled = new Promise<'settled'>((resolve) => {
+        timer = setTimeout(() => resolve('settled'), ms);
+    });
+    const outcome = await Promise.race([settled, server.exited.then((code) => ({ code }))]);
+    clearTimeout(timer);
+    if (outcome !== 'settled' || server.child.exitCode !== null || server.child.signalCode !== null) {
+        const code = outcome === 'settled' ? (server.child.exitCode ?? server.child.signalCode) : outcome.code;
+        throw new Error(`serve exited (${code}) within ${ms} ms of "Serving on"\n${server.logs()}`);
+    }
+    await server.stop();
+}
+
 /** Log lines that mean a module failed to load, or a promise failed with no one listening. */
 const BOOT_FAILURES: { what: string; pattern: RegExp }[] = [
     { what: 'a missing module', pattern: /ERR_MODULE_NOT_FOUND|Cannot find (module|package)/ },

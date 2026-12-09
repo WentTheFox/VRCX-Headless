@@ -1,10 +1,17 @@
+import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
 import type { ModuleRecord } from '../harness/one-copy.ts';
-import { bootLogProblems, dependencyProblems, lockedVersion, viewModuleProblems } from './boot-checks.ts';
+import {
+    bootLogProblems,
+    dependencyProblems,
+    lockedVersion,
+    settleThenStop,
+    viewModuleProblems
+} from './boot-checks.ts';
 
 const root = path.resolve('/repo');
 const upstreamSrc = path.join(root, 'vrcx', 'src');
@@ -128,5 +135,39 @@ describe('dependencyProblems', () => {
     it('strips the peer suffix from a locked version', () => {
         expect(lockedVersion('5.4.0(@vue/compiler-sfc@3.5.46)(vue@3.5.46)')).toBe('5.4.0');
         expect(lockedVersion('1.11.23')).toBe('1.11.23');
+    });
+});
+
+describe('settleThenStop', () => {
+    /** A child that stands in for `serve`: runs `source`, and is stopped by a kill. */
+    function childServer(source: string) {
+        const child = spawn(process.execPath, ['-e', source], { stdio: 'pipe' });
+        let output = '';
+        child.stderr.on('data', (chunk) => (output += chunk));
+        const exited = new Promise<number | null>((resolve) => child.once('exit', (code) => resolve(code)));
+        return {
+            child,
+            exited,
+            logs: () => output,
+            stop: async () => {
+                child.kill('SIGKILL');
+                return exited;
+            }
+        };
+    }
+
+    it('stops a server that stayed up', async () => {
+        const server = childServer('setInterval(() => {}, 1000)');
+        await settleThenStop(server, 300);
+        expect(server.child.signalCode ?? server.child.exitCode).not.toBeNull();
+    });
+
+    it('fails when the server crashes during the wait', async () => {
+        const server = childServer(
+            "setTimeout(() => { throw new Error('late failure') }, 50); setInterval(() => {}, 1000)"
+        );
+        await expect(settleThenStop(server, 2_000)).rejects.toThrow(
+            /serve exited \(1\) within 2000 ms[\s\S]*late failure/
+        );
     });
 });

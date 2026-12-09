@@ -12,7 +12,7 @@ import { parse } from 'yaml';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 
 import { compareDependencies } from '../scripts/check-deps.ts';
-import { bootLogProblems, dependencyProblems, viewModuleProblems } from './contract/boot-checks.ts';
+import { bootLogProblems, dependencyProblems, settleThenStop, viewModuleProblems } from './contract/boot-checks.ts';
 import {
     prepareTemplateDatabase,
     repoRoot,
@@ -53,8 +53,7 @@ beforeAll(async () => {
         preloads: [MODULE_RECORDER],
         env: { VRCX_MODULE_RECORD: recordFile }
     });
-    await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
-    await server.stop();
+    await settleThenStop(server, SETTLE_MS);
     records = readRecords(recordFile);
 });
 
@@ -80,6 +79,17 @@ describe('serve boots', () => {
         expect(dependencyProblems(records, serverManifest, lockfile.importers.server)).toEqual([]);
         // The ranges too, as `check-deps` does in the image job.
         expect(compareDependencies(readJson('vrcx/package.json'), serverManifest).problems).toEqual([]);
+    });
+
+    test('with one copy of each package it shares with upstream', () => {
+        const found = assertOneCopy(records, SHARED_PACKAGES);
+        expect([...found.keys()]).toEqual(SHARED_PACKAGES);
+    });
+
+    test("with one copy of each package its own or upstream's code imports", () => {
+        const direct = directPackages(records);
+        expect(direct).toEqual(expect.arrayContaining(['vue', 'pinia', 'ws']));
+        expect(assertOneCopy(records, direct).size).toBe(direct.length);
     });
 
     test('with one copy of each package', () => {
