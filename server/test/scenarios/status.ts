@@ -34,7 +34,8 @@ const passing = (waitsFor: ScenarioFeature): ScenarioRow => ({ waitsFor, state: 
 
 export const SCENARIOS = {
     S1: expected('commit-gate'),
-    S2: expected('commit-gate'),
+    // Passes: the server is the one writer, and the app's resync rebuilds quietly.
+    S2: passing('commit-gate'),
     S3: expected('commit-gate'),
     S4: expected('commit-gate'),
     S5: expected('commit-gate'),

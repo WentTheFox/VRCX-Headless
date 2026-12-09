@@ -37,6 +37,13 @@ export class NotBuiltYet extends Error {
  */
 export const UNSENT_SYNC_TYPES = new Set(['row', 'changed', 'notification', 'notice']);
 
+/**
+ * Observations the server does not publish yet: it sends `observed`
+ * messages, but only for group instances. A wait for one of these that times
+ * out is a feature not built; take one out when the server starts sending it.
+ */
+export const UNSENT_OBSERVATIONS = new Set(['user', 'groupList', 'currentUser', 'pipeline catch-up']);
+
 /** The sync channel's protocol number a scripted client asks for. */
 export const SYNC_PROTOCOL = 1;
 
@@ -54,6 +61,12 @@ export type SyncStream = {
     waitForMessage: (
         t: string,
         predicate?: (message: SyncMessage) => boolean,
+        timeoutMs?: number
+    ) => Promise<SyncMessage>;
+    /** Waits for an `observed` message; `what` names it in {@link UNSENT_OBSERVATIONS}. */
+    waitForObserved: (
+        what: string,
+        predicate: (message: SyncMessage) => boolean,
         timeoutMs?: number
     ) => Promise<SyncMessage>;
     close: () => Promise<void>;
@@ -330,6 +343,16 @@ export async function connect(
                         throw err;
                     }
                     return found;
+                },
+                async waitForObserved(what, predicate, timeoutMs = 10_000) {
+                    try {
+                        return await handle.waitForMessage('observed', predicate, timeoutMs);
+                    } catch (err) {
+                        if (UNSENT_OBSERVATIONS.has(what)) {
+                            throw new NotBuiltYet(`the server does not publish \`${what}\` observations`);
+                        }
+                        throw err;
+                    }
                 },
                 close: () =>
                     new Promise<void>((resolve) => {
