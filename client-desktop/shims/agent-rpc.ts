@@ -31,6 +31,11 @@ export function setRpcLink(next: Link) {
     link = next;
 }
 
+/** The installed link's state, or null before one is installed. */
+export function rpcLinkState(): Link['state'] | null {
+    return link?.state ?? null;
+}
+
 const noop = () => {};
 
 /** A link used only for its RPC, never started. */

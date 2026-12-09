@@ -60,10 +60,10 @@ index 4b602d3d06dbe0255603937bbed686cdc41e21f8..95bbf00a831c65dbddfdd01c82d404c4
  
      // Phase 5: gate on an already-connected, still-valid server session
 diff --git a/src-electron/preload.js b/src-electron/preload.js
-index d2e2f9d5102888a47a21382fd5501da0309f5453..626ddb3a4788a9ee0aec78616ae5d7ff982c82e5 100644
+index ff05d943263109b191f99d7005b3a856ae1e47d7..5f7937238210560078fccb555e3606b10b8f5a0c 100644
 --- a/src-electron/preload.js
 +++ b/src-electron/preload.js
-@@ -80,6 +80,8 @@ const validChannels = ['launch-command'];
+@@ -82,6 +82,8 @@ const validChannels = ['launch-command'];
  
  contextBridge.exposeInMainWorld('electron', {
      getArch: () => ipcRenderer.invoke('app:getArch'),

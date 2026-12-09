@@ -75,13 +75,23 @@ const SYNC_PAUSE_AT = 8 * 1024 * 1024;
 const SYNC_RESUME_BELOW = 4 * 1024 * 1024;
 /**
  * The server's version as `/api/update-info` last reported it, for the
- * version gate.
+ * version gate. `version` is null when the last ask got no version (no
+ * answer, or not a 200).
  *
- * @type {{ url: string; version: string; at: number } | null}
+ * @type {{ url: string; version: string | null; at: number } | null}
  */
 let knownServerVersion = null;
 /** How long a reported server version is trusted before the gate asks again. */
 const SERVER_VERSION_TTL_MS = 5 * 60 * 1000;
+/** How long a failed ask stands, so RPCs to a server without the route do not each ask again. */
+const SERVER_VERSION_FAILURE_TTL_MS = 30 * 1000;
+/**
+ * The `/api/update-info` request in flight, shared by the sync socket's
+ * gate, the RPC gate and the renderer's update check.
+ *
+ * @type {{ url: string; promise: Promise<{ status: number; body: any }> } | null}
+ */
+let updateInfoInFlight = null;
 /**
  * Updated opportunistically by every `vrcx-rpc` call and a periodic
  * health-check timer; pushed to the renderer on change (not every tick) so
@@ -357,8 +367,47 @@ function setServerVersion(url, version) {
 }
 
 /**
+ * `GET /api/update-info` on a server (unauthenticated, the updater's 5 s
+ * timeout), joining a request already in flight to the same server, and
+ * recording the version it reports, or that it reported none.
+ *
+ * @param {string} url
+ * @returns {Promise<{ status: number; body: any }>} Rejects when no answer came
+ */
+function fetchServerUpdateInfo(url) {
+    if (updateInfoInFlight?.url === url) {
+        return updateInfoInFlight.promise;
+    }
+    const promise = fetchJson(`${url}/api/update-info`, { signal: AbortSignal.timeout(5000) }).then(
+        (reply) => {
+            const version = reply.status === 200 ? reply.body?.serverVersion : null;
+            knownServerVersion = { url, version: typeof version === 'string' ? version : null, at: Date.now() };
+            return reply;
+        },
+        (err) => {
+            knownServerVersion = { url, version: null, at: Date.now() };
+            throw err;
+        }
+    );
+    const entry = { url, promise };
+    updateInfoInFlight = entry;
+    const clear = () => {
+        if (updateInfoInFlight === entry) {
+            updateInfoInFlight = null;
+        }
+    };
+    promise.then(clear, clear);
+    return promise;
+}
+
+/**
  * The active server's version: the recorded one while fresh, else asked
- * for again (with the updater's 5 s timeout). Null when it cannot be had.
+ * for again. Null when it cannot be had.
+ *
+ * With `fetchIfStale: false`, a recorded version is used however old (the
+ * RPC gate, which must not wait on every call), but with none recorded it
+ * still waits for the ask: an app newer than its server must send no RPC
+ * before it knows. A failed ask is recorded too, for a shorter time.
  *
  * @param {{ fetchIfStale?: boolean }} [options]
  * @returns {Promise<string | null>}
@@ -368,17 +417,16 @@ async function activeServerVersion({ fetchIfStale = true } = {}) {
     if (!url) {
         return null;
     }
-    const known = knownServerVersion;
-    if (known && known.url === url && Date.now() - known.at < SERVER_VERSION_TTL_MS) {
-        return known.version;
-    }
-    if (!fetchIfStale) {
-        return known?.url === url ? known.version : null;
+    const known = knownServerVersion?.url === url ? knownServerVersion : null;
+    if (known) {
+        const ttl = known.version === null ? SERVER_VERSION_FAILURE_TTL_MS : SERVER_VERSION_TTL_MS;
+        if (Date.now() - known.at < ttl || (!fetchIfStale && known.version !== null)) {
+            return known.version;
+        }
     }
     try {
-        const { status, body } = await fetchJson(`${url}/api/update-info`, { signal: AbortSignal.timeout(5000) });
+        const { status, body } = await fetchServerUpdateInfo(url);
         if (status === 200 && typeof body?.serverVersion === 'string') {
-            setServerVersion(url, body.serverVersion);
             return body.serverVersion;
         }
     } catch {
@@ -1114,6 +1162,50 @@ ipcMain.handle('vrcx-get-server-status', () => {
 
 // #endregion
 
+const RPC_TIMEOUT_MIN_MS = 1_000;
+const RPC_TIMEOUT_MAX_MS = 120_000;
+const RPC_TIMEOUT_DEFAULT_MS = 60_000;
+/** The headers the renderer may set on an RPC. */
+const RPC_FORWARDED_HEADERS = ['X-Vrcx-Client', 'X-Vrcx-Request'];
+
+/**
+ * The renderer's RPC timeout, within 1 s to 2 minutes.
+ *
+ * @param {unknown} value
+ * @returns {number}
+ */
+function rpcTimeoutMs(value) {
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+        return RPC_TIMEOUT_DEFAULT_MS;
+    }
+    return Math.min(RPC_TIMEOUT_MAX_MS, Math.max(RPC_TIMEOUT_MIN_MS, value));
+}
+
+/**
+ * The headers to forward, or null when one is malformed: not a string, or
+ * holding a line break that would split it.
+ *
+ * @param {unknown} headers
+ * @returns {Record<string, string> | null}
+ */
+function forwardedRpcHeaders(headers) {
+    if (headers !== undefined && headers !== null && typeof headers !== 'object') {
+        return null;
+    }
+    const forwarded = {};
+    for (const name of RPC_FORWARDED_HEADERS) {
+        const value = headers?.[name];
+        if (value === undefined) {
+            continue;
+        }
+        if (typeof value !== 'string' || /[\r\n]/.test(value)) {
+            return null;
+        }
+        forwarded[name] = value;
+    }
+    return forwarded;
+}
+
 /** Network failures that mean the request never reached the server, so it was not run. */
 const REFUSED_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN']);
 
@@ -1133,7 +1225,10 @@ function classifyRpcFailure(err) {
  * names, and answers `{ httpStatus, body }` (the reply's text), or
  * `{ transportError: 'refused' | 'unknown', error }` when no reply came:
  * `refused` only when the request cannot have reached the server. An app
- * newer than its server is answered `versionMismatch` without a request.
+ * newer than its server is answered `versionMismatch` without a request;
+ * with the server's version not yet known, the call waits for the ask the
+ * sync socket's gate makes. Malformed input is answered `refused` and
+ * leaves the reachable state as it was.
  */
 ipcMain.handle('vrcx-rpc', async (_event, body, headers, options) => {
     if (!serverUrl || !serverToken) {
@@ -1142,16 +1237,14 @@ ipcMain.handle('vrcx-rpc', async (_event, body, headers, options) => {
     if (typeof body !== 'string') {
         return { transportError: 'refused', error: 'RPC body must be a string' };
     }
+    const forwarded = forwardedRpcHeaders(headers);
+    if (!forwarded) {
+        return { transportError: 'refused', error: 'RPC headers must be strings without line breaks' };
+    }
+    const timeoutMs = rpcTimeoutMs(options?.timeoutMs);
     if (isNewerThanServer(await activeServerVersion({ fetchIfStale: false }))) {
         return { ok: false, error: 'versionMismatch' };
     }
-    const forwarded = {};
-    for (const name of ['X-Vrcx-Client', 'X-Vrcx-Request']) {
-        if (typeof headers?.[name] === 'string') {
-            forwarded[name] = headers[name];
-        }
-    }
-    const timeoutMs = typeof options?.timeoutMs === 'number' ? options.timeoutMs : 60_000;
     try {
         const response = await fetch(`${serverUrl}/api/rpc`, {
             method: 'POST',
@@ -1170,6 +1263,27 @@ ipcMain.handle('vrcx-rpc', async (_event, body, headers, options) => {
         const kind = classifyRpcFailure(err);
         setServerReachable(false);
         return { transportError: kind, error: describeFetchError(err) };
+    }
+});
+
+/**
+ * The server's `GET /api/update-info`, unauthenticated and without an RPC,
+ * for the renderer's update check while its link refuses RPCs: an app older
+ * than its server must still find the release that matches it.
+ */
+ipcMain.handle('vrcx-server-update-info', async () => {
+    const url = serverUrl;
+    if (!url) {
+        return { ok: false, error: 'Not connected to a server' };
+    }
+    try {
+        const { status, body } = await fetchServerUpdateInfo(url);
+        if (status !== 200 || typeof body?.serverVersion !== 'string') {
+            return { ok: false, error: `The server answered ${status}` };
+        }
+        return { ok: true, result: body };
+    } catch (err) {
+        return { ok: false, error: describeFetchError(err) };
     }
 });
 

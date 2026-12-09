@@ -1,7 +1,8 @@
 /**
  * The desktop main process's sync relay (`src-electron/serverConnection.js`):
  * it opens `/api/sync` for the renderer, stops reading while the renderer
- * is behind, and does not connect a desktop newer than its server. Loaded
+ * is behind, and does not connect a desktop newer than its server; and the
+ * RPC relay, which answers such a desktop without a request. Loaded
  * with `electron` and `ws` replaced, as the other main-process tests do.
  */
 import { EventEmitter } from 'node:events';
@@ -230,5 +231,84 @@ describe('the RPC relay', () => {
         }
         rpcFetch.mockRejectedValueOnce(failure('ECONNRESET'));
         expect(await rpc({}, '{}', {}, { timeoutMs: 1000 })).toMatchObject({ transportError: 'unknown' });
+    });
+
+    it("waits for the version before the first RPC when none is known, sharing the sync gate's request", async () => {
+        connection.setServerVersion('http://elsewhere', '0.0.0');
+        let answer: (response: Response) => void;
+        updateInfo.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+        const rpc = ipcHandle.get('vrcx-rpc')({}, '{}', {}, { timeoutMs: 1000 });
+        ipcOn.get('vrcx-sync-connect')({}, 'protocol=1&client=client-aaaa');
+        await vi.waitFor(() => expect(updateInfo).toHaveBeenCalledTimes(1));
+        expect(rpcFetch).not.toHaveBeenCalled();
+
+        answer(Response.json({ serverVersion: '20261114.9.4', release: null }));
+        expect(await rpc).toEqual({ ok: false, error: 'versionMismatch' });
+        await vi.waitFor(() => expect(sent.map((s) => s.payload?.type)).toContain('versionMismatch'));
+        expect(updateInfo).toHaveBeenCalledTimes(1);
+        expect(rpcFetch).not.toHaveBeenCalled();
+    });
+
+    it('asks once for a version the server does not report, then lets RPCs through for a while', async () => {
+        connection.setServerVersion('http://elsewhere', '0.0.0');
+        updateInfo.mockResolvedValue(new Response('Not found', { status: 404 }));
+        rpcFetch.mockImplementation(async () => new Response('{"ok":true}', { status: 200 }));
+        const rpc = ipcHandle.get('vrcx-rpc');
+        expect(await rpc({}, '{}', {}, { timeoutMs: 1000 })).toEqual({ httpStatus: 200, body: '{"ok":true}' });
+        expect(await rpc({}, '{}', {}, { timeoutMs: 1000 })).toEqual({ httpStatus: 200, body: '{"ok":true}' });
+        expect(updateInfo).toHaveBeenCalledTimes(1);
+        expect(rpcFetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps the timeout within 1 s to 2 minutes, and uses 60 s for one that is not a finite number', async () => {
+        connection.setServerVersion(SERVER, '20261114.10.0');
+        rpcFetch.mockImplementation(async () => new Response('{"ok":true}', { status: 200 }));
+        const timeout = vi.spyOn(AbortSignal, 'timeout');
+        const rpc = ipcHandle.get('vrcx-rpc');
+        for (const timeoutMs of [Infinity, Number.NaN, 1e12, -5, 0, 30_000, '5000', undefined]) {
+            await rpc({}, '{}', {}, { timeoutMs });
+        }
+        expect(timeout.mock.calls.map(([ms]) => ms)).toEqual([
+            60_000, 60_000, 120_000, 1_000, 1_000, 30_000, 60_000, 60_000
+        ]);
+        timeout.mockRestore();
+    });
+
+    it('refuses malformed input without a request, and leaves the reachable state alone', async () => {
+        connection.setServerVersion(SERVER, '20261114.10.0');
+        const rpc = ipcHandle.get('vrcx-rpc');
+        const status = ipcHandle.get('vrcx-get-server-status') as () => Promise<{ reachable: boolean }>;
+        const before = (await status()).reachable;
+        for (const [body, headers] of [
+            ['{}', { 'X-Vrcx-Request': 'req-1\r\nX-Evil: 1' }],
+            ['{}', { 'X-Vrcx-Client': 'client\n' }],
+            ['{}', { 'X-Vrcx-Client': 7 }],
+            ['{}', 'X-Vrcx-Client: a'],
+            [{ target: 'db' }, {}]
+        ] as const) {
+            expect(await rpc({}, body, headers, { timeoutMs: 1000 })).toMatchObject({ transportError: 'refused' });
+        }
+        expect(rpcFetch).not.toHaveBeenCalled();
+        expect((await status()).reachable).toBe(before);
+        expect(sent.some((s) => s.channel === 'vrcx-server-status-changed')).toBe(false);
+    });
+});
+
+describe("the server's update info without an RPC", () => {
+    it('answers what /api/update-info reports', async () => {
+        const info = { serverVersion: '20261114.11.0', release: null, repo: 'a/b', repoLocked: false };
+        updateInfo.mockResolvedValue(Response.json(info));
+        expect(await ipcHandle.get('vrcx-server-update-info')()).toEqual({ ok: true, result: info });
+        expect(rpcFetch).not.toHaveBeenCalled();
+    });
+
+    it('fails on a reply without a version, or none', async () => {
+        updateInfo.mockResolvedValueOnce(new Response('Not found', { status: 404 }));
+        expect(await ipcHandle.get('vrcx-server-update-info')()).toEqual({
+            ok: false,
+            error: 'The server answered 404'
+        });
+        updateInfo.mockRejectedValueOnce(new TypeError('fetch failed'));
+        expect(await ipcHandle.get('vrcx-server-update-info')()).toMatchObject({ ok: false });
     });
 });
