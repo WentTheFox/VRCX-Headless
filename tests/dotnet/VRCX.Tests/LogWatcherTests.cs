@@ -150,12 +150,11 @@ namespace VRCX.Tests
         }
 
         /// <summary>
-        /// The desktop reader calls Reset() and then Get() while the watcher thread runs Update() on its own, and
-        /// Update() has no lock. An exception that escapes Update() on the watcher thread ends the test host, which
-        /// fails the run as surely as an assertion would.
+        /// The desktop reader calls Reset() and then Get() while the watcher thread runs Update() on its own. Without
+        /// the lock around Update() the two passes corrupt its file map, and an exception that escapes Update() on the
+        /// watcher thread ends the test host, which fails the run as surely as an assertion would.
         /// </summary>
-        [Fact(Skip = "Fails: Get() and the watcher thread run Update() at once and corrupt its file map, and the "
-            + "exception ends the watcher thread and the test host. Un-skip once Update() is locked.")]
+        [Fact]
         public void Reset_and_Get_do_not_race_Update()
         {
             var now = DateTime.Now;
