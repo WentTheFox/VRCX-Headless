@@ -9,9 +9,11 @@
 import { readFileSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 
 import { desktopAgent } from './agent.ts';
+import { runInLane } from './db/scopes.ts';
 import { log } from './log.ts';
 import { installPipelineRelayPolyfill } from './pipeline-relay.ts';
 
@@ -154,6 +156,23 @@ export function installCloseEventPolyfill() {
  * the closure does that today and guessing at a merge strategy for a case
  * that doesn't exist yet is more likely to be wrong than helpful.
  */
+/** When a pipeline frame reached the socket, and when its handler started, in `performance.now()` milliseconds. */
+export type PipelineFrameTiming = { arrivedAt: number; startedAt: number };
+
+let pipelineFrameObserver: ((timing: PipelineFrameTiming) => void) | null = null;
+
+/** Hears of every frame a wrapped socket delivers, for measuring how long frames wait. Null stops it. */
+export function observePipelineFrames(observer: ((timing: PipelineFrameTiming) => void) | null) {
+    pipelineFrameObserver = observer;
+}
+
+/**
+ * Also runs each message handler in the database's interactive lane
+ * (`db/scopes.ts`), so a pipeline frame's statements go ahead of background
+ * work. Upstream assigns its handler once, as `socket.onmessage`
+ * (`src/services/websocket.js`); a handler added with `addEventListener`
+ * would not be in the lane, which a test of upstream's source guards.
+ */
 export function installWebSocketUserAgentPolyfill() {
     if ((globalThis.WebSocket as any)?.__vrcxUserAgentPatched) {
         return;
@@ -161,8 +180,29 @@ export function installWebSocketUserAgentPolyfill() {
     const NativeWebSocket = globalThis.WebSocket;
     const userAgent = buildUserAgent(readVersion());
     class UserAgentWebSocket extends NativeWebSocket {
+        #onmessage: ((event: MessageEvent) => unknown) | null = null;
+
         constructor(url: string | URL, options?: any) {
             super(url, options === undefined ? { headers: { 'User-Agent': userAgent } } : options);
+        }
+
+        get onmessage() {
+            return this.#onmessage;
+        }
+
+        set onmessage(handler: ((event: MessageEvent) => unknown) | null) {
+            this.#onmessage = typeof handler === 'function' ? handler : null;
+            if (typeof handler !== 'function') {
+                // oxlint-disable-next-line unicorn/prefer-add-event-listener -- clears the handler the setter installed
+                super.onmessage = null;
+                return;
+            }
+            // oxlint-disable-next-line unicorn/prefer-add-event-listener -- upstream assigns onmessage; this setter is what wraps it
+            super.onmessage = (event: MessageEvent) => {
+                const startedAt = performance.now();
+                pipelineFrameObserver?.({ arrivedAt: event.timeStamp, startedAt });
+                return runInLane('interactive', () => handler.call(this, event));
+            };
         }
     }
     (UserAgentWebSocket as any).__vrcxUserAgentPatched = true;
@@ -718,7 +758,7 @@ export function installUnhandledRejectionReporting() {
  * All three platform flags are false on the server: it is neither the
  * CEF/Windows build, the Electron/Linux build, nor the browser build.
  * `src/services/sqlite.js` branches only on `LINUX`, so this selects the
- * plain `SQLite.Execute` path; the shim in ./shims/sqlite.ts implements
+ * plain `SQLite.Execute` path; the shim in ./db/connection.ts implements
  * `ExecuteJson` too, so either value works. `WEB` was missing here entirely
  * until found live (2026-08-25): `src/stores/settings/general.js`'s
  * `initGeneralSettings()` reads it as a bare `if (!WEB)` guard around

@@ -16,9 +16,10 @@ import path from 'node:path';
 
 import { clearActivityCache, resetActivityCacheIfRulesChanged } from './activity-cache.ts';
 import { mountHeadlessApp } from './app.ts';
-import { backupDatabaseBeforeStartup, resolveBackupCount } from './db-backup.ts';
-import { applyPendingImport, hasPendingImport, ImportError, IMPORT_EXIT_CODE, stageImportFile } from './db-import.ts';
-import { migrate, openDatabase, readTargetDatabaseVersion } from './db.ts';
+import { backupDatabaseBeforeStartup, resolveBackupCount } from './db/backup.ts';
+import { applyPendingImport, hasPendingImport, ImportError, IMPORT_EXIT_CODE, stageImportFile } from './db/import.ts';
+import { migrate, openDatabase, readTargetDatabaseVersion } from './db/database.ts';
+import { assertSqliteVersion } from './db/sqlite-version.ts';
 import { buildServerVersion, buildUserAgent, readForkVersion, readVersion } from './globals.ts';
 import { installGroupInstanceRelay } from './group-instance-relay.ts';
 import { setServerTotp } from './http-auth.ts';
@@ -40,7 +41,8 @@ import {
     waitForPipelineConnected,
     wsState
 } from './session.ts';
-import { fenceSQLite, flushPacedSQLite } from './shims/sqlite.ts';
+import { fenceSQLite, flushPacedSQLite } from './db/connection.ts';
+import { FENCE_MESSAGE } from './db/fence.ts';
 import { generateTotpSecret, totpProvisioningUri, verifyTotpCode } from './totp.ts';
 import { checkForUpdate } from './update-check.ts';
 import { publicOriginFromEnv } from './request-origin.ts';
@@ -208,7 +210,7 @@ function parseArgs(argv: string[]) {
  * mounted app so `login()`/`autoLoginAfterMounted()`/etc. can actually run.
  */
 async function bootstrapSession(
-    handle: import('./db.ts').DatabaseHandle
+    handle: import('./db/database.ts').DatabaseHandle
 ): Promise<Awaited<ReturnType<typeof mountHeadlessApp>>> {
     installWebApi(handle, { userAgent: buildUserAgent(readVersion()) });
     return mountHeadlessApp();
@@ -243,7 +245,7 @@ function resolveTrustProxy(flags: Record<string, any>): boolean {
     return process.env.VRCX_SERVER_TRUST_PROXY === '1';
 }
 
-async function runLogin(handle: import('./db.ts').DatabaseHandle, flags: Record<string, any>) {
+async function runLogin(handle: import('./db/database.ts').DatabaseHandle, flags: Record<string, any>) {
     const username = typeof flags.username === 'string' ? flags.username : await ask('VRChat username or email: ');
     const password = process.env.VRCHAT_PASSWORD ?? (await askHidden('VRChat password: '));
 
@@ -275,7 +277,7 @@ function lockLossSignal(): { lost: Promise<void>; report: () => void } {
     let report: () => void = noop;
     const lost = new Promise<void>((resolve) => {
         report = () => {
-            fenceSQLite(new Error('This process lost the database write lock to another one; it no longer writes'));
+            fenceSQLite(new Error(FENCE_MESSAGE));
             resolve(undefined);
         };
     });
@@ -311,6 +313,12 @@ async function main() {
         return 0;
     }
 
+    // Before anything opens the file, so `serve` refuses before its backup,
+    // the import and the database. `check-update` never opens it.
+    if (command !== 'check-update') {
+        assertSqliteVersion();
+    }
+
     const openOptions = {
         databasePath: typeof flags.db === 'string' ? flags.db : undefined,
         create: flags.create === true || command === 'migrate',
@@ -334,7 +342,7 @@ async function main() {
         console.log(
             `server version     : ${buildServerVersion(readForkVersion(), readVersion())} (vrcx ${readVersion()})`
         );
-        handle.close();
+        await handle.close();
         return 0;
     }
 
@@ -342,7 +350,7 @@ async function main() {
         const handle = await openDatabase(openOptions);
         const lockState = isLocked(handle.databasePath);
         if (lockState.locked && flags.force !== true) {
-            handle.close();
+            await handle.close();
             throw new Error(
                 `${handle.databasePath} is currently held by pid ${lockState.pid} (serve/pipeline). ` +
                     'Migrating a live database is the riskiest way to corrupt it — stop that process first, ' +
@@ -352,7 +360,7 @@ async function main() {
         const result = await migrate(handle, {
             userId: typeof flags.user === 'string' ? flags.user : undefined
         });
-        handle.close();
+        await handle.close();
         console.log(
             result.migrated
                 ? `Migrated ${result.fromVersion} -> ${result.toVersion}`
@@ -370,7 +378,7 @@ async function main() {
             const count = handle.sqlite.Execute(`SELECT COUNT(*) FROM "${name.replaceAll('"', '""')}"`);
             console.log(`${String(count[0]?.[0] ?? 0).padStart(9)}  ${name}`);
         }
-        handle.close();
+        await handle.close();
         return 0;
     }
 
@@ -378,7 +386,7 @@ async function main() {
         const handle = await openDatabase({ ...openOptions, create: false });
         const lockState = isLocked(handle.databasePath);
         if (lockState.locked && flags.force !== true) {
-            handle.close();
+            await handle.close();
             throw new Error(
                 `${handle.databasePath} is currently held by pid ${lockState.pid} (serve/pipeline). ` +
                     'That process caches these tables in memory and would just overwrite the reset on its next write — ' +
@@ -397,7 +405,7 @@ async function main() {
                     'the next time each dialog is opened.'
             );
         }
-        handle.close();
+        await handle.close();
         return 0;
     }
 
@@ -405,7 +413,7 @@ async function main() {
         const handle = await openDatabase({ ...openOptions, create: false });
         const lockState = isLocked(handle.databasePath);
         if (lockState.locked && flags.force !== true) {
-            handle.close();
+            await handle.close();
             throw new Error(
                 `${handle.databasePath} is currently held by pid ${lockState.pid} (serve/pipeline) — ` +
                     'stop it first, or pass --force to run anyway.'
@@ -454,7 +462,7 @@ async function main() {
         } else {
             console.log('\nNothing to delete.');
         }
-        handle.close();
+        await handle.close();
         return 0;
     }
 
@@ -468,7 +476,7 @@ async function main() {
         for (const row of handle.sqlite.Execute(sql)) {
             console.log(JSON.stringify(row));
         }
-        handle.close();
+        await handle.close();
         return 0;
     }
 
@@ -508,7 +516,7 @@ async function main() {
             console.log(JSON.stringify(result, null, 4));
             return 0;
         } finally {
-            handle.close();
+            await handle.close();
         }
     }
 
@@ -519,7 +527,7 @@ async function main() {
         } finally {
             // Write whatever the time-slicer still holds before the connection goes.
             await flushPacedSQLite();
-            handle.close();
+            await handle.close();
         }
     }
 
@@ -537,7 +545,7 @@ async function main() {
             console.log(`endpoint : ${AppDebug.endpointDomain}`);
             return 0;
         } finally {
-            handle.close();
+            await handle.close();
         }
     }
 
@@ -549,7 +557,7 @@ async function main() {
             console.log('Logged out; saved credentials kept.');
             return 0;
         } finally {
-            handle.close();
+            await handle.close();
         }
     }
 
@@ -560,7 +568,7 @@ async function main() {
             await waitForForeignLock(handle.databasePath);
             acquireLock(handle.databasePath, { onLost: lockLoss.report });
         } catch (err) {
-            handle.close();
+            await handle.close();
             throw err;
         }
         installLockReleaseOnExit(handle.databasePath);
@@ -591,7 +599,7 @@ async function main() {
             await flushPacedSQLite();
         }
         releaseLock(handle.databasePath);
-        handle.close();
+        await handle.close();
         console.log(`\nReceived ${wsState.messageCount} events (${wsState.bytesReceived} bytes)`);
         return lostLock ? 1 : 0;
     }
@@ -623,7 +631,7 @@ async function main() {
                 console.log("That code didn't match — try again.");
             }
         } finally {
-            handle.close();
+            await handle.close();
         }
     }
 
@@ -689,16 +697,17 @@ async function main() {
         // during the backup waits for the database instead of getting
         // ECONNREFUSED; the gate in `createHttpServer` holds its requests
         // until `markReady()`.
-        const handle: import('./db.ts').DatabaseHandle = {
+        const handle: import('./db/database.ts').DatabaseHandle = {
             databasePath,
             sqlite: null,
+            sql: null,
             database: null,
             dbVars: null,
             configRepository: null as any,
-            close: () => {}
+            close: () => Promise.resolve()
         };
         let stores: Awaited<ReturnType<typeof bootstrapSession>>['stores'] = null;
-        // `PUT /api/import` (db-import.ts) stages a database and stops the
+        // `PUT /api/import` (db/import.ts) stages a database and stops the
         // server so the next start swaps it in.
         let importWasStaged = false;
         let markImportStaged: () => void = noop;
@@ -823,7 +832,7 @@ async function main() {
             });
         } catch (err) {
             markFailed(err);
-            handle.close();
+            await handle.close();
             releaseLock(databasePath);
             throw err;
         }
@@ -889,7 +898,7 @@ async function main() {
             await flushPacedSQLite();
         }
         releaseLock(handle.databasePath);
-        handle.close();
+        await handle.close();
         if (importWasStaged && !lostLock) {
             return IMPORT_EXIT_CODE;
         }

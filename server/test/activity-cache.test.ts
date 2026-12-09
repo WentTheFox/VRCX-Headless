@@ -11,7 +11,7 @@ import {
     resetActivityCacheIfRulesChanged
 } from '../src/activity-cache.ts';
 import { log } from '../src/log.ts';
-import { SQLiteShim } from '../src/shims/sqlite.ts';
+import { SQLiteShim } from '../src/db/connection.ts';
 
 let sqlite: SQLiteShim;
 let config: Map<string, string>;

@@ -107,10 +107,10 @@ function fromDotNetCookie(entry: Record<string, any>): { cookie: Cookie | string
 
 export class CookieStore {
     #jar: CookieJar = new CookieJar();
-    #sqlite: import('./shims/sqlite.ts').SQLiteShim | null = null;
+    #sqlite: import('./db/connection.ts').SQLiteShim | null = null;
     #dirty = false;
 
-    attach(sqlite: import('./shims/sqlite.ts').SQLiteShim) {
+    attach(sqlite: import('./db/connection.ts').SQLiteShim) {
         this.#sqlite = sqlite;
         sqlite.ExecuteNonQuery('CREATE TABLE IF NOT EXISTS `cookies` (`key` TEXT PRIMARY KEY, `value` TEXT)');
         return this;

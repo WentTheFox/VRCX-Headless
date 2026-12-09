@@ -61,7 +61,7 @@ function hashSecret(secret: string): string {
     return crypto.createHash('sha256').update(secret).digest('hex');
 }
 
-async function readRecords(handle: import('./db.ts').DatabaseHandle): Promise<ApiKeyRecord[]> {
+async function readRecords(handle: import('./db/database.ts').DatabaseHandle): Promise<ApiKeyRecord[]> {
     const raw = await handle.configRepository.getString(CONFIG_KEY, '[]');
     try {
         const parsed = JSON.parse(raw);
@@ -75,7 +75,7 @@ async function readRecords(handle: import('./db.ts').DatabaseHandle): Promise<Ap
  * Runs a read-modify-write on the record list, one at a time per handle.
  */
 function updateRecords<T>(
-    handle: import('./db.ts').DatabaseHandle,
+    handle: import('./db/database.ts').DatabaseHandle,
     mutate: (records: ApiKeyRecord[]) => { records: ApiKeyRecord[]; result: T }
 ): Promise<T> {
     const previous = writeChains.get(handle) ?? Promise.resolve();
@@ -113,7 +113,7 @@ export function validateScopes(scopes: unknown): string[] {
  * afterwards
  */
 export async function createApiKey(
-    handle: import('./db.ts').DatabaseHandle,
+    handle: import('./db/database.ts').DatabaseHandle,
     { name, scopes, expiresAt = null }: { name: string; scopes: unknown; expiresAt?: string | null }
 ): Promise<{ key: string; record: Omit<ApiKeyRecord, 'hash'> }> {
     if (typeof name !== 'string' || !name.trim() || name.length > 100) {
@@ -145,14 +145,16 @@ export async function createApiKey(
     return { key: `${KEY_PREFIX}_${id}_${secret}`, record: publicRecord };
 }
 
-export async function listApiKeys(handle: import('./db.ts').DatabaseHandle): Promise<Omit<ApiKeyRecord, 'hash'>[]> {
+export async function listApiKeys(
+    handle: import('./db/database.ts').DatabaseHandle
+): Promise<Omit<ApiKeyRecord, 'hash'>[]> {
     return (await readRecords(handle)).map(({ hash: _hash, ...rest }) => rest);
 }
 
 /**
  * @returns Whether a key was removed
  */
-export async function revokeApiKey(handle: import('./db.ts').DatabaseHandle, id: string): Promise<boolean> {
+export async function revokeApiKey(handle: import('./db/database.ts').DatabaseHandle, id: string): Promise<boolean> {
     return updateRecords(handle, (records) => {
         const remaining = records.filter((record) => record.id !== id);
         return {
@@ -167,7 +169,7 @@ export async function revokeApiKey(handle: import('./db.ts').DatabaseHandle, id:
  * @returns The matching, unexpired record
  */
 export async function authenticateApiKey(
-    handle: import('./db.ts').DatabaseHandle,
+    handle: import('./db/database.ts').DatabaseHandle,
     presented: string | undefined
 ): Promise<ApiKeyRecord | null> {
     if (typeof presented !== 'string') {
@@ -197,7 +199,7 @@ export async function authenticateApiKey(
 /**
  * Fire-and-forget; a failed bookkeeping write must never fail the request.
  */
-function touchLastUsed(handle: import('./db.ts').DatabaseHandle, id: string) {
+function touchLastUsed(handle: import('./db/database.ts').DatabaseHandle, id: string) {
     const now = Date.now();
     const last = lastUsedWrites.get(id) ?? 0;
     if (now - last < LAST_USED_WRITE_INTERVAL_MS) {

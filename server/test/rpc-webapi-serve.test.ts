@@ -19,7 +19,7 @@ vi.mock('../src/update-release.ts', () => ({
 }));
 vi.mock('../src/web-bundle.ts', () => ({ checkForWebBundleUpdate: vi.fn(async () => {}) }));
 
-import { migrate, openDatabase } from '../src/db.ts';
+import { migrate, openDatabase } from '../src/db/database.ts';
 import { installGroupInstanceRelay } from '../src/group-instance-relay.ts';
 import { AUTH_ROUTE_REFUSAL, SAVED_CREDENTIALS_KEY } from '../src/rpc-access.ts';
 import { dispatchRpc } from '../src/rpc.ts';
@@ -89,7 +89,7 @@ describe("a client's webapi.Execute through serve's WebApi", () => {
 
     afterAll(async () => {
         delete globalThis.WebApi;
-        handle?.close();
+        await handle?.close();
         rmSync(dir, { recursive: true, force: true });
         await new Promise((resolve) => api.close(resolve));
     });
@@ -131,7 +131,7 @@ describe("a client's webapi.Execute through serve's WebApi", () => {
             expect(spy).toHaveBeenCalledWith(options, ...extra);
         } finally {
             globalThis.WebApi = saved;
-            scratch.close();
+            await scratch.close();
         }
     });
 });

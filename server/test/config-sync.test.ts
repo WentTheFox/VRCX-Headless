@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 
 import { CONFIG_CHANGED_TYPE, configChangeFrame, normalizeClientId } from '../src/config-sync.ts';
-import { openDatabase } from '../src/db.ts';
+import { openDatabase } from '../src/db/database.ts';
 import { setServerTotp } from '../src/http-auth.ts';
 import { createHttpServer } from '../src/http-server.ts';
 import { rpcReplacer } from '../src/rpc-codec.ts';
