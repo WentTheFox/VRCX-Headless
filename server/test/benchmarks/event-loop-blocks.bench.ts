@@ -52,7 +52,7 @@ process.env.VRCX_DATABASE = databasePath;
 process.env.VRCX_DATA_DIR = scratch.dataDir;
 process.env.VRCX_LOG_LEVEL ??= 'warn';
 
-const { openDatabase } = await import('../../src/db.ts');
+const { openDatabase } = await import('../../src/db/database.ts');
 const { backfill: backfillSeenAvatars } = await import('../../src/seen-avatars.ts');
 const { backfillEntityCache } = await import('../../src/entity-cache-backfill.ts');
 
@@ -205,7 +205,7 @@ try {
     }
 } finally {
     histogram.disable();
-    handle.close();
+    await handle.close();
     scratch.remove();
 }
 
