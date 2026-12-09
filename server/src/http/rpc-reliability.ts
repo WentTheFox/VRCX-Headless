@@ -212,12 +212,21 @@ export class RpcReliability {
             return this.#replay(row, digest);
         }
         markRan();
+        const endpointDomain = await endpointDomainFor(request);
         if (kind === 'twoStep') {
             await recordPending(this.#sql, id, digest, this.#now());
             const result = await this.#dispatch(this.#handle, request, options);
-            await recordDone(this.#sql, id, this.#toStored(id, request, result)).catch((err) =>
-                log.warn('Could not record a finished request', { message: errorText(err) })
-            );
+            try {
+                const changed = await recordDone(this.#sql, id, this.#toStored(id, request, result, endpointDomain));
+                if (changed === 0) {
+                    log.warn(
+                        'A finished request had no pending record to complete; a repeat will be told its outcome is unknown or refused'
+                    );
+                }
+            } catch (err) {
+                // The row stays pending: a repeat is told the outcome is unknown, never run again.
+                log.warn('Could not record a finished request', { message: errorText(err) });
+            }
             return result;
         }
         let recorded = false;
@@ -228,7 +237,7 @@ export class RpcReliability {
                     this.#sql,
                     id,
                     digest,
-                    this.#toStored(id, request, inTransaction),
+                    this.#toStored(id, request, inTransaction, endpointDomain),
                     this.#now()
                 );
                 recorded = true;
@@ -237,9 +246,12 @@ export class RpcReliability {
         if (!result.ok || !recorded) {
             // The transaction rolled back, or the call never reached one (refused before it ran):
             // what it stored is nothing, and the record says how it failed.
-            await recordInTransaction(this.#sql, id, digest, this.#toStored(id, request, result), this.#now()).catch(
-                (err) => log.warn('Could not record a finished request', { message: errorText(err) })
-            );
+            try {
+                const stored = this.#toStored(id, request, result, endpointDomain);
+                await recordInTransaction(this.#sql, id, digest, stored, this.#now());
+            } catch (err) {
+                log.warn('Could not record a finished request', { message: errorText(err) });
+            }
         }
         return result;
     }
@@ -266,7 +278,7 @@ export class RpcReliability {
     }
 
     /** What is stored of a reply; a large body is kept in memory instead. */
-    #toStored(id: string, request: Request, body: Reply): StoredReply {
+    #toStored(id: string, request: Request, body: Reply, endpointDomain: string): StoredReply {
         let status = 200;
         let ok = body.ok;
         if (request.target === 'webapi' && body.ok && typeof body.result?.Item1 === 'number') {
@@ -275,7 +287,7 @@ export class RpcReliability {
             ok = status >= 200 && status < 300;
         }
         const args = Array.isArray(request.args) ? request.args : [];
-        if (body.ok && isDoNotStore(request.target as string, request.method as string, args)) {
+        if (body.ok && isDoNotStore(request.target as string, request.method as string, args, endpointDomain)) {
             return { status, ok, reply: null, noBody: 'doNotStore' };
         }
         const text = JSON.stringify(body, rpcReplacer);
@@ -315,6 +327,16 @@ export class RpcReliability {
         await recordRefused(this.#sql, id, this.#now());
         return heldFor < RECORD_TRUSTED_FOR_MS ? { state: 'none' } : { state: 'expired' };
     }
+}
+
+/** The VRChat endpoint a proxied request is judged against; empty for any other target. */
+async function endpointDomainFor(request: Request): Promise<string> {
+    if (request.target !== 'webapi') {
+        return '';
+    }
+    // Imported here, as the dispatcher does, so loading this module doesn't pull in upstream's app config.
+    const { AppDebug } = await import('../../../vrcx/src/services/appConfig.js');
+    return AppDebug.endpointDomain;
 }
 
 function reply(httpStatus: number, body: Reply, ran = false): RpcHttpReply {

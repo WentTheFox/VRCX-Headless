@@ -108,7 +108,10 @@ export type ConfigMessageBody = {
  * `version: 0` means "apply in order".
  *
  * @param request A successful RPC request, as it came off the wire
- * @param by The writer's client id, so it can skip its own write
+ * @param by The writer's client id, so it can skip its own write. It is the
+ *   `X-Vrcx-Client` header the client sets, not an identity the server
+ *   checked: sessions are per sign-in, not per client, so there is none to
+ *   use yet. A client that lies only hides the change from itself.
  */
 export async function configMessage(
     request: { target?: unknown; method?: unknown; args?: unknown } | null | undefined,

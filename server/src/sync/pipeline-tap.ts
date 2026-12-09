@@ -11,7 +11,7 @@
  *
  * The tap also watches the socket's closes. Upstream's own flag for an
  * unexpected close is private to `websocket.js`, so a new socket opening
- * after one that closed with anything but 1000, 1001 or 1005 is taken as the
+ * after one that VRChat closed with anything but 1000 or 1001 is taken as the
  * server's pipeline reconnecting: frames were lost in between for every
  * client, and each is told to rebuild.
  */
@@ -20,12 +20,14 @@ import { log } from '../log.ts';
 import type { SyncHub } from './hub.ts';
 
 /**
- * Closes after which nothing was lost. 1005 ("no status") is what upstream's
- * own `closeWebSocket()` sends, on a logout or a shutdown: a sign-in after
- * it is reported by the session supervisor, so counting it here would ask
- * every client to rebuild twice.
+ * Closes after which nothing was lost. 1005 ("no status") is not one: VRChat
+ * or a proxy in front of it can end the pipeline with an empty close frame.
+ * The server's own closes (upstream's `closeWebSocket()`, on a logout or a
+ * shutdown, also arrive as 1005) are told apart by the tap's `close()`
+ * instead: a sign-in after them is reported by the session supervisor, so
+ * counting them here too would ask every client to rebuild twice.
  */
-const CLEAN_CLOSE_CODES = new Set([1000, 1001, 1005]);
+const CLEAN_CLOSE_CODES = new Set([1000, 1001]);
 
 const reportedUnknownTypes = new Set<string>();
 
@@ -71,6 +73,14 @@ export function installPipelineTap(hub: TapTarget, target: { WebSocket: any } = 
     let lastCloseCode: number | null = null;
 
     class TappedWebSocket extends Previous {
+        /** Set when the server itself closes the socket, so the close is not taken for a lost connection. */
+        closedByServer = false;
+
+        close(...args: unknown[]) {
+            this.closedByServer = true;
+            return super.close(...args);
+        }
+
         constructor(url: string | URL, options?: unknown) {
             super(url, options);
             this.addEventListener('message', (event: { data: string }) => {
@@ -88,7 +98,7 @@ export function installPipelineTap(hub: TapTarget, target: { WebSocket: any } = 
                 }
             });
             this.addEventListener('close', (event: { code: number }) => {
-                lastCloseCode = event.code;
+                lastCloseCode = this.closedByServer ? 1000 : event.code;
             });
         }
     }

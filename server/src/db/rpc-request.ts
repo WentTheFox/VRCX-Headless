@@ -95,12 +95,14 @@ export async function recordPending(
     );
 }
 
-/** Marks a `pending` request done, with its reply. */
-export async function recordDone(sql: SQLiteContract, id: string, reply: StoredReply): Promise<void> {
-    await sql.ExecuteNonQuery(
-        "UPDATE rpc_request SET state = 'done', status = @status, ok = @ok, reply = @reply, no_body = @noBody " +
-            "WHERE id = @id AND state = 'pending'",
-        { '@id': id, ...replyParams(reply) }
+/** Marks a `pending` request done, with its reply; returns how many rows changed (0 or 1). */
+export async function recordDone(sql: SQLiteContract, id: string, reply: StoredReply): Promise<number> {
+    return Number(
+        await sql.ExecuteNonQuery(
+            "UPDATE rpc_request SET state = 'done', status = @status, ok = @ok, reply = @reply, no_body = @noBody " +
+                "WHERE id = @id AND state = 'pending'",
+            { '@id': id, ...replyParams(reply) }
+        )
     );
 }
 

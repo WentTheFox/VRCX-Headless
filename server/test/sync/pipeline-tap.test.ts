@@ -30,6 +30,11 @@ class FakeWebSocket extends EventTarget {
         }
     }
 
+    /** A close with no code, as `close()` gives: the event arrives as 1005. */
+    close() {
+        this.fire('close', { code: 1005 });
+    }
+
     fire(type: string, init: Record<string, unknown> = {}) {
         this.dispatchEvent(Object.assign(new Event(type), init));
     }
@@ -92,12 +97,30 @@ describe('pipeline tap', () => {
 
     it('does not after a clean close', () => {
         const { target, hub } = setUp();
-        // 1005 is upstream's own closeWebSocket(), on a logout; the sign-in after it is reported elsewhere.
-        for (const code of [1000, 1001, 1005]) {
+        for (const code of [1000, 1001]) {
             const socket = new target.WebSocket('wss://pipeline');
             socket.fire('open');
             socket.fire('close', { code });
         }
+        new target.WebSocket('wss://pipeline').fire('open');
+        expect(hub.onResyncNeeded).not.toHaveBeenCalled();
+    });
+
+    it('asks for a resync after VRChat ends the pipeline with an empty close frame (1005)', () => {
+        const { target, hub } = setUp();
+        const socket = new target.WebSocket('wss://pipeline');
+        socket.fire('open');
+        socket.fire('close', { code: 1005 });
+        new target.WebSocket('wss://pipeline').fire('open');
+        expect(hub.onResyncNeeded).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not after the server's own close, which also arrives as 1005, so a logout and sign-in rebuild once", () => {
+        const { target, hub } = setUp();
+        const socket = new target.WebSocket('wss://pipeline');
+        socket.fire('open');
+        // Upstream's closeWebSocket() on a logout; the sign-in after it is reported by the session supervisor.
+        socket.close();
         new target.WebSocket('wss://pipeline').fire('open');
         expect(hub.onResyncNeeded).not.toHaveBeenCalled();
     });

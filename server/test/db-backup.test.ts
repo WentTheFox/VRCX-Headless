@@ -112,6 +112,23 @@ describe('backupDatabaseBeforeStartup', () => {
         }
     });
 
+    it('falls back to a raw copy when the request record cannot be emptied in the snapshot', async () => {
+        const source = createWalDatabase();
+        try {
+            source.exec('CREATE TABLE rpc_request (id TEXT PRIMARY KEY, reply TEXT)');
+            source.exec("INSERT INTO rpc_request VALUES ('one', 'a stored reply')");
+            source.exec("CREATE TRIGGER keep BEFORE DELETE ON rpc_request BEGIN SELECT RAISE(ABORT, 'kept'); END");
+            const backup = await backupDatabaseBeforeStartup(databasePath);
+            expect(backup).not.toBeNull();
+            // The raw copy (and its WAL sidecar), never the snapshot or its work file.
+            const files = readdirSync(backupDirectoryFor(databasePath));
+            expect(files).toContain(path.basename(backup));
+            expect(files.every((file) => file.endsWith('.gz'))).toBe(true);
+        } finally {
+            source.close();
+        }
+    });
+
     it('compresses a text-heavy database to a small fraction of its size', async () => {
         const db = new DatabaseSync(databasePath);
         db.exec('CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)');

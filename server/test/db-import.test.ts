@@ -202,6 +202,25 @@ describe('applyPendingImport', () => {
         expect(readdirSync(backupDirectoryFor(serverDb))).toHaveLength(1);
     });
 
+    it('still backs up and applies the import when the request record cannot be emptied', async () => {
+        makeDatabase(serverDb, { VRCX_databaseVersion: '18', lastUserLoggedIn: 'usr_server' });
+        const db = new DatabaseSync(serverDb);
+        db.exec('CREATE TABLE rpc_request (id TEXT PRIMARY KEY, reply TEXT)');
+        db.exec("INSERT INTO rpc_request VALUES ('one', 'a stored reply')");
+        // Copied into the snapshot, where it makes emptying the table fail.
+        db.exec("CREATE TRIGGER keep BEFORE DELETE ON rpc_request BEGIN SELECT RAISE(ABORT, 'kept'); END");
+        db.close();
+        const incoming = path.join(dir, 'desktop.sqlite3');
+        makeDatabase(incoming, { VRCX_databaseVersion: '17', lastUserLoggedIn: 'usr_desktop' });
+        stageImportFile(incoming, serverDb);
+
+        expect(await applyPendingImport(serverDb)).toBe(true);
+        expect(readConfig(serverDb, 'lastUserLoggedIn')).toBe('usr_desktop');
+        expect(readdirSync(backupDirectoryFor(serverDb)).filter((file) => file.endsWith('.sqlite3.gz'))).toHaveLength(
+            1
+        );
+    });
+
     it("carries the server's revoked sessions into the imported database", async () => {
         makeDatabase(serverDb, { VRCX_databaseVersion: '18' });
         const db = new DatabaseSync(serverDb);

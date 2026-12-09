@@ -283,7 +283,10 @@ export async function dispatchRpc(
             record === undefined
                 ? undefined
                 : (result: unknown) => record({ ok: true, result: result === undefined ? null : result });
-        return settle((scope) => gateway.runInTransaction(scope, call, { beforeCommit }), { waitForStatements });
+        return settle((scope) => gateway.runInTransaction(scope, call, { beforeCommit }), {
+            waitForStatements,
+            committed: true
+        });
     }
     return settle(call, { waitForStatements });
 }
@@ -294,12 +297,14 @@ export async function dispatchRpc(
  * targets, whose methods are database writes and reads), the reply waits for
  * every statement the call issued: many facade methods do not await theirs,
  * and a failed one still makes the reply an error, with the driver's text,
- * instead of "ok". The other targets' statements are side effects (a cache
+ * instead of "ok". With `committed` (a wrapped user write, whose transaction
+ * has committed by the time the call resolves) the reply is the committed
+ * one, which the request record also holds. The other targets' statements are side effects (a cache
  * record, a cookie save) that must not change or delay their answer.
  */
 async function settle(
     run: (scope: Scope) => unknown,
-    { waitForStatements = false }: { waitForStatements?: boolean } = {}
+    { waitForStatements = false, committed = false }: { waitForStatements?: boolean; committed?: boolean } = {}
 ): Promise<{ ok: boolean; result?: any; error?: string }> {
     const scope = new Scope('interactive');
     let reply: { ok: boolean; result?: any; error?: string };
@@ -317,6 +322,14 @@ async function settle(
     }
     const failed = await settled(scope);
     if (reply.ok && failed !== null) {
+        if (committed) {
+            // The call's transaction has committed, with its request record saying ok: a statement the method
+            // left running past its COMMIT was not part of it, and the reply stays what was stored.
+            log.warn('A statement a stored write left running failed after it committed', {
+                message: errorText(failed)
+            });
+            return reply;
+        }
         return { ok: false, error: errorText(failed) };
     }
     return reply;

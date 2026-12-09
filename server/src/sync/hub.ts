@@ -53,18 +53,18 @@ export function createSyncHub({
     const sessions = new Set<ClientSession>();
     let lastSeq = 0;
     /**
-     * The last `seq` published before the latest `resync`. A `resync` is not
-     * kept for replay, so a client that was away when it was sent must not
-     * resume past it: it rebuilds instead.
+     * The last `seq` published before the latest `resync`, or -1 before any.
+     * A `resync` is not kept for replay, so a client whose last message is at
+     * or before it may have missed it, and rebuilds instead of resuming.
      */
-    let resyncFloor = 0;
+    let resyncFloor = -1;
     /** Resumes answered with a rebuild because the replay was over `maxResumeBytes`. */
     let resumesRefusedForSize = 0;
     /** When the server's VRChat pipeline last sent a frame (`now()`), or null before the first. */
     let lastPipelineFrameAt: number | null = null;
 
     function resumePlan(clientEpoch: string | undefined, after: number | undefined): ResumePlan {
-        if (clientEpoch !== epoch || after === undefined || after < resyncFloor) {
+        if (clientEpoch !== epoch || after === undefined || after <= resyncFloor) {
             return { kind: 'resync' };
         }
         const entries = buffer.slice(after);
