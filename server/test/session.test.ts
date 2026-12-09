@@ -13,7 +13,7 @@ import path from 'node:path';
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { openDatabase } from '../src/db.ts';
+import { openDatabase } from '../src/db/database.ts';
 import { log } from '../src/log.ts';
 import {
     loginWithCredentials,
@@ -36,8 +36,8 @@ describe('scheduleSessionRestoreRetries', () => {
         await handle.configRepository.init();
     });
 
-    afterAll(() => {
-        handle?.close();
+    afterAll(async () => {
+        await handle?.close();
         rmSync(dir, { recursive: true, force: true });
     });
 

@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { CookieStore } from '../src/cookies.ts';
-import { SQLiteShim } from '../src/shims/sqlite.ts';
+import { SQLiteShim } from '../src/db/connection.ts';
 
 function decode(blob: string): any[] {
     return JSON.parse(Buffer.from(blob, 'base64').toString('utf8'));

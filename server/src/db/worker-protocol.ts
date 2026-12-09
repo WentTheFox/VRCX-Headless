@@ -1,0 +1,43 @@
+/**
+ * The messages between the main thread and the writer worker
+ * (`writer-worker.ts`, started by `writer-client.ts`).
+ *
+ * Every reply carries `inTransaction`, the connection's state after the
+ * request ran: it is how the main thread knows when a transaction opened or
+ * closed, whatever statement did it.
+ */
+import type { BindValue, StatementMethod } from './driver.ts';
+
+/** One statement of the `window.SQLite` contract. `args` is already coerced on the main thread. */
+export type StatementRequest = {
+    id: number;
+    kind: 'statement';
+    method: StatementMethod;
+    sql: string;
+    args?: Record<string, BindValue>;
+};
+
+/** SQL the server itself runs, not through the contract: a `ROLLBACK`, a checkpoint, a pragma. */
+export type ExecRequest = { id: number; kind: 'exec'; sql: string };
+
+/** Closes the connection; the worker replies once it is closed. */
+export type CloseRequest = { id: number; kind: 'close' };
+
+export type WriterRequest = StatementRequest | ExecRequest | CloseRequest;
+
+export type WriterReply =
+    | { id: number; ok: true; result: unknown; inTransaction: boolean }
+    | { id: number; ok: false; message: string; code?: string; errcode?: number; inTransaction: boolean };
+
+/** The worker's first message: the connection is open, or why it could not be. */
+export type WriterReady = { kind: 'ready' } | { kind: 'open-failed'; message: string; code?: string; errcode?: number };
+
+/** What the worker is started with. */
+export type WriterWorkerData = {
+    databasePath: string;
+    readOnly: boolean;
+    /** The shared fence flag (`fence.ts`) */
+    fence: Int32Array;
+    /** Prepared statements to keep; see `statement-cache.ts` */
+    cacheSize?: number;
+};
