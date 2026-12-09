@@ -1,10 +1,10 @@
-# Fork-only workflow: daily check for whether this fork is behind upstream,
-# either by a newer VRCX release tag than `Version` — the exact comparison
+# Daily check for whether this fork is behind upstream, either by a newer
+# VRCX release tag than `vrcx/Version` — the exact comparison
 # `pnpm run server -- check-update` and the in-app status indicator
 # (src/components/UpdateCheckStatus.vue) already use, see
 # server/src/update-check.js and AGENTS.md's 2026-08-17 entry for the
 # "release tag, not GitHub Release object" convention — or by commits on
-# upstream master that aren't in main yet. §6 syncs to master HEAD as well as
+# upstream master after the vrcx pin. §6 syncs to master HEAD as well as
 # to tags, and upstream lands commits between releases, so releases alone
 # under-report how far behind the fork is. The commit count is computed from
 # git here rather than in update-check.js because only CI has a checkout.
@@ -30,11 +30,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          # The commit comparison below walks main's full ancestry;
-          # skipping blobs keeps that clone a few MB.
-          fetch-depth: 0
-          filter: blob:none
 
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
 
@@ -43,7 +38,7 @@ jobs:
           node-version: lts/*
           cache: pnpm
 
-      - run: pnpm install --frozen-lockfile
+      - uses: ./.github/actions/install-deps
 
       # --force bypasses update-check.js's own 6h cache — this runs
       # once a day, a fresh answer every time is exactly the point.
@@ -79,18 +74,17 @@ jobs:
           echo "::error::check-update exited $status without a usable result — the GitHub API call itself failed (see the log above). Not opening an issue."
           exit 1
 
-      # No bookkeeping needed: every synced upstream commit is an
-      # ancestor of main, so "what's outstanding" is just the commits
-      # reachable from upstream master but not from main. A tag-based
-      # release check can't see this — 6 such commits existed on
-      # 2026-12-04 with no newer tag.
+      # No bookkeeping needed: main pins vrcx at an upstream commit, so
+      # "what's outstanding" is just the commits on upstream master after
+      # the pin. A tag-based release check can't see this — 6 such
+      # commits existed on 2026-12-04 with no newer tag.
       - name: Count commits behind upstream master
         id: commits
         run: |
           set -euo pipefail
-          git fetch --no-tags --filter=blob:none \
-              https://github.com/vrcx-team/VRCX.git master
-          ahead=$(git rev-list --count HEAD..FETCH_HEAD)
+          pin=$(git ls-tree HEAD vrcx | awk '{print $3}')
+          git -C vrcx fetch --no-tags --filter=blob:none origin master
+          ahead=$(git -C vrcx rev-list --count "$pin..FETCH_HEAD")
           echo "ahead=$ahead" >> "$GITHUB_OUTPUT"
           echo "Upstream master is $ahead commit(s) ahead of main."
           if [ "$ahead" -eq 0 ]; then
@@ -100,13 +94,13 @@ jobs:
               echo "Upstream \`vrcx-team/VRCX\` \`master\` is **$ahead** commit(s) ahead of \`main\`:"
               echo
               echo '```'
-              git --no-pager log --oneline --no-decorate -20 HEAD..FETCH_HEAD
+              git -C vrcx --no-pager log --oneline --no-decorate -20 "$pin..FETCH_HEAD"
               if [ "$ahead" -gt 20 ]; then
                   echo "... and $((ahead - 20)) more"
               fi
               echo '```'
               echo
-              echo "See AGENTS.md §6 for the sync procedure."
+              echo "See AGENTS.md §6 for the sync procedure (pnpm run vrcx:bump)."
           } > commits.md
           cat commits.md
 

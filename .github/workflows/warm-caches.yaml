@@ -31,7 +31,10 @@ on:
     paths:
       - 'pnpm-lock.yaml'
       - 'package.json'
-      - 'electron-builder.config.js'
+      # Upstream's code, including electron-builder.config.js: the pin and
+      # the fork's patches to it.
+      - 'vrcx'
+      - 'patches/**'
       - '.github/actions/install-deps/**'
       - '.github/workflows/warm-caches.yaml'
       - '.github/workflows/desktop-release.yaml'

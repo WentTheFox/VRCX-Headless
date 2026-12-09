@@ -26,7 +26,7 @@
  *
  * Server-owned and additive, like `seen_avatars`.
  */
-import sqliteService from '../../src/services/sqlite.js';
+import sqliteService from '../../vrcx/src/services/sqlite.js';
 import { ensureTable, isValidId } from './entity-cache.js';
 import { log } from './log.js';
 

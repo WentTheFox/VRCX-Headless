@@ -1,0 +1,184 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Real "online for" and "in instance for" times after load
+
+A freshly loaded client rebuilt every friend with "now" as the time they came
+online and arrived in their instance, although the server's feed had the real
+times. Both are seeded from the newest feed rows, through two new database
+methods.
+
+Patch-Topic: friends-and-users
+Patch-Name: online-since-from-feed
+---
+ src/coordinators/friendSyncCoordinator.js | 63 +++++++++++++++++++
+ src/services/database/feed.js             | 75 +++++++++++++++++++++++
+ 2 files changed, 138 insertions(+)
+
+diff --git a/src/coordinators/friendSyncCoordinator.js b/src/coordinators/friendSyncCoordinator.js
+index 7eaaced77cc42f8bdab91883f67e46397a5b56ed..e8396bae69a7a14ee817febcc19d968dc555fd62 100644
+--- a/src/coordinators/friendSyncCoordinator.js
++++ b/src/coordinators/friendSyncCoordinator.js
+@@ -12,6 +12,68 @@ import { getCurrentUser } from './userCoordinator';
+ import { watchState } from '../services/watchState';
+ 
+ import configRepository from '../services/config';
++import { database } from '../services/database';
++
++/**
++ * Fork: friend refs are rebuilt on every client load with `$online_for = now`,
++ * so a freshly opened client shows everyone as online since it opened. The
++ * server's feed already holds the real transition time; seed it from there.
++ *
++ * @param {ReturnType<typeof useFriendStore>} friendStore
++ */
++async function seedFriendOnlineSince(friendStore) {
++    try {
++        const online = [...friendStore.friends.values()].filter((ctx) => ctx.ref?.state === 'online');
++        if (!online.length) {
++            return;
++        }
++        const latest = await database.getLatestOnlineOfflineForUsers(online.map((ctx) => ctx.id));
++        for (const ctx of online) {
++            const row = latest.get(ctx.id);
++            const since = row?.type === 'Online' ? Date.parse(row.created_at) : NaN;
++            // ctx.ref may have transitioned while the query ran; only touch a still-online friend
++            if (!Number.isNaN(since) && ctx.ref?.state === 'online' && since < ctx.ref.$online_for) {
++                ctx.ref.$online_for = since;
++            }
++        }
++    } catch (err) {
++        console.error('Failed to seed friend online-since from feed', err);
++    }
++    await seedFriendLocationSince(friendStore);
++}
++
++/**
++ * Fork: same problem for `$location_at` (the "Current Instance" timer): it is
++ * rebuilt as "now" on load. If the newest GPS/Online feed row is for the
++ * friend's current location, that row's time is when they arrived.
++ *
++ * @param {ReturnType<typeof useFriendStore>} friendStore
++ */
++async function seedFriendLocationSince(friendStore) {
++    try {
++        const online = [...friendStore.friends.values()].filter(
++            (ctx) => ctx.ref?.state === 'online' && ctx.ref.location && ctx.ref.location.startsWith('wrld_')
++        );
++        if (!online.length) {
++            return;
++        }
++        const latest = await database.getLatestLocationForUsers(online.map((ctx) => ctx.id));
++        for (const ctx of online) {
++            const row = latest.get(ctx.id);
++            const since = row ? Date.parse(row.created_at) : NaN;
++            if (
++                !Number.isNaN(since) &&
++                row.location === ctx.ref.location &&
++                ctx.ref.state === 'online' &&
++                since < ctx.ref.$location_at
++            ) {
++                ctx.ref.$location_at = since;
++            }
++        }
++    } catch (err) {
++        console.error('Failed to seed friend location-since from feed', err);
++    }
++}
+ 
+ /**
+  * Runs friend list refresh orchestration.
+@@ -65,6 +127,7 @@ export async function runInitFriendsListFlow(t) {
+ 
+     friendStore.tryApplyFriendOrder(); // once again
+     friendStore.getAllUserStats(); // joinCount, lastSeen, timeSpent
++    seedFriendOnlineSince(friendStore); // fork: real "online for" from the feed
+ 
+     // remove old data from json file and migrate to SQLite (July 2021)
+     if (await VRCXStorage.Get(`${userId}_friendLogUpdatedAt`)) {
+diff --git a/src/services/database/feed.js b/src/services/database/feed.js
+index 9f89d1565a9c0b1771d24cc0593b5321515575cd..4839278cc58de227a98df983cf5daadba8d8bfcc 100644
+--- a/src/services/database/feed.js
++++ b/src/services/database/feed.js
+@@ -126,6 +126,81 @@ const feed = {
+         return rowId ? { ...entry, rowId } : undefined;
+     },
+ 
++    /**
++     * Latest Online/Offline feed row per user, so a freshly loaded client can
++     * show when a friend actually came online instead of "now".
++     *
++     * @param {string[]} userIds
++     * @returns {Promise<Map<string, { type: string; created_at: string }>>}
++     */
++    async getLatestOnlineOfflineForUsers(userIds) {
++        const result = new Map();
++        if (!userIds?.length) {
++            return result;
++        }
++        const params = {};
++        const placeholders = userIds.map((id, i) => {
++            params[`@u${i}`] = id;
++            return `@u${i}`;
++        });
++        await sqliteService.execute(
++            (dbRow) => {
++                result.set(dbRow[0], { type: dbRow[1], created_at: dbRow[2] });
++            },
++            `SELECT user_id, type, created_at FROM ${dbVars.userPrefix}_feed_online_offline
++            WHERE id IN (
++                SELECT MAX(id) FROM ${dbVars.userPrefix}_feed_online_offline
++                WHERE user_id IN (${placeholders.join(', ')})
++                GROUP BY user_id
++            )`,
++            params
++        );
++        return result;
++    },
++
++    /**
++     * Fork: latest known location + arrival time per user, from the newest GPS
++     * row and the newest Online/Offline row (an Online row carries the
++     * location the friend came online in). Lets a freshly loaded client show
++     * how long a friend has really been in their current instance.
++     *
++     * @param {string[]} userIds
++     * @returns {Promise<Map<string, { location: string; created_at: string }>>}
++     */
++    async getLatestLocationForUsers(userIds) {
++        const result = new Map();
++        if (!userIds?.length) {
++            return result;
++        }
++        const params = {};
++        const placeholders = userIds.map((id, i) => {
++            params[`@u${i}`] = id;
++            return `@u${i}`;
++        });
++        const inList = placeholders.join(', ');
++        await sqliteService.execute(
++            (dbRow) => {
++                const prev = result.get(dbRow[0]);
++                if (!prev || dbRow[2] > prev.created_at) {
++                    result.set(dbRow[0], { location: dbRow[1], created_at: dbRow[2] });
++                }
++            },
++            `SELECT user_id, location, created_at FROM ${dbVars.userPrefix}_feed_gps
++            WHERE id IN (
++                SELECT MAX(id) FROM ${dbVars.userPrefix}_feed_gps
++                WHERE user_id IN (${inList}) GROUP BY user_id
++            )
++            UNION ALL
++            SELECT user_id, location, created_at FROM ${dbVars.userPrefix}_feed_online_offline
++            WHERE type = 'Online' AND id IN (
++                SELECT MAX(id) FROM ${dbVars.userPrefix}_feed_online_offline
++                WHERE user_id IN (${inList}) GROUP BY user_id
++            )`,
++            params
++        );
++        return result;
++    },
++
+     async searchFeedDatabase(
+         search,
+         filters,

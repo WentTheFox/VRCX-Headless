@@ -15,6 +15,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
     classifyFile,
     classifyFiles,
+    expandPatchFiles,
     formatEntry,
     groupUnits,
     mergePullRequestNumber,
@@ -46,7 +47,7 @@ function makeRepo() {
     git('config', 'user.email', 'release-plan@example.test');
     git('config', 'user.name', 'Release Plan Test');
     git('config', 'commit.gpgsign', 'false');
-    write(dir, 'Version', '2026.11.14\n');
+    write(dir, 'vrcx/Version', '2026.11.14\n');
     write(dir, 'server/VERSION', '1.0\n');
     write(dir, 'README.md', '# test\n');
     git('add', '-A');
@@ -127,8 +128,34 @@ describe('classifyFile', () => {
         }
     });
 
-    it('reports the root Version file as a new base', () => {
-        expect(classifyFile('Version')).toBe('major');
+    it('counts moving the vrcx pin as a server change', () => {
+        expect(classifyFile('vrcx')).toBe('server');
+    });
+
+    it('ignores patches/series, which only changes with the patches it orders', () => {
+        expect(classifyFile('patches/series')).toBe('none');
+    });
+});
+
+describe('expandPatchFiles', () => {
+    const patch = (...paths) => paths.map((p) => `diff --git a/${p} b/${p}\nindex 1..2 100644\n`).join('');
+
+    it('maps a patch to the upstream paths it touches and an overlay file to its path', () => {
+        const revs = { 'c1:patches/ui/a.patch': patch('src/components/A.vue', 'src-electron/main.js') };
+        const files = expandPatchFiles(
+            'c1',
+            ['patches/ui/a.patch', 'overlay/src/stores/x.js', 'server/src/y.js'],
+            (rev) => revs[rev] ?? null
+        );
+        expect(files).toEqual(['src/components/A.vue', 'src-electron/main.js', 'src/stores/x.js', 'server/src/y.js']);
+        expect(classifyFiles(files)).toBe('server');
+    });
+
+    it('reads a deleted patch from the parent commit', () => {
+        const revs = { 'c2^:patches/ui/gone.patch': patch('src/views/Gone.vue') };
+        expect(expandPatchFiles('c2', ['patches/ui/gone.patch'], (rev) => revs[rev] ?? null)).toEqual([
+            'src/views/Gone.vue'
+        ]);
     });
 });
 
@@ -137,7 +164,7 @@ describe('classifyFiles', () => {
         expect(classifyFiles(['src/components/A.vue', 'src/stores/a.js'])).toBe('server');
         expect(classifyFiles(['src/components/A.vue', 'docs/a.md'])).toBe('client');
         expect(classifyFiles(['docs/a.md', 'server/VERSION'])).toBe('none');
-        expect(classifyFiles(['src/components/A.vue', 'Version'])).toBe('major');
+        expect(classifyFiles(['src/components/A.vue', 'vrcx'])).toBe('server');
     });
 });
 
@@ -245,7 +272,7 @@ describe('planning against a repository', () => {
         const { dir, commit } = makeRepo();
         write(dir, 'server/src/after-tag.js', 'export {};\n');
         commit('Unreleased fork change before the sync');
-        write(dir, 'Version', '2026.12.01\n');
+        write(dir, 'vrcx/Version', '2026.12.01\n');
         commit('Sync to VRCX 2026.12.01');
         write(dir, 'src/components/New.vue', '<template />\n');
         commit('Client change on the new base');

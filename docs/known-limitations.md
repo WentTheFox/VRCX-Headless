@@ -9,14 +9,14 @@
 - **`speechSynthesis` is a stub everywhere.** The agent channel is request/response, not an audio stream.
 - **One desktop agent at a time.** A second Electron client on the same server replaces the first agent connection.
 - **The desktop client never starts a server.** With none reachable it shows `client-desktop/setup.html`. Session tokens survive a `serve` restart and refresh indefinitely (`server/src/http-auth.js`, `POST /api/session/refresh`).
-- **The .NET footprint is upstream's.** `AppApiElectron`, `Discord`, `LogWatcher`, `AssetBundleManager` and `AppApiVrElectron` are real in-process .NET objects; only `SQLite`/`WebApi` were dropped. `.github/workflows/github_actions.yml` is upstream's CefSharp release pipeline, unused here; `client-desktop.yaml` (build + smoke test) and `desktop-release.yaml` (§10) are the fork's.
+- **The .NET footprint is upstream's.** `AppApiElectron`, `Discord`, `LogWatcher`, `AssetBundleManager` and `AppApiVrElectron` are real in-process .NET objects; only `SQLite`/`WebApi` were dropped. The desktop builds are `client-desktop.yaml` (build + smoke test) and `desktop-release.yaml` (§10).
 - **The single-writer lock only covers the fork's own processes**, not an upstream desktop build opening the same `VRCX.sqlite3`. Don't run both.
 - **Upstream's data-layer tests are thin.** One test covers ~190 repository methods; `server/test/db.test.js` is the closest thing to a migration regression test.
 - **Node version.** Root `package.json` requires Node ≥24.15; the server alone needs ≥22.5 (`node:sqlite` with `setReturnArrays`).
 
 ### Upstream's self-updater is disabled
 
-The repo-root `.no-updater` marker (bundled via `electron-builder.config.js`'s `files`) sets upstream's own `noUpdater` flag (`src-electron/main.js`). Upstream's updater checks `api0.vrcx.app`, upstream's release channel: left on, "Auto Download" would install a genuine upstream build over the fork. `noUpdater` hides its Settings section, its update checks and the General tab's "Latest Version" row. It is not repointed at this fork, because its response shape and its string version comparison are tied to that API.
+The `.no-updater` marker (`overlay/.no-updater`, at the app root once applied; bundled via `electron-builder.config.js`'s `files`) sets upstream's own `noUpdater` flag (`src-electron/main.js`). Upstream's updater checks `api0.vrcx.app`, upstream's release channel: left on, "Auto Download" would install a genuine upstream build over the fork. `noUpdater` hides its Settings section, its update checks and the General tab's "Latest Version" row. It is not repointed at this fork, because its response shape and its string version comparison are tied to that API.
 
 ### The fork updater (desktop client)
 

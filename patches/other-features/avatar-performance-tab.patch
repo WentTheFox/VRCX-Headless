@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Avatar Performance tab
+
+A Performance tab rates each stat of VRChat's file analysis against the PC
+and mobile limits and shows which stats set the overall rank; upstream shows
+only the overall rating. The tab is the fork's AvatarPerformanceTab.vue.
+
+Patch-Topic: other-features
+Patch-Name: avatar-performance-tab
+---
+ src/components/dialogs/AvatarDialog/AvatarDialog.vue | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/src/components/dialogs/AvatarDialog/AvatarDialog.vue b/src/components/dialogs/AvatarDialog/AvatarDialog.vue
+index 5b7f0bec8450f582b61febd057e41778b6f1ea65..082c2e8aef26c9cbe362662a2ad5e96613f7a4ee 100644
+--- a/src/components/dialogs/AvatarDialog/AvatarDialog.vue
++++ b/src/components/dialogs/AvatarDialog/AvatarDialog.vue
+@@ -623,6 +623,11 @@
+                             </div>
+                         </div>
+                     </template>
++                    <template #Performance>
++                        <AvatarPerformanceTab
++                            :file-analysis="avatarDialog.fileAnalysis"
++                            :platform-info="avatarDialog.platformInfo" />
++                    </template>
+                     <template #JSON>
+                         <DialogJsonTab
+                             class="rounded-xl bg-(--profile-card) p-2"
+@@ -741,6 +746,7 @@
+     } from '../../../coordinators/avatarCoordinator';
+     import { useAvatarDialogCommands } from './useAvatarDialogCommands';
+ 
++    import AvatarPerformanceTab from './AvatarPerformanceTab.vue';
+     import DialogJsonTab from '../DialogJsonTab.vue';
+     import ImageCropDialog from '../ImageCropDialog.vue';
+     import { showUserDialog } from '../../../coordinators/userCoordinator';
+@@ -824,6 +830,7 @@
+ 
+     const avatarDialogTabs = computed(() => [
+         { value: 'Info', label: t('dialog.avatar.info.header') },
++        { value: 'Performance', label: t('dialog.avatar.performance.header') },
+         { value: 'JSON', label: t('dialog.avatar.json.header') }
+     ]);
+ 

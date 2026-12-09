@@ -1,0 +1,273 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Persistent invite notifications while the game is closed
+
+Optional (VRCX_persistentInviteToast): while the game is closed, invite
+requests and responses become a system notification that stays until
+dismissed, instead of the regular toast. Electron only; the notification is
+in src-electron/persistentNotification.js.
+
+Patch-Topic: notifications
+Patch-Name: persistent-invite-notifications
+---
+ src-electron/main.js                          |  7 +++++-
+ src-electron/preload.js                       |  3 ++-
+ src/stores/notification/index.js              | 24 +++++++++++++++----
+ src/stores/notification/overlayDispatch.js    | 10 ++++----
+ src/stores/settings/notifications.js          | 10 ++++++++
+ .../components/Tabs/NotificationsTab.vue      | 20 ++++++++++++++++
+ 6 files changed, 63 insertions(+), 11 deletions(-)
+
+diff --git a/src-electron/main.js b/src-electron/main.js
+index dd3543c25508b8f0e532fedb478bc53dd53c5c51..7c0cb58a4d82833dab7f648fb72e83f48713d25f 100644
+--- a/src-electron/main.js
++++ b/src-electron/main.js
+@@ -19,6 +19,7 @@ const { applyApiKeysFrameOverride } = require('./apiKeysFrame');
+ const { verifyWithCustomCa } = require('./customCaTrust');
+ const { assertUpdateDownloadAllowed } = require('./updateDownloadGuard');
+ const { scheduleForceExitFallback } = require('./forceExitFallback');
++const { showPersistentNotification } = require('./persistentNotification');
+ const {
+     getOverlayFrameTransport,
+     getOverlayShmPath,
+@@ -329,7 +330,11 @@ ipcMain.handle('dialog:openDirectory', async () => {
+     return null;
+ });
+ 
+-ipcMain.handle('notification:showNotification', (_event, title, body, icon) => {
++ipcMain.handle('notification:showNotification', (_event, title, body, icon, persistent) => {
++    if (persistent) {
++        showPersistentNotification(title, body, icon, () => mainWindow);
++        return;
++    }
+     if (activeNotification) {
+         activeNotification.close();
+     }
+diff --git a/src-electron/preload.js b/src-electron/preload.js
+index edfb03f7ac21fe8026315ae5a4e15718a790022a..651650dc9438c18c0288769a37e2004fdf0a474a 100644
+--- a/src-electron/preload.js
++++ b/src-electron/preload.js
+@@ -93,7 +93,8 @@ contextBridge.exposeInMainWorld('electron', {
+     onWindowStateChange: (callback) => registerManagedListener('setWindowState', callback),
+     onBrowserFocus: (callback) => registerManagedListener('onBrowserFocus', callback),
+     onBrowserBlur: (callback) => registerManagedListener('onBrowserBlur', callback),
+-    desktopNotification: (title, body, icon) => ipcRenderer.invoke('notification:showNotification', title, body, icon),
++    desktopNotification: (title, body, icon, persistent) =>
++        ipcRenderer.invoke('notification:showNotification', title, body, icon, persistent),
+     restartApp: (isUpgrade = false) => ipcRenderer.invoke('app:restart', { isUpgrade }),
+     getOverlayWindow: () => ipcRenderer.invoke('app:getOverlayWindow'),
+     updateVr: (active, hmdOverlay, wristOverlay, menuButton, overlayHand) =>
+diff --git a/src/stores/notification/index.js b/src/stores/notification/index.js
+index 7f9c810b5d2198fc65315fe0e135dc409dbfd5c7..ee4bc7a1e833c1cee63ce910ec9238ff7f2ee354 100644
+--- a/src/stores/notification/index.js
++++ b/src/stores/notification/index.js
+@@ -52,6 +52,10 @@ import { watchState } from '../../services/watchState';
+ 
+ import configRepository from '../../services/config';
+ 
++// Invite requests and replies, shown as persistent system notifications while
++// the game is closed (NotificationsSettings.persistentInviteToast).
++const persistentToastTypes = new Set(['requestInvite', 'inviteResponse', 'requestInviteResponse']);
++
+ export const useNotificationStore = defineStore('Notification', () => {
+     const { t } = useI18n();
+     const generalSettingsStore = useGeneralSettingsStore();
+@@ -877,7 +881,16 @@ export const useNotificationStore = defineStore('Notification', () => {
+         };
+ 
+         const playNotificationTTS = notiConditions[notificationsSettingsStore.notificationTTS]?.();
+-        const playDesktopToast = notiConditions[notificationsSettingsStore.desktopToast]?.() || notiConditions['AFK']();
++        // Electron-only: a system notification that stays until dismissed,
++        // replacing the regular desktop toast for this noty.
++        const playPersistentToast =
++            LINUX &&
++            notificationsSettingsStore.persistentInviteToast &&
++            !gameStore.isGameRunning &&
++            persistentToastTypes.has(noty.type);
++        const playDesktopToast =
++            !playPersistentToast &&
++            (notiConditions[notificationsSettingsStore.desktopToast]?.() || notiConditions['AFK']());
+ 
+         const playOverlayToast = notiConditions[notificationsSettingsStore.overlayToast]?.();
+         const playOverlayNotification = notificationsSettingsStore.overlayNotifications && playOverlayToast;
+@@ -902,6 +915,7 @@ export const useNotificationStore = defineStore('Notification', () => {
+         }
+         if (
+             playDesktopToast ||
++            playPersistentToast ||
+             playXSNotification ||
+             playOvrtHudNotifications ||
+             playOvrtWristNotifications ||
+@@ -921,8 +935,8 @@ export const useNotificationStore = defineStore('Notification', () => {
+                             image
+                         );
+                     }
+-                    if (playDesktopToast) {
+-                        displayDesktopToast(noty, message, image);
++                    if (playDesktopToast || playPersistentToast) {
++                        displayDesktopToast(noty, message, image, playPersistentToast);
+                     }
+                     if (playOverlayNotification) {
+                         displayOverlayNotification(noty, message, image);
+@@ -935,8 +949,8 @@ export const useNotificationStore = defineStore('Notification', () => {
+                 if (playOvrtHudNotifications || playOvrtWristNotifications) {
+                     displayOvrtNotification(playOvrtHudNotifications, playOvrtWristNotifications, noty, message, '');
+                 }
+-                if (playDesktopToast) {
+-                    displayDesktopToast(noty, message, '');
++                if (playDesktopToast || playPersistentToast) {
++                    displayDesktopToast(noty, message, '', playPersistentToast);
+                 }
+                 if (playOverlayNotification) {
+                     displayOverlayNotification(noty, message, '');
+diff --git a/src/stores/notification/overlayDispatch.js b/src/stores/notification/overlayDispatch.js
+index a23ef18e093c52e4c65653635aaffa04a599cb44..aec80310002d3afa1607494e03a24dad08f6b7f9 100644
+--- a/src/stores/notification/overlayDispatch.js
++++ b/src/stores/notification/overlayDispatch.js
+@@ -44,11 +44,12 @@ export function createOverlayDispatch({
+      * @param noty
+      * @param message
+      * @param image
++     * @param {boolean} [persistent] Stay until dismissed (Electron only)
+      */
+-    function displayDesktopToast(noty, message, image) {
++    function displayDesktopToast(noty, message, image, persistent = false) {
+         const result = getNotificationMessage(noty, message);
+         if (result) {
+-            desktopNotification(result.title, result.body, image);
++            desktopNotification(result.title, result.body, image, persistent);
+         }
+     }
+ 
+@@ -146,12 +147,13 @@ export function createOverlayDispatch({
+      * @param {string} displayName
+      * @param {string} message
+      * @param {string} image
++     * @param {boolean} [persistent]
+      */
+-    function desktopNotification(displayName, message, image) {
++    function desktopNotification(displayName, message, image, persistent = false) {
+         if (WINDOWS) {
+             AppApi.DesktopNotification(displayName, message, image);
+         } else {
+-            window.electron.desktopNotification(displayName, message, image);
++            window.electron.desktopNotification(displayName, message, image, persistent);
+         }
+     }
+ 
+diff --git a/src/stores/settings/notifications.js b/src/stores/settings/notifications.js
+index ba23a4133ee342944bf83c15f5a28b28cb29aff9..7055ff95ff78cc1272bf8ac96ba3c4539a784d6d 100644
+--- a/src/stores/settings/notifications.js
++++ b/src/stores/settings/notifications.js
+@@ -87,6 +87,7 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
+     const imageNotifications = ref(true);
+     const desktopToast = ref('Never');
+     const afkDesktopToast = ref(false);
++    const persistentInviteToast = ref(false);
+     const notificationAlarmSound = ref('');
+     const notificationAlarmVolume = ref(100);
+     let notificationAlarmAudio = null;
+@@ -208,6 +209,7 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
+             imageNotificationsConfig,
+             desktopToastConfig,
+             afkDesktopToastConfig,
++            persistentInviteToastConfig,
+             queueReadyAlarmConfig,
+             notificationAlarmSoundConfig,
+             notificationAlarmVolumeConfig,
+@@ -230,6 +232,7 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
+             configRepository.getBool('VRCX_imageNotifications', true),
+             configRepository.getString('VRCX_desktopToast', 'Never'),
+             configRepository.getBool('VRCX_afkDesktopToast', false),
++            configRepository.getBool('VRCX_persistentInviteToast', false),
+             configRepository.getBool('VRCX_queueReadyAlarm', false),
+             configRepository.getString('VRCX_notificationAlarmSound', ''),
+             configRepository.getInt('VRCX_notificationAlarmVolume', 100),
+@@ -262,6 +265,7 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
+         imageNotifications.value = imageNotificationsConfig;
+         desktopToast.value = desktopToastConfig;
+         afkDesktopToast.value = afkDesktopToastConfig;
++        persistentInviteToast.value = persistentInviteToastConfig;
+         notificationAlarmSound.value = notificationAlarmSoundConfig;
+         notificationAlarmVolume.value = notificationAlarmVolumeConfig;
+         notificationTTS.value = notificationTTSConfig;
+@@ -336,6 +340,10 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
+         afkDesktopToast.value = !afkDesktopToast.value;
+         configRepository.setBool('VRCX_afkDesktopToast', afkDesktopToast.value);
+     }
++    function setPersistentInviteToast() {
++        persistentInviteToast.value = !persistentInviteToast.value;
++        configRepository.setBool('VRCX_persistentInviteToast', persistentInviteToast.value);
++    }
+     async function browseNotificationAlarmSound() {
+         const patterns = Object.keys(audioMimeTypes)
+             .map((ext) => `*${ext}`)
+@@ -635,6 +643,7 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
+         imageNotifications,
+         desktopToast,
+         afkDesktopToast,
++        persistentInviteToast,
+         notificationAlarmSound,
+         notificationAlarmVolume,
+         isNotificationAlarmPlaying,
+@@ -660,6 +669,7 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
+         setImageNotifications,
+         setDesktopToast,
+         setAfkDesktopToast,
++        setPersistentInviteToast,
+         browseNotificationAlarmSound,
+         clearNotificationAlarmSound,
+         playNotificationAlarm,
+diff --git a/src/views/Settings/components/Tabs/NotificationsTab.vue b/src/views/Settings/components/Tabs/NotificationsTab.vue
+index ba53fbabb4a5c9fbf7e2ed29298b8c21de9568b9..405466121675ef218d9483674f1b2dbf84a71418 100644
+--- a/src/views/Settings/components/Tabs/NotificationsTab.vue
++++ b/src/views/Settings/components/Tabs/NotificationsTab.vue
+@@ -153,6 +153,22 @@
+                     "
+                     @update:modelValue="setAfkDesktopToast" />
+             </SettingsItem>
++
++            <SettingsItem
++                v-if="isLinux"
++                :label="t('view.settings.notifications.notifications.desktop_notifications.persistent_invite_toast')"
++                :description="
++                    t(
++                        'view.settings.notifications.notifications.desktop_notifications.persistent_invite_toast_description'
++                    )
++                ">
++                <Switch
++                    :model-value="persistentInviteToast"
++                    :ariaLabel="
++                        t('view.settings.notifications.notifications.desktop_notifications.persistent_invite_toast')
++                    "
++                    @update:modelValue="setPersistentInviteToast" />
++            </SettingsItem>
+         </SettingsGroup>
+ 
+         <SettingsGroup :title="t('view.settings.notifications.notifications.text_to_speech.header')">
+@@ -259,6 +275,7 @@
+     const {
+         desktopToast,
+         afkDesktopToast,
++        persistentInviteToast,
+         notificationAlarmSound,
+         notificationAlarmVolume,
+         isNotificationAlarmPlaying,
+@@ -274,6 +291,7 @@
+     const {
+         setDesktopToast,
+         setAfkDesktopToast,
++        setPersistentInviteToast,
+         browseNotificationAlarmSound,
+         clearNotificationAlarmSound,
+         playNotificationAlarm,
+@@ -292,6 +310,8 @@
+ 
+     const { testNotification } = useNotificationStore();
+ 
++    const isLinux = computed(() => LINUX);
++
+     const feedFiltersDialogMode = ref('');
+ 
+     const notificationAlarmVolumeValue = computed({

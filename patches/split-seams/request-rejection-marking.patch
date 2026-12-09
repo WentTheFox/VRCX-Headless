@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Mark errors the request layer already reported
+
+$throw marks its errors (fromRequest) so the fork's unhandled-rejection
+toast skips ones already toasted, and request()'s dangling copy of each GET
+promise gets a catch: every failed GET also rejected unhandled even when the
+caller caught it.
+
+$throw and request() are the only places these errors and that promise
+exist; an alias would replace the whole request layer.
+
+Patch-Topic: split-seams
+Patch-Name: request-rejection-marking
+---
+ src/services/request.js | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/src/services/request.js b/src/services/request.js
+index a4c570849059f7f476c666d70a67d6ca992f5673..245a776919f453e81f5b36c7fdfef6da7cacccba 100644
+--- a/src/services/request.js
++++ b/src/services/request.js
+@@ -219,9 +219,11 @@ export function request(endpoint, options) {
+             $throw(status, data, endpoint);
+         });
+     if (init.method === 'GET') {
++        // Fork (VRCX-Headless): nothing else holds this copy of the promise, so a
++        // failed GET rejected it unhandled even when the caller caught `req`.
+         req.finally(() => {
+             pendingGetRequests.delete(init.url);
+-        });
++        }).catch(() => {});
+         pendingGetRequests.set(init.url, {
+             req,
+             time: Date.now()
+@@ -306,6 +308,8 @@ export function $throw(code, error, endpoint) {
+     const e = new Error(text);
+     e.status = code;
+     e.endpoint = endpoint;
++    // Fork (VRCX-Headless): see src/shared/utils/unhandledRejection.js.
++    e.fromRequest = true;
+     throw e;
+ }
+ 

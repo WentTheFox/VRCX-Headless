@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Explain a broken data folder instead of crashing
+
+A dangling %APPDATA%\VRCX symlink made creating the userData folder throw at
+startup and the client crashed silently; it now shows what failed and asks to
+check the link's target.
+
+Patch-Topic: startup-and-host-os
+Patch-Name: startup-error-dialogs
+---
+ src-electron/main.js | 18 ++++++++++++++++--
+ 1 file changed, 16 insertions(+), 2 deletions(-)
+
+diff --git a/src-electron/main.js b/src-electron/main.js
+index a5df700b7a9073927017b02418c7c4af73ffbbb1..390f6c63ba50cec505f1b932c07665de034c948e 100644
+--- a/src-electron/main.js
++++ b/src-electron/main.js
+@@ -107,8 +107,22 @@ tryRelaunchWithArgs(args);
+ tryCopyFromWinePrefix();
+ const userDataPath = getElectronUserDataPath();
+ console.log('Electron userData path:', userDataPath);
+-if (!fs.existsSync(userDataPath)) {
+-    fs.mkdirSync(userDataPath, { recursive: true });
++try {
++    if (!fs.existsSync(userDataPath)) {
++        fs.mkdirSync(userDataPath, { recursive: true });
++    }
++} catch (err) {
++    // existsSync() follows symlinks, so a dangling link (e.g. %APPDATA%\VRCX
++    // pointing at a drive that's no longer there) reads as "missing" and then
++    // mkdirSync() throws — surface that as something actionable, not a crash.
++    console.error('Failed to create userData directory:', err);
++    dialog.showErrorBox(
++        'VRCX Headless Desktop',
++        `Could not create the data folder:\n${userDataPath}\n\n${err.message}\n\n` +
++            `If ${path.dirname(userDataPath)} is a symbolic link, check that its target still exists.`
++    );
++    app.exit(1);
++    process.exit(1);
+ }
+ app.setPath('userData', userDataPath);
+ 

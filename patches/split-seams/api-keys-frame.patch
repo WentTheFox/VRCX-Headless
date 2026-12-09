@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Let the desktop dialog frame the server's API-key page
+
+The in-app "Manage API keys" dialog (a file:// page) frames the server's key
+page. One response-header hook on the main window's session strips
+X-Frame-Options and CSP frame-ancestors for that one URL, as a sub-frame, on
+the connected server only (src-electron/apiKeysFrame.js).
+
+Electron's main process has no alias layer.
+
+Patch-Topic: split-seams
+Patch-Name: api-keys-frame
+---
+ src-electron/main.js | 19 +++++++++++++++++++
+ 1 file changed, 19 insertions(+)
+
+diff --git a/src-electron/main.js b/src-electron/main.js
+index 1841ec1fc4e8d5377c52c850f8bb26e5e60a1e4f..a030e4b9f644f2a5dc0c5c8044b6f9a89169310b 100644
+--- a/src-electron/main.js
++++ b/src-electron/main.js
+@@ -15,6 +15,7 @@ const {
+ const { spawnSync } = require('child_process');
+ const fs = require('fs');
+ const os = require('os');
++const { applyApiKeysFrameOverride } = require('./apiKeysFrame');
+ 
+ //app.disableHardwareAcceleration();
+ 
+@@ -311,7 +312,25 @@ ipcMain.handle('app:setTrayIconNotification', (_event, notify) => {
+  * successful `vrcx-connect-server` call (from the setup screen) can reach
+  * it.
+  */
++let apiKeysFrameOverrideInstalled = false;
++
++/**
++ * Lets the in-app "Manage API keys" dialog frame the server's key page; see
++ * `apiKeysFrame.js` for exactly what is relaxed and why that is safe.
++ */
++function installApiKeysFrameOverride() {
++    if (apiKeysFrameOverrideInstalled) {
++        return;
++    }
++    apiKeysFrameOverrideInstalled = true;
++    mainWindow.webContents.session.webRequest.onHeadersReceived(
++        { urls: ['http://*/admin/api-keys*', 'https://*/admin/api-keys*'] },
++        (details, callback) => callback(applyApiKeysFrameOverride(details, serverConnection.getServerUrl()))
++    );
++}
++
+ function loadRealApp() {
++    installApiKeysFrameOverride();
+     const indexPath = path.join(rootDir, 'build/html/index.html');
+     mainWindow.loadFile(indexPath);
+     if (debug) {

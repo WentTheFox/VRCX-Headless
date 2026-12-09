@@ -33,11 +33,11 @@
  */
 import { defineStore } from 'pinia';
 
-import { runUpdateIsGameRunningFlow } from '../../src/coordinators/gameCoordinator.js';
-import { addGameLogEvent } from '../../src/coordinators/gameLogCoordinator.js';
-import { useVrStore } from '../../src/stores/vr.js';
+import { runUpdateIsGameRunningFlow } from '../../vrcx/src/coordinators/gameCoordinator.js';
+import { addGameLogEvent } from '../../vrcx/src/coordinators/gameLogCoordinator.js';
+import { useVrStore } from '../../vrcx/src/stores/vr.js';
 import { installCurrentInstanceSync } from '../../client-web/shims/current-instance-sync.js';
-import { watchState } from '../../src/services/watchState.js';
+import { watchState } from '../../vrcx/src/services/watchState.js';
 
 export const useUpdateLoopStore = defineStore('UpdateLoop', () => {
     const vrStore = useVrStore();

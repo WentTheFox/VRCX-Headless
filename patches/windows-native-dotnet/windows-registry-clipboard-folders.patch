@@ -1,0 +1,220 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Registry, clipboard, folders and paths on Windows
+
+Windows implementations of what upstream wrote for Wine only: VRChat registry
+access, "open folder", clipboard, and the Steam/VRChat path setup (which fell
+through to a nonexistent Wine prefix, so game-log tailing found nothing).
+Each upstream method gets a one-line OperatingSystem.IsWindows() dispatch;
+the bodies are in the fork's WindowsNative.cs. Microsoft.Win32.Registry is
+referenced because the plain net10.0 target lacks it.
+
+Patch-Topic: windows-native-dotnet
+Patch-Name: windows-registry-clipboard-folders
+---
+ Dotnet/AppApi/Electron/AppApiElectron.cs      |  9 ++++
+ Dotnet/AppApi/Electron/Folders.cs             | 52 +++++++++++++++++++
+ Dotnet/AppApi/Electron/RegistryPlayerPrefs.cs | 30 +++++++++++
+ Dotnet/VRCX-Electron.csproj                   |  1 +
+ 4 files changed, 92 insertions(+)
+
+diff --git a/Dotnet/AppApi/Electron/AppApiElectron.cs b/Dotnet/AppApi/Electron/AppApiElectron.cs
+index bbc0e7d3665a7e4c5ac2602bff661aeefd132b32..a901cbce937126ce2ea6a36bb9eb09d4a8a38c16 100644
+--- a/Dotnet/AppApi/Electron/AppApiElectron.cs
++++ b/Dotnet/AppApi/Electron/AppApiElectron.cs
+@@ -62,6 +62,9 @@ namespace VRCX
+ 
+         public override string GetClipboard()
+         {
++            if (OperatingSystem.IsWindows())
++                return WinGetClipboard();
++
+             var process = new Process
+             {
+                 StartInfo = new ProcessStartInfo
+@@ -322,6 +325,12 @@ namespace VRCX
+                  !path.EndsWith(".webp")))
+                 return;
+ 
++            if (OperatingSystem.IsWindows())
++            {
++                WinCopyImageToClipboard(path);
++                return;
++            }
++
+             var process = new Process
+             {
+                 StartInfo = new ProcessStartInfo
+diff --git a/Dotnet/AppApi/Electron/Folders.cs b/Dotnet/AppApi/Electron/Folders.cs
+index d0487e294179daae4b6473b803df43446a50c9f1..9d3605d5d5cee7640a82df1d45c6fd73df7ea073 100644
+--- a/Dotnet/AppApi/Electron/Folders.cs
++++ b/Dotnet/AppApi/Electron/Folders.cs
+@@ -26,6 +26,13 @@ namespace VRCX
+         {
+             const string vrchatAppid = "438100";
+             _homeDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
++
++            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
++            {
++                InitWindowsPaths(vrchatAppid);
++                return;
++            }
++
+             _steamUserdataPath = Path.Join(_homeDirectory, ".steam/steam/userdata");
+             _steamPath = Path.Join(_homeDirectory, ".local/share/Steam");
+ 
+@@ -62,6 +69,45 @@ namespace VRCX
+             _vrcCrashesPath = Path.Join(_vrcPrefixPath, "drive_c/users/steamuser/AppData/Local/Temp/VRChat/VRChat/Crashes");
+         }
+ 
++        /// <summary>
++        /// Found live (2026-08-17, Windows): this whole static constructor was written
++        /// Linux/Wine-only — on Windows every `IsValidSteamPath` check above fails (none of
++        /// those `.steam`/`.local/share/Steam` paths exist), so it silently fell through to
++        /// a bogus `_vrcAppDataPath` built from a nonexistent Wine prefix. `LogWatcher.Init()`
++        /// (`Dotnet/LogWatcher.cs`) reads `_vrcAppDataPath` via `GetVRChatAppDataLocation()` to
++        /// find VRChat's log directory, so this silently broke GameLog tailing entirely (no
++        /// exception anywhere — the watcher thread just found nothing to watch), even though
++        /// `IsGameRunning`/`StartGame` (fixed earlier the same day) worked fine, since those
++        /// don't depend on any of these paths. There's no Wine prefix concept on native
++        /// Windows, so `_vrcPrefixPath` and `_vrcInstallPath` (used by `StartGameFromPath`'s
++        /// Windows branch, which resolves its own path via the registry instead) are left
++        /// null here.
++        /// </summary>
++        private static void InitWindowsPaths(string vrchatAppid)
++        {
++            _vrcAppDataPath = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData) + @"Low\VRChat\VRChat";
++            _vrcCrashesPath = Path.Join(Path.GetTempPath(), "VRChat", "VRChat", "Crashes");
++
++            var steamPath = (string)Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam", "SteamPath", null);
++            if (string.IsNullOrEmpty(steamPath))
++            {
++                logger.Error("No Steam install found in the registry.");
++                return;
++            }
++            _steamPath = steamPath.Replace('/', '\\');
++            _steamUserdataPath = Path.Join(_steamPath, "userdata");
++
++            var libraryFoldersVdfPath = Path.Join(_steamPath, "config/libraryfolders.vdf");
++            var vrcLibraryPath = GetLibraryWithAppId(libraryFoldersVdfPath, vrchatAppid);
++            if (string.IsNullOrEmpty(vrcLibraryPath))
++            {
++                logger.Warn("Falling back to default VRChat path as libraryfolders.vdf was not found OR libraryfolders.vdf does not contain VRChat's appid (438100)");
++                vrcLibraryPath = _steamPath;
++            }
++            logger.Info($"Using steam library path {vrcLibraryPath}");
++            _vrcInstallPath = Path.Join(vrcLibraryPath, "steamapps/common/VRChat");
++        }
++
+         private static bool IsValidSteamPath(string path)
+         {
+             return File.Exists(Path.Join(path, "config/libraryfolders.vdf"));
+@@ -269,6 +315,12 @@ namespace VRCX
+             if (!File.Exists(path) && !Directory.Exists(path))
+                 return;
+ 
++            if (OperatingSystem.IsWindows())
++            {
++                WinOpenFolderAndSelectItem(path, isFolder);
++                return;
++            }
++
+             string directoryPath = isFolder ? path : Path.GetDirectoryName(path);
+             var commandAttempt = new Dictionary<string, string>
+             {
+diff --git a/Dotnet/AppApi/Electron/RegistryPlayerPrefs.cs b/Dotnet/AppApi/Electron/RegistryPlayerPrefs.cs
+index 9e378dbed538adb3f8a27380b8254456abfd1ac0..378bdc079d96fd51a4d24abbebc956d7e32c258d 100644
+--- a/Dotnet/AppApi/Electron/RegistryPlayerPrefs.cs
++++ b/Dotnet/AppApi/Electron/RegistryPlayerPrefs.cs
+@@ -467,6 +467,9 @@ namespace VRCX
+ 
+         public override object GetVRChatRegistryKey(string key)
+         {
++            if (OperatingSystem.IsWindows())
++                return WinGetVRChatRegistryKey(key);
++
+             try
+             {
+                 key = AddHashToKeyName(key);
+@@ -508,6 +511,9 @@ namespace VRCX
+ 
+         public override bool SetVRChatRegistryKey(string key, object value, int typeInt)
+         {
++            if (OperatingSystem.IsWindows())
++                return WinSetVRChatRegistryKey(key, value, typeInt);
++
+             var type = (RegistryValueKind)typeInt;
+             var keyName = AddHashToKeyName(key);
+             switch (type)
+@@ -596,6 +602,12 @@ namespace VRCX
+ 
+         public override void SetVRChatRegistryKey(string key, byte[] value)
+         {
++            if (OperatingSystem.IsWindows())
++            {
++                WinSetVRChatRegistryKeyBytes(key, value);
++                return;
++            }
++
+             var keyName = AddHashToKeyName(key);
+             var data = BitConverter.ToString(value).Replace("-", "");
+             if (data.Length == 0)
+@@ -613,6 +625,9 @@ namespace VRCX
+         // public Dictionary<string, Dictionary<string, object>> GetVRChatRegistry()
+         public string GetVRChatRegistryJson()
+         {
++            if (OperatingSystem.IsWindows())
++                return WinGetVRChatRegistryJson();
++
+             var registry = new Dictionary<string, Dictionary<string, object>>();
+             const string regCommand = "query \"HKEY_CURRENT_USER\\SOFTWARE\\VRChat\\VRChat\"";
+             var queryResult = GetWineRegCommand(regCommand);
+@@ -719,6 +734,12 @@ namespace VRCX
+ 
+         public override void SetVRChatRegistry(string json)
+         {
++            if (OperatingSystem.IsWindows())
++            {
++                WinSetVRChatRegistry(json);
++                return;
++            }
++
+             var dict = JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, object>>>(json);
+             foreach (var item in dict)
+             {
+@@ -764,6 +785,9 @@ namespace VRCX
+ 
+         public override bool HasVRChatRegistryFolder()
+         {
++            if (OperatingSystem.IsWindows())
++                return WinHasVRChatRegistryFolder();
++
+             string regCommand = "query \"HKEY_CURRENT_USER\\SOFTWARE\\VRChat\\VRChat\"";
+             var queryResult = GetWineRegCommand(regCommand);
+             if (queryResult == null)
+@@ -780,6 +804,12 @@ namespace VRCX
+ 
+         public override void DeleteVRChatRegistryFolder()
+         {
++            if (OperatingSystem.IsWindows())
++            {
++                WinDeleteVRChatRegistryFolder();
++                return;
++            }
++
+             string regCommand = "delete \"HKEY_CURRENT_USER\\SOFTWARE\\VRChat\\VRChat\" /f";
+             GetWineRegCommand(regCommand);
+         }
+diff --git a/Dotnet/VRCX-Electron.csproj b/Dotnet/VRCX-Electron.csproj
+index 0179f3f06188a49d6ace9937ba754e4ec5760357..deb7562d08bbd08068df7a4eb3ac85b271ce2c77 100644
+--- a/Dotnet/VRCX-Electron.csproj
++++ b/Dotnet/VRCX-Electron.csproj
+@@ -68,6 +68,7 @@
+     <PackageReference Include="Microsoft.JavaScript.NodeApi" Version="0.9.44" />
+     <PackageReference Include="Microsoft.JavaScript.NodeApi.Generator" Version="0.9.44" />
+     <PackageReference Include="DiscordRichPresence" Version="1.6.1.70" />
++    <PackageReference Include="Microsoft.Win32.Registry" Version="5.0.0" />
+     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
+     <PackageReference Include="NLog" Version="6.2.2" />
+     <PackageReference Include="SkiaSharp" Version="4.159.0" />

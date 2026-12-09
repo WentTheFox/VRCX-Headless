@@ -43,9 +43,9 @@ import { checkForUpdate } from './update-check.js';
 import { assertUpdateRepoEnv } from './update-release.js';
 import { checkForWebBundleUpdate } from './web-bundle.js';
 import { installWebApi } from './webapi-init.js';
-import { userRequest } from '../../src/api';
+import { userRequest } from '../../vrcx/src/api';
 
-import { AppDebug } from '../../src/services/appConfig.js';
+import { AppDebug } from '../../vrcx/src/services/appConfig.js';
 
 const USAGE = `vrcx-headless server
 

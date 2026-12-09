@@ -1,0 +1,88 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Nav menu shows the fork's version and repository
+
+The footer badge shows the fork's release version, and the GitHub link and
+the "VRCX Headless" header point at the fork's repository. The Discord support
+entry is gone: the fork has no support Discord, and with its link removed the
+menu item silently did nothing.
+
+Text and links inside upstream components; nothing to alias.
+
+Patch-Topic: branding-and-versioning
+Patch-Name: nav-menu-fork-links
+---
+ src/components/nav-menu/NavMenu.vue       | 6 +++---
+ src/components/nav-menu/NavMenuFooter.vue | 5 +----
+ src/shared/constants/link.js              | 3 +--
+ 3 files changed, 5 insertions(+), 9 deletions(-)
+
+diff --git a/src/components/nav-menu/NavMenu.vue b/src/components/nav-menu/NavMenu.vue
+index 58cbc7bfc9b36f006642836a314d8017ffe9daea..92e2c916234a3c8fa82ce66080f8ad543729de81 100644
+--- a/src/components/nav-menu/NavMenu.vue
++++ b/src/components/nav-menu/NavMenu.vue
+@@ -212,7 +212,7 @@
+     const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
+ 
+     const VRCXUpdaterStore = useVRCXUpdaterStore();
+-    const { pendingVRCXUpdate, pendingVRCXInstall, appVersion } = storeToRefs(VRCXUpdaterStore);
++    const { pendingVRCXUpdate, pendingVRCXInstall, currentVersion } = storeToRefs(VRCXUpdaterStore);
+     const { showVRCXUpdateDialog, showChangeLogDialog } = VRCXUpdaterStore;
+ 
+     const dashboardStore = useDashboardStore();
+@@ -282,7 +282,7 @@
+     const customNavDialogVisible = ref(false);
+ 
+     const hasNotifications = computed(() => notifiedMenus.value.length > 0);
+-    const version = computed(() => appVersion.value?.split('VRCX ')?.[1] || '-');
++    const version = computed(() => currentVersion.value?.split('VRCX ')?.[1] || '-');
+     const vrcxLogo = new URL('../../../images/VRCX.png', import.meta.url).href;
+ 
+     const isEntryNotified = (entry) => checkEntryNotified(entry, notifiedMenus.value);
+@@ -322,7 +322,7 @@
+     };
+ 
+     const openGithub = () => {
+-        openExternalLink('https://github.com/vrcx-team/VRCX');
++        openExternalLink(links.github);
+     };
+ 
+     const handleSupportLink = (id) => {
+diff --git a/src/components/nav-menu/NavMenuFooter.vue b/src/components/nav-menu/NavMenuFooter.vue
+index a65d2a40ced65412d017f1fa3281993d35254afd..75ec213648489acb2890286596b0cf55b62b0c4f 100644
+--- a/src/components/nav-menu/NavMenuFooter.vue
++++ b/src/components/nav-menu/NavMenuFooter.vue
+@@ -23,9 +23,6 @@
+                         <DropdownMenuItem @click="emit('support-link', 'github')">
+                             <span>{{ t('nav_menu.github') }}</span>
+                         </DropdownMenuItem>
+-                        <DropdownMenuItem @click="emit('support-link', 'discord')">
+-                            <span>{{ t('nav_menu.discord') }}</span>
+-                        </DropdownMenuItem>
+                     </DropdownMenuContent>
+                 </DropdownMenu>
+             </SidebarMenuItem>
+@@ -55,7 +52,7 @@
+                                     type="button"
+                                     class="text-left text-sm font-medium truncate flex items-center gap-1 cursor-pointer"
+                                     @click="emit('open-github')">
+-                                    VRCX
++                                    VRCX Headless
+                                     <Heart class="text-primary fill-current stroke-none" />
+                                 </button>
+                                 <span class="text-xs text-muted-foreground">{{ version }}</span>
+diff --git a/src/shared/constants/link.js b/src/shared/constants/link.js
+index da2c272313e6a0885fef083c65f723d8480183ea..812ea51c90f71bb4c85a275a5280542979c17b22 100644
+--- a/src/shared/constants/link.js
++++ b/src/shared/constants/link.js
+@@ -2,8 +2,7 @@ const links = {
+     wiki: 'https://github.com/vrcx-team/VRCX/wiki',
+     troubleshootingAuthUserConnectionIssues:
+         'https://github.com/vrcx-team/VRCX/wiki/Troubleshooting#401-authuser--connection-issues',
+-    github: 'https://github.com/vrcx-team/VRCX',
+-    discord: 'https://vrcx.app/discord'
++    github: 'https://github.com/WentTheFox/VRCX-Headless'
+ };
+ 
+ export { links };

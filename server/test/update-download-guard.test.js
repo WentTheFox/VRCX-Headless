@@ -10,7 +10,7 @@ const {
     updateAssetSuffix,
     compareVersions,
     assertUpdateDownloadAllowed
-} = require('../../src-electron/updateDownloadGuard.js');
+} = require('../../vrcx/src-electron/updateDownloadGuard.js');
 
 const OWN = 'https://github.com/WentTheFox/VRCX-Headless/releases/download';
 const WIN_ASSET = `${OWN}/v20261114.14.0/VRCX_Headless_20261114.14.0_Setup_x64.win-x64.exe`;
@@ -150,14 +150,14 @@ describe('compareVersions', () => {
     });
 
     it("is the pre-window updater's comparison too", () => {
-        const updater = readFileSync(new URL('../../src-electron/forkUpdater.js', import.meta.url), 'utf8');
+        const updater = readFileSync(new URL('../../vrcx/src-electron/forkUpdater.js', import.meta.url), 'utf8');
         expect(updater).toContain('const compareForkVersions = compareVersions;');
     });
 });
 
 describe('DEFAULT_UPDATE_REPO', () => {
     it('matches the client link and the server default', () => {
-        const link = readFileSync(new URL('../../src/shared/constants/link.js', import.meta.url), 'utf8');
+        const link = readFileSync(new URL('../../vrcx/src/shared/constants/link.js', import.meta.url), 'utf8');
         expect(link).toContain(`github: 'https://github.com/${DEFAULT_UPDATE_REPO}'`);
         const release = readFileSync(new URL('../src/update-release.js', import.meta.url), 'utf8');
         expect(release).toContain(`const DEFAULT_FORK_REPO = '${DEFAULT_UPDATE_REPO}';`);

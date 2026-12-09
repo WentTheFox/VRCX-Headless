@@ -1,18 +1,20 @@
 # Headless VRCX server.
 #
 # Build context is the REPO ROOT, not server/, because the image needs both
-# `server/**` and the upstream data layer in `src/**`:
+# `server/**` and the upstream data layer in `vrcx/src/**`. vrcx/ must be
+# prepared first (the submodule, with the fork's patches and overlay applied):
+#   git submodule update --init && pnpm run vrcx:apply
 #   docker build -f server/Dockerfile -t vrcx-headless-server .
 #
-# Layout inside the image mirrors a dev checkout — /app/{node_modules,src,server}
-# — so Node resolves `src/**`'s bare imports upward into /app/node_modules
+# Layout inside the image mirrors a dev checkout — /app/{node_modules,vrcx/src,
+# server} — so Node resolves `vrcx/src/**`'s bare imports upward into /app/node_modules
 # exactly as it does locally, and server/hooks.mjs derives repoRoot from its own
 # location without any special casing. /app/build/html-web is the one addition
 # to that layout — the built browser client (see the "web client" stage below),
 # served by server/src/http-server.js at `/`.
 #
-# Dependencies come from server/package.json rather than the root manifest: the
-# root keeps everything in devDependencies, so `pnpm install --prod` there
+# Dependencies come from server/package.json rather than vrcx/package.json:
+# upstream keeps everything in devDependencies, so `pnpm install --prod` there
 # installs nothing while a plain `pnpm install` would drag in electron and
 # vite. Their versions come from the root pnpm-lock.yaml (server is a
 # workspace package). See server/scripts/check-deps.js for the drift guard
@@ -27,17 +29,18 @@ WORKDIR /app
 # `server` is a workspace package (pnpm-workspace.yaml), so the root lockfile
 # pins its dependencies: this installs exactly the versions CI tested,
 # instead of resolving server/package.json afresh on every build. pnpm also
-# installs the root's own few runtime dependencies (it always includes the
-# workspace root), and vue-router's optional build-tool peers, which the
-# lockfile records because the root has them. Not stripped: the image then
-# holds what the tests ran against.
+# installs vue-router's optional build-tool peers, which the lockfile records
+# because the vrcx package has them. Not stripped: the image then holds what
+# the tests ran against. vrcx/package.json is copied only so the workspace
+# matches the lockfile; its dependencies are not installed here.
 #
 # node-linker=hoisted gives a plain, npm-style node_modules at /app, which is
-# where `src/**`'s bare imports resolve to. Nothing may be nested under
+# where `vrcx/src/**`'s bare imports resolve to. Nothing may be nested under
 # server/node_modules (two versions of one package): the runtime stage copies
 # /app/node_modules only, so the check below fails the build instead.
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY server/package.json ./server/package.json
+COPY vrcx/package.json ./vrcx/package.json
 RUN pnpm install --prod --frozen-lockfile --filter ./server --config.node-linker=hoisted \
     && test ! -e server/node_modules
 
@@ -50,7 +53,7 @@ RUN pnpm install --prod --frozen-lockfile --filter ./server --config.node-linker
 # output is copied into the runtime stage below, so none of this stage's
 # devDependencies (vite, tailwind, vue-tsc, …) end up in the final image.
 #
-# This is the root package.json, not server/package.json — the frontend
+# This installs the vrcx workspace package, not just server/ — the frontend
 # build needs vite/tailwind/vue, all upstream devDependencies the server
 # itself has no use for (see the file-header comment on why the server has
 # its own, much smaller, manifest).
@@ -69,6 +72,8 @@ RUN corepack enable && corepack prepare pnpm@11.22.0 --activate
 
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY server/package.json ./server/package.json
+COPY vrcx/package.json ./vrcx/package.json
 # ELECTRON_SKIP_BINARY_DOWNLOAD, not --ignore-scripts: electron's own
 # node_modules/electron/install.js checks this env var and exits
 # immediately, skipping just its ~100MB platform binary download — more
@@ -81,35 +86,35 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 # default) — this env var just makes that approved run a no-op.
 ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1
 RUN pnpm install --frozen-lockfile
-# src/vite.config.js's PLATFORM=web branch still unconditionally imports
+# vrcx/src/vite.config.js's PLATFORM=web branch still unconditionally imports
 # client-desktop/aliases.js and server/vite-alias-plugin.js (→
 # server/aliases.js) at module scope, even though neither's content is used
 # for this platform — so all four of these need to be present, not just
-# client-web/ and src/. It also unconditionally reads the repo-root
-# Version file (for the compile-time VERSION define, real for every
-# platform, not just Electron) — found by an actual CI build failing on
-# exactly this ENOENT, not predicted.
-COPY src ./src
+# client-web/ and vrcx/src/. It also unconditionally reads vrcx/Version (for
+# the compile-time VERSION define, real for every platform, not just
+# Electron) — found by an actual CI build failing on exactly this ENOENT,
+# not predicted.
+COPY vrcx/src ./vrcx/src
+COPY vrcx/Version ./vrcx/Version
 COPY client-web ./client-web
 COPY client-desktop ./client-desktop
 COPY server ./server
-COPY Version ./Version
 # ChangelogDialog.vue imports these with `?raw`; .dockerignore re-includes them.
 COPY CHANGELOG.md UPSTREAM_CHANGELOG.md ./
 # Three onboarding/nav components (src/components/onboarding/*.vue,
-# src/components/nav-menu/NavMenu.vue) import the VRCX logo from the
-# repo-root images/ directory via a relative `../../../images/VRCX.png` —
-# also found by an actual CI build failing, not predicted.
-COPY images ./images
-# build-scripts/generate-third-party-licenses.js (pnpm run build:licenses,
-# chained by prod-web below) is PLATFORM-aware as of this fork (see its own
-# top-of-file comment): under PLATFORM=web it writes to build/html-web
-# (matching vite's own outDir for this platform) and skips scanning
-# Dotnet/** entirely, since none of that ships to a browser — so unlike an
-# earlier version of this stage, Dotnet/** genuinely never needs to be in
-# this build context at all.
-COPY build-scripts ./build-scripts
-RUN pnpm run prod-web
+# src/components/nav-menu/NavMenu.vue) import the VRCX logo from
+# vrcx/images/ via a relative `../../../images/VRCX.png` — also found by an
+# actual CI build failing, not predicted.
+COPY vrcx/images ./vrcx/images
+# build-scripts/generate-third-party-licenses.js (chained by build-web below)
+# is PLATFORM-aware as of this fork (see its own top-of-file comment): under
+# PLATFORM=web it reads and writes build/html-web (vite's outDir for this
+# platform, at the repository root since client-web/ is the Vite root) and
+# skips scanning Dotnet/** entirely, since none of that ships to a browser.
+COPY vrcx/build-scripts ./vrcx/build-scripts
+# build-web, not prod-web: prod-web first checks vrcx/ against the patches,
+# which needs git and is the CI step's job before this build.
+RUN pnpm run build-web
 
 # ---- runtime ----------------------------------------------------------------
 FROM node:24-alpine AS runtime
@@ -133,8 +138,8 @@ WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY server/package.json ./package.json
 COPY server ./server
-COPY src ./src
-COPY Version ./Version
+COPY vrcx/src ./vrcx/src
+COPY vrcx/Version ./vrcx/Version
 COPY --from=webclient /app/build/html-web ./build/html-web
 
 # The database lives on a volume so it survives image upgrades. VRCX_DATA_DIR

@@ -7,10 +7,10 @@
  *
  * The tab title is deliberately left alone.
  */
-import { trayDotIconName } from '../../src/shared/utils/trayDot.js';
+import { trayDotIconName } from '../../vrcx/src/shared/utils/trayDot.js';
 
 // Lazy: only the variants actually used are fetched.
-const icons = import.meta.glob('../../images/VRCX*.png', { query: '?url', import: 'default' });
+const icons = import.meta.glob('../../vrcx/images/VRCX*.png', { query: '?url', import: 'default' });
 
 let latest = 0;
 
@@ -32,7 +32,8 @@ function getIconLink() {
 export async function setFaviconDot(color) {
     const resolved = color === true ? 'red' : typeof color === 'string' ? color : null;
     const ticket = ++latest;
-    const load = icons[`../../images/${trayDotIconName(resolved)}.png`] ?? icons['../../images/VRCX_notify.png'];
+    const load =
+        icons[`../../vrcx/images/${trayDotIconName(resolved)}.png`] ?? icons['../../vrcx/images/VRCX_notify.png'];
     let url;
     try {
         url = await load();

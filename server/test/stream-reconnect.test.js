@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('../../src/services/websocket.js', () => ({ initWebsocket: vi.fn() }));
-vi.mock('../../src/services/watchState.js', () => ({
+vi.mock('../../vrcx/src/services/websocket.js', () => ({ initWebsocket: vi.fn() }));
+vi.mock('../../vrcx/src/services/watchState.js', () => ({
     watchState: { isLoggedIn: true, isFriendsLoaded: true }
 }));
 

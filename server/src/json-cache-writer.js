@@ -14,7 +14,7 @@
  * burst at boot. Writes to one table are queued, so two overlapping writes for
  * one id cannot each merge over a stale copy.
  */
-import sqliteService from '../../src/services/sqlite.js';
+import sqliteService from '../../vrcx/src/services/sqlite.js';
 import { log } from './log.js';
 
 /** Items read, merged and written per statement, with a yield before each. */

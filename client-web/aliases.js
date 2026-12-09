@@ -20,14 +20,14 @@ export const clientWebAliases = {
     // window.SQLite binding no browser has. Aliasing the barrel (not
     // sqlite.js itself) keeps every database/*.js submodule out of the
     // client bundle too — they're only reachable through this file.
-    'src/services/database/index.js': 'client-web/shims/database.js',
+    'vrcx/src/services/database/index.js': 'client-web/shims/database.js',
 
     // Same story, one layer down: config.js also bottoms out in sqlite.js.
-    'src/services/config.js': 'client-web/shims/config.js',
+    'vrcx/src/services/config.js': 'client-web/shims/config.js',
 
     // The seam table already prescribes this: "no-op store" — the server's
     // `serve` command runs the one real 1Hz daemon loop; a second one
     // ticking in every browser tab would just be redundant duplicate
     // polling.
-    'src/stores/updateLoop.js': 'client-web/shims/update-loop.js'
+    'vrcx/src/stores/updateLoop.js': 'client-web/shims/update-loop.js'
 };

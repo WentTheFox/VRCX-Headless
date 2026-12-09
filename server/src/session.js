@@ -20,8 +20,8 @@
  */
 import { watch } from 'vue';
 
-import { watchState } from '../../src/services/watchState.js';
-import { wsState } from '../../src/services/websocket.js';
+import { watchState } from '../../vrcx/src/services/watchState.js';
+import { wsState } from '../../vrcx/src/services/websocket.js';
 import { log } from './log.js';
 
 /**
@@ -54,7 +54,7 @@ function waitUntil(predicate, timeoutMs, timeoutMessage) {
  * 2FA over stdin. Resolves once `watchState.isLoggedIn` actually flips, not
  * when `login()`'s own promise settles (see file header).
  *
- * @param {ReturnType<typeof import('../../src/stores/index.js').createGlobalStores>} stores
+ * @param {ReturnType<typeof import('../../vrcx/src/stores/index.js').createGlobalStores>} stores
  * @param {{ username: string; password: string; endpoint?: string; websocket?: string }} params
  * @param {{ timeoutMs?: number }} [options] `timeoutMs` needs to cover
  *   interactive 2FA entry, not just network latency — defaults to 2 minutes.
@@ -88,7 +88,7 @@ export async function loginWithCredentials(
  * rejecting when there is nothing to restore — "not logged in" is an
  * expected outcome here, not a failure.
  *
- * @param {ReturnType<typeof import('../../src/stores/index.js').createGlobalStores>} stores
+ * @param {ReturnType<typeof import('../../vrcx/src/stores/index.js').createGlobalStores>} stores
  * @param {{ timeoutMs?: number }} [options]
  * @returns {Promise<any | null>}
  */
@@ -109,7 +109,7 @@ export async function restoreSession(stores, { timeoutMs = 30_000 } = {}) {
  * user), and would be a silent no-op through it. Running the `logout`
  * command *is* the confirmation.
  *
- * @param {ReturnType<typeof import('../../src/stores/index.js').createGlobalStores>} stores
+ * @param {ReturnType<typeof import('../../vrcx/src/stores/index.js').createGlobalStores>} stores
  */
 export async function logoutSession(stores) {
     await stores.auth.handleLogoutEvent();
@@ -176,7 +176,7 @@ const RETRY_STEADY_STATE_MS = 5 * 60_000;
  * something retrying can fix, and retrying forever for an install that
  * was simply never logged in would just be background noise.
  *
- * @param {ReturnType<typeof import('../../src/stores/index.js').createGlobalStores>} stores
+ * @param {ReturnType<typeof import('../../vrcx/src/stores/index.js').createGlobalStores>} stores
  * @param {import('./db.js').DatabaseHandle} handle
  * @param {object} [options] Test seams only — `serve` never passes this.
  *   Same "default parameter as injection point" pattern as
@@ -277,7 +277,7 @@ export async function scheduleSessionRestoreRetries(
  * command is a separate process — so every in-process logout is treated as
  * involuntary.
  *
- * @param {ReturnType<typeof import('../../src/stores/index.js').createGlobalStores>} stores
+ * @param {ReturnType<typeof import('../../vrcx/src/stores/index.js').createGlobalStores>} stores
  * @param {import('./db.js').DatabaseHandle} handle
  * @param {object} [options] Test seams only.
  * @param {typeof scheduleSessionRestoreRetries} [options.scheduleFn]

@@ -1,6 +1,6 @@
 name: Install dependencies
 description: >-
-  `pnpm install --frozen-lockfile` with retries, after restoring the caches of
+  Prepares vrcx/ (prepare-vrcx), then `pnpm install --frozen-lockfile` with retries, after restoring the caches of
   the binaries that install and packaging otherwise re-download from GitHub on
   every run. The pnpm package store itself is cached by setup-node's
   `cache: pnpm`, which must run before this action (as must
@@ -24,6 +24,10 @@ inputs:
 runs:
   using: composite
   steps:
+    # vrcx/package.json (upstream's, with the fork's patch) is a workspace
+    # package, so vrcx/ must be prepared before pnpm can install.
+    - uses: ./.github/actions/prepare-vrcx
+
     # Electron's own binary (downloaded by its postinstall, from GitHub
     # releases) and electron-builder's tool downloads (winCodeSign, NSIS,
     # AppImage tooling, also from GitHub). Both have failed with transient

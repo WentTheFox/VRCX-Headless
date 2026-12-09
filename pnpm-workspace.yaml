@@ -1,12 +1,33 @@
 # pnpm config lives here (not .npmrc) since pnpm 10+ consolidated it.
 #
-# `server` is a workspace package so pnpm-lock.yaml pins its dependencies
-# too: the server image installs them from this lockfile
-# (`--frozen-lockfile --filter ./server`, see server/Dockerfile), the same
-# versions CI tests with. Before, the image resolved server/package.json
-# afresh on every build.
+# Two workspace packages: `vrcx` (upstream's app, from the submodule with the
+# fork's patches applied: its package.json is patched by
+# patches/build-and-packaging/package-json-fork-identity.patch) and `server`.
+# One lockfile pins both, so the server image installs exactly what CI tests
+# (`--frozen-lockfile --filter ./server`, see server/Dockerfile).
 packages:
+  - vrcx
   - server
+
+# Fork code outside vrcx/ (client-web/, client-desktop/, server/'s Vitest
+# config, scripts/) imports upstream's dependencies (vue, pinia, vitest, …)
+# and runs their binaries from the repository root. Hoisting every package to
+# the root node_modules lets Node's lookup find them from there, the way it did
+# when upstream's package.json was the root one.
+publicHoistPattern:
+  - '*'
+
+# Was upstream's npm-style `overrides` in package.json, which pnpm only reads
+# from the workspace root.
+overrides:
+  brace-expansion: '>=5.0.9'
+  fast-uri: '>=3.1.5'
+  js-cookie: '>=3.0.7'
+  js-yaml: '>=4.3.1'
+  nanoid: '>=3.3.17'
+  postcss: '>8.5.22'
+  tmp: '>=0.2.6'
+  yauzl: '>=3.3.1'
 
 # minimumReleaseAge: supply-chain hardening. A compromised maintainer
 # account publishing a malicious version is typically caught and unpublished

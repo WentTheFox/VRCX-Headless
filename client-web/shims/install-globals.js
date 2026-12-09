@@ -16,7 +16,7 @@
  * unconditional call site — left unset on purpose rather than
  * stubbed speculatively.
  */
-import { installUnhandledRejectionReporting } from '../../src/shared/utils/unhandledRejectionReporting.js';
+import { installUnhandledRejectionReporting } from '../../vrcx/src/shared/utils/unhandledRejectionReporting.js';
 import { appApiTarget } from './app-api.js';
 import { assetBundleManagerTarget } from './asset-bundle-manager.js';
 import { entityCacheTarget } from './entity-cache-target.js';

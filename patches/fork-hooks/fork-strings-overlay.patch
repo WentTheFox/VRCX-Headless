@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Load the fork's English strings over upstream's
+
+The fork's strings live in its own src/localization/fork/en.json, laid over
+English at load time, so upstream's locale files stay untouched and other
+locales fall back to English for fork keys. The server's i18n shim merges the
+same overlay.
+
+src/localization/index.js and i18n.js are imported by many modules; aliasing
+either would replace upstream's loader wholesale.
+
+Patch-Topic: fork-hooks
+Patch-Name: fork-strings-overlay
+---
+ src/plugins/i18n.js | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/src/plugins/i18n.js b/src/plugins/i18n.js
+index ecc1eacf74a1351fd443f93946581067839f77c8..f7140121b97e5ffc27586853f58dc03e2e780816 100644
+--- a/src/plugins/i18n.js
++++ b/src/plugins/i18n.js
+@@ -1,6 +1,7 @@
+ import { createI18n } from 'vue-i18n';
+ 
+ import { getLocalizedStrings } from '../localization';
++import { withForkStrings } from '../localization/fork'; // fork
+ 
+ const FALLBACK_LOCALE = 'en';
+ 
+@@ -19,7 +20,7 @@ async function loadLocalizedStrings(code) {
+ 
+     for (const locale of localesToLoad) {
+         const messages = await getLocalizedStrings(locale);
+-        i18n.global.setLocaleMessage(locale, messages);
++        i18n.global.setLocaleMessage(locale, withForkStrings(locale, messages));
+     }
+ }
+ 

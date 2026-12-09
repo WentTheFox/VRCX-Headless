@@ -1,0 +1,720 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Per-type colours for the tray, favicon and in-app dots
+
+notifyMenu takes the notification type, and the tray icon, the web client's
+favicon and the in-app nav and bell dots take their colour from the user's
+rules (src/shared/utils/trayDot.js, settings under Interface). Update dots
+stay red. On sync, trayDot.test.js fails when upstream adds a notification
+type that isn't registered, and trayDotCallSites.test.js when a new
+notifyMenu( call omits the type.
+
+Patch-Topic: notifications
+Patch-Name: notification-dot-colours
+---
+ electron-builder.config.js                    |  2 +
+ src-electron/main.js                          | 64 ++++++++-----
+ src-electron/preload.js                       |  2 +-
+ src/components/nav-menu/NavMenu.vue           | 33 ++++---
+ src/components/nav-menu/NavMenuFolderItem.vue | 24 ++---
+ .../__tests__/NavMenuFolderItem.test.js       |  8 +-
+ src/components/nav-menu/navMenuUtils.js       | 20 +++--
+ .../friendRelationshipCoordinator.js          |  8 +-
+ src/services/websocket.js                     |  2 +-
+ src/stores/instance.js                        |  2 +-
+ src/stores/notification/index.js              |  4 +-
+ src/stores/ui.js                              | 89 +++++++++++++++----
+ src/types/globals.d.ts                        |  4 +-
+ .../Settings/components/Tabs/InterfaceTab.vue |  3 +
+ src/views/Sidebar/Sidebar.vue                 | 31 ++++++-
+ src/views/Sidebar/__tests__/Sidebar.test.js   |  5 ++
+ 16 files changed, 214 insertions(+), 87 deletions(-)
+
+diff --git a/electron-builder.config.js b/electron-builder.config.js
+index ee56b4216d1cfd1662e76961289ff756909fa721..5968e98482fe6b6fbb6bd5ed8d3f9ff856d99041 100644
+--- a/electron-builder.config.js
++++ b/electron-builder.config.js
+@@ -28,6 +28,8 @@ module.exports = {
+         'images/VRCX.ico',
+         'images/VRCX_notify.png',
+         'images/VRCX_notify.ico',
++        'images/VRCX_notify_*.png',
++        'images/VRCX_notify_*.ico',
+         'Version',
+         'src-electron/libs/linux/libopenvr_api.so',
+         '.no-updater'
+diff --git a/src-electron/main.js b/src-electron/main.js
+index 7c0cb58a4d82833dab7f648fb72e83f48713d25f..4b602d3d06dbe0255603937bbed686cdc41e21f8 100644
+--- a/src-electron/main.js
++++ b/src-electron/main.js
+@@ -78,8 +78,8 @@ let tray = null;
+ /** @type {Electron.NativeImage | string} */
+ let trayIcon = null;
+ 
+-/** @type {Electron.NativeImage | string} */
+-let trayIconNotify = null;
++/** @type {Map<string, Electron.NativeImage | string>} */
++const trayIconCache = new Map();
+ 
+ // Get launch arguments
+ let appImagePath = process.env.APPIMAGE;
+@@ -454,8 +454,8 @@ ipcMain.handle('app:getCanSelfUpdate', () => {
+     return false;
+ });
+ 
+-ipcMain.handle('app:setTrayIconNotification', (_event, notify) => {
+-    setTrayIconNotification(notify);
++ipcMain.handle('app:setTrayIconNotification', (_event, color) => {
++    setTrayIconNotification(color);
+ });
+ 
+ function tryRelaunchWithArgs(args) {
+@@ -851,23 +851,41 @@ function destroyTray() {
+     }
+ }
+ 
+-function createTray() {
+-    if (process.platform === 'darwin') {
+-        const image = nativeImage.createFromPath(path.join(rootDir, 'images/VRCX.png'));
+-        trayIcon = image.resize({ width: 16, height: 16 });
+-
+-        const imageNotify = nativeImage.createFromPath(path.join(rootDir, 'images/VRCX_notify.png'));
+-        trayIconNotify = imageNotify.resize({ width: 16, height: 16 });
+-    } else if (process.platform === 'linux') {
+-        const image = nativeImage.createFromPath(path.join(rootDir, 'images/VRCX.png'));
+-        trayIcon = image.resize({ width: 64, height: 64 });
+-
+-        const imageNotify = nativeImage.createFromPath(path.join(rootDir, 'images/VRCX_notify.png'));
+-        trayIconNotify = imageNotify.resize({ width: 64, height: 64 });
++/**
++ * Tray icon for a dot color (`null` = no dot). Colors come from the renderer's
++ * tray dot rules (`src/shared/constants/trayDot.js`); `red` is the original
++ * `VRCX_notify.*`, the rest are `VRCX_notify_<color>.*`
++ * (`scripts/generate-tray-icons.sh`).
++ *
++ * @param {string | null} color
++ */
++function getTrayIconForColor(color) {
++    const base = !color ? 'VRCX' : color === 'red' ? 'VRCX_notify' : `VRCX_notify_${color}`;
++    if (!/^[A-Za-z_]+$/.test(base)) {
++        return trayIcon;
++    }
++    const cached = trayIconCache.get(base);
++    if (cached) {
++        return cached;
++    }
++    let icon;
++    if (process.platform === 'win32') {
++        icon = path.join(rootDir, `images/${base}.ico`);
+     } else {
+-        trayIcon = path.join(rootDir, 'images/VRCX.ico');
+-        trayIconNotify = path.join(rootDir, 'images/VRCX_notify.ico');
++        const size = process.platform === 'darwin' ? 16 : 64;
++        const image = nativeImage.createFromPath(path.join(rootDir, `images/${base}.png`));
++        if (image.isEmpty()) {
++            // Unknown color / missing asset: better the plain red dot than no icon.
++            return base === 'VRCX' ? trayIcon : getTrayIconForColor('red');
++        }
++        icon = image.resize({ width: size, height: size });
+     }
++    trayIconCache.set(base, icon);
++    return icon;
++}
++
++function createTray() {
++    trayIcon = getTrayIconForColor(null);
+     tray = new Tray(trayIcon);
+     const contextMenu = Menu.buildFromTemplate([
+         {
+@@ -902,11 +920,13 @@ function createTray() {
+ }
+ 
+ /**
+- * @param {Boolean} notify
++ * @param {string | boolean | null} color Dot color name, `null`/`false` for no
++ *   dot. `true` is the pre-color-rules protocol and means red.
+  */
+-function setTrayIconNotification(notify) {
++function setTrayIconNotification(color) {
+     if (tray) {
+-        tray.setImage(notify ? trayIconNotify : trayIcon);
++        const resolved = color === true ? 'red' : typeof color === 'string' ? color : null;
++        tray.setImage(getTrayIconForColor(resolved));
+     }
+ }
+ 
+diff --git a/src-electron/preload.js b/src-electron/preload.js
+index 651650dc9438c18c0288769a37e2004fdf0a474a..fd7fae4d1eac1886ffceeeff2b08b4cc4624a337 100644
+--- a/src-electron/preload.js
++++ b/src-electron/preload.js
+@@ -82,7 +82,7 @@ contextBridge.exposeInMainWorld('electron', {
+     getClipboardText: () => ipcRenderer.invoke('app:getClipboardText'),
+     getNoUpdater: () => ipcRenderer.invoke('app:getNoUpdater'),
+     getCanSelfUpdate: () => ipcRenderer.invoke('app:getCanSelfUpdate'),
+-    setTrayIconNotification: (notify) => ipcRenderer.invoke('app:setTrayIconNotification', notify),
++    setTrayIconNotification: (color) => ipcRenderer.invoke('app:setTrayIconNotification', color),
+     flashWindow: () => ipcRenderer.invoke('app:flashWindow'),
+     setThemeSource: (source) => ipcRenderer.invoke('app:setThemeSource', source),
+     onSystemThemeChanged: (callback) => registerManagedListener('systemThemeChanged', callback),
+diff --git a/src/components/nav-menu/NavMenu.vue b/src/components/nav-menu/NavMenu.vue
+index 92e2c916234a3c8fa82ce66080f8ad543729de81..34a8d21530ddd2400460c7b7d9610de3e12a418f 100644
+--- a/src/components/nav-menu/NavMenu.vue
++++ b/src/components/nav-menu/NavMenu.vue
+@@ -34,9 +34,10 @@
+                                                         :class="item.icon"
+                                                         class="inline-flex size-6 items-center justify-center text-lg relative">
+                                                         <span
+-                                                            v-if="isNavItemNotified(item)"
+-                                                            class="notify-dot-not-collapsed bg-red-500"
++                                                            v-if="navItemDotColor(item)"
++                                                            class="notify-dot-not-collapsed"
+                                                             :class="{ '-right-1!': isCollapsed }"
++                                                            :style="{ backgroundColor: navItemDotColor(item) }"
+                                                             aria-hidden="true"></span>
+                                                     </i>
+                                                     <span v-show="!isCollapsed">{{
+@@ -86,8 +87,8 @@
+                                         :active-menu-index="activeMenuIndex"
+                                         :collapsed-dropdown-open-id="collapsedDropdownOpenId"
+                                         :has-notifications="hasNotifications"
+-                                        :is-entry-notified="isEntryNotified"
+-                                        :is-nav-item-notified="isNavItemNotified"
++                                        :entry-dot-color="entryDotColor"
++                                        :nav-item-dot-color="navItemDotColor"
+                                         :is-dashboard-item="isDashboardItem"
+                                         :is-tool-item="isToolItem"
+                                         @collapsed-dropdown-open-change="handleCollapsedDropdownOpenChange"
+@@ -198,7 +199,7 @@
+         useUiStore,
+         useVRCXUpdaterStore
+     } from '../../stores';
+-    import { isEntryNotified as checkEntryNotified } from './navMenuUtils';
++    import { getEntryNotifiedMenus } from './navMenuUtils';
+     import { DASHBOARD_NAV_KEY_PREFIX, links } from '../../shared/constants';
+     import { openExternalLink } from '../../shared/utils';
+ 
+@@ -285,7 +286,11 @@
+     const version = computed(() => currentVersion.value?.split('VRCX ')?.[1] || '-');
+     const vrcxLogo = new URL('../../../images/VRCX.png', import.meta.url).href;
+ 
+-    const isEntryNotified = (entry) => checkEntryNotified(entry, notifiedMenus.value);
++    /** Dot color per the tray dot rules, or null for no dot. */
++    const entryDotColor = (entry) => {
++        const menus = getEntryNotifiedMenus(entry, notifiedMenus.value);
++        return menus.length ? uiStore.getMenuDotColor(menus) : null;
++    };
+ 
+     const getItemTooltip = (item) => {
+         const label = item.titleIsCustom ? item.title : t(item.title || '');
+@@ -300,17 +305,21 @@
+             ]);
+     };
+ 
+-    const isNavItemNotified = (item) => {
++    /** Same, for a top-level item: its own menu key plus all its children's. */
++    const navItemDotColor = (item) => {
+         if (!item) {
+-            return false;
++            return null;
+         }
++        const menus = new Set();
+         if (notifiedMenus.value.includes(item.index)) {
+-            return true;
++            menus.add(item.index);
+         }
+-        if (item.children?.length) {
+-            return item.children.some((entry) => isEntryNotified(entry));
++        for (const entry of item.children ?? []) {
++            for (const menu of getEntryNotifiedMenus(entry, notifiedMenus.value)) {
++                menus.add(menu);
++            }
+         }
+-        return false;
++        return menus.size ? uiStore.getMenuDotColor(menus) : null;
+     };
+ 
+     const handleSettingsClick = () => {
+diff --git a/src/components/nav-menu/NavMenuFolderItem.vue b/src/components/nav-menu/NavMenuFolderItem.vue
+index 4d1a08e36dcf34676fb8bcc98617d4281085bbcc..1cc38372ec5de13b9509b8aef75e8b2d562c99a1 100644
+--- a/src/components/nav-menu/NavMenuFolderItem.vue
++++ b/src/components/nav-menu/NavMenuFolderItem.vue
+@@ -15,8 +15,9 @@
+                                     :class="item.icon"
+                                     class="inline-flex size-6 items-center justify-center text-lg relative"
+                                     ><span
+-                                        v-if="isNavItemNotified(item)"
+-                                        class="notify-dot bg-red-500 -right-1!"
++                                        v-if="navItemDotColor(item)"
++                                        class="notify-dot -right-1!"
++                                        :style="{ backgroundColor: navItemDotColor(item) }"
+                                         aria-hidden="true"></span
+                                 ></i>
+                                 <span v-show="!isCollapsed">{{
+@@ -34,8 +35,9 @@
+                                     :class="entry.icon"
+                                     class="inline-flex size-4 items-center justify-center text-base relative"
+                                     ><span
+-                                        v-if="isEntryNotified(entry)"
+-                                        class="notify-dot bg-red-500 -right-1! top-0.5!"
++                                        v-if="entryDotColor(entry)"
++                                        class="notify-dot -right-1! top-0.5!"
++                                        :style="{ backgroundColor: entryDotColor(entry) }"
+                                         aria-hidden="true"></span
+                                 ></i>
+                                 <span v-if="entry.titleIsCustom">{{ entry.label }}</span>
+@@ -57,8 +59,9 @@
+                                         :class="item.icon"
+                                         class="inline-flex size-6 items-center justify-center text-lg relative"
+                                         ><span
+-                                            v-if="isNavItemNotified(item)"
+-                                            class="notify-dot bg-red-500"
++                                            v-if="navItemDotColor(item)"
++                                            class="notify-dot"
++                                            :style="{ backgroundColor: navItemDotColor(item) }"
+                                             aria-hidden="true"></span
+                                     ></i>
+                                     <span v-show="!isCollapsed">{{
+@@ -84,8 +87,9 @@
+                                                         :class="entry.icon"
+                                                         class="inline-flex size-5 items-center justify-center text-base relative"
+                                                         ><span
+-                                                            v-if="isEntryNotified(entry)"
+-                                                            class="notify-dot bg-red-500 -right-0.5!"
++                                                            v-if="entryDotColor(entry)"
++                                                            class="notify-dot -right-0.5!"
++                                                            :style="{ backgroundColor: entryDotColor(entry) }"
+                                                             aria-hidden="true"></span
+                                                     ></i>
+                                                     <span v-if="entry.titleIsCustom">{{ entry.label }}</span>
+@@ -188,11 +192,11 @@
+             type: Boolean,
+             default: false
+         },
+-        isEntryNotified: {
++        entryDotColor: {
+             type: Function,
+             required: true
+         },
+-        isNavItemNotified: {
++        navItemDotColor: {
+             type: Function,
+             required: true
+         },
+diff --git a/src/components/nav-menu/__tests__/NavMenuFolderItem.test.js b/src/components/nav-menu/__tests__/NavMenuFolderItem.test.js
+index bfa13979f54e0c8171d62eb5b7730a4bab9babb0..131a350128b4d87f2fb94facc5a80a120f46cb71 100644
+--- a/src/components/nav-menu/__tests__/NavMenuFolderItem.test.js
++++ b/src/components/nav-menu/__tests__/NavMenuFolderItem.test.js
+@@ -80,8 +80,8 @@ describe('NavMenuFolderItem', () => {
+                 activeMenuIndex: '',
+                 collapsedDropdownOpenId: null,
+                 hasNotifications: false,
+-                isEntryNotified: () => false,
+-                isNavItemNotified: () => false,
++                entryDotColor: () => null,
++                navItemDotColor: () => null,
+                 isDashboardItem: () => false,
+                 isToolItem: () => false
+             }
+@@ -100,8 +100,8 @@ describe('NavMenuFolderItem', () => {
+                 activeMenuIndex: '',
+                 collapsedDropdownOpenId: null,
+                 hasNotifications: false,
+-                isEntryNotified: () => false,
+-                isNavItemNotified: () => false,
++                entryDotColor: () => null,
++                navItemDotColor: () => null,
+                 isDashboardItem: () => false,
+                 isToolItem: () => false
+             }
+diff --git a/src/components/nav-menu/navMenuUtils.js b/src/components/nav-menu/navMenuUtils.js
+index d837200c9e9292d6735f265bf334f5c28b5e3095..9434218ddb163b10537ebed3f3e051af0dab3d95 100644
+--- a/src/components/nav-menu/navMenuUtils.js
++++ b/src/components/nav-menu/navMenuUtils.js
+@@ -167,8 +167,19 @@ export function getFirstNavRoute(layout, definitionMap) {
+  * @returns {boolean}
+  */
+ export function isEntryNotified(entry, notifiedMenus) {
+-    if (!entry) {
+-        return false;
++    return getEntryNotifiedMenus(entry, notifiedMenus).length > 0;
++}
++
++/**
++ * The notified menu keys that apply to a navigation entry.
++ *
++ * @param {object} entry - Navigation entry object
++ * @param {string[]} notifiedMenus - List of menu keys with notifications
++ * @returns {string[]}
++ */
++export function getEntryNotifiedMenus(entry, notifiedMenus) {
++    if (!entry || !Array.isArray(notifiedMenus)) {
++        return [];
+     }
+     const targets = [];
+     if (entry.index) {
+@@ -183,8 +194,5 @@ export function isEntryNotified(entry, notifiedMenus) {
+             targets.push(lastSegment);
+         }
+     }
+-    if (!Array.isArray(notifiedMenus)) {
+-        return false;
+-    }
+-    return targets.some((key) => notifiedMenus.includes(key));
++    return targets.filter((key, i) => targets.indexOf(key) === i && notifiedMenus.includes(key));
+ }
+diff --git a/src/coordinators/friendRelationshipCoordinator.js b/src/coordinators/friendRelationshipCoordinator.js
+index 9046428f132ca08393fee252584679a3c27b725b..1310861b68fe12e7d4945f7c5abf07aaa73aef82 100644
+--- a/src/coordinators/friendRelationshipCoordinator.js
++++ b/src/coordinators/friendRelationshipCoordinator.js
+@@ -151,7 +151,7 @@ export function addFriendship(id) {
+                 };
+                 friendLog.set(id, friendLogCurrent);
+                 database.setFriendLogCurrent(friendLogCurrent);
+-                uiStore.notifyMenu('friend-log');
++                uiStore.notifyMenu('friend-log', 'Friend');
+                 deleteFriendRequest(id);
+                 userRequest
+                     .getUser({
+@@ -212,7 +212,7 @@ export function updateFriendship(ref) {
+             friendLog.set(ref.id, friendLogCurrent);
+             database.setFriendLogCurrent(friendLogCurrent);
+             ctx.displayName = ref.displayName;
+-            uiStore.notifyMenu('friend-log');
++            uiStore.notifyMenu('friend-log', 'DisplayName');
+         }
+     }
+     if (ref.$trustLevel && ctx.trustLevel && ctx.trustLevel !== ref.$trustLevel) {
+@@ -251,7 +251,7 @@ export function updateFriendship(ref) {
+         };
+         friendLog.set(ref.id, friendLogCurrent2);
+         database.setFriendLogCurrent(friendLogCurrent2);
+-        uiStore.notifyMenu('friend-log');
++        uiStore.notifyMenu('friend-log', 'TrustLevel');
+     }
+     ctx.trustLevel = ref.$trustLevel;
+ }
+@@ -372,7 +372,7 @@ export function runDeleteFriendshipFlow(id, { nowIso = () => new Date().toJSON()
+                 database.deleteFriendLogCurrent(id);
+                 handleFavoriteDelete(id);
+                 if (!appearanceSettingsStore.hideUnfriends) {
+-                    uiStore.notifyMenu('friend-log');
++                    uiStore.notifyMenu('friend-log', 'Unfriend');
+                 }
+                 friendStore.deleteFriend(id);
+                 removeFriendSearchIndex(id);
+diff --git a/src/services/websocket.js b/src/services/websocket.js
+index 211881781bd5e77252fa8c6cf31949a30706dafa..fcf3cf854103128d7594f978404c8f37356ec73b 100644
+--- a/src/services/websocket.js
++++ b/src/services/websocket.js
+@@ -531,7 +531,7 @@ function handlePipeline(args) {
+                 notificationStore.notificationTable.filters[0].value.length === 0 ||
+                 notificationStore.notificationTable.filters[0].value.includes(noty.type)
+             ) {
+-                uiStore.notifyMenu('notification');
++                uiStore.notifyMenu('notification', noty.type);
+             }
+             notificationStore.queueNotificationNoty(noty);
+             notificationStore.appendNotificationTableEntry(noty);
+diff --git a/src/stores/instance.js b/src/stores/instance.js
+index 740f46294074812c7a1dba81280b2d296574b804..d8f14ba4f52639c446f5bf236f68b5159cc80cbb 100644
+--- a/src/stores/instance.js
++++ b/src/stores/instance.js
+@@ -1127,7 +1127,7 @@ export const useInstanceStore = defineStore('Instance', () => {
+             notificationStore.notificationTable.filters[0].value.length === 0 ||
+             notificationStore.notificationTable.filters[0].value.includes(noty.type)
+         ) {
+-            uiStore.notifyMenu('notification');
++            uiStore.notifyMenu('notification', noty.type);
+         }
+         notificationStore.queueNotificationNoty(noty);
+         sharedFeedStore.addEntry(noty);
+diff --git a/src/stores/notification/index.js b/src/stores/notification/index.js
+index 23bf4556af6368c9e44dde989e2f3cbccbb1bbe0..1669043336d70dd4d6a29a0065a6e6c2a931576f 100644
+--- a/src/stores/notification/index.js
++++ b/src/stores/notification/index.js
+@@ -234,7 +234,7 @@ export const useNotificationStore = defineStore('Notification', () => {
+                 sharedFeedStore.addEntry(ref);
+             }
+             if (matchesNotificationTypeFilter && !isExcludedType) {
+-                uiStore.notifyMenu('notification');
++                uiStore.notifyMenu('notification', ref.type);
+             }
+         }
+         notificationTable.value.data.push(ref);
+@@ -630,7 +630,7 @@ export const useNotificationStore = defineStore('Notification', () => {
+             notificationTable.value.filters[0].value.length === 0 ||
+             notificationTable.value.filters[0].value.includes(ref.type);
+         if (isNotificationInitReady && matchesNotificationTypeFilter) {
+-            uiStore.notifyMenu('notification');
++            uiStore.notifyMenu('notification', ref.type);
+         }
+         database.addNotificationV2ToDatabase(ref);
+         notificationTable.value.data.push(ref);
+diff --git a/src/stores/ui.js b/src/stores/ui.js
+index 67d3d054fae43ad443889c6c53eff7261b3ef333..8519e42e611fda51258affb3e719a144629e49ed 100644
+--- a/src/stores/ui.js
++++ b/src/stores/ui.js
+@@ -7,6 +7,8 @@ import { useRouter } from 'vue-router';
+ import { AppDebug } from '../services/appConfig';
+ import { refreshCustomCss } from '../shared/utils/base/ui';
+ import { updateLocalizedStrings } from '../plugins/i18n';
++import { TRAY_DOT_SWATCHES } from '../shared/constants/trayDot';
++import { createTrayDotController, resolveTrayDotColor } from '../shared/utils/trayDot';
+ import { useAppearanceSettingsStore } from './settings/appearance';
+ import { useAvatarStore } from './avatar';
+ import { useGroupStore } from './group';
+@@ -22,6 +24,7 @@ import { showUserDialog } from '../coordinators/userCoordinator';
+ import { useInstanceStore } from './instance';
+ import { useNotificationStore } from './notification';
+ import { useSearchStore } from './search';
++import { useTrayDotSettingsStore } from './settings/trayDot';
+ import { useUserStore } from './user';
+ import { useWorldStore } from './world';
+ 
+@@ -32,6 +35,19 @@ export const useUiStore = defineStore('Ui', () => {
+     const keys = useMagicKeys();
+     const { directAccessPaste } = useSearchStore();
+     const appearanceSettings = useAppearanceSettingsStore();
++    const trayDotSettings = useTrayDotSettingsStore();
++    const trayDot = createTrayDotController({
++        getRules: () => trayDotSettings.rules,
++        isEnabled: () => appearanceSettings.notificationIconDot,
++        apply: (color) => {
++            trayIconNotify.value = color;
++            if (LINUX) {
++                window.electron.setTrayIconNotification(color);
++                return;
++            }
++            AppApi.SetTrayIconNotification(color);
++        }
++    });
+ 
+     const ctrlR = keys['Ctrl+R'];
+     const ctrlD = keys['Ctrl+D'];
+@@ -41,8 +57,11 @@ export const useUiStore = defineStore('Ui', () => {
+     const altShiftR = keys['Alt+Shift+R'];
+ 
+     const notifiedMenus = ref([]);
++    /** Bumped whenever the (non-reactive) pending tray types change. */
++    const pendingVersion = ref(0);
+     const shiftHeld = ref(false);
+-    const trayIconNotify = ref(false);
++    /** Current tray/favicon dot color, or null for no dot. */
++    const trayIconNotify = ref(null);
+     const dialogCrumbs = ref([]);
+ 
+     watch(ctrlR, (isPressed) => {
+@@ -302,38 +321,68 @@ export const useUiStore = defineStore('Ui', () => {
+         }
+     );
+ 
+-    function notifyMenu(index) {
++    /**
++     * @param {string} index Menu name ('notification' | 'friend-log')
++     * @param {string} [type] Notification / friend-log type, for tray dot color rules
++     */
++    function notifyMenu(index, type) {
+         const currentRouteName = router.currentRoute.value?.name;
+-        if (index !== currentRouteName && !notifiedMenus.value.includes(index)) {
+-            notifiedMenus.value.push(index);
+-            updateTrayIconNotify();
++        if (index !== currentRouteName) {
++            if (!notifiedMenus.value.includes(index)) {
++                notifiedMenus.value.push(index);
++            }
++            trayDot.notify(index, type);
++            pendingVersion.value++;
+         }
+     }
+ 
+     function removeNotify(index) {
+         notifiedMenus.value = notifiedMenus.value.filter((i) => i !== index);
+-        updateTrayIconNotify();
++        trayDot.clear(index);
++        pendingVersion.value++;
+     }
+ 
+     function clearAllNotifications() {
+         notifiedMenus.value = [];
+-        updateTrayIconNotify();
++        trayDot.clearAll();
++        pendingVersion.value++;
+     }
+ 
+-    function updateTrayIconNotify(force = false) {
+-        const newState =
+-            appearanceSettings.notificationIconDot &&
+-            (notifiedMenus.value.includes('notification') || notifiedMenus.value.includes('friend-log'));
++    /**
++     * Color of the in-app red-dot replacement for the given menus, by the user's
++     * tray dot rules. `null` = show no dot. Reactive: reads the pending version
++     * and the rules, so call it from templates/computeds.
++     *
++     * @param {Iterable<string>} menus
++     * @returns {string | null} CSS color
++     */
++    function getMenuDotColor(menus) {
++        pendingVersion.value;
++        return toSwatch(trayDot.colorForMenus(menus));
++    }
+ 
+-        if (trayIconNotify.value !== newState || force) {
+-            trayIconNotify.value = newState;
+-            if (LINUX) {
+-                window.electron.setTrayIconNotification(trayIconNotify.value);
+-                return;
+-            }
+-            AppApi.SetTrayIconNotification(trayIconNotify.value);
+-        }
++    /**
++     * Same, for a set of notification / friend-log types (e.g. the bell's unseen
++     * notifications) rather than menus.
++     *
++     * @param {Iterable<string | undefined>} types
++     * @returns {string | null} CSS color
++     */
++    function getTypesDotColor(types) {
++        return toSwatch(resolveTrayDotColor(trayDotSettings.rules, types));
+     }
++
++    const toSwatch = (color) => (color ? (TRAY_DOT_SWATCHES[color] ?? TRAY_DOT_SWATCHES.red) : null);
++
++    function updateTrayIconNotify(force = false) {
++        trayDot.update(force);
++    }
++    // Rules load asynchronously and can change from the settings page.
++    watch(
++        () => trayDotSettings.rules,
++        () => updateTrayIconNotify(),
++        { deep: true }
++    );
+     updateTrayIconNotify(true);
+ 
+     return {
+@@ -342,6 +391,8 @@ export const useUiStore = defineStore('Ui', () => {
+         dialogCrumbs,
+ 
+         notifyMenu,
++        getMenuDotColor,
++        getTypesDotColor,
+         removeNotify,
+         clearAllNotifications,
+         showConsole,
+diff --git a/src/types/globals.d.ts b/src/types/globals.d.ts
+index 263ef41a824aafaee44aeae0d440ff3558d359d0..964efe3ef0023133f8611dc213c336934e89c602 100644
+--- a/src/types/globals.d.ts
++++ b/src/types/globals.d.ts
+@@ -40,7 +40,7 @@ declare global {
+             getClipboardText: () => Promise<string>;
+             getNoUpdater: () => Promise<boolean>;
+             getCanSelfUpdate: () => Promise<boolean>;
+-            setTrayIconNotification: (notify: boolean) => Promise<void>;
++            setTrayIconNotification: (color: string | null) => Promise<void>;
+             flashWindow: () => Promise<void>;
+             setThemeSource: (source: 'system' | 'light' | 'dark') => Promise<void>;
+             onSystemThemeChanged: (Function: (event: any, isDark: boolean) => void) => () => void;
+@@ -174,7 +174,7 @@ declare global {
+         CopyImageToClipboard(path: string): Promise<void>;
+         FlashWindow(): Promise<void>;
+         SetUserAgent(): Promise<void>;
+-        SetTrayIconNotification(notify: boolean): Promise<void>;
++        SetTrayIconNotification(color: string | null): Promise<void>;
+         OpenCalendarFile(icsContent: string): Promise<void>;
+ 
+         // Common Functions
+diff --git a/src/views/Settings/components/Tabs/InterfaceTab.vue b/src/views/Settings/components/Tabs/InterfaceTab.vue
+index 60f799f946d05830fd7ccc42675b8909c7d59851..f272bf2ae316085c8da8d10b6e4cc290b89ab052 100644
+--- a/src/views/Settings/components/Tabs/InterfaceTab.vue
++++ b/src/views/Settings/components/Tabs/InterfaceTab.vue
+@@ -97,6 +97,8 @@
+             </SettingsItem>
+         </SettingsGroup>
+ 
++        <TrayDotSettings />
++
+         <SettingsGroup :title="t('view.settings.appearance.user_dialog.header')">
+             <SettingsItem :label="t('view.settings.appearance.appearance.vrc_profile_themes')" toggle>
+                 <Switch
+@@ -497,6 +499,7 @@
+     import { saveSortFavoritesOption } from '@/coordinators/favoriteCoordinator';
+ 
+     import SettingsGroup from '../SettingsGroup.vue';
++    import TrayDotSettings from '../TrayDotSettings.vue';
+     import SettingsItem from '../SettingsItem.vue';
+ 
+     const { t } = useI18n();
+diff --git a/src/views/Sidebar/Sidebar.vue b/src/views/Sidebar/Sidebar.vue
+index 0136dc2a8ec7ca279081beb3e8ef6de428bc54ad..8871dffe067d7aadf7d6d230e798e4e85d717f9f 100644
+--- a/src/views/Sidebar/Sidebar.vue
++++ b/src/views/Sidebar/Sidebar.vue
+@@ -37,7 +37,10 @@
+                                 :ariaLabel="t('side_panel.notification_center.title')"
+                                 @click="isNotificationCenterOpen = !isNotificationCenterOpen">
+                                 <Bell />
+-                                <span class="absolute top-1 right-1.25 size-1.5 rounded-full bg-red-500" />
++                                <span
++                                    v-if="bellDotColor"
++                                    class="absolute top-1 right-1.25 size-1.5 rounded-full"
++                                    :style="{ backgroundColor: bellDotColor }" />
+                             </Button>
+                         </TooltipWrapper>
+                     </ContextMenuTrigger>
+@@ -357,7 +360,8 @@
+         useFavoriteStore,
+         useFriendStore,
+         useGroupStore,
+-        useNotificationStore
++        useNotificationStore,
++        useUiStore
+     } from '../../stores';
+     import { runRefreshFriendsListFlow } from '../../coordinators/friendSyncCoordinator';
+     import { normalizeFavoriteGroupsChange, resolveFavoriteGroups } from './sidebarSettingsUtils';
+@@ -372,7 +376,28 @@
+     const { friends, isRefreshFriendsLoading, onlineFriendCount } = storeToRefs(useFriendStore());
+     const { groupInstances } = storeToRefs(useGroupStore());
+     const notificationStore = useNotificationStore();
+-    const { isNotificationCenterOpen, hasUnseenNotifications } = storeToRefs(notificationStore);
++    const {
++        isNotificationCenterOpen,
++        hasUnseenNotifications,
++        unseenFriendNotifications,
++        unseenGroupNotifications,
++        unseenOtherNotifications
++    } = storeToRefs(notificationStore);
++    const uiStore = useUiStore();
++    // Bell dot color follows the tray dot rules for the types actually unseen.
++    // Unseen ids not in the loaded table (type unknown) count as the fallback.
++    const bellDotColor = computed(() => {
++        const types = [
++            ...unseenFriendNotifications.value,
++            ...unseenGroupNotifications.value,
++            ...unseenOtherNotifications.value
++        ].map((n) => n.type);
++        const known = types.length;
++        if (notificationStore.unseenNotifications.length > known) {
++            types.push(undefined);
++        }
++        return uiStore.getTypesDotColor(types);
++    });
+     const quickSearchStore = useQuickSearchStore();
+     const { t } = useI18n();
+ 
+diff --git a/src/views/Sidebar/__tests__/Sidebar.test.js b/src/views/Sidebar/__tests__/Sidebar.test.js
+index 292e078c495114069f58021eb27d3389f7a3a6a4..db3f78dad5bcfac2d452b5399ec3799806c06f8d 100644
+--- a/src/views/Sidebar/__tests__/Sidebar.test.js
++++ b/src/views/Sidebar/__tests__/Sidebar.test.js
+@@ -30,8 +30,13 @@ vi.mock('../../../stores', () => ({
+     useNotificationStore: () => ({
+         isNotificationCenterOpen: mocks.centerOpen,
+         hasUnseenNotifications: mocks.hasUnseen,
++        unseenFriendNotifications: ref([]),
++        unseenGroupNotifications: ref([]),
++        unseenOtherNotifications: ref([]),
++        unseenNotifications: [],
+         markAllAsSeen: (...a) => mocks.markAllAsSeen(...a)
+     }),
++    useUiStore: () => ({ getTypesDotColor: () => '#f04747' }),
+     useAppearanceSettingsStore: () => ({
+         sidebarSortMethod1: ref(''),
+         sidebarSortMethod2: ref(''),

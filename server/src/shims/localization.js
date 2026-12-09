@@ -15,7 +15,7 @@
  * the only thing that wanted them, `src/plugins/i18n.js`, is aliased away
  * entirely — so they're cheap passthrough stubs, not full reimplementations.
  */
-export { languageCodes } from '../../../src/localization/locales.js';
+export { languageCodes } from '../../../vrcx/src/localization/locales.js';
 
 /**
  * @param {string} _code

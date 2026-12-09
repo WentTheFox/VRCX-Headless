@@ -67,6 +67,19 @@ Everything here is on top of upstream VRCX, which keeps working as before. This 
 - **Built-in changelog**: the Change Log dialog shows this fork's own `CHANGELOG.md` (one section per release, split into changes that need a server redeploy and client-only ones, each entry a merged PR with its author) together with upstream VRCX's release notes for the version the fork is based on, in one list, newest first. When either has a release your account hasn't seen yet, the dialog opens by itself on start with just those, like upstream VRCX's own changelog.
 - **Toast history**: a Toasts tab in the Notification Center keeps every pop-up message the client has shown since it started, so a toast that disappeared before you read it can still be looked up. It is kept in memory only, so a reload or restart clears it.
 
+### Building from source
+
+Upstream VRCX is the `vrcx/` submodule, pinned to the release the fork is based on; the fork's edits to it are labelled patches in [`patches/`](patches/README.md), applied on checkout:
+
+```bash
+git clone --recursive https://github.com/WentTheFox/VRCX-Headless.git
+cd VRCX-Headless
+pnpm run vrcx:apply              # upstream + the fork's patches and files, in vrcx/
+pnpm install --frozen-lockfile
+```
+
+Run `pnpm run vrcx:apply` again after every pull. The server: [`server/README.md`](server/README.md). The desktop client: [`client-desktop/README.md`](client-desktop/README.md). Contributing: [`AGENTS.md`](AGENTS.md).
+
 Everything below is upstream VRCX's own documentation and still describes the desktop app.
 
 <div align="center">

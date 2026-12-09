@@ -1,0 +1,57 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Extract the Windows .NET runtime with Expand-Archive
+
+On GitHub's Windows runners `tar` resolves to Git's GNU tar, which cannot
+read zip files, so every Windows release leg failed extracting the bundled
+.NET runtime. PowerShell's Expand-Archive always can.
+
+Standalone CLI script, nothing to alias.
+
+Patch-Topic: build-and-packaging
+Patch-Name: dotnet-runtime-zip-extract
+---
+ build-scripts/download-dotnet-runtime.js | 27 ++++++++++++++++--------
+ 1 file changed, 18 insertions(+), 9 deletions(-)
+
+diff --git a/build-scripts/download-dotnet-runtime.js b/build-scripts/download-dotnet-runtime.js
+index 7ad44dffb5ec0506adfca995df84eb82564717cc..8eef07c3e0603d8625ce30bf99df9a785ddb5479 100644
+--- a/build-scripts/download-dotnet-runtime.js
++++ b/build-scripts/download-dotnet-runtime.js
+@@ -80,17 +80,26 @@ async function extractTarGz(tarGzPath, extractDir) {
+  */
+ async function extractZip(zipPath, extractDir) {
+     return new Promise((resolve, reject) => {
+-        // Windows ships bsdtar, which also handles zip archives.
+-        // The Windows runtime zip has a flat layout (no top-level folder),
+-        // so no --strip-components is needed.
+-        const tar = spawnSync('tar', ['-xf', zipPath, '-C', extractDir], {
+-            stdio: 'inherit'
+-        });
+-
+-        if (tar.status === 0) {
++        // Not `tar`: on GitHub's Windows runners `tar` resolves to Git's GNU
++        // tar, which can't read zip archives. Expand-Archive always can. The
++        // Windows runtime zip has a flat layout (no top-level folder), so
++        // nothing needs stripping. Paths go in as single-quoted literals
++        // (embedded quotes doubled), so `$` or backticks in them are inert.
++        const quote = (value) => `'${value.replaceAll("'", "''")}'`;
++        const ps = spawnSync(
++            'powershell',
++            [
++                '-NoProfile',
++                '-Command',
++                `Expand-Archive -LiteralPath ${quote(zipPath)} -DestinationPath ${quote(extractDir)} -Force`
++            ],
++            { stdio: 'inherit' }
++        );
++
++        if (ps.status === 0) {
+             resolve();
+         } else {
+-            reject(new Error(`zip extraction failed with status ${tar.status}`));
++            reject(new Error(`zip extraction failed with status ${ps.status}`));
+         }
+     });
+ }

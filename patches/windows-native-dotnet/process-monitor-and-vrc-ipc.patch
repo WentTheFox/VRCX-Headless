@@ -1,0 +1,73 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: App auto-launch and open-in-game on Windows
+
+Program.Init starts ProcessMonitor and AutoAppLaunchManager on Windows, and
+TryOpenInstanceInVrc hands the link to VRChat's URL launch pipe there. Both
+were only wired up by the CefSharp entry point: startup shortcuts never ran,
+and "open in game" took the Proton-only route and fell back to a
+self-invite. Linux is untouched.
+
+Patch-Topic: windows-native-dotnet
+Patch-Name: process-monitor-and-vrc-ipc
+---
+ Dotnet/AppApi/Electron/GameHandler.cs | 16 ++++++++++++++++
+ Dotnet/Program.cs                     | 17 +++++++++++++++++
+ 2 files changed, 33 insertions(+)
+
+diff --git a/Dotnet/AppApi/Electron/GameHandler.cs b/Dotnet/AppApi/Electron/GameHandler.cs
+index 9aa41f7bbc4dac913c2261d5aef6da20f402d275..843be40a558760df713f89d70cfcfde3ba68607f 100644
+--- a/Dotnet/AppApi/Electron/GameHandler.cs
++++ b/Dotnet/AppApi/Electron/GameHandler.cs
+@@ -227,6 +227,22 @@ namespace VRCX
+ 
+         public override Task<bool> TryOpenInstanceInVrc(string launchUrl)
+         {
++            // Native Windows: hand the deeplink to the running client over VRChat's own URL launch pipe, as the
++            // CefSharp client did (AppApiCommon's default). The nsenter/wine path below only exists for Proton.
++            if (OperatingSystem.IsWindows())
++            {
++                try
++                {
++                    return base.TryOpenInstanceInVrc(launchUrl);
++                }
++                catch (Exception ex)
++                {
++                    // pipe missing/timeout when VRChat isn't running; caller falls back to a self-invite
++                    logger.Error(ex, "TryOpenInstanceInVrc: VRChat URL launch pipe failed");
++                    return Task.FromResult(false);
++                }
++            }
++
+             try
+             {
+                 var pid = FindVRChatPid();
+diff --git a/Dotnet/Program.cs b/Dotnet/Program.cs
+index 1cc74825fa4d6ef2ff6d4332175b96e121265f46..6ee70d33a95c6b8ba14dbe1312b54c6c1ad944b1 100644
+--- a/Dotnet/Program.cs
++++ b/Dotnet/Program.cs
+@@ -283,6 +283,23 @@ namespace VRCX
+ 
+             AppApiInstance = new AppApiElectron();
+ 
++            // The process monitor drives AutoAppLaunchManager ("launch apps when VRChat starts"). Only the deleted
++            // CefSharp entry point started it, so on the Windows Electron build the startup shortcuts never ran.
++            // Both rely on WinApi (kernel32), so this stays Windows-only; Linux keeps upstream's behaviour.
++            if (OperatingSystem.IsWindows())
++            {
++                try
++                {
++                    ProcessMonitor.Instance.Init();
++                    AutoAppLaunchManager.Instance.Init();
++                }
++                catch (Exception ex)
++                {
++                    // optional convenience feature: never let it block client startup
++                    logger.Error(ex, "Failed to start ProcessMonitor/AutoAppLaunchManager");
++                }
++            }
++
+             VRCXVRInstance = new VRCXVRElectron();
+             VRCXVRInstance.Init();
+         }

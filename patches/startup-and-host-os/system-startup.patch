@@ -1,0 +1,244 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Start at system startup on Windows and Linux
+
+SetStartup was a permanent no-op in the Electron client. It now writes the
+Windows Run key (as the CefSharp client did) or a Linux XDG autostart entry
+copied from the launcher entry, so it keeps that entry's Exec= workarounds.
+The stored setting is re-applied at every launch, so a toggle saved while the
+native write failed heals itself. Settings shows the toggle wherever it works
+(Electron on Windows and Linux); it was hidden by `!isLinux`, which means
+"Electron", so Windows lost a working toggle.
+
+Native behaviour and a settings condition; nothing to alias.
+
+Patch-Topic: startup-and-host-os
+Patch-Name: system-startup
+---
+ Dotnet/AppApi/Electron/AppApiElectron.cs      | 123 ++++++++++++++++++
+ src/stores/settings/general.js                |   9 ++
+ .../Settings/components/Tabs/SystemTab.vue    |  27 ++--
+ 3 files changed, 146 insertions(+), 13 deletions(-)
+
+diff --git a/Dotnet/AppApi/Electron/AppApiElectron.cs b/Dotnet/AppApi/Electron/AppApiElectron.cs
+index 4b5620a7126393d5a46657d81215094d6f73091b..f2bf463674d1dddbf152d4fd5cea916b6690eb03 100644
+--- a/Dotnet/AppApi/Electron/AppApiElectron.cs
++++ b/Dotnet/AppApi/Electron/AppApiElectron.cs
+@@ -1,7 +1,9 @@
+ using System;
+ using System.Diagnostics;
+ using System.IO;
++using System.Runtime.InteropServices;
+ using System.Threading.Tasks;
++using Microsoft.Win32;
+ using NLog;
+ 
+ namespace VRCX
+@@ -85,8 +87,129 @@ namespace VRCX
+             }
+         }
+ 
++        /// <summary>
++        /// Was a permanent no-op here, unlike the CefSharp/Windows client's own implementation —
++        /// correct on Linux, where autostart is a manual "--startup" arg on the .desktop file
++        /// (see the Settings page's own startup_linux hint), but this Electron client also runs on
++        /// native Windows now, and the Settings toggle silently persisted its config bool there
++        /// without ever touching the Run key, so "start with Windows" never actually did anything.
++        /// Linux got the same treatment later (see SetStartupLinux): the manual .desktop-edit hint
++        /// meant the toggle did nothing there either.
++        /// </summary>
+         public override void SetStartup(bool enabled)
+         {
++            if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
++            {
++                SetStartupLinux(enabled);
++                return;
++            }
++
++            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
++                return;
++
++            try
++            {
++                using var key = Registry.CurrentUser.OpenSubKey("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", true);
++                if (key == null)
++                {
++                    logger.Warn("Failed to open startup registry key");
++                    return;
++                }
++
++                if (enabled)
++                {
++                    var path = Environment.ProcessPath;
++                    if (path == null)
++                    {
++                        logger.Warn("Failed to determine process path for startup registration");
++                        return;
++                    }
++
++                    key.SetValue("VRCX", $"\"{path}\" --startup");
++                }
++                else
++                {
++                    key.DeleteValue("VRCX", false);
++                }
++            }
++            catch (Exception e)
++            {
++                logger.Warn(e, "Failed to set startup");
++            }
++        }
++
++        private const string LinuxDesktopFileName = "VRCX-Headless.desktop";
++
++        /// <summary>
++        /// Writes (or removes) an XDG autostart entry. The entry is a copy of the launcher entry
++        /// src-electron/main.js's updateDesktopFile() installs on every startup, with "--startup"
++        /// appended to its Exec= line, so it inherits that line's ozone/NODE_EXTRA_CA_CERTS
++        /// workarounds instead of re-deriving them here. Falls back to a minimal entry pointing at
++        /// $APPIMAGE when no launcher entry exists yet (e.g. --no-desktop). Called on every
++        /// launch by the settings store's reconcile, so the copy never goes stale for long.
++        /// </summary>
++        private static void SetStartupLinux(bool enabled)
++        {
++            try
++            {
++                var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
++                var configHome = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
++                if (string.IsNullOrEmpty(configHome))
++                    configHome = Path.Combine(home, ".config");
++                var autostartPath = Path.Combine(configHome, "autostart", LinuxDesktopFileName);
++
++                if (!enabled)
++                {
++                    if (File.Exists(autostartPath))
++                        File.Delete(autostartPath);
++                    return;
++                }
++
++                var dataHome = Environment.GetEnvironmentVariable("XDG_DATA_HOME");
++                if (string.IsNullOrEmpty(dataHome))
++                    dataHome = Path.Combine(home, ".local", "share");
++                var launcherPath = Path.Combine(dataHome, "applications", LinuxDesktopFileName);
++
++                string contents;
++                if (File.Exists(launcherPath))
++                {
++                    var lines = File.ReadAllLines(launcherPath);
++                    var inMainGroup = false;
++                    for (var i = 0; i < lines.Length; i++)
++                    {
++                        var line = lines[i];
++                        if (line.StartsWith('['))
++                            inMainGroup = line.Trim() == "[Desktop Entry]";
++                        else if (inMainGroup && line.StartsWith("Exec=") && !line.Contains("--startup"))
++                            lines[i] = line.TrimEnd() + " --startup";
++                    }
++                    contents = string.Join('\n', lines) + "\n";
++                }
++                else
++                {
++                    var appImage = Environment.GetEnvironmentVariable("APPIMAGE");
++                    if (string.IsNullOrEmpty(appImage))
++                    {
++                        logger.Warn("Not running from an AppImage and no launcher entry found, skipping autostart registration");
++                        return;
++                    }
++
++                    contents = "[Desktop Entry]\n" +
++                               "Type=Application\n" +
++                               "Name=VRCX Headless Desktop\n" +
++                               $"Exec=\"{appImage}\" --ozone-platform-hint=auto --startup\n" +
++                               "Terminal=false\n";
++                }
++
++                Directory.CreateDirectory(Path.GetDirectoryName(autostartPath)!);
++                File.WriteAllText(autostartPath, contents);
++            }
++            catch (Exception e)
++            {
++                logger.Warn(e, "Failed to set Linux autostart");
++            }
++        }
++
+         }
+ 
+         public override void CopyImageToClipboard(string path)
+diff --git a/src/stores/settings/general.js b/src/stores/settings/general.js
+index 3c8efe4c83692164806e92b997dea349c418b64c..7f99cca528ee7331b8e8b52589eaab338fa49c15 100644
+--- a/src/stores/settings/general.js
++++ b/src/stores/settings/general.js
+@@ -104,6 +104,15 @@ export const useGeneralSettingsStore = defineStore('GeneralSettings', () => {
+         ]);
+ 
+         isStartAtWindowsStartup.value = isStartAtWindowsStartupConfig;
++        if (!WEB) {
++            // Reconcile the OS-level registration to the stored setting on every
++            // launch, not just on toggle. Without this, a setting saved as `true`
++            // from before AppApiElectron.SetStartup actually did anything (or from
++            // any other run where the native write silently failed) never gets
++            // retried — the toggle shows "on" forever but the Run key is never
++            // written unless the user manually flips it off and back on.
++            AppApi.SetStartup(isStartAtWindowsStartup.value);
++        }
+         isStartAsMinimizedState.value = isStartAsMinimizedStateConfig === 'true';
+ 
+         if (isCloseToTrayConfigBoolConfig) {
+diff --git a/src/views/Settings/components/Tabs/SystemTab.vue b/src/views/Settings/components/Tabs/SystemTab.vue
+index 67ab5d6bb2b567cc7fff15902bf7d41f0f6f4b21..0a36f5bc5dfd6bcde87e2c3a18eb9ce02633c199 100644
+--- a/src/views/Settings/components/Tabs/SystemTab.vue
++++ b/src/views/Settings/components/Tabs/SystemTab.vue
+@@ -80,24 +80,14 @@
+         </SettingsGroup>
+ 
+         <SettingsGroup :title="t('view.settings.general.application.header')">
+-            <SettingsItem v-if="!isLinux" :label="t('view.settings.general.application.startup')" toggle>
++            <SettingsItem v-if="supportsStartup" :label="startupLabel" toggle>
+                 <Switch
+                     :model-value="isStartAtWindowsStartup"
+-                    :ariaLabel="t('view.settings.general.application.startup')"
++                    :ariaLabel="startupLabel"
+                     @update:modelValue="setIsStartAtWindowsStartup" />
+             </SettingsItem>
+ 
+-            <SettingsItem v-if="!isLinux" :label="t('view.settings.general.application.minimized')" toggle>
+-                <Switch
+-                    :model-value="isStartAsMinimizedState"
+-                    :ariaLabel="t('view.settings.general.application.minimized')"
+-                    @update:modelValue="setIsStartAsMinimizedState" />
+-            </SettingsItem>
+-            <SettingsItem
+-                v-else
+-                :label="t('view.settings.general.application.minimized')"
+-                :description="t('view.settings.general.application.startup_linux')"
+-                toggle>
++            <SettingsItem v-if="supportsStartup" :label="t('view.settings.general.application.minimized')" toggle>
+                 <Switch
+                     :model-value="isStartAsMinimizedState"
+                     :ariaLabel="t('view.settings.general.application.minimized')"
+@@ -185,6 +175,7 @@
+     import { useGeneralSettingsStore, useVRCXUpdaterStore } from '@/stores';
+     import { links } from '@/shared/constants';
+     import { openExternalLink } from '@/shared/utils';
++    import { isHostLinux, isHostMacOS } from '@/shared/utils/hostOs.js';
+ 
+     import SettingsGroup from '../SettingsGroup.vue';
+     import SettingsItem from '../SettingsItem.vue';
+@@ -219,6 +210,16 @@
+     const isMacOS = computed(() => {
+         return navigator.platform.indexOf('Mac') > -1;
+     });
++    // SetStartup is implemented for Windows (CEF and Electron) and Linux
++    // (XDG autostart); macOS has no implementation and a browser tab can't
++    // register anything. "Start minimized" only acts on a `--startup` launch,
++    // which only that registration produces, so it shares the gate.
++    const supportsStartup = computed(() => !isWeb.value && !isHostMacOS());
++    const startupLabel = computed(() =>
++        isHostLinux()
++            ? t('view.settings.general.application.startup_system')
++            : t('view.settings.general.application.startup')
++    );
+ 
+     const OpenSourceSoftwareNoticeDialog = defineAsyncComponent(
+         () => import('../../dialogs/OpenSourceSoftwareNoticeDialog.vue')

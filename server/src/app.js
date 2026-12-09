@@ -79,7 +79,7 @@ import { createMemoryHistory, createRouter } from 'vue-router';
 
 import { i18n } from './shims/i18n.js';
 
-import { createGlobalStores, initPiniaPlugins, pinia } from '../../src/stores/index.js';
+import { createGlobalStores, initPiniaPlugins, pinia } from '../../vrcx/src/stores/index.js';
 
 /** Every DOM op this component could reach is a no-op — it never renders. */
 const inertNodeOps = {

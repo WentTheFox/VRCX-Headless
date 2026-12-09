@@ -31,7 +31,7 @@
  * and calls `handleGroupUserInstances` directly; this relay forwarded every
  * frame to `.onmessage` but never did that second tap.
  */
-import { AppDebug } from '../../src/services/appConfig.js';
+import { AppDebug } from '../../vrcx/src/services/appConfig.js';
 import { tapInternalFrame } from '../../client-web/shims/stream-frames.js';
 import { createStreamReconnector } from '../../client-web/shims/stream-reconnect.js';
 
