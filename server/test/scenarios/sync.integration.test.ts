@@ -3,11 +3,12 @@
  *
  * - S11: a client that stops reading is closed as a slow consumer (4001) rather than held in the server's memory, and the
  *   server keeps serving.
- * - A resume whose gap is larger than the replay limit is answered with `resumed: false`, not a partial replay (the
- *   server's half of S35; the client's, one resync and no reconnect loop, needs the client on the link).
+ * - S35: a resume whose gap is larger than the replay limit is answered with `resumed: false`, not a partial replay, and
+ *   the web client on the link catches up once and stays connected, with no reconnect loop.
  */
 import { afterAll, beforeAll, expect, test } from 'vitest';
 
+import { startHeadlessClient, type HeadlessClient } from '../harness/headless-client/index.ts';
 import {
     connect,
     prepareTemplateDatabase,
@@ -25,6 +26,7 @@ import { scenario } from './scenario.ts';
 let fake: FakeVRChat;
 let template: Template;
 let server: ServerUnderTest;
+let webClient: HeadlessClient | null = null;
 
 beforeAll(async () => {
     fake = await startFakeVRChat();
@@ -34,6 +36,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+    await webClient?.stop();
     await server?.stop();
     server?.scratch.remove();
     template?.scratch.remove();
@@ -104,9 +107,17 @@ test('a resume over the replay limit is refused whole, not replayed in part', as
     await sync.close();
 
     // More than the 4 MiB a resume may replay, but within what the buffer keeps.
+    const watcher = await connect(server);
+    const watching = await syncWhenReady(watcher);
+    await watching.waitForFrame((frame) => frame.t === 'hello');
+    let last = '';
     for (let i = 0; i < 80; i++) {
-        fake.pushFrame(paddingFrame(64 * 1024));
+        last = paddingFrame(64 * 1024);
+        fake.pushFrame(last);
     }
+    // Every frame is on the server before the resume, or it could fit in the limit.
+    await watching.waitForFrame((frame) => frame.t === 'vrc' && frame.raw === last);
+    await watcher.close();
     const refusedBefore = (await health(client)).sync.resumesRefusedForSize;
     const resumed = await syncWhenReady(client, { epoch: hello.epoch, after: hello.seq });
     const next = await resumed.waitForFrame((frame) => frame.t === 'hello');
@@ -120,4 +131,39 @@ test('a resume over the replay limit is refused whole, not replayed in part', as
     // The fake VRChat's frames reached the server's pipeline.
     expect(after.vrchat).toMatchObject({ signedIn: true, lastPipelineFrameAgeMs: expect.any(Number) });
     await client.close();
+});
+
+scenario('S35', 'a client resuming over the replay limit catches up once, with no reconnect loop', async () => {
+    webClient = await startHeadlessClient(server, { kind: 'web' });
+    await webClient.waitForState('watchState.isFriendsLoaded', (value) => value === true, 120_000);
+    await webClient.waitForState('sync.hellos', (value) => value >= 1, 60_000);
+    await webClient.waitForState('wsState.connected', (value) => value === true, 60_000);
+
+    // Drop the connection and keep it down while more than a resume may replay is published.
+    const watcher = await connect(server);
+    const watching = await syncWhenReady(watcher);
+    await watching.waitForFrame((frame) => frame.t === 'hello');
+    await webClient.syncControl('block');
+    await webClient.syncControl('drop');
+    let last = '';
+    for (let i = 0; i < 80; i++) {
+        last = paddingFrame(64 * 1024);
+        fake.pushFrame(last);
+    }
+    // Every frame is on the server before the client may come back.
+    await watching.waitForFrame((frame) => frame.t === 'vrc' && frame.raw === last);
+    await watcher.close();
+    await waitFor(async () => (await webClient.getState('sync.link.state')) === 'reconnecting', 10_000);
+    await webClient.syncControl('unblock');
+
+    await webClient.waitForState('sync.hellos', (value) => value === 2, 30_000);
+    await webClient.waitForState('sync.link.state', (value) => value === 'connected', 10_000);
+    expect(await webClient.getState('sync.refusedResumes')).toBe(1);
+    await webClient.waitForState('sync.catchUps', (value) => value === 1, 10_000);
+    // No loop: still the one connection a while later, and the pipeline shows connected.
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    expect(await webClient.getState('sync.hellos')).toBe(2);
+    expect(await webClient.getState('sync.catchUps')).toBe(1);
+    expect(await webClient.getState('wsState.connected')).toBe(true);
+    expect(webClient.logs()).not.toMatch(/Catch-up after a sync gap failed|out of sequence/);
 });

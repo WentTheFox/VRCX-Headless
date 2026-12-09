@@ -22,6 +22,26 @@ export const HOLD_LIMITS = { maxAgeMs: 60_000, maxBytes: 16 * 1024 * 1024 };
 
 type Held = { raw: string; at: number };
 
+/** A string's length in UTF-8 bytes, without encoding it. */
+export function utf8Length(text: string): number {
+    let bytes = 0;
+    for (let i = 0; i < text.length; i++) {
+        const code = text.charCodeAt(i);
+        if (code < 0x80) {
+            bytes += 1;
+        } else if (code < 0x800) {
+            bytes += 2;
+        } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+            // A surrogate pair is one four-byte character.
+            bytes += 4;
+            i += 1;
+        } else {
+            bytes += 3;
+        }
+    }
+    return bytes;
+}
+
 export type PipelineStandIn = ReturnType<typeof createPipelineStandIn>;
 
 export function createPipelineStandIn({
@@ -29,7 +49,8 @@ export function createPipelineStandIn({
     onHoldOverflow,
     now = Date.now,
     limits = HOLD_LIMITS,
-    sentinel = STAND_IN_SENTINEL
+    sentinel = STAND_IN_SENTINEL,
+    onOpened = () => {}
 }: {
     /** The real constructor, for every other address. */
     NativeWebSocket: any;
@@ -38,6 +59,12 @@ export function createPipelineStandIn({
     now?: () => number;
     limits?: { maxAgeMs: number; maxBytes: number };
     sentinel?: string;
+    /**
+     * Called after upstream's `onopen`, which marks the pipeline connected:
+     * the shims put back the link's own state, so the status bar does not
+     * say connected while the link is reconnecting.
+     */
+    onOpened?: () => void;
 }) {
     let active: StandInSocket | null = null;
     let held: Held[] = [];
@@ -48,7 +75,7 @@ export function createPipelineStandIn({
         const at = now();
         if (!overflowed) {
             held.push({ raw, at });
-            heldBytes += raw.length;
+            heldBytes += utf8Length(raw);
         }
         if (overflowed || heldBytes > limits.maxBytes || at - held[0].at > limits.maxAgeMs) {
             held = [];
@@ -58,6 +85,12 @@ export function createPipelineStandIn({
     }
 
     function flush(socket: StandInSocket) {
+        // The oldest frame may have waited past the limit with nothing held after it.
+        if (held.length > 0 && now() - held[0].at > limits.maxAgeMs) {
+            held = [];
+            heldBytes = 0;
+            overflowed = true;
+        }
         if (overflowed) {
             overflowed = false;
             onHoldOverflow();
@@ -77,6 +110,11 @@ export function createPipelineStandIn({
     }
 
     class StandInSocket {
+        static readonly CONNECTING = 0;
+        static readonly OPEN = 1;
+        static readonly CLOSING = 2;
+        static readonly CLOSED = 3;
+
         onopen: ((event?: unknown) => void) | null = null;
         onclose: ((event: { code: number; reason: string; wasClean: boolean }) => void) | null = null;
         onerror: ((event?: unknown) => void) | null = null;
@@ -101,6 +139,7 @@ export function createPipelineStandIn({
                 }
                 this.readyState = 1;
                 this.onopen?.();
+                onOpened();
                 flush(this);
             });
         }
@@ -114,11 +153,16 @@ export function createPipelineStandIn({
             if (this.readyState === 3) {
                 return;
             }
+            const opened = this.readyState === 1;
             this.readyState = 3;
             if (active === this) {
                 active = null;
             }
-            this.onclose?.({ code: 1000, reason: '', wasClean: true });
+            // As a real socket's: later, and unclean if it never opened.
+            const event = opened
+                ? { code: 1000, reason: '', wasClean: true }
+                : { code: 1006, reason: '', wasClean: false };
+            queueMicrotask(() => this.onclose?.(event));
         }
     }
 

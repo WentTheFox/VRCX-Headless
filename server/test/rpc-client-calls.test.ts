@@ -57,8 +57,8 @@ function clientCalls(): Set<string> {
     }
     for (const Repository of [WebConfigRepository, DesktopConfigRepository]) {
         for (const method of Object.getOwnPropertyNames(Repository.prototype)) {
-            // `applyRemote` is the shim's own, applied from the stream.
-            if (method !== 'constructor' && method !== 'applyRemote') {
+            // `applyRemote` and `clearCache` are the shim's own: they manage its cache and call nothing.
+            if (!['constructor', 'applyRemote', 'clearCache'].includes(method)) {
                 calls.add(`config.${method}`);
             }
         }

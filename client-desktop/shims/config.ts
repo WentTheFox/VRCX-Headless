@@ -1,5 +1,5 @@
 /**
- * Client-side replacement for `src/services/config.js` (phase 5), aliased
+ * Client-side replacement for `src/services/config.js` aliased
  * in for the Electron/Linux build. Same shape as `client-web/shims/config.ts`
  * — same 13 method names (invariant 4), same write-through cache — only the
  * RPC transport differs (`./agent-rpc.ts`).
@@ -18,14 +18,47 @@ function isUncached(key: unknown): boolean {
     return UNCACHED_KEYS.has(String(key).toLowerCase());
 }
 
+/** A value the cache held: the read that produced it, and what it answered. */
+export type CachedConfigRead = { method: string; key: string; defaultValue: any; value: any };
+
 class ClientConfigRepository {
     // Same fix as client-web/shims/config.ts — see its comment for the live
     // bug this closes (a key-only cache serving one call site's default to
     // a different call site's request for the same key).
     #variants: Map<string, Map<string, any>> = new Map();
     #written: Map<string, any> = new Map();
+    /** The getter that reads back each written key: `setBool`'s is `getBool`. */
+    #writtenWith: Map<string, string> = new Map();
 
     async init() {}
+
+    /**
+     * Forgets every cached value, as after a gap in the sync channel when
+     * other clients' writes may have been missed, and returns what was
+     * cached so the caller can read it again and see what changed.
+     */
+    clearCache(): CachedConfigRead[] {
+        const reads: CachedConfigRead[] = [];
+        for (const [key, variants] of this.#variants) {
+            for (const [variant, value] of variants) {
+                const split = variant.indexOf(':');
+                let defaultValue = null;
+                try {
+                    defaultValue = JSON.parse(variant.slice(split + 1));
+                } catch {
+                    // `undefined` does not survive JSON; it reads as no default.
+                }
+                reads.push({ method: variant.slice(0, split), key, defaultValue, value });
+            }
+        }
+        for (const [key, value] of this.#written) {
+            reads.push({ method: this.#writtenWith.get(key) ?? 'getString', key, defaultValue: null, value });
+        }
+        this.#variants.clear();
+        this.#written.clear();
+        this.#writtenWith.clear();
+        return reads;
+    }
 
     /**
      * Applies a change another client made (settings sync,
@@ -119,6 +152,7 @@ class ClientConfigRepository {
             return;
         }
         this.#written.set(key, value);
+        this.#writtenWith.set(key, method.replace(/^set/, 'get'));
         this.#variants.delete(key);
         try {
             await rpcCall('config', method, [key, value]);

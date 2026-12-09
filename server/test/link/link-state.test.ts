@@ -63,6 +63,49 @@ describe('link state', () => {
         expect(link.epoch).toBe('epoch-2');
     });
 
+    it('catches up once when a refused resume and a resync report the same gap', async () => {
+        const { transport, link, actions } = setUp();
+        await link.start();
+        transport.hello();
+        transport.closeFromServer(1006);
+        await vi.advanceTimersByTimeAsync(1_000);
+        transport.hello({ epoch: 'epoch-2', seq: 50, resumed: false });
+        await vi.advanceTimersByTimeAsync(0);
+        transport.send({ t: 'resync', reason: 'pipeline' });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(actions.interimCatchUp).toHaveBeenCalledTimes(1);
+        // Something new arrived: the next gap catches up again.
+        transport.send({ t: 'vrc', seq: 51, raw: 'x' });
+        transport.send({ t: 'resync', reason: 'pipeline' });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(actions.interimCatchUp).toHaveBeenCalledTimes(2);
+    });
+
+    it('never runs two catch-ups at once; a trigger during one runs after it', async () => {
+        let finish: () => void = () => {};
+        const transport = new FakeTransport();
+        const actions = fakeActions({
+            interimCatchUp: vi.fn(
+                () =>
+                    new Promise<void>((resolve) => {
+                        finish = resolve;
+                    })
+            )
+        });
+        const link = createLink({ transport, actions, clientId: 'client-aaaa', log: quietLog });
+        await link.start();
+        transport.hello();
+        transport.send({ t: 'resync', reason: 'pipeline' });
+        await vi.advanceTimersByTimeAsync(0);
+        transport.send({ t: 'vrc', seq: 1, raw: 'x' });
+        transport.send({ t: 'resync', reason: 'pipeline' });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(actions.interimCatchUp).toHaveBeenCalledTimes(1);
+        finish();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(actions.interimCatchUp).toHaveBeenCalledTimes(2);
+    });
+
     it('catches up on a resync message', async () => {
         const { transport, link, actions } = setUp();
         await link.start();
@@ -121,14 +164,17 @@ describe('link state', () => {
         expect(transport.opens).toHaveLength(3);
     });
 
-    it('stops when another connection takes its client id (4004)', async () => {
-        const { transport, link } = setUp();
+    it('stops, says so and refuses RPC when another connection takes its client id (4004)', async () => {
+        const { transport, link, actions } = setUp();
         await link.start();
         transport.hello();
         transport.closeFromServer(4004);
         await vi.advanceTimersByTimeAsync(20_000);
         expect(transport.opens).toHaveLength(1);
         expect(link.state).toBe('stopped');
+        expect(actions.toast).toHaveBeenCalledWith('warning', expect.stringContaining('Reload'));
+        await expect(link.rpc('db', 'x')).rejects.toThrow(/stopped/);
+        expect(transport.rpcCalls).toEqual([]);
     });
 
     it('stops and reports a session that ended (4005)', async () => {

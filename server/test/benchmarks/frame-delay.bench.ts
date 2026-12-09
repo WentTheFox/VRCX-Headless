@@ -85,15 +85,19 @@ const server = await startServer({ template, preloads: [LOOP_MONITOR] });
 let report: BenchmarkResult;
 try {
     const client = await connect(server);
-    const stream = await client.stream();
     await fake.waitForSocket(60_000);
+    let sync = null;
+    await waitFor(async () => {
+        sync = await client.connectSync().catch(() => null);
+        return sync !== null;
+    }, 120_000);
     // Let boot's own work settle first: on the large database, the friend list the fake reports differs from the one
     // stored, and the server reconciles them. Wait for a quiet second, as the event-loop monitor reports it.
     await waitForQuietLoop(server);
 
     const sentAt = new Map<string, number>();
     const receivedAt = new Map<string, number>();
-    stream.socket.on('message', (data) => {
+    sync.socket.on('message', (data) => {
         const match = /not_bench_\d+/.exec(String(data));
         if (match && !receivedAt.has(match[0])) {
             receivedAt.set(match[0], performance.now());

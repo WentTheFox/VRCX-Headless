@@ -300,6 +300,8 @@ async function checkAndInstallForkUpdateInner() {
                 return false;
             }
             info = body;
+            // The sync relay's version gate starts from this answer instead of asking again.
+            host.serverConnection.setServerVersion?.(sourceUrl, body.serverVersion);
         }
     } catch (err) {
         logFork(`Fork update check failed: ${err?.message ?? err}`);

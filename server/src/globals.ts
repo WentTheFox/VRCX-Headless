@@ -16,7 +16,6 @@ import { desktopAgent } from './agent.ts';
 import { ShutdownError } from './db/gateway.ts';
 import { runInLane } from './db/scopes.ts';
 import { log } from './log.ts';
-import { installPipelineRelayPolyfill } from './pipeline-relay.ts';
 
 export const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -789,7 +788,6 @@ export function installGlobals() {
     installConnectAttemptTimeout();
     installCloseEventPolyfill();
     installWebSocketUserAgentPolyfill();
-    installPipelineRelayPolyfill();
     installMatchMediaPolyfill();
     installVrcxStoragePolyfill();
     installAppApiPolyfill();

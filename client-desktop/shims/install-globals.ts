@@ -31,7 +31,7 @@
 import { installUnhandledRejectionReporting } from '../../vrcx/src/shared/utils/unhandledRejectionReporting.js';
 import { isLocalDesktopMode } from './mode.ts';
 import { entityCacheTarget } from './entity-cache-target.ts';
-import { installPipelineRelay } from './pipeline-relay.ts';
+import { installDesktopLink } from './install-link.ts';
 import { updateService } from './update-service.ts';
 import { userCacheTarget } from './user-cache-target.ts';
 import { webApiTarget } from './webapi-target.ts';
@@ -46,7 +46,8 @@ export function installDesktopGlobals() {
         };
         return;
     }
-    installPipelineRelay();
+    // Started at once: the main process already holds a session, or this page would not have loaded.
+    void installDesktopLink().start();
     window.UserCache = userCacheTarget;
     window.EntityCache = entityCacheTarget;
     window.WebApi = webApiTarget;

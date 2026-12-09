@@ -56,19 +56,25 @@ beforeAll(async () => {
             ...init,
             headers: { ...init.headers, Authorization: `Bearer ${token}` }
         });
-    // The desktop client's main process: JSON body, bearer token, parsed reply.
+    // The desktop client's main process (`src-electron/serverConnection.js`): the encoded body, the bearer token,
+    // the reply's status and text.
     globalThis.window.vrcxDesktopAgent = {
-        rpc: async (target, method, args) => {
+        rpc: async (body, headers) => {
             const response = await realFetch(`${origin}/api/rpc`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    Authorization: `Bearer ${token}`
+                    Authorization: `Bearer ${token}`,
+                    ...headers
                 },
-                body: JSON.stringify({ target, method, args })
+                body
             });
-            return response.json();
-        }
+            return { httpStatus: response.status, body: await response.text() };
+        },
+        syncConnect() {},
+        syncClose() {},
+        syncAck() {},
+        onSyncEvent() {}
     };
 });
 

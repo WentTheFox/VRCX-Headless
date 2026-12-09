@@ -1,6 +1,6 @@
 /**
  * Client side of settings sync (`server/src/config-sync.ts`): another client
- * wrote a setting, the server relayed it on `/api/stream`, and this module
+ * wrote a setting, the server published it on `/api/sync`, and this module
  * applies it. Shared by the web and desktop clients.
  *
  * Upstream's settings stores read their config once at startup into Pinia
@@ -14,8 +14,6 @@ import { toast } from 'vue-sonner';
 import configRepository from '../../vrcx/src/services/config.js';
 
 import type { ClientConfigRepository } from './config.ts';
-
-export const CONFIG_CHANGED_TYPE = 'vrcx-headless-config-changed';
 
 const TOAST_ID = 'headless-config-changed';
 const TOAST_DEBOUNCE_MS = 400;
@@ -68,10 +66,39 @@ function promptReload() {
     }, TOAST_DEBOUNCE_MS);
 }
 
-type RemoteApplier = Partial<Pick<ClientConfigRepository, 'applyRemote'>>;
+type RemoteApplier = Partial<Pick<ClientConfigRepository, 'applyRemote' | 'clearCache'>>;
 
 /**
- * @param frame A `vrcx-headless-config-changed` frame
+ * After a gap in the sync channel, other clients' setting changes may have
+ * been missed: forgets the cached settings, reads each one again, and asks
+ * for a reload if any changed, as a relayed change would.
+ *
+ * @returns The keys whose value changed
+ */
+export async function revalidateConfigCache(): Promise<string[]> {
+    const repository = configRepository as RemoteApplier & Record<string, any>;
+    const cached = repository.clearCache?.() ?? [];
+    const changed = new Set<string>();
+    await Promise.all(
+        cached.map(async (read) => {
+            try {
+                const now = await repository[read.method](read.key, read.defaultValue);
+                if (JSON.stringify(now) !== JSON.stringify(read.value)) {
+                    changed.add(read.key);
+                }
+            } catch {
+                // Read again when next asked for.
+            }
+        })
+    );
+    if (changed.size > 0) {
+        promptReload();
+    }
+    return [...changed];
+}
+
+/**
+ * @param frame A `config` message, as a set or a remove
  */
 export function handleConfigFrame(frame: { key?: unknown; method?: unknown; value?: unknown }) {
     if (typeof frame?.key !== 'string' || typeof frame.method !== 'string') {
@@ -96,22 +123,4 @@ export function handleConfigFrame(frame: { key?: unknown; method?: unknown; valu
     if (!handled) {
         promptReload();
     }
-}
-
-/**
- * @param raw A raw stream message
- * @returns Whether it was a config-change frame (and was handled)
- */
-export function tapConfigFrame(raw: string): boolean {
-    let frame;
-    try {
-        frame = JSON.parse(raw);
-    } catch {
-        return false;
-    }
-    if (frame?.type !== CONFIG_CHANGED_TYPE) {
-        return false;
-    }
-    handleConfigFrame(frame);
-    return true;
 }

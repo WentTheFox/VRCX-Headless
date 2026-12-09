@@ -18,7 +18,7 @@ Patch-Name: preload-oidc-sign-in
  1 file changed, 3 insertions(+)
 
 diff --git a/src-electron/preload.js b/src-electron/preload.js
-index e524940b8d86681ed1b3b99bdeb9688e8741cc85..33f9a5dc2df3284d05a53b95d86738eb2eac99f0 100644
+index 626ddb3a4788a9ee0aec78616ae5d7ff982c82e5..d384d683ca49ce9ce986dd7fa58b80320774865a 100644
 --- a/src-electron/preload.js
 +++ b/src-electron/preload.js
 @@ -45,6 +45,9 @@ contextBridge.exposeInMainWorld('interopApi', {
@@ -30,4 +30,4 @@ index e524940b8d86681ed1b3b99bdeb9688e8741cc85..33f9a5dc2df3284d05a53b95d86738eb
 +    oidcDevicePoll: (url, deviceCode) => ipcRenderer.invoke('vrcx-oidc-device-poll', url, deviceCode),
      checkTotpSetupNeeded: (url) => ipcRenderer.invoke('vrcx-totp-setup', url),
      confirmTotpSetup: (url, secret, code) => ipcRenderer.invoke('vrcx-totp-confirm', url, secret, code),
-     rpc: (target, method, args) => ipcRenderer.invoke('vrcx-rpc', target, method, args),
+     // The sync link's RPC (shared/link/transport-electron.ts): the body it encoded, and its headers.

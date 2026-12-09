@@ -1,7 +1,7 @@
 /**
  * The phase 3 HTTP/WS transport: TOTP auth → session cookie, the
- * generic `/api/rpc` dispatcher (`server/src/rpc.ts`), and the `/api/stream`
- * pipeline fan-out (`server/src/pipeline-relay.ts`). Raw `node:http` — three
+ * generic `/api/rpc` dispatcher (`server/src/rpc.ts`), and the `/api/sync`
+ * channel (`server/src/sync/`). Raw `node:http` — three
  * routes plus one WS upgrade doesn't justify a framework — with the `ws`
  * package for the WebSocket *server* role specifically, since Node's
  * built-in `WebSocket` only covers the client role (already what the
@@ -52,9 +52,8 @@ import {
     startDeviceLogin,
     startWebLogin
 } from './oidc.ts';
-import { pipelineRelay } from './pipeline-relay.ts';
 import { handlePublicApi } from './public-api.ts';
-import { configChangeFrame, configMessage, normalizeClientId } from './config-sync.ts';
+import { configMessage, normalizeClientId } from './config-sync.ts';
 import { rpcReplacer } from '../../shared/protocol/codec.ts';
 import { Gateway } from './db/gateway.ts';
 import { collectHealth, EventLoopDelay, healthLogFields } from './http/health.ts';
@@ -638,15 +637,6 @@ export async function createHttpServer(
                     (err) => log.warn('Settings change not published', { message: err.message })
                 );
             }
-            const frame = configChangeFrame(request);
-            if (frame === null) {
-                return;
-            }
-            for (const client of streamClients) {
-                if (client.readyState === client.OPEN && (!originClientId || client.clientId !== originClientId)) {
-                    client.send(frame);
-                }
-            }
         }
     };
     // Until `ready` resolves, requests are accepted and held. `serve` starts
@@ -734,42 +724,9 @@ export async function createHttpServer(
     const wss = new WebSocketServer({ noServer: true });
     // Sync clients only receive; nothing they may send (pongs, a close) comes near this, so a larger frame is an error.
     const syncWss = new WebSocketServer({ noServer: true, maxPayload: SYNC_MAX_PAYLOAD_BYTES });
-    const streamClients: Set<import('ws').WebSocket> = new Set();
-
-    pipelineRelay.on('frame', (data) => {
-        for (const client of streamClients) {
-            if (client.readyState === client.OPEN) {
-                client.send(data);
-            }
-        }
-    });
-
-    // Shaped to look like a real pipeline frame (see group-instance-relay.ts's
-    // own header) so it rides the exact same connection/client set as the
-    // frames above, rather than needing a second WebSocket.
-    //
-    // Cached and replayed to each newly-connecting client below: the real
-    // poll this relays (src/stores/updateLoop.js) runs on a 5-minute cycle
-    // starting the instant `serve` boots — well before the HTTP server even
-    // starts listening — so without a replay, any client connecting after
-    // that first tick (i.e. every real client) would see an empty Groups
-    // sidebar for up to 5 minutes rather than the state the server already
-    // has. Found live, not predicted: a fresh browser login landed with
-    // `groupInstances.length === 0` despite the server's own poll having
-    // already run.
-    let lastGroupInstancesFrame = null;
+    // The server polls group instances (src/stores/updateLoop.js); clients get each result as it lands.
     groupInstanceRelay.on('update', (payload) => {
-        // Sync clients load group instances themselves after a rebuild, so only the stream keeps a copy for newcomers.
         options.syncHub?.publish({ t: 'observed', kind: 'groupInstances', items: [payload], by: null });
-        lastGroupInstancesFrame = JSON.stringify({
-            type: 'vrcx-headless-group-instances',
-            content: JSON.stringify(payload)
-        });
-        for (const client of streamClients) {
-            if (client.readyState === client.OPEN) {
-                client.send(lastGroupInstancesFrame);
-            }
-        }
     });
 
     const dispatchUpgrade = (req, socket, head) => {
@@ -808,11 +765,6 @@ export async function createHttpServer(
 
     async function handleUpgrade(req: http.IncomingMessage, socket: import('node:net').Socket, head: Buffer) {
         const url = new URL(req.url, 'http://localhost');
-        // src/services/websocket.js (unmodified) always builds its URL as
-        // `${AppDebug.websocketDomain}/?auth=${token}` — an extra '/' the
-        // client-web/bootstrap.ts override can't avoid adding, since it
-        // only controls websocketDomain, not the concatenation. So the
-        // real request path is '/api/stream/', not '/api/stream'.
         if (url.pathname === SYNC_PATH && options.syncHub) {
             await handleSyncUpgrade(req, socket, head, {
                 handle,
@@ -824,9 +776,8 @@ export async function createHttpServer(
             });
             return;
         }
-        const isStream = url.pathname === '/api/stream' || url.pathname === '/api/stream/';
-        const isAgent = url.pathname === '/api/agent';
-        if (!isStream && !isAgent) {
+        // `/api/stream` was the clients' relay before `/api/sync`; like any other path, it is not upgraded.
+        if (url.pathname !== '/api/agent') {
             socket.destroy();
             return;
         }
@@ -850,26 +801,12 @@ export async function createHttpServer(
             // The session this socket lives and dies with; see the listeners below.
             ws.sessionJti = claims.jti;
             ws.sessionExp = claims.exp;
-            if (isAgent) {
-                desktopAgent.attach(ws);
-                return;
-            }
-            ws.clientId = normalizeClientId(url.searchParams.get('client'));
-            // Unheard, a protocol error from a client would end the server.
-            ws.on('error', (err) => {
-                log.warn('Stream client socket error; dropping it', { message: err.message });
-                ws.terminate();
-            });
-            streamClients.add(ws);
-            ws.on('close', () => streamClients.delete(ws));
-            if (lastGroupInstancesFrame !== null) {
-                ws.send(lastGroupInstancesFrame);
-            }
+            desktopAgent.attach(ws);
         });
     }
 
     /**
-     * Closes every upgraded socket (stream clients and the desktop agent).
+     * Closes every upgraded socket (sync clients and the desktop agent).
      * `server.close()` never ends these: Node detaches an upgraded socket from
      * the HTTP server, so `closeAllConnections()` can't reach them either.
      *
@@ -927,11 +864,7 @@ export async function createHttpServer(
             if (force) {
                 client.terminate();
             } else {
-                // 1012 (Service Restart), not 1001: upstream's
-                // `src/services/websocket.js` reads 1000/1001 as a clean close
-                // and then skips its catch-up refresh on reconnect, so a
-                // client kept the friend state it had before the server went
-                // away and missed whatever changed meanwhile.
+                // 1012 (Service Restart): the desktop agent reconnects.
                 client.close(1012, 'Server restarting');
             }
         }
@@ -939,7 +872,6 @@ export async function createHttpServer(
 
     return {
         server,
-        streamClientCount: () => streamClients.size,
         syncClientCount: () => options.syncHub?.stats().sessions ?? 0,
         closeSockets,
         /** From now on `/api/rpc` answers `notStarted`; called before the sockets close. */

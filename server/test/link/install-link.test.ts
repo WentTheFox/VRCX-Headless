@@ -1,0 +1,79 @@
+// @vitest-environment jsdom
+/**
+ * The web client's link install (`client-web/shims/install-link.ts`):
+ * upstream is pointed at the stand-in, not a socket of its own, and every RPC
+ * goes through the link.
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { STAND_IN_SENTINEL } from '../../../shared/link/stand-in.ts';
+import { AppDebug } from '../../../vrcx/src/services/appConfig.js';
+
+const wsState = vi.hoisted(() => ({ connected: false }));
+vi.mock('../../../vrcx/src/services/websocket.js', () => ({ wsState }));
+
+class FakeSocket extends EventTarget {
+    static opened: string[] = [];
+    static last: FakeSocket | null = null;
+    readonly url: string;
+
+    constructor(url: string) {
+        super();
+        this.url = url;
+        FakeSocket.opened.push(url);
+        FakeSocket.last = this;
+    }
+
+    close() {}
+}
+
+afterEach(() => {
+    vi.unstubAllGlobals();
+});
+
+describe('installLink', () => {
+    it('points upstream at the stand-in, and gives it the stand-in socket', async () => {
+        const { installLink } = await import('../../../client-web/shims/install-link.ts');
+        const before = globalThis.WebSocket;
+        installLink({ WebSocketImpl: FakeSocket as any });
+        expect(AppDebug.websocketDomain).toBe(STAND_IN_SENTINEL);
+        expect(globalThis.WebSocket).not.toBe(before);
+        const pipeline: any = new globalThis.WebSocket(`${AppDebug.websocketDomain}/?auth=headless`);
+        expect(pipeline).not.toBeInstanceOf(FakeSocket);
+        // Other addresses still get a real socket.
+        expect(new globalThis.WebSocket('wss://example.test/')).toBeInstanceOf(FakeSocket);
+        // Nothing connects until the link is started.
+        expect(FakeSocket.opened.filter((url) => url.includes('/api/sync'))).toEqual([]);
+    });
+
+    it('sends RPC through the link, with the client id', async () => {
+        const fetchMock = vi.fn(async () => new Response('{"ok":true,"result":"v"}', { status: 200 }));
+        vi.stubGlobal('fetch', fetchMock);
+        const { installLink } = await import('../../../client-web/shims/install-link.ts');
+        const { rpcCall, clientId } = await import('../../../client-web/shims/rpc-client.ts');
+        installLink({ WebSocketImpl: FakeSocket as any });
+        expect(await rpcCall('config', 'getString', ['k'])).toBe('v');
+        const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+        expect(url).toBe('/api/rpc');
+        expect((init.headers as Record<string, string>)['X-Vrcx-Client']).toBe(clientId);
+    });
+
+    it('starts connecting to /api/sync on start, and reconnects at once when the browser is back online', async () => {
+        vi.useFakeTimers();
+        try {
+            const { installLink } = await import('../../../client-web/shims/install-link.ts');
+            FakeSocket.opened = [];
+            const link = installLink({ WebSocketImpl: FakeSocket as any });
+            await link.start();
+            expect(FakeSocket.opened).toHaveLength(1);
+            expect(FakeSocket.opened[0]).toMatch(/\/api\/sync\?protocol=1&client=/);
+            FakeSocket.last.dispatchEvent(Object.assign(new Event('close'), { code: 1006, reason: '' }));
+            expect(FakeSocket.opened).toHaveLength(1);
+            window.dispatchEvent(new Event('online'));
+            expect(FakeSocket.opened).toHaveLength(2);
+            link.stop();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+});

@@ -73,6 +73,11 @@ export function createLink({
     let lastSeq = 0;
     let everConnected = false;
     let attempt = 0;
+    /** A gap or silence reconnect has been tried at once; the next waits for the back-off. */
+    let immediateRetryUsed = false;
+    let lastCatchUp: { epoch: string | null; seq: number } | null = null;
+    let catchUpRunning = false;
+    let catchUpAgain = false;
     let started = false;
     let reconnectTimer: unknown = null;
     let silenceTimer: unknown = null;
@@ -100,7 +105,7 @@ export function createLink({
         silenceTimer = timers.setTimeout(() => {
             silenceTimer = null;
             log.warn('Sync channel silent; reconnecting');
-            reconnect(0);
+            reconnectForMissed();
         }, LINK_TIMINGS.silenceMs);
     }
 
@@ -135,6 +140,16 @@ export function createLink({
         silenceTimer = null;
         transport.close();
         scheduleConnect(delay);
+    }
+
+    /**
+     * Reconnects to fetch what a gap or a silence lost: at once the first
+     * time, then through the back-off, so a gap that recurs cannot loop.
+     */
+    function reconnectForMissed() {
+        const delay = immediateRetryUsed ? null : 0;
+        immediateRetryUsed = true;
+        reconnect(delay);
     }
 
     function scheduleConnect(delay: number | null) {
@@ -185,19 +200,46 @@ export function createLink({
                 stop(() => actions.onSessionEnded());
                 return;
             case CLOSE_CODES.replaced:
-                // A newer connection with this client's id took over: this one is not the newest.
+                // The transport reports only its current socket, so a newer connection is not this tab's:
+                // this tab is not the newest, and stops.
                 log.warn('Sync channel taken over by a newer connection with the same client id; stopping');
-                stop();
+                stop(() =>
+                    actions.toast(
+                        'warning',
+                        'This page was disconnected from the VRCX server by a newer one. Reload it to reconnect.'
+                    )
+                );
                 return;
             default:
                 scheduleConnect(null);
         }
     }
 
+    /**
+     * Runs one catch-up at a time, and none when nothing has arrived since the
+     * last: two triggers for the same gap (a refused resume and a resync, say)
+     * catch up once.
+     */
     function catchUp() {
+        if (catchUpRunning) {
+            catchUpAgain = true;
+            return;
+        }
+        if (lastCatchUp && lastCatchUp.epoch === epoch && lastCatchUp.seq === lastSeq) {
+            return;
+        }
+        lastCatchUp = { epoch, seq: lastSeq };
+        catchUpRunning = true;
         Promise.resolve()
             .then(() => actions.interimCatchUp())
-            .catch((err) => log.error('Catch-up after a sync gap failed', err));
+            .catch((err) => log.error('Catch-up after a sync gap failed', err))
+            .finally(() => {
+                catchUpRunning = false;
+                if (catchUpAgain) {
+                    catchUpAgain = false;
+                    catchUp();
+                }
+            });
     }
 
     function onHello(hello: Record<string, any>) {
@@ -210,7 +252,10 @@ export function createLink({
         }
         const firstConnection = !everConnected;
         everConnected = true;
-        attempt = 0;
+        // After a gap retry the back-off carries on until messages arrive in order again.
+        if (!immediateRetryUsed) {
+            attempt = 0;
+        }
         epoch = hello.epoch;
         if (!hello.resumed) {
             lastSeq = hello.seq;
@@ -271,9 +316,11 @@ export function createLink({
             if (message.t === 'hello') {
                 onHello(message);
             } else if (message.t === 'hb') {
-                if (message.seq !== lastSeq) {
+                if (message.seq === lastSeq) {
+                    inOrder();
+                } else {
                     log.warn('Sync heartbeat shows missed messages; reconnecting to fetch them');
-                    reconnect(0);
+                    reconnectForMissed();
                 }
             } else if (message.t === 'resync') {
                 catchUp();
@@ -282,14 +329,23 @@ export function createLink({
                     // Already applied.
                 } else if (message.seq !== lastSeq + 1) {
                     log.warn('Sync message out of sequence; reconnecting to fetch what was missed');
-                    reconnect(0);
+                    reconnectForMissed();
                 } else {
+                    inOrder();
                     lastSeq = message.seq;
                     dispatch(message);
                 }
             }
         } finally {
             transport.ack(text.length);
+        }
+    }
+
+    /** Messages arrive in order again: the next gap may retry at once. */
+    function inOrder() {
+        if (immediateRetryUsed) {
+            immediateRetryUsed = false;
+            attempt = 0;
         }
     }
 
@@ -324,6 +380,9 @@ export function createLink({
     async function rpc(target: RpcTarget, method: string, args: unknown[] = []): Promise<any> {
         if (state === 'versionMismatch') {
             throw new Error('versionMismatch: this client and the server speak different protocols');
+        }
+        if (state === 'stopped') {
+            throw new Error('The sync link has stopped; reload to reconnect to the VRCX server');
         }
         const body = JSON.stringify({ target, method, args }, rpcReplacer);
         const result = await transport.rpc(

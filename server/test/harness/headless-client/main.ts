@@ -16,7 +16,14 @@ import { encodeRpcValue } from '../../../../shared/protocol/codec.ts';
 import { installFakeDesktopPreload } from './fake-preload.ts';
 import { records } from './recorder.ts';
 
-export type ClientRequest = { id: number; op: 'getState' | 'getRecords' | 'callAction'; args: unknown[] };
+export type ClientRequest = {
+    id: number;
+    op: 'getState' | 'getRecords' | 'callAction' | 'syncControl';
+    args: unknown[];
+};
+
+/** What a test does to the web client's sync connection: drop it, and refuse or allow new ones. */
+export type SyncCommand = 'drop' | 'block' | 'unblock';
 
 const origin = process.env.VRCX_HEADLESS_SERVER_ORIGIN;
 const session = process.env.VRCX_HEADLESS_SESSION;
@@ -86,6 +93,52 @@ function installPage() {
 
 const mainProcessFetch = installPage();
 
+/** The web client's sync connection, as a test sees it: how often it was greeted, and its link. */
+const sync = {
+    link: null as any,
+    hellos: 0,
+    refusedResumes: 0,
+    catchUps: 0,
+    blocked: false,
+    current: null as WebSocket | null
+};
+
+/** The page's `WebSocket`, with each sync socket counted and a test able to drop it or refuse the next. */
+function syncSockets(PageSocket: typeof WebSocket): typeof WebSocket {
+    return class SyncSocket extends PageSocket {
+        constructor(input: string | URL, protocols?: string | string[]) {
+            const url = new URL(input, origin);
+            const isSync = url.pathname === '/api/sync';
+            if (isSync && sync.blocked) {
+                // A path the server does not upgrade, so the attempt fails as an unreachable server's would.
+                url.pathname = '/api/sync-blocked';
+            }
+            super(url, protocols);
+            if (!isSync) {
+                return;
+            }
+            sync.current = this;
+            this.addEventListener('message', (event) => {
+                const message = JSON.parse(String(event.data));
+                if (message.t === 'hello') {
+                    sync.hellos += 1;
+                    if (sync.hellos > 1 && !message.resumed) {
+                        sync.refusedResumes += 1;
+                    }
+                }
+            });
+        }
+    };
+}
+
+function syncControl(command: SyncCommand) {
+    if (command === 'drop') {
+        sync.current?.close();
+    } else {
+        sync.blocked = command === 'block';
+    }
+}
+
 if (desktop) {
     installFakeDesktopPreload(origin, session, mainProcessFetch);
     const { installDesktopGlobals } = await import('../../../../client-desktop/shims/install-globals.ts');
@@ -93,8 +146,20 @@ if (desktop) {
 } else {
     const { installWebGlobals } = await import('../../../../client-web/shims/install-globals.ts');
     installWebGlobals();
-    const { AppDebug } = await import('../../../../vrcx/src/services/appConfig.js');
-    AppDebug.websocketDomain = `${origin.replace(/^http/, 'ws')}/api/stream`;
+    const { installLink } = await import('../../../../client-web/shims/install-link.ts');
+    const link = installLink({
+        WebSocketImpl: syncSockets(globalThis.window.WebSocket),
+        validate: true,
+        wrapActions: (actions) => ({
+            ...actions,
+            interimCatchUp: () => {
+                sync.catchUps += 1;
+                return actions.interimCatchUp();
+            }
+        })
+    });
+    sync.link = link;
+    void link.start();
 }
 
 const { mountHeadlessApp } = await import('../../../src/app.ts');
@@ -102,7 +167,7 @@ const { watchState } = await import('../../../../vrcx/src/services/watchState.js
 const { wsState } = await import('../../../../vrcx/src/services/websocket.js');
 const { stores } = await mountHeadlessApp();
 
-const roots: Record<string, unknown> = { stores, watchState, wsState };
+const roots: Record<string, unknown> = { stores, watchState, wsState, sync };
 
 function readPath(path: string): unknown {
     let value: unknown = roots;
@@ -115,6 +180,10 @@ function readPath(path: string): unknown {
 async function answer({ op, args }: ClientRequest): Promise<unknown> {
     if (op === 'getState') {
         return readPath(String(args[0]));
+    }
+    if (op === 'syncControl') {
+        syncControl(args[0] as SyncCommand);
+        return null;
     }
     if (op === 'getRecords') {
         return records;
