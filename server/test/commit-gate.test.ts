@@ -173,6 +173,19 @@ describe("a client's write over RPC", () => {
         expect(rows()).toEqual([{ t: 'row', set: 'gamelog.event', rows: [reply.result] }]);
     });
 
+    it('publishes only the columns the table stores, whatever else the client sent', async () => {
+        const entry = { ...eventEntry('extra keys'), type: 'Event', secret: 'for this client only' };
+        const reply = await rpc('addGamelogEventToDatabase', [entry]);
+        expect(reply.result.secret).toBe('for this client only');
+        expect(rows()).toEqual([
+            {
+                t: 'row',
+                set: 'gamelog.event',
+                rows: [{ created_at: entry.created_at, data: 'extra keys', type: 'Event', rowId: reply.result.rowId }]
+            }
+        ]);
+    });
+
     it('publishes nothing, and stores nothing, when its request record fails', async () => {
         const entry = eventEntry('record fails');
         const reply = await rpc('addGamelogEventToDatabase', [entry], async () => {

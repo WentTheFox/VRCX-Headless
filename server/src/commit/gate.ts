@@ -5,7 +5,9 @@
  * - A method the database manifest gives a `set` and `returnsRow` publishes the row it returns as `{t: 'row', set,
  *   rows}`, whatever its class: the game-log writers are still a client's own writes, and their rows are pushed all the
  *   same, so a browser's Game Log updates live. The bulk join/leave writer publishes its array as one message, and the
- *   single writes it makes on the way publish nothing of their own.
+ *   single writes it makes on the way publish nothing of their own. Outside a transaction, one of those writes failing
+ *   publishes nothing, though the others were stored: a client reaches the bulk writer only over RPC, inside its call's
+ *   own transaction, where the write is all or nothing.
  * - A method with a `changed` set feeds the `changed` coalescer (`changed.ts`): a friend-log entry, a game-log row
  *   updated by id.
  *
@@ -23,6 +25,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 
 import { DB_MANIFEST } from '../../../shared/protocol/db-manifest.ts';
 import type { RowSetType } from '../../../shared/protocol/messages.ts';
+import { storedRow } from '../../../shared/protocol/row-sets.ts';
 import { currentCaller, SERVER_CALLER } from '../rpc-caller.ts';
 import { createChangedPublisher, type ChangedPublisher, type ChangedSet } from './changed.ts';
 
@@ -87,7 +90,10 @@ export function installCommitGate(
 
         const announce = (result: unknown) => {
             if (rowSet !== undefined) {
-                const rows = (Array.isArray(result) ? result : [result]).filter(isRow);
+                // Only what the table stores: a client's write returns the object the client sent.
+                const rows = (Array.isArray(result) ? result : [result])
+                    .filter(isRow)
+                    .map((row) => storedRow(rowSet, row));
                 if (rows.length > 0) {
                     afterCommit(() => publish({ t: 'row', set: rowSet, rows }));
                 }

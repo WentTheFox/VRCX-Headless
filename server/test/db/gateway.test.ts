@@ -546,6 +546,17 @@ describe('afterCommit', () => {
         expect(ran).toEqual([]);
     });
 
+    it('outside a transaction, drops it when one of those statements failed before it was called', async () => {
+        const ran: string[] = [];
+        await asCaller(async () => {
+            await gateway.ExecuteNonQuery('INSERT INTO no_such_table VALUES (1)').catch(() => {});
+            // The failed statement has settled and left the scope's pending set.
+            gateway.afterCommit(() => ran.push('failed earlier'));
+        });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(ran).toEqual([]);
+    });
+
     it('with no scope at all, runs at once, and a callback that throws is logged, not thrown', async () => {
         const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
         try {

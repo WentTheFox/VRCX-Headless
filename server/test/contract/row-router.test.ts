@@ -10,8 +10,14 @@ import { describe, expect, it } from 'vitest';
 
 import { DB_MANIFEST } from '../../../shared/protocol/db-manifest.ts';
 import { RowSet } from '../../../shared/protocol/messages.ts';
-import { LOOKUP_TYPE_TABLES, lookupRowTable, ROW_SET_TABLES } from '../../../shared/protocol/row-sets.ts';
-import { expectFound, lineOf, parseUpstream } from './scan.ts';
+import {
+    LOOKUP_TYPE_TABLES,
+    lookupRowTable,
+    ROW_SET_FIELDS,
+    ROW_SET_TABLES,
+    storedRow
+} from '../../../shared/protocol/row-sets.ts';
+import { expectFound, findFunction, lineOf, parseUpstream } from './scan.ts';
 
 const LOOKUP_FILES = ['services/database/feed.js', 'services/database/gameLog.js'];
 
@@ -86,6 +92,56 @@ describe('rows the database writers return', () => {
     it('name one table per set', () => {
         expect(Object.keys(ROW_SET_TABLES).toSorted()).toEqual([...RowSet.options].toSorted());
         expect(new Set(Object.values(ROW_SET_TABLES)).size).toBe(RowSet.options.length);
+    });
+});
+
+describe('the fields a pushed row carries', () => {
+    /** The `entry.<field>` reads of a single-row writer: the values it binds. */
+    function boundFields(method: string): string[] {
+        for (const file of LOOKUP_FILES) {
+            const fn = findFunction(parseUpstream(file), method);
+            if (fn === undefined) {
+                continue;
+            }
+            const fields = new Set<string>();
+            const visit = (node: ts.Node) => {
+                if (
+                    ts.isPropertyAccessExpression(node) &&
+                    ts.isIdentifier(node.expression) &&
+                    node.expression.text === 'entry'
+                ) {
+                    fields.add(node.name.text);
+                }
+                ts.forEachChild(node, visit);
+            };
+            visit(fn);
+            return [...fields];
+        }
+        throw new Error(`cannot find ${method} in ${LOOKUP_FILES.join(' or ')}`);
+    }
+
+    it("are the fields each set's writer binds", () => {
+        const writers = expectFound(
+            Object.entries(DB_MANIFEST).filter(
+                ([method, entry]) => entry.returnsRow === true && method.endsWith('ToDatabase')
+            ),
+            'single-row writers'
+        );
+        expect(new Set(writers.map(([, entry]) => entry.set))).toEqual(new Set(RowSet.options));
+        for (const [method, entry] of writers) {
+            expect(boundFields(method).toSorted(), method).toEqual([...ROW_SET_FIELDS[entry.set]].toSorted());
+        }
+    });
+
+    it('keep the type only where a lookup of that table produces it', () => {
+        const row = { created_at: 'c', data: 'd', rowId: 3, extra: 1 };
+        expect(storedRow('gamelog.event', { ...row, type: 'Event' })).toEqual({
+            created_at: 'c',
+            data: 'd',
+            rowId: 3,
+            type: 'Event'
+        });
+        expect(storedRow('gamelog.event', { ...row, type: 'GPS' })).toEqual({ created_at: 'c', data: 'd', rowId: 3 });
     });
 });
 

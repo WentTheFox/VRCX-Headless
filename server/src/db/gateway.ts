@@ -370,8 +370,9 @@ export class Gateway {
             }
             return;
         }
-        void Promise.all(scope.statements).then((outcomes) => {
-            if (outcomes.every((outcome) => outcome === null)) {
+        // Not `scope.statements` alone: a statement leaves it once settled, failed or not.
+        void settled(scope).then((failed) => {
+            if (failed === null) {
                 runCommitted(fn);
             }
         });
