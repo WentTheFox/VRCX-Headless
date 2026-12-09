@@ -117,7 +117,13 @@ scenario('S2', 'A client is offline while three friends change state, then recon
     await first.waitForState('watchState.isLoggedIn', (value) => value === true, 120_000);
     await first.stop();
 
+    // The fake's REST answers change with the frames, as VRChat's do: the client's
+    // sign-in fetches the friends list, and the server applies what it fetched.
+    const bobWas = { state: BOB.state, location: BOB.location };
+    const carolWas = CAROL.location;
+    fake.updateFriend(BOB.id, { state: 'offline', location: 'offline' });
     fake.pushFrame({ type: 'friend-offline', content: { userId: BOB.id, platform: '' } });
+    fake.updateFriend(CAROL.id, { location: `${WORLD}:300` });
     fake.pushFrame(friendLocation(CAROL, `${WORLD}:300`));
     fake.updateFriend(DAVE.id, { status: 'busy', statusDescription: 'fixture status' });
     fake.pushFrame({ type: 'friend-update', content: { userId: DAVE.id, user: fake.friends[3] } });
@@ -135,6 +141,13 @@ scenario('S2', 'A client is offline while three friends change state, then recon
         (record) => record.kind === 'noty' && [BOB, CAROL, DAVE].some((f) => record.text?.includes(f.displayName))
     );
     expect(alerts).toEqual([]);
+
+    // Bob and Carol back where the scenarios after this one expect them.
+    fake.updateFriend(BOB.id, bobWas);
+    fake.pushFrame({ type: 'friend-online', content: { userId: BOB.id, platform: '', user: { ...BOB } } });
+    fake.updateFriend(CAROL.id, { location: carolWas });
+    fake.pushFrame(friendLocation(CAROL, carolWas));
+    await settle(2_000);
 });
 
 scenario('S3', 'A client calls an event method over RPC', async () => {
