@@ -11,7 +11,7 @@ import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { openDatabase, quietShutdownErrors, shutdownDatabase } from '../../src/db/database.ts';
+import { closeAfterFailedStart, openDatabase, quietShutdownErrors, shutdownDatabase } from '../../src/db/database.ts';
 import { resetFence, setFence } from '../../src/db/fence.ts';
 import { Gateway, ShutdownError } from '../../src/db/gateway.ts';
 import { runAsSeparateCaller } from '../../src/db/scopes.ts';
@@ -179,6 +179,23 @@ describe('shutdownDatabase', () => {
         expect((await Promise.all(writes)).filter((result) => result === 'ran').length).toBeLessThan(20);
         resetFence();
         expect(rowsOnDisk().length).toBeLessThan(20);
+    });
+});
+
+describe('closeAfterFailedStart', () => {
+    it('writes what is queued and closes the worker before it releases the lock', async () => {
+        const handle = await openDatabase({ databasePath, create: true, connection: 'worker' });
+        await handle.sql.ExecuteNonQuery('CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)');
+        for (let i = 0; i < 20; i += 1) {
+            void handle.sql.ExecuteNonQuery('INSERT INTO t (v) VALUES (@v)', { '@v': `s${i}` });
+        }
+        const rowsAtRelease: number[] = [];
+        await closeAfterFailedStart(handle, databasePath, (released) => {
+            expect(released).toBe(databasePath);
+            rowsAtRelease.push(rowsOnDisk().length);
+        });
+        expect(rowsAtRelease).toEqual([20]);
+        await expect(handle.sql.Execute('SELECT 1')).rejects.toBeInstanceOf(ShutdownError);
     });
 });
 

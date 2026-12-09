@@ -12,6 +12,7 @@ import { installEntityCacheBackfill } from '../entity-cache-backfill.ts';
 import { installFeedDedup } from '../feed-dedup.ts';
 import { installSeenAvatars } from '../seen-avatars.ts';
 import { repoRoot } from '../globals.ts';
+import { releaseLock } from '../lock.ts';
 import { log } from '../log.ts';
 import { resolveDatabasePath } from '../paths.ts';
 import { installSQLiteGlobal, SQLiteShim } from './connection.ts';
@@ -218,6 +219,30 @@ export async function shutdownDatabase(
         setFence();
     }
     await handle.close();
+}
+
+/**
+ * For a long-running command whose start-up failed after the database opened:
+ * writes what is queued (a cookie jar cleared after a refused session, say)
+ * and closes the worker, and only then releases the write lock, so no other
+ * process opens the file while this one may still write to it. A failure to
+ * close is logged; the caller rethrows the start-up error.
+ *
+ * @param [release] For tests
+ */
+export async function closeAfterFailedStart(
+    handle: DatabaseHandle,
+    databasePath: string,
+    release: (databasePath: string) => void = releaseLock
+): Promise<void> {
+    try {
+        await shutdownDatabase(handle);
+    } catch (err) {
+        log.error('Could not close the database after a failed start', {
+            message: err instanceof Error ? err.message : String(err)
+        });
+    }
+    release(databasePath);
 }
 
 /**

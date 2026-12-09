@@ -21,6 +21,7 @@ import { applyPendingImport, hasPendingImport, ImportError, IMPORT_EXIT_CODE, st
 import {
     migrate,
     openDatabase,
+    closeAfterFailedStart,
     quietShutdownErrors,
     readTargetDatabaseVersion,
     shutdownDatabase
@@ -614,12 +615,19 @@ async function main() {
             releaseLock(databasePath);
             throw err;
         }
-        const { stores } = await bootstrapSession(handle);
-        const user = await restoreSession(stores);
-        if (!user?.id) {
-            throw new Error('Not logged in, or the stored session is no longer valid. Run `login`.');
+        let stores: Awaited<ReturnType<typeof bootstrapSession>>['stores'];
+        try {
+            ({ stores } = await bootstrapSession(handle));
+            const user = await restoreSession(stores);
+            if (!user?.id) {
+                throw new Error('Not logged in, or the stored session is no longer valid. Run `login`.');
+            }
+            await waitForPipelineConnected();
+        } catch (err) {
+            // As `serve` does: what is queued is written before the lock goes.
+            await closeAfterFailedStart(handle, databasePath);
+            throw err;
         }
-        await waitForPipelineConnected();
         // Real self-rescheduling daemon loop (phase 2b step 8): friend/group
         // refresh, DB optimize, etc. Started here rather than in
         // bootstrapSession/mountHeadlessApp, since one-shot commands
@@ -884,8 +892,7 @@ async function main() {
             });
         } catch (err) {
             markFailed(err);
-            await handle.close();
-            releaseLock(databasePath);
+            await closeAfterFailedStart(handle, databasePath);
             throw err;
         }
 
