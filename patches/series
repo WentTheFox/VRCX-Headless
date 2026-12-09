@@ -73,3 +73,4 @@ build-and-packaging/package-ws-and-transfer-page.patch
 split-seams/desktop-server-logout-wiring.patch
 split-seams/unavailable-entity-notice.patch
 security/parameterise-user-queries.patch
+split-seams/logwatcher-update-lock.patch

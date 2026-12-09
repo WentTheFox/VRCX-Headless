@@ -41,6 +41,8 @@ jobs:
           cache: pnpm
       - uses: ./.github/actions/install-deps
       - run: pnpm run format:check
+      # Cheap, so it rides along: test fixtures must hold no real user ids or display names.
+      - run: node scripts/check-fixtures.mts
 
   # The fork's own code (server/, client-web/, client-desktop/, scripts/) is
   # TypeScript, run by Node's type stripping and bundled by Vite. This is the
@@ -154,3 +156,7 @@ jobs:
       - name: Test the fork's native helpers
         timeout-minutes: 10
         run: dotnet test tests/dotnet/VRCX.Tests -c Release
+      # Nothing runs the log dump tool in CI; building it keeps it compiling against upstream's LogWatcher.
+      - name: Build the log dump tool
+        timeout-minutes: 10
+        run: dotnet build tests/dotnet/LogDump -c Release

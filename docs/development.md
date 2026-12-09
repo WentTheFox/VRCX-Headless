@@ -73,6 +73,7 @@ pnpm run lint && pnpm run format:check
 node scripts/check-upstream-format.mts   # the fork's lines inside vrcx/ follow upstream's formatting
 node scripts/dotnet-format.mts --check   # the fork's C# files (never run a bare `dotnet format`)
 dotnet test tests/dotnet/VRCX.Tests
+node scripts/check-fixtures.mts     # tests/fixtures/ holds no real user ids or display names
 pnpm run vrcx:check                 # the pin is upstream, every patch applies, patches/ is what export writes
 node scripts/check-web-app-api.mts build/html-web   # after build-web: every AppApi call is answered or refused on purpose
 node scripts/coverage.mts --base=main    # coverage floors, and 70% of the fork lines you add
