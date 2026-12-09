@@ -56,8 +56,11 @@ import { pipelineRelay } from './pipeline-relay.ts';
 import { handlePublicApi } from './public-api.ts';
 import { configChangeFrame, normalizeClientId } from './config-sync.ts';
 import { rpcReplacer } from '../../shared/protocol/codec.ts';
+import { CLOSE_CODES } from '../../shared/protocol/version.ts';
 import { dispatchRpc } from './rpc.ts';
 import { runAsRpcClient } from './rpc-caller.ts';
+import type { SyncHub } from './sync/hub.ts';
+import { handleSyncUpgrade, SYNC_PATH } from './sync/upgrade.ts';
 import { checkForUpdateSafe } from './update-check.ts';
 import { getUpdateInfo } from './update-release.ts';
 import { checkForWebBundleUpdate, getWebClientRoots, readServedWebBundle } from './web-bundle.ts';
@@ -539,6 +542,12 @@ export interface HttpServerOptions {
     onImportStaged?: () => void;
     onConfigWrite?: (request: any, originClientId: any) => void;
     ready?: Promise<void>;
+    /** The sync hub `/api/sync` connects clients to; without one the route is refused like an unknown path. */
+    syncHub?: SyncHub;
+    /** Whether the server's account is initialised, so sync clients may connect; true when not given. */
+    accountReady?: () => boolean;
+    /** The server's MAJOR.MINOR, told to a client speaking another protocol. */
+    serverVersion?: string;
     oidc?: any;
     [key: string]: any;
 }
@@ -739,6 +748,17 @@ export async function createHttpServer(
         // client-web/bootstrap.ts override can't avoid adding, since it
         // only controls websocketDomain, not the concatenation. So the
         // real request path is '/api/stream/', not '/api/stream'.
+        if (url.pathname === SYNC_PATH && options.syncHub) {
+            await handleSyncUpgrade(req, socket, head, {
+                handle,
+                wss,
+                hub: options.syncHub,
+                originContext: originContext(req),
+                accountReady: options.accountReady ?? (() => true),
+                serverVersion: options.serverVersion ?? '0.0'
+            });
+            return;
+        }
         const isStream = url.pathname === '/api/stream' || url.pathname === '/api/stream/';
         const isAgent = url.pathname === '/api/agent';
         if (!isStream && !isAgent) {
@@ -819,6 +839,9 @@ export async function createHttpServer(
         for (const client of wss.clients) {
             if (force) {
                 client.terminate();
+            } else if ((client as any).isSyncClient) {
+                // A sync client reconnects with back-off and resumes or rebuilds; 4003 says why it was closed.
+                client.close(CLOSE_CODES.shuttingDown, 'Server shutting down');
             } else {
                 // 1012 (Service Restart), not 1001: upstream's
                 // `src/services/websocket.js` reads 1000/1001 as a clean close
@@ -833,6 +856,7 @@ export async function createHttpServer(
     return {
         server,
         streamClientCount: () => streamClients.size,
+        syncClientCount: () => options.syncHub?.stats().sessions ?? 0,
         closeSockets,
         useHttps
     };

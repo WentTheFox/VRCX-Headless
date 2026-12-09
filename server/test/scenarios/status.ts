@@ -41,7 +41,8 @@ export const SCENARIOS = {
     S8: expected('device-ingest'),
     S9: expected('device-ingest'),
     S10: expected('device-ingest'),
-    S11: expected('sync-channel'),
+    // Passes: a client that stops reading is closed with 4001.
+    S11: { waitsFor: 'sync-channel', state: 'passing' },
     S12: expected('sync-channel'),
     // Passes: statements run on the writer worker, off the main thread.
     S13: { waitsFor: 'database-worker', state: 'passing', largeDatabase: true },

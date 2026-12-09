@@ -16,11 +16,14 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { openDatabase } from '../src/db/database.ts';
 import { log } from '../src/log.ts';
 import {
+    accountReady,
     loginWithCredentials,
+    restoreNow,
     scheduleSessionRestoreRetries,
     startUpdateLoopOnce,
     superviseSession,
-    watchState
+    watchState,
+    whenAccountInitialised
 } from '../src/session.ts';
 
 describe('scheduleSessionRestoreRetries', () => {
@@ -130,6 +133,54 @@ describe('scheduleSessionRestoreRetries', () => {
         expect(restoreSessionFn).toHaveBeenCalledTimes(2);
 
         stop();
+    });
+
+    it('restoreNow restores at once from the steady delay, shares one restore, and starts the delays again', async () => {
+        await handle.configRepository.setString('lastUserLoggedIn', 'usr_test');
+        let finish: (value: unknown) => void;
+        const restoreSessionFn = vi
+            .fn()
+            .mockResolvedValueOnce(null)
+            .mockResolvedValueOnce(null)
+            .mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)))
+            .mockResolvedValue(null);
+        const stop = await scheduleSessionRestoreRetries(fakeStores(), handle, {
+            restoreSessionFn,
+            retryDelaysMs: [10_000, 30_000],
+            steadyStateMs: 300_000
+        });
+        await vi.advanceTimersByTimeAsync(40_000);
+        expect(restoreSessionFn).toHaveBeenCalledTimes(2);
+
+        // The loop now waits 5 minutes; a client's sign-in does not.
+        const first = restoreNow();
+        const second = restoreNow();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(restoreSessionFn).toHaveBeenCalledTimes(3);
+        finish(null);
+        await Promise.all([first, second]);
+        expect(restoreSessionFn).toHaveBeenCalledTimes(3);
+
+        // The failed attempt is followed by the first delay again, not the steady one.
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(restoreSessionFn).toHaveBeenCalledTimes(4);
+        stop();
+        await restoreNow();
+        expect(restoreSessionFn).toHaveBeenCalledTimes(4);
+    });
+
+    it('restoreNow does nothing while signed in', async () => {
+        await handle.configRepository.setString('lastUserLoggedIn', 'usr_test');
+        const restoreSessionFn = vi.fn().mockResolvedValue(null);
+        const stop = await scheduleSessionRestoreRetries(fakeStores(), handle, { restoreSessionFn });
+        watchState.isLoggedIn = true;
+        try {
+            await restoreNow();
+            expect(restoreSessionFn).not.toHaveBeenCalled();
+        } finally {
+            watchState.isLoggedIn = false;
+            stop();
+        }
     });
 
     it('the returned stop function prevents any further retries', async () => {
@@ -263,6 +314,32 @@ describe('superviseSession', () => {
         stop();
     });
 
+    it('reports a sign-in again once the friends list has loaded, and not the first sign-in', async () => {
+        const scheduleFn = vi.fn().mockResolvedValue(vi.fn());
+        const onReSignIn = vi.fn();
+        const stores = { user: { currentUser: { id: 'usr_a' } } };
+        watchState.isFriendsLoaded = false;
+        const stop = superviseSession(stores, {} as any, { scheduleFn, onReSignIn });
+        try {
+            watchState.isLoggedIn = true;
+            watchState.isFriendsLoaded = true;
+            await new Promise((r) => setTimeout(r, 20));
+            expect(onReSignIn).not.toHaveBeenCalled();
+
+            watchState.isLoggedIn = false;
+            watchState.isFriendsLoaded = false;
+            await vi.waitFor(() => expect(scheduleFn).toHaveBeenCalledTimes(1));
+            watchState.isLoggedIn = true;
+            await new Promise((r) => setTimeout(r, 20));
+            expect(onReSignIn).not.toHaveBeenCalled();
+            watchState.isFriendsLoaded = true;
+            await vi.waitFor(() => expect(onReSignIn).toHaveBeenCalledTimes(1));
+        } finally {
+            watchState.isFriendsLoaded = false;
+            stop();
+        }
+    });
+
     it('does nothing when it was never logged in', async () => {
         const scheduleFn = vi.fn();
         watchState.isLoggedIn = false;
@@ -272,6 +349,26 @@ describe('superviseSession', () => {
         await new Promise((r) => setTimeout(r, 20));
         expect(scheduleFn).not.toHaveBeenCalled();
         stop();
+    });
+});
+
+describe('accountReady', () => {
+    afterEach(() => {
+        watchState.isLoggedIn = false;
+        watchState.isFriendsLoaded = false;
+    });
+
+    it('is false until the first sign-in has loaded the friends list, then follows the session', async () => {
+        const initialised = whenAccountInitialised();
+        expect(accountReady()).toBe(false);
+        watchState.isLoggedIn = true;
+        await new Promise((r) => setTimeout(r, 0));
+        expect(accountReady()).toBe(false);
+        watchState.isFriendsLoaded = true;
+        await initialised;
+        expect(accountReady()).toBe(true);
+        watchState.isFriendsLoaded = false;
+        expect(accountReady()).toBe(false);
     });
 });
 

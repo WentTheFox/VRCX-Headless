@@ -122,8 +122,29 @@ describe('scripted client', () => {
         await client.close();
     });
 
-    it('resume fails until the server has a resumable channel', async () => {
+    it('connectSync sends the query and the browser headers, logs frames and sees heartbeats', async () => {
+        const client = await connect({ origin, totpSecret }, { clientId: 'client-c1' });
+        const sync = await client.connectSync({ epoch: 'e1', after: 4 });
+        const upgrade = seen.find((s) => s.method === 'UPGRADE');
+        expectBrowserHeaders(upgrade.headers);
+        expect(upgrade.path).toBe('/api/sync?protocol=1&client=client-c1&epoch=e1&after=4');
+        for (const ws of wss.clients) {
+            ws.send(JSON.stringify({ t: 'vrc', seq: 5, raw: '{}' }));
+            ws.send(JSON.stringify({ t: 'hb', seq: 5 }));
+        }
+        await sync.waitForFrame((frame) => frame.t === 'hb');
+        expect(sync.hbSeen()).toBe(true);
+        expect(sync.seqs()).toEqual([5]);
+        await client.close();
+    });
+
+    it('connectSync drops the connection after n frames', async () => {
         const client = await connect({ origin, totpSecret });
-        expect(() => client.resume()).toThrow(/Not implemented/);
+        const sync = await client.connectSync();
+        sync.dropAfter(1);
+        for (const ws of wss.clients) {
+            ws.send(JSON.stringify({ t: 'vrc', seq: 1, raw: '{}' }));
+        }
+        expect((await sync.closed).code).toBe(1006);
     });
 });
