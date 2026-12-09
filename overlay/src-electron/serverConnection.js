@@ -19,6 +19,7 @@ const { refreshWithRetry, isTransientStatus } = require('./sessionRetry');
  *     getMainWindow: () => import('electron').BrowserWindow | undefined;
  *     getVRCXStorage: () => any;
  *     loadRealApp: () => void;
+ *     loadServerSetup: () => void;
  *     restartApp: () => void;
  *     callDotNetMethodChecked: (className: unknown, methodName: unknown, args: unknown[]) => unknown;
  * }}
@@ -84,6 +85,16 @@ const rpcClientId = require('crypto').randomUUID();
 let serverReachable = true;
 /** @type {NodeJS.Timeout | null} */
 let serverHealthCheckTimer = null;
+/**
+ * Which stored server's sign-in screen `client-desktop/setup.js` should open
+ * first — set when the active server was just logged out, or when "Sign in"
+ * was picked for an entry whose token was cleared. The setup page is a fresh
+ * page load, so this is the one piece of state that says "start on this
+ * server, not the picker". `vrcx-take-sign-in-url` consumes it.
+ *
+ * @type {string | null}
+ */
+let pendingSignInUrl = null;
 
 /**
  * Node's `fetch` (undici) collapses every network-level failure — refused
@@ -299,6 +310,23 @@ function connectAgentSocket() {
 }
 
 /**
+ * Closes the relayed pipeline socket, if one is open, without touching the
+ * renderer's own reconnect loop: it notices the close and asks main to
+ * connect again if it still needs the stream.
+ */
+function closeStreamSocket() {
+    if (streamSocket) {
+        streamSocket.removeAllListeners();
+        try {
+            streamSocket.close();
+        } catch {
+            // already closed/closing
+        }
+        streamSocket = null;
+    }
+}
+
+/**
  * `client-desktop/shims/pipeline-relay.js`'s counterpart: opens the real
  * `/api/stream` connection here (where the server token actually lives) and
  * forwards every frame to the renderer's relayed `WebSocket` object
@@ -311,15 +339,7 @@ function connectAgentSocket() {
  * pipeline error.
  */
 ipcMain.on('vrcx-stream-connect', () => {
-    if (streamSocket) {
-        streamSocket.removeAllListeners();
-        try {
-            streamSocket.close();
-        } catch {
-            // already closed/closing
-        }
-        streamSocket = null;
-    }
+    closeStreamSocket();
     if (!serverUrl || !serverToken) {
         return;
     }
@@ -348,15 +368,7 @@ ipcMain.on('vrcx-stream-connect', () => {
 });
 
 ipcMain.on('vrcx-stream-close', () => {
-    if (streamSocket) {
-        streamSocket.removeAllListeners();
-        try {
-            streamSocket.close();
-        } catch {
-            // already closed/closing
-        }
-        streamSocket = null;
-    }
+    closeStreamSocket();
 });
 
 /**
@@ -542,6 +554,72 @@ async function removeServer(url) {
 }
 
 /**
+ * Signs this device out of a stored server without forgetting it: the entry
+ * (URL, label, default flag) stays in `VRCX_Servers`, only its token is
+ * dropped, so the setup picker still lists it and can sign in again with a
+ * fresh TOTP/OIDC login.
+ *
+ * A best-effort `/api/logout` also destroys the server-side session that
+ * token belonged to, rather than leaving it valid until its TTL; the logout
+ * itself never depends on that request succeeding, since the user asked to
+ * stop using this device with that server.
+ *
+ * Logging out of the *active* server disconnects this process and loads the
+ * setup screen, which opens straight on that entry's sign-in form. Other
+ * servers only lose their stored token.
+ *
+ * @param {string} url
+ * @returns {Promise<{ ok: true } | { ok: false; error: string }>}
+ */
+async function logoutServer(url) {
+    const target = servers.find((s) => s.url === url);
+    if (!target) {
+        return { ok: false, error: 'Unknown server.' };
+    }
+    try {
+        await fetchJson(`${url}/api/logout`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${target.token}`
+            },
+            body: '{}'
+        });
+    } catch {
+        // Best-effort — see the doc comment above.
+    }
+    target.token = '';
+    saveServers();
+    if (url === serverUrl) {
+        disconnectActiveServer();
+        pendingSignInUrl = url;
+        host.loadServerSetup();
+    }
+    return { ok: true };
+}
+
+/**
+ * Opens the setup page straight on a stored server's sign-in form, for an
+ * entry whose token was cleared by logout. The current connection is left
+ * alone: signing in calls `completeSession()`, which re-points everything,
+ * and abandoning the setup page just leaves the running server as it was.
+ *
+ * @param {string} url
+ * @returns {{ ok: true } | { ok: false; error: string }}
+ */
+function startSignIn(url) {
+    if (!servers.some((s) => s.url === url)) {
+        return { ok: false, error: 'Unknown server.' };
+    }
+    if (url === serverUrl) {
+        return { ok: false, error: 'Already signed in to that server.' };
+    }
+    pendingSignInUrl = url;
+    host.loadServerSetup();
+    return { ok: true };
+}
+
+/**
  * @param {string} url
  * @returns {boolean} Whether a matching server was found
  */
@@ -573,6 +651,21 @@ function completeSession(normalizedUrl, token) {
     upsertServer(normalizedUrl, token);
     connectAgentSocket();
     startServerHealthCheck();
+}
+
+/**
+ * Drops the active connection without touching `servers`: this device no
+ * longer holds a session for it, so the agent and stream sockets close and
+ * the health check stops. The entry itself (URL, label, default flag) is
+ * left for `logoutServer` to persist.
+ */
+function disconnectActiveServer() {
+    serverUrl = null;
+    serverToken = null;
+    serverReachable = true;
+    stopServerHealthCheck();
+    connectAgentSocket();
+    closeStreamSocket();
 }
 
 /**
@@ -807,11 +900,12 @@ ipcMain.handle('vrcx-oidc-device-poll', async (_event, url, deviceCode) => {
 // newly-added server needs too, no separate handler required for that half.
 
 ipcMain.handle('vrcx-list-servers', () =>
-    servers.map(({ url, label, isDefault }) => ({
+    servers.map(({ url, token, label, isDefault }) => ({
         url,
         label,
         isDefault,
-        active: url === serverUrl
+        active: url === serverUrl,
+        signedIn: url === serverUrl || Boolean(token)
     }))
 );
 
@@ -829,6 +923,9 @@ ipcMain.handle('vrcx-switch-server', async (_event, url) => {
     const target = servers.find((s) => s.url === url);
     if (!target) {
         return { ok: false, error: 'Unknown server.' };
+    }
+    if (!target.token) {
+        return { ok: false, error: 'That server is signed out — sign in to it again.' };
     }
     let response;
     try {
@@ -859,6 +956,14 @@ ipcMain.handle('vrcx-switch-server', async (_event, url) => {
 });
 
 ipcMain.handle('vrcx-remove-server', (_event, url) => removeServer(url));
+ipcMain.handle('vrcx-logout-server', (_event, url) => logoutServer(url));
+ipcMain.handle('vrcx-sign-in-server', (_event, url) => startSignIn(url));
+
+ipcMain.handle('vrcx-take-sign-in-url', () => {
+    const url = pendingSignInUrl;
+    pendingSignInUrl = null;
+    return url;
+});
 
 ipcMain.handle('vrcx-set-default-server', (_event, url) => {
     const ok = setDefaultServer(url);

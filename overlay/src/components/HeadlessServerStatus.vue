@@ -48,20 +48,43 @@
                         <div
                             class="flex flex-col min-w-0 flex-1"
                             :class="server.active ? '' : 'cursor-pointer'"
-                            @click="!server.active && !busy && requestSwitch(server.url)">
+                            @click="
+                                !server.active &&
+                                !busy &&
+                                (server.signedIn === false ? signInToServer(server.url) : requestSwitch(server.url))
+                            ">
                             <span class="text-[11px] text-foreground truncate"
                                 >{{ server.label
                                 }}<span v-if="server.isDefault" class="text-muted-foreground"> ★</span></span
                             >
                             <span class="text-[10px] text-muted-foreground truncate">{{ server.url }}</span>
+                            <span v-if="server.signedIn === false" class="text-[10px] text-muted-foreground">
+                                {{ t('status_bar.headless_signed_out') }}
+                            </span>
                         </div>
                         <button
-                            v-if="isDesktop && !server.isDefault"
+                            v-if="server.signedIn === false && !server.active"
+                            type="button"
+                            class="text-[10px] text-muted-foreground hover:text-foreground shrink-0"
+                            :disabled="busy"
+                            @click="signInToServer(server.url)">
+                            {{ t('status_bar.headless_sign_in') }}
+                        </button>
+                        <button
+                            v-if="isDesktop && server.signedIn !== false && !server.isDefault"
                             type="button"
                             class="text-[10px] text-muted-foreground hover:text-foreground shrink-0"
                             :disabled="busy"
                             @click="makeDefault(server.url)">
                             {{ t('status_bar.headless_set_default') }}
+                        </button>
+                        <button
+                            v-if="server.active"
+                            type="button"
+                            class="text-[10px] text-muted-foreground hover:text-foreground shrink-0"
+                            :disabled="busy"
+                            @click="logOut(server.url)">
+                            {{ t('status_bar.headless_logout') }}
                         </button>
                         <button
                             v-if="!server.active"
@@ -75,6 +98,7 @@
                     <p v-if="servers.length === 0" class="text-[11px] text-muted-foreground m-0">
                         {{ t('status_bar.headless_none') }}
                     </p>
+                    <p v-if="logoutError" class="text-[11px] text-destructive m-0">{{ logoutError }}</p>
                 </div>
 
                 <div
@@ -382,6 +406,7 @@
     const pendingSwitchUrl = ref(null);
     const pendingRemoveUrl = ref(null);
     const switchError = ref('');
+    const logoutError = ref('');
 
     const addStep = ref('closed');
     const addUrl = ref('');
@@ -455,6 +480,7 @@
         pendingSwitchUrl.value = null;
         pendingRemoveUrl.value = null;
         switchError.value = '';
+        logoutError.value = '';
         cancelAdd();
         refreshServers();
         refreshCaCertStatus();
@@ -565,6 +591,63 @@
             await agent.setDefaultServer(url);
             await refreshServers();
         } finally {
+            busy.value = false;
+        }
+    }
+
+    /**
+     * Signs out of a server without forgetting it: the entry stays in the
+     * list and can be signed in to again. On desktop the main process drops
+     * the connection and loads the setup screen straight on that entry's
+     * sign-in form; the web client clears its own session cookie and reloads.
+     *
+     * @param {string} url
+     */
+    async function logOut(url) {
+        busy.value = true;
+        logoutError.value = '';
+        try {
+            if (isDesktop) {
+                const result = await agent.logoutServer(url);
+                if (!result.ok) {
+                    logoutError.value = result.error ?? t('status_bar.headless_logout_failed');
+                    busy.value = false;
+                }
+                // On success the main process loads the setup page.
+                return;
+            }
+            const response = await fetch('/api/logout', { method: 'POST', credentials: 'same-origin' });
+            if (!response.ok) {
+                logoutError.value = t('status_bar.headless_logout_failed');
+                busy.value = false;
+                return;
+            }
+            window.location.reload();
+        } catch (err) {
+            logoutError.value = err.message ?? t('status_bar.headless_logout_failed');
+            busy.value = false;
+        }
+    }
+
+    /**
+     * Opens the setup page on a stored server's sign-in form (a logout kept
+     * the entry, so the token is gone but the server isn't). Desktop only:
+     * the web's other entries are plain links.
+     *
+     * @param {string} url
+     */
+    async function signInToServer(url) {
+        busy.value = true;
+        logoutError.value = '';
+        try {
+            const result = await agent.signInServer(url);
+            if (!result.ok) {
+                logoutError.value = result.error ?? t('status_bar.headless_sign_in_failed');
+                busy.value = false;
+            }
+            // On success the main process loads the setup page.
+        } catch (err) {
+            logoutError.value = err.message ?? t('status_bar.headless_sign_in_failed');
             busy.value = false;
         }
     }

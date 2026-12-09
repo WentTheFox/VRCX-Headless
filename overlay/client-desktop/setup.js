@@ -496,10 +496,18 @@ function attemptServer(url, onError) {
  * expire or be revoked server-side) if the refresh itself fails.
  *
  * @param {string} url
- * @param {{ url: string; label: string; isDefault: boolean }[]} servers Full list, for the onError re-render
+ * @param {{ url: string; label: string; isDefault: boolean; signedIn?: boolean }[]} servers Full list, for the onError
+ *   re-render
  * @param {HTMLElement} statusEl Shown "Connecting…"/error text alongside this one entry
  */
 function connectToServer(url, servers, statusEl) {
+    const target = servers.find((server) => server.url === url);
+    // Logged out (logout keeps the entry): there is no token to refresh, so
+    // go straight to the sign-in form instead of asking the server first.
+    if (target?.signedIn === false) {
+        attemptServer(url, (message) => renderPicker(servers, message));
+        return;
+    }
     statusEl.textContent = 'Connecting…';
     statusEl.hidden = false;
     window.vrcxDesktopAgent
@@ -576,6 +584,10 @@ function renderPicker(servers, error) {
         const statusText = document.createElement('span');
         statusText.style.cssText = 'font-size:0.6875rem;color:#888;';
         statusText.hidden = true;
+        if (server.signedIn === false) {
+            statusText.textContent = 'Signed out';
+            statusText.hidden = false;
+        }
         info.append(statusText);
 
         info.addEventListener('click', () => {
@@ -620,12 +632,15 @@ function renderPicker(servers, error) {
  * Entry point: a picker when at least one server is already known (whether
  * this is a normal relaunch or the default server just failed to reconnect
  * at boot), otherwise the bare URL form for a genuinely first-run install.
+ * A pending sign-in hint (just logged out, or "Sign in" picked in the status
+ * panel) skips the picker and opens that entry's login form directly.
  */
 function renderEntry() {
-    window.vrcxDesktopAgent
-        .listServers()
-        .then((servers) => {
-            if (servers.length > 0) {
+    Promise.all([window.vrcxDesktopAgent.listServers(), window.vrcxDesktopAgent.takeSignInUrl()])
+        .then(([servers, signInUrl]) => {
+            if (signInUrl && servers.some((server) => server.url === signInUrl)) {
+                renderLoginForm(signInUrl);
+            } else if (servers.length > 0) {
                 renderPicker(servers);
             } else {
                 renderUrlForm();

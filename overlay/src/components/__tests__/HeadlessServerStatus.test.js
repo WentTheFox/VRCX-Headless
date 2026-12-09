@@ -25,6 +25,7 @@ const WEB_ORIGIN = 'http://web.example:9000';
 const STORAGE_KEY = 'vrcx_headless_servers';
 let wrapper;
 let assign;
+let reload;
 
 /**
  * @param {{ open?: boolean }} [options] `open` mimics the user opening the
@@ -54,7 +55,8 @@ afterEach(() => {
 describe('HeadlessServerStatus.vue (web client)', () => {
     beforeEach(() => {
         assign = vi.fn();
-        vi.stubGlobal('location', { origin: WEB_ORIGIN, host: 'web.example:9000', assign });
+        reload = vi.fn();
+        vi.stubGlobal('location', { origin: WEB_ORIGIN, host: 'web.example:9000', assign, reload });
         vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true }));
     });
 
@@ -120,6 +122,14 @@ describe('HeadlessServerStatus.vue (web client)', () => {
         expect(assign).not.toHaveBeenCalled();
     });
 
+    it('logs out of the current server through the server and reloads', async () => {
+        await mountComponent({ open: true });
+        await buttonByText('status_bar.headless_logout').trigger('click');
+        await flushPromises();
+        expect(fetch).toHaveBeenCalledWith('/api/logout', { method: 'POST', credentials: 'same-origin' });
+        expect(reload).toHaveBeenCalled();
+    });
+
     it('adds a server by URL, normalising it, with no pairing step', async () => {
         await mountComponent({ open: true });
         await buttonByText('status_bar.headless_add').trigger('click');
@@ -176,18 +186,26 @@ describe('HeadlessServerStatus.vue (web client)', () => {
 });
 
 describe('HeadlessServerStatus.vue (desktop)', () => {
-    it('still uses the desktop agent, not browser storage or navigation', async () => {
-        assign = vi.fn();
-        vi.stubGlobal('location', { origin: 'file://', host: '', assign });
-        const agent = {
+    function desktopAgent(overrides = {}) {
+        return {
             getServerStatus: vi.fn().mockResolvedValue({ url: 'https://pi:9010', label: 'pi:9010', reachable: true }),
             listServers: vi
                 .fn()
                 .mockResolvedValue([{ url: 'https://pi:9010', label: 'pi:9010', active: true, isDefault: true }]),
             getCaCertStatus: vi.fn().mockResolvedValue({ imported: false }),
             onServerStatusChanged: vi.fn().mockReturnValue(() => {}),
-            switchServer: vi.fn().mockResolvedValue({ ok: true })
+            switchServer: vi.fn().mockResolvedValue({ ok: true }),
+            removeServer: vi.fn().mockResolvedValue({ ok: true }),
+            logoutServer: vi.fn().mockResolvedValue({ ok: true }),
+            signInServer: vi.fn().mockResolvedValue({ ok: true }),
+            ...overrides
         };
+    }
+
+    it('still uses the desktop agent, not browser storage or navigation', async () => {
+        assign = vi.fn();
+        vi.stubGlobal('location', { origin: 'file://', host: '', assign });
+        const agent = desktopAgent();
         window.vrcxDesktopAgent = agent;
         localStorage.setItem(STORAGE_KEY, JSON.stringify(['http://should-not-show:1']));
         await mountComponent();
@@ -196,5 +214,33 @@ describe('HeadlessServerStatus.vue (desktop)', () => {
         expect(text()).not.toContain('should-not-show');
         expect(text()).toContain('status_bar.headless_ca_cert'); // desktop-only section present
         expect(assign).not.toHaveBeenCalled();
+    });
+
+    it('logs out of the active server without removing it', async () => {
+        vi.stubGlobal('location', { origin: 'file://', host: '', assign: vi.fn() });
+        const agent = desktopAgent();
+        window.vrcxDesktopAgent = agent;
+        await mountComponent({ open: true });
+        await buttonByText('status_bar.headless_logout').trigger('click');
+        await flushPromises();
+        expect(agent.logoutServer).toHaveBeenCalledWith('https://pi:9010');
+        expect(agent.removeServer).not.toHaveBeenCalled();
+    });
+
+    it('offers Sign in for a server that was logged out', async () => {
+        vi.stubGlobal('location', { origin: 'file://', host: '', assign: vi.fn() });
+        const agent = desktopAgent({
+            listServers: vi.fn().mockResolvedValue([
+                { url: 'https://pi:9010', label: 'pi:9010', active: true, isDefault: true, signedIn: true },
+                { url: 'https://other:9010', label: 'other:9010', active: false, isDefault: false, signedIn: false }
+            ])
+        });
+        window.vrcxDesktopAgent = agent;
+        await mountComponent({ open: true });
+        expect(text()).toContain('status_bar.headless_signed_out');
+        await buttonByText('status_bar.headless_sign_in').trigger('click');
+        await flushPromises();
+        expect(agent.signInServer).toHaveBeenCalledWith('https://other:9010');
+        expect(agent.switchServer).not.toHaveBeenCalled();
     });
 });

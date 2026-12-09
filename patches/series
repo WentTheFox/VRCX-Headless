@@ -68,4 +68,6 @@ upstream-test-fixes/send-invite-columns-lazy-t.patch
 split-seams/preload-oidc-sign-in.patch
 split-seams/desktop-opt-in-headless-mode.patch
 split-seams/preload-oidc-mode-move.patch
+split-seams/preload-server-logout.patch
 build-and-packaging/package-ws-and-transfer-page.patch
+split-seams/desktop-server-logout-wiring.patch
