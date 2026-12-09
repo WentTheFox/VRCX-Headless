@@ -54,7 +54,7 @@ describe('server harness', () => {
         expect(fake.unhandled.map((r) => `${r.method} ${r.path}`)).toEqual([]);
         expect(fake.offLoopback.filter((entry) => !EXPECTED_OFF_LOOPBACK.test(entry))).toEqual([]);
         for (const request of fake.requests) {
-            expect(request.headers.host).toMatch(/^(localhost|127\.0\.0\.1):\d+$/);
+            expect(request.headers.host).toMatch(/^127\.0\.0\.1:\d+$/);
         }
     });
 

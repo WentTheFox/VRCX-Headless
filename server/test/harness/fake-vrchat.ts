@@ -294,11 +294,8 @@ export async function startFakeVRChat(script: FakeVRChatScript = {}): Promise<Fa
 
     return {
         origin,
-        // By name, not by address: the server's cookie jar (tough-cookie)
-        // refuses to restore a cookie whose domain is an IP address, so a
-        // session saved against 127.0.0.1 would not survive a restart.
-        apiBase: `http://localhost:${port}${API_PREFIX}`,
-        wsBase: `ws://localhost:${port}`,
+        apiBase: `${origin}${API_PREFIX}`,
+        wsBase: `ws://127.0.0.1:${port}`,
         account,
         requests,
         unhandled,

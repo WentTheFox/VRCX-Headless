@@ -23,7 +23,7 @@ import type { FakeVRChat } from './fake-vrchat.ts';
 
 export const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
-/** `serve` reaches "Serving on" in about 30 s locally and up to two minutes on a CI runner. */
+/** `serve` reaches "Serving on" in about 2 s locally against the fake; a busy CI runner can take up to two minutes. */
 export const BOOT_TIMEOUT_MS = 150_000;
 
 const DATABASE_FILE = 'VRCX.sqlite3';
@@ -191,12 +191,16 @@ export async function prepareTemplateDatabase(fake: FakeVRChat): Promise<Templat
         ['migrate', '--create'],
         ['login', `--username=${fake.account.username}`, `--endpoint=${fake.apiBase}`, `--websocket=${fake.wsBase}`]
     ];
-    for (const args of steps) {
-        const result = await runCli(args, env);
-        if (result.code !== 0) {
-            scratch.remove();
-            throw new Error(`\`${args.join(' ')}\` exited ${result.code}\n${result.stdout}\n${result.stderr}`);
+    try {
+        for (const args of steps) {
+            const result = await runCli(args, env);
+            if (result.code !== 0) {
+                throw new Error(`\`${args.join(' ')}\` exited ${result.code}\n${result.stdout}\n${result.stderr}`);
+            }
         }
+    } catch (err) {
+        scratch.remove();
+        throw err;
     }
     return { scratch, fake };
 }
@@ -235,6 +239,21 @@ export async function startServer({
     timeoutMs = BOOT_TIMEOUT_MS
 }: StartServerOptions = {}): Promise<ServerUnderTest> {
     const scratch = makeScratchDir();
+    try {
+        return await startServerIn(scratch, template, extraEnv, preloads, timeoutMs);
+    } catch (err) {
+        scratch.remove();
+        throw err;
+    }
+}
+
+async function startServerIn(
+    scratch: ScratchDir,
+    template: Template | undefined,
+    extraEnv: NodeJS.ProcessEnv,
+    preloads: string[],
+    timeoutMs: number
+): Promise<ServerUnderTest> {
     if (template) {
         cpSync(template.scratch.dataDir, scratch.dataDir, {
             recursive: true,
@@ -260,9 +279,11 @@ export async function startServer({
     const exited = new Promise<number | null>((resolve) => child.once('exit', (code) => resolve(code)));
 
     await new Promise<void>((resolve, reject) => {
+        // Rejected once the child has exited, so the caller can remove its files.
+        let timedOut = false;
         const timer = setTimeout(() => {
+            timedOut = true;
             child.kill('SIGKILL');
-            reject(new Error(`serve did not reach "Serving on" in ${timeoutMs} ms\n${output}`));
         }, timeoutMs);
         const onData = (chunk: Buffer) => {
             output += chunk;
@@ -275,7 +296,13 @@ export async function startServer({
         child.stderr.on('data', onData);
         void exited.then((code) => {
             clearTimeout(timer);
-            reject(new Error(`serve exited ${code} before "Serving on"\n${output}`));
+            reject(
+                new Error(
+                    timedOut
+                        ? `serve did not reach "Serving on" in ${timeoutMs} ms\n${output}`
+                        : `serve exited ${code} before "Serving on"\n${output}`
+                )
+            );
         });
     });
 
