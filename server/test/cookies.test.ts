@@ -102,6 +102,29 @@ describe('CookieStore', () => {
         expect(() => store.deserialize('not base64 at all!!')).not.toThrow();
     });
 
+    it.each([
+        ['an IPv4 address', 'http://127.0.0.1:5000/api/1/auth/user'],
+        ['an IPv6 address', 'http://[::1]:5000/api/1/auth/user'],
+        ['a host name', 'http://localhost:5000/api/1/auth/user'],
+        ['a public host', 'https://api.vrchat.cloud/api/1/auth/user']
+    ])('keeps a host-only cookie set by %s through a save and reload', async (_kind, url) => {
+        const sqlite = new SQLiteShim().open(':memory:');
+        try {
+            const store = await new CookieStore().attach(sqlite);
+            store.store(['auth=kept; Path=/; HttpOnly'], url);
+            expect(store.headerFor(url)).toBe('auth=kept');
+            await store.save();
+
+            const reloaded = await (await new CookieStore().attach(sqlite)).load();
+            expect(reloaded.headerFor(url)).toBe('auth=kept');
+            expect(reloaded.jar.serializeSync().cookies[0]).toMatchObject({ hostOnly: true, httpOnly: true });
+            // Host-only stays host-only: no other host gets it.
+            expect(reloaded.headerFor('http://example.com/')).toBe('');
+        } finally {
+            sqlite.close();
+        }
+    });
+
     it('persists through the cookies table and reloads', async () => {
         const sqlite = new SQLiteShim().open(':memory:');
         try {

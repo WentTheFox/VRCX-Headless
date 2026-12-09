@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 
 import { headlessAliasPlugin } from './vite-alias-plugin.ts';
 
@@ -22,6 +22,8 @@ export default defineConfig({
         environment: 'node',
         setupFiles: [resolve(import.meta.dirname, 'test/setup.ts')],
         include: ['server/**/*.{test,spec}.ts'],
+        // They start the real server: `vitest.integration.config.ts` runs them.
+        exclude: [...configDefaults.exclude, 'server/test/**/*.integration.test.ts'],
         root: repoRoot
     },
     resolve: {

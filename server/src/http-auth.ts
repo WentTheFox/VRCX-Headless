@@ -171,7 +171,7 @@ export async function checkTotpCode(handle: import('./db/database.ts').DatabaseH
  */
 function getSessionSecret(handle: import('./db/database.ts').DatabaseHandle): Promise<string> {
     let cached = sessionSecretCache.get(handle);
-    if (!cached) {
+    if (cached === undefined) {
         cached = (async () => {
             const stored = await handle.configRepository.getString(SESSION_SECRET_CONFIG_KEY, '');
             if (stored) {
@@ -381,6 +381,7 @@ export async function destroySession(handle: import('./db/database.ts').Database
         }
     }
     for (const claims of ended) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- few rows, and each write goes through the paced SQLite queue in order
         await storeRevocation(claims);
     }
 }

@@ -9,9 +9,11 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { openConnection } from '../../src/db/driver.ts';
 import { StatementCache } from '../../src/db/statement-cache.ts';
 import { replyError, startWriterWorker, type WriterClient } from '../../src/db/writer-client.ts';
 import { errorFields, openWriter } from '../../src/db/writer.ts';
+import type { WriterReply } from '../../src/db/worker-protocol.ts';
 import { acquireLock, releaseLock } from '../../src/lock.ts';
 
 /** Long enough to post more behind it while it runs. */
@@ -89,12 +91,10 @@ describe('writer worker statements', () => {
             args: { '@name': 'a' }
         });
         expect(duplicate).toMatchObject({ ok: false, message: 'UNIQUE constraint failed: t.name' });
-        if (duplicate.ok === false) {
-            expect(replyError(duplicate)).toMatchObject({
-                message: 'UNIQUE constraint failed: t.name',
-                code: 'ERR_SQLITE_ERROR'
-            });
-        }
+        expect(replyError(duplicate as Extract<WriterReply, { ok: false }>)).toMatchObject({
+            message: 'UNIQUE constraint failed: t.name',
+            code: 'ERR_SQLITE_ERROR'
+        });
     });
 
     it('refuses a value it cannot bind on the main thread, before posting', async () => {
@@ -159,6 +159,29 @@ describe('writer worker statements', () => {
         await expect(startWriterWorker(path.join(dir, 'missing', 'x.sqlite3'), { fence })).rejects.toThrow(
             /unable to open database file/
         );
+    });
+
+    it('fails to start with the same message, code and errcode as the in-process connection', async () => {
+        const unopenable = path.join(dir, 'missing', 'x.sqlite3');
+        const direct = (() => {
+            try {
+                openConnection(unopenable, { readOnly: false }).close();
+                return null;
+            } catch (err) {
+                return err as Error & { code?: string; errcode?: number };
+            }
+        })();
+        expect(direct).toMatchObject({ code: 'ERR_SQLITE_ERROR', errcode: 14 });
+        const viaWorker = await startWriterWorker(unopenable, { fence }).then(
+            () => null,
+            (err) => err
+        );
+        expect(viaWorker).toBeInstanceOf(Error);
+        expect({ message: viaWorker.message, code: viaWorker.code, errcode: viaWorker.errcode }).toEqual({
+            message: direct.message,
+            code: direct.code,
+            errcode: direct.errcode
+        });
     });
 });
 
@@ -317,10 +340,10 @@ describe('worker exit', () => {
         const crash = writer.post({ kind: 'statement', method: 'Execute', sql: 'CRASH' });
         const after = writer.post({ kind: 'statement', method: 'Execute', sql: 'SELECT 2' });
         expect(await before).toMatchObject({ ok: true, result: [[1]] });
-        await expect(crash).rejects.toThrow();
-        await expect(after).rejects.toThrow();
+        await expect(crash).rejects.toThrow(/exited with code 3/);
+        await expect(after).rejects.toThrow(/exited with code 3/);
         await vi.waitFor(() => expect(onExit).toHaveBeenCalledTimes(1));
-        await expect(writer.post({ kind: 'exec', sql: 'SELECT 1' })).rejects.toThrow();
+        await expect(writer.post({ kind: 'exec', sql: 'SELECT 1' })).rejects.toThrow(/exited with code 3/);
         writer = null;
     });
 
@@ -331,7 +354,9 @@ describe('worker exit', () => {
             workerUrl: new URL('../fixtures/crashing-writer-worker.ts', import.meta.url)
         });
         writer.onExit(() => {});
-        await expect(writer.post({ kind: 'statement', method: 'Execute', sql: 'CRASH' })).rejects.toThrow();
+        await expect(writer.post({ kind: 'statement', method: 'Execute', sql: 'CRASH' })).rejects.toThrow(
+            /exited with code 3/
+        );
         expect(await writer.close()).toBe('exited');
         writer = null;
     });

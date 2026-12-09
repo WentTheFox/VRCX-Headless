@@ -14,7 +14,14 @@ import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { openDatabase } from '../src/db/database.ts';
-import { scheduleSessionRestoreRetries, startUpdateLoopOnce, superviseSession, watchState } from '../src/session.ts';
+import { log } from '../src/log.ts';
+import {
+    loginWithCredentials,
+    scheduleSessionRestoreRetries,
+    startUpdateLoopOnce,
+    superviseSession,
+    watchState
+} from '../src/session.ts';
 
 describe('scheduleSessionRestoreRetries', () => {
     let dir: string;
@@ -29,8 +36,8 @@ describe('scheduleSessionRestoreRetries', () => {
         await handle.configRepository.init();
     });
 
-    afterAll(() => {
-        handle?.close();
+    afterAll(async () => {
+        await handle?.close();
         rmSync(dir, { recursive: true, force: true });
     });
 
@@ -163,6 +170,34 @@ describe('scheduleSessionRestoreRetries', () => {
         stop();
     });
 
+    it('logs a retry whose config write fails and tries again', async () => {
+        const setString = vi.fn().mockRejectedValueOnce(new Error('disk I/O error')).mockResolvedValue(undefined);
+        const failingHandle = { configRepository: { setString } } as unknown as typeof handle;
+        const restoreSessionFn = vi.fn().mockResolvedValue({ id: 'usr_resume' });
+        const stores = fakeStores();
+        const errorLog = vi.spyOn(log, 'error').mockImplementation(() => {});
+        const stop = await scheduleSessionRestoreRetries(stores, failingHandle, {
+            restoreSessionFn,
+            waitForPipelineConnectedFn: vi.fn().mockResolvedValue(undefined),
+            retryDelaysMs: [1_000, 2_000],
+            resumeUserId: 'usr_resume'
+        });
+
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(errorLog).toHaveBeenCalledWith(
+            'VRChat session restore retry failed',
+            expect.objectContaining({ message: 'disk I/O error' })
+        );
+        expect(restoreSessionFn).not.toHaveBeenCalled();
+
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(setString).toHaveBeenCalledTimes(2);
+        expect(restoreSessionFn).toHaveBeenCalledTimes(1);
+        expect(stores.updateLoop.updateLoop).toHaveBeenCalledTimes(1);
+        errorLog.mockRestore();
+        stop();
+    });
+
     it('a restore after a runtime logout does not start a second polling daemon', async () => {
         // Same shape as upstream's src/stores/updateLoop.js: re-arms itself
         // every second for ever, with no "already running" flag.
@@ -237,5 +272,45 @@ describe('superviseSession', () => {
         await new Promise((r) => setTimeout(r, 20));
         expect(scheduleFn).not.toHaveBeenCalled();
         stop();
+    });
+});
+
+describe('loginWithCredentials', () => {
+    afterEach(() => {
+        watchState.isLoggedIn = false;
+    });
+
+    it("fills the store's unwrapped login form, so login() sends the typed account to the typed endpoint", async () => {
+        // A Pinia setup store hands out `loginForm` unwrapped: the form's
+        // fields sit on the object itself, not under `.value`.
+        const loginForm: Record<string, any> = { username: '', password: '', endpoint: '', websocket: '' };
+        let sent: Record<string, any> | null = null;
+        const stores: Record<string, any> = {
+            auth: {
+                loginForm,
+                login: vi.fn(async () => {
+                    sent = { ...loginForm };
+                    watchState.isLoggedIn = true;
+                })
+            },
+            user: { currentUser: { id: 'usr_a' } }
+        };
+
+        const user = await loginWithCredentials(stores as any, {
+            username: 'name',
+            password: 'secret',
+            endpoint: 'http://localhost:1/api/1',
+            websocket: 'ws://localhost:1'
+        });
+
+        expect(user).toEqual({ id: 'usr_a' });
+        expect(sent).toMatchObject({
+            username: 'name',
+            password: 'secret',
+            endpoint: 'http://localhost:1/api/1',
+            websocket: 'ws://localhost:1',
+            saveCredentials: true
+        });
+        expect(loginForm).not.toHaveProperty('value');
     });
 });

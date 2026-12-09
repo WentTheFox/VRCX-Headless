@@ -83,8 +83,8 @@ describe('backfillEntityCache', () => {
         await backfillEntityCache(PREFIX);
     });
 
-    afterAll(() => {
-        handle?.close();
+    afterAll(async () => {
+        await handle?.close();
         rmSync(dir, { recursive: true, force: true });
     });
 

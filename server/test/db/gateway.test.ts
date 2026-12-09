@@ -127,6 +127,24 @@ describe('transaction ownership', () => {
         expect(await values()).toEqual(['after', 'other']);
     });
 
+    it("keeps another caller's write out of the owner's next transaction begun behind an unanswered COMMIT", async () => {
+        let other: Promise<number>;
+        await asCaller(async () => {
+            await gateway.ExecuteNonQuery('BEGIN');
+            await insert('first');
+            other = asCaller(() => insert('other'));
+            // Neither awaited: the next BEGIN is queued while the COMMIT is in flight.
+            const committed = gateway.ExecuteNonQuery('COMMIT');
+            const begun = gateway.ExecuteNonQuery('BEGIN');
+            await committed;
+            await begun;
+            await insert('discarded');
+            await gateway.ExecuteNonQuery('ROLLBACK');
+        });
+        expect(await other).toBe(1);
+        expect(await values()).toEqual(['first', 'other']);
+    });
+
     it("fails the owner's own second BEGIN as SQLite does", async () => {
         await asCaller(async () => {
             await gateway.ExecuteNonQuery('BEGIN');
@@ -169,7 +187,9 @@ describe('transaction ownership', () => {
             async leaveSomethingBehind() {
                 // Outlives the call: by the time it runs, the call's scope is closed.
                 lateBegin = new Promise((resolve, reject) =>
-                    setTimeout(() => gateway.ExecuteNonQuery('BEGIN').then(resolve, reject), 10)
+                    setTimeout(() => {
+                        gateway.ExecuteNonQuery('BEGIN').then(resolve, reject);
+                    }, 10)
                 );
             }
         };
@@ -276,6 +296,19 @@ describe('priority and flow', () => {
         expect(mine).toEqual([...Array.from({ length: 10 }, (_, i) => `s${i}`), 's-last']);
     });
 
+    it('writes a binary value as it was when queued, whatever the caller does to its buffer afterwards', async () => {
+        await open({ maxInFlight: 1 });
+        await gateway.exec('CREATE TABLE b (data BLOB)');
+        const slow = gateway.Execute(SLOW_SQL);
+        const buffer = Buffer.from([1, 2, 3]);
+        const write = gateway.ExecuteNonQuery('INSERT INTO b (data) VALUES (@data)', { '@data': buffer });
+        // Still held behind the slow statement: reuse the buffer.
+        buffer.fill(9);
+        await Promise.all([slow, write]);
+        const [[stored]] = await gateway.Execute('SELECT data FROM b');
+        expect([...stored]).toEqual([1, 2, 3]);
+    });
+
     it('keeps at most maxInFlight statements posted to the worker', async () => {
         await open({ maxInFlight: 2 });
         let posted = 0;
@@ -306,9 +339,11 @@ describe('priority and flow', () => {
 
     it('fails what is in flight when the worker goes away', async () => {
         await open();
-        const pending = expect(asCaller(() => gateway.Execute(SLOW_SQL))).rejects.toThrow(/terminated/);
+        const pending = asCaller(() => gateway.Execute(SLOW_SQL));
+        // Handled now: it rejects while the close below is still awaited.
+        pending.catch(() => {});
         await writer.close(0);
-        await pending;
+        await expect(pending).rejects.toThrow(/terminated/);
         await expect(insert('after')).rejects.toThrow(/writer is gone/);
         gateway = undefined;
     });

@@ -70,8 +70,8 @@ describe('headless database', () => {
         });
     });
 
-    afterAll(() => {
-        handle?.close();
+    afterAll(async () => {
+        await handle?.close();
         rmSync(dir, { recursive: true, force: true });
     });
 
@@ -112,11 +112,11 @@ describe('headless database', () => {
     });
 
     it('is idempotent: re-running migrate is a no-op', async () => {
-        const before = tableNames().sort();
+        const before = tableNames().toSorted();
         const result = await migrate(handle, { userId: TEST_USER_ID });
 
         expect(result.migrated).toBe(false);
-        expect(tableNames().sort()).toEqual(before);
+        expect(tableNames().toSorted()).toEqual(before);
     });
 
     it('round-trips through the real repository facade', async () => {

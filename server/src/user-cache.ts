@@ -175,7 +175,7 @@ export async function getStoredUser(userId: string): Promise<{ user: any; fetche
 export async function resolveUser(
     userId: string,
     { getCachedUser, fetchUser }: { getCachedUser: (id: string) => any; fetchUser?: (id: string) => Promise<any> }
-): Promise<any | null> {
+): Promise<any> {
     const live = getCachedUser(userId);
     if (live) {
         return live;
@@ -188,7 +188,7 @@ export async function resolveUser(
         return row?.user ?? null;
     }
     let pending = inFlight.get(userId);
-    if (!pending) {
+    if (pending === undefined) {
         pending = (async () => {
             try {
                 const user = await fetchUser(userId);

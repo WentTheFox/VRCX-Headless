@@ -125,7 +125,7 @@ describe('backupDatabaseBeforeStartup', () => {
                 now: new Date('2026-12-05T10:00:00.000Z')
             });
 
-            expect(readdirSync(directory).sort()).toEqual([
+            expect(readdirSync(directory).toSorted()).toEqual([
                 'VRCX-2026-12-04T10-00-00-000Z.sqlite3.gz',
                 'VRCX-2026-12-05T10-00-00-000Z.sqlite3.gz',
                 'VRCX-old.sqlite3',
@@ -151,7 +151,7 @@ describe('backupDatabaseBeforeStartup', () => {
             }
 
             const directory = backupDirectoryFor(databasePath);
-            const names = readdirSync(directory).sort();
+            const names = readdirSync(directory).toSorted();
             expect(names).toHaveLength(DEFAULT_BACKUP_COUNT);
             expect(names[0]).toBe('VRCX-2026-12-05T10-00-00-000Z.sqlite3.gz');
             expect(readColumn(path.join(directory, names[0]))).toEqual(['one', 'two']);
@@ -185,7 +185,7 @@ describe('backupDatabaseBeforeStartup', () => {
                 });
             }
 
-            expect(readdirSync(backupDirectoryFor(databasePath)).sort()).toEqual([
+            expect(readdirSync(backupDirectoryFor(databasePath)).toSorted()).toEqual([
                 'VRCX-2026-12-03T10-00-00-000Z.sqlite3.gz',
                 'VRCX-2026-12-04T12-00-03-000Z.sqlite3.gz',
                 'VRCX-2026-12-04T12-00-04-000Z.sqlite3.gz'
@@ -236,7 +236,7 @@ describe('backupDatabaseBeforeStartup', () => {
 
         expect(existsSync(backup)).toBe(true);
         expect(gunzipSync(readFileSync(backup)).toString('utf8')).toBe('this is not a sqlite database');
-        const wal = `${backup.replace(/\.sqlite3\.gz$/, '.sqlite3-wal.gz')}`;
+        const wal = backup.replace(/\.sqlite3\.gz$/, '.sqlite3-wal.gz');
         expect(gunzipSync(readFileSync(wal)).toString('utf8')).toBe('wal bytes');
 
         // Rotation removes the sidecar together with its snapshot.

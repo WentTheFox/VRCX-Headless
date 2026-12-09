@@ -183,6 +183,7 @@ export async function flushPacedSQLite(): Promise<void> {
         pacedSQLite.flush();
         // The yield runs the promise continuations of the flushed statements,
         // which is where any follow-up write is issued.
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each pass must see the writes the last one issued
         await new Promise((resolve) => setImmediate(resolve));
         if (pacedSQLite.pending === 0) {
             return;
