@@ -65,7 +65,7 @@ export function bootLogProblems(logs: string, offLoopback: readonly string[]): s
 }
 
 /** The one module under `views/` the store graph needs: a pure function (AGENTS.md, "The store graph"). */
-const ALLOWED_VIEW_MODULES = ['views/GameLog/sessions/buildGameLogSessions.js'];
+const ALLOWED_VIEW_MODULES = new Set(['views/GameLog/sessions/buildGameLogSessions.js']);
 
 /**
  * Loaded modules under upstream's `components/` or `views/`. Loading one
@@ -88,11 +88,11 @@ export function viewModuleProblems(records: ModuleRecord[], upstreamSrc: string)
     );
     const problems = new Set<string>();
     for (const relative of upstream) {
-        if (/^(components|views)\//.test(relative) && !ALLOWED_VIEW_MODULES.includes(relative)) {
+        if (/^(components|views)\//.test(relative) && !ALLOWED_VIEW_MODULES.has(relative)) {
             problems.add(`loaded vrcx/src/${relative}`);
         }
     }
-    return [...problems].sort();
+    return [...problems].toSorted();
 }
 
 export type LockfileImporter = { dependencies?: Record<string, { specifier: string; version: string }> };
@@ -145,7 +145,7 @@ export function dependencyProblems(
     const declared = serverManifest.dependencies ?? {};
     const locked = serverImporter.dependencies ?? {};
     const problems: string[] = [];
-    for (const [name, { dir, from }] of [...imported].sort(([a], [b]) => a.localeCompare(b))) {
+    for (const [name, { dir, from }] of [...imported].toSorted(([a], [b]) => a.localeCompare(b))) {
         if (!(name in declared)) {
             problems.push(`${name} is imported by ${from} but not declared in server/package.json`);
             continue;

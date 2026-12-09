@@ -117,7 +117,7 @@ export function directPackages(records: ModuleRecord[]): string[] {
             }
         }
     }
-    return [...names].sort();
+    return [...names].toSorted();
 }
 
 function versionOf(dir: string): string {
