@@ -95,13 +95,14 @@ describe('validateImportFile', () => {
     it('rejects a database newer than the server, with a 409', () => {
         const file = path.join(dir, 'new.sqlite3');
         makeDatabase(file, { VRCX_databaseVersion: String(TARGET + 1) });
-        expect.assertions(2);
+        let error: unknown;
         try {
             validateImportFile(file, { targetVersion: TARGET });
         } catch (err) {
-            expect(err).toBeInstanceOf(ImportError);
-            expect((err as ImportError).status).toBe(409);
+            error = err;
         }
+        expect(error).toBeInstanceOf(ImportError);
+        expect((error as ImportError).status).toBe(409);
     });
 });
 

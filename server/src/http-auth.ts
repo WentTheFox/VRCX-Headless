@@ -171,7 +171,7 @@ export async function checkTotpCode(handle: import('./db.ts').DatabaseHandle, co
  */
 function getSessionSecret(handle: import('./db.ts').DatabaseHandle): Promise<string> {
     let cached = sessionSecretCache.get(handle);
-    if (!cached) {
+    if (cached === undefined) {
         cached = (async () => {
             const stored = await handle.configRepository.getString(SESSION_SECRET_CONFIG_KEY, '');
             if (stored) {

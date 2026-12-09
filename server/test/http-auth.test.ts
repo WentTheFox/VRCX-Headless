@@ -264,8 +264,8 @@ describe('refreshing a session', () => {
         const logout = () => destroySession(handle, old).then(() => null);
         const refresh = () => refreshSession(handle, old);
         const results = await Promise.all(logoutFirst ? [logout(), refresh()] : [refresh(), logout()]);
-        const issued = results.find((token) => typeof token === 'string');
-        if (issued) {
+        // At most one token was issued, and it must not have survived the logout.
+        for (const issued of results.filter((token) => typeof token === 'string')) {
             expect(await validateSession(handle, issued)).toBe(false);
         }
         expect(await validateSession(handle, old)).toBe(false);

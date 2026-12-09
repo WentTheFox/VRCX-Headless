@@ -61,6 +61,8 @@ export function installPipelineRelay() {
             this.onerror = null;
             this.onmessage = null;
             this.readyState = 0; // CONNECTING
+            // The relay tracks its one live socket.
+            // oxlint-disable-next-line typescript/no-this-alias
             activeSocket = this;
             window.vrcxDesktopAgent.streamConnect();
         }

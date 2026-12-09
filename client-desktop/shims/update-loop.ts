@@ -56,7 +56,8 @@ export const useUpdateLoopStore = defineStore('UpdateLoop', () => {
         } catch (err) {
             console.error(err);
         }
-        setTimeout(() => localMachineLoop(), 1000);
+        // It catches its own errors, so the promise never rejects.
+        setTimeout(() => void localMachineLoop(), 1000);
     }
 
     function updateLoop() {
@@ -66,7 +67,7 @@ export const useUpdateLoopStore = defineStore('UpdateLoop', () => {
         started = true;
         // Fork addition: starts the Current Instance snapshot publisher/sync.
         installCurrentInstanceSync();
-        localMachineLoop();
+        void localMachineLoop();
     }
 
     function setIpcTimeout() {}

@@ -59,6 +59,8 @@ export default class QuickSearchWorker {
 
     constructor() {
         this.onmessage = null;
+        // The shim tracks its one live worker.
+        // oxlint-disable-next-line typescript/no-this-alias
         activeInstance = this;
     }
 

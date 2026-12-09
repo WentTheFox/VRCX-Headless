@@ -14,6 +14,7 @@ import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { openDatabase } from '../src/db.ts';
+import { log } from '../src/log.ts';
 import { scheduleSessionRestoreRetries, startUpdateLoopOnce, superviseSession, watchState } from '../src/session.ts';
 
 describe('scheduleSessionRestoreRetries', () => {
@@ -160,6 +161,26 @@ describe('scheduleSessionRestoreRetries', () => {
         expect(restoreSessionFn).toHaveBeenCalledTimes(1);
         expect(await handle.configRepository.getString('lastUserLoggedIn', '')).toBe('usr_resume');
         expect(stores.auth.loginForm.lastUserLoggedIn).toBe('usr_resume');
+        stop();
+    });
+
+    it('logs a retry whose config write fails instead of leaving the rejection unhandled', async () => {
+        const failingHandle = {
+            configRepository: { setString: vi.fn().mockRejectedValue(new Error('disk I/O error')) }
+        } as unknown as typeof handle;
+        const errorLog = vi.spyOn(log, 'error').mockImplementation(() => {});
+        const stop = await scheduleSessionRestoreRetries(fakeStores(), failingHandle, {
+            restoreSessionFn: vi.fn(),
+            retryDelaysMs: [1_000],
+            resumeUserId: 'usr_resume'
+        });
+
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(errorLog).toHaveBeenCalledWith(
+            'VRChat session restore retry failed',
+            expect.objectContaining({ message: 'disk I/O error' })
+        );
+        errorLog.mockRestore();
         stop();
     });
 

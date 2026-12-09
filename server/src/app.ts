@@ -123,7 +123,7 @@ export async function mountHeadlessApp() {
         routes: [{ path: '/:pathMatch(.*)*', component: {} }]
     });
 
-    let stores: ReturnType<typeof createGlobalStores> | undefined;
+    let stores: ReturnType<typeof createGlobalStores>;
     const { createApp } = createRenderer({
         ...inertNodeOps,
         patchProp() {}

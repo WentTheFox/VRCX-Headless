@@ -38,7 +38,7 @@ import { log } from './log.ts';
 const CALL_TIMEOUT_MS = 10_000;
 
 class DesktopAgent extends EventEmitter {
-    socket: import('ws').WebSocket | null;
+    socket: import('ws').WebSocket;
     pending: Map<string, { resolve: (value: any) => void; reject: (err: Error) => void; timer: NodeJS.Timeout }>;
     lastSeenAt: any;
 
@@ -91,7 +91,11 @@ class DesktopAgent extends EventEmitter {
     #handleMessage(data: import('node:buffer').Buffer | ArrayBuffer | Buffer[]) {
         let message: { requestId?: unknown; ok?: unknown; result?: unknown; error?: unknown };
         try {
-            message = JSON.parse(data.toString());
+            // `ws` hands over a Buffer by default, but its types also allow
+            // fragments and an ArrayBuffer, neither of which toString() reads.
+            message = JSON.parse(
+                (Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data as ArrayBuffer)).toString()
+            );
         } catch {
             return;
         }

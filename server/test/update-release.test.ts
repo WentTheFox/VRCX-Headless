@@ -219,7 +219,7 @@ describe('repo selection', () => {
     it('errors on an invalid VRCX_UPDATE_REPO instead of falling back', async () => {
         process.env.VRCX_UPDATE_REPO = 'not a repo';
         await expect(resolveRepo()).rejects.toThrow(/VRCX_UPDATE_REPO/);
-        await expect(getUpdateInfo({ force: true })).rejects.toThrow();
+        await expect(getUpdateInfo({ force: true })).rejects.toThrow(/VRCX_UPDATE_REPO/);
     });
 
     it('errors on an invalid saved repo instead of falling back', async () => {

@@ -292,10 +292,9 @@ describe('database SQL interpolation contract', () => {
     });
 
     it('gives every escaped entry the argument and where a non-string stops', () => {
-        for (const [key, entry] of Object.entries(DB_SQL_INTERPOLATIONS)) {
-            if (entry.class === 'escaped') {
-                expect(entry.note, key).toMatch(/\.js:\d+/);
-            }
+        const escaped = Object.entries(DB_SQL_INTERPOLATIONS).filter(([, entry]) => entry.class === 'escaped');
+        for (const [key, entry] of escaped) {
+            expect(entry.note, key).toMatch(/\.js:\d+/);
         }
     });
 

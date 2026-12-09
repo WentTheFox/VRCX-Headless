@@ -693,7 +693,7 @@ async function main() {
             configRepository: null as any,
             close: () => {}
         };
-        let stores: Awaited<ReturnType<typeof bootstrapSession>>['stores'] | null = null;
+        let stores: Awaited<ReturnType<typeof bootstrapSession>>['stores'] = null;
         // `PUT /api/import` (db-import.ts) stages a database and stops the
         // server so the next start swaps it in.
         let importWasStaged = false;

@@ -14,8 +14,11 @@ export default defineConfig({
             specifier: 'oxlint-plugin-eslint'
         }
     ],
+    // This config lints only the fork's own code: vrcx/ and overlay/ are
+    // ignored below and linted with upstream's config. Overrides cannot set
+    // categories, so the fork's category is set here.
     categories: {
-        correctness: 'off'
+        correctness: 'error'
     },
     // vrcx/ (upstream, the patches and the overlay copies) is linted with its
     // own config: `pnpm --dir vrcx exec oxlint`.
@@ -93,6 +96,31 @@ export default defineConfig({
         //'vue/no-use-v-if-with-v-for': 'warn',
     },
     overrides: [
+        {
+            // The fork's own code: promises that are dropped or used where a
+            // value is expected, on top of the correctness category.
+            files: ['server/**', 'shared/**', 'client-web/**', 'client-desktop/**', 'scripts/**'],
+            rules: {
+                // Both need strictNullChecks, which the fork's loose project
+                // does not set (AGENTS.md §1, "Language"): they report once
+                // per file instead of linting it.
+                'typescript/no-useless-default-assignment': 'off',
+                'typescript/no-unnecessary-boolean-literal-compare': 'off',
+                // In a project without strict types an untyped mock gains
+                // nothing from a type parameter.
+                'vitest/require-mock-type-parameters': 'off',
+                // Vitest's expect takes a message as its second argument.
+                'vitest/valid-expect': ['error', { maxArgs: 2 }],
+                // The fork turns untyped client input into strings with
+                // String() on purpose, and without strict types the rule
+                // cannot tell such a value from an object: kept as a warning.
+                'typescript/no-base-to-string': 'warn',
+                'typescript/no-floating-promises': 'error',
+                'typescript/no-misused-promises': 'error',
+                'promise/always-return': ['error', { ignoreLastCallback: true }],
+                'promise/no-promise-in-callback': 'warn'
+            }
+        },
         {
             // front end that uses browser and vue, with custom globals, excluding tests
             files: ['src/**'],
