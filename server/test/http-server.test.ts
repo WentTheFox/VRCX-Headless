@@ -10,7 +10,7 @@ import path from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { openDatabase } from '../src/db.ts';
+import { openDatabase } from '../src/db/database.ts';
 import { SESSION_TTL_MS, setServerTotp } from '../src/http-auth.ts';
 import { createHttpServer } from '../src/http-server.ts';
 import { PASSWORD_PLACEHOLDER } from '../src/saved-credentials.ts';
@@ -160,7 +160,7 @@ describe('/api/totp/setup + /api/totp/confirm — first-run enrollment', () => {
 
     afterAll(async () => {
         await new Promise((resolve) => server.close(resolve));
-        handle.close();
+        await handle.close();
         rmSync(dir, { recursive: true, force: true });
     });
 
@@ -471,7 +471,7 @@ describe('Secure cookie flag — trustProxy', () => {
 
     afterAll(async () => {
         await new Promise((resolve) => server.close(resolve));
-        handle.close();
+        await handle.close();
         rmSync(dir, { recursive: true, force: true });
     });
 
@@ -691,7 +691,7 @@ describe('stream shutdown', () => {
             expect(await closed).toBe(1012);
         } finally {
             await new Promise((resolve) => server.close(resolve));
-            handle.close();
+            await handle.close();
             rmSync(dir, { recursive: true, force: true });
         }
     });

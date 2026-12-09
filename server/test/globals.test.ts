@@ -5,11 +5,16 @@
  * `AppApi` (a DB/API-only deployment shouldn't change at all), and with one
  * connected, calls must forward through `desktopAgent.call`.
  */
+import { readFileSync } from 'node:fs';
 import net from 'node:net';
+import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { WebSocketServer } from 'ws';
+
 import { desktopAgent } from '../src/agent.ts';
+import { callScope, currentLane } from '../src/db/scopes.ts';
 import {
     CONNECT_ATTEMPT_TIMEOUT_MS,
     installAppApiPolyfill,
@@ -19,7 +24,8 @@ import {
     installHistoryPolyfill,
     installLogWatcherPolyfill,
     installNarrowWindowPolyfill,
-    installUnhandledRejectionReporting
+    installUnhandledRejectionReporting,
+    observePipelineFrames
 } from '../src/globals.ts';
 
 describe('agent-aware globals', () => {
@@ -219,5 +225,55 @@ describe('installUnhandledRejectionReporting', () => {
                 Promise.reject().catch(() => {})
             );
         }).not.toThrow();
+    });
+});
+
+describe('the pipeline socket runs its message handler in the interactive lane', () => {
+    let server: WebSocketServer;
+    let url: string;
+
+    beforeEach(async () => {
+        server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+        await new Promise((resolve) => server.once('listening', resolve));
+        url = `ws://127.0.0.1:${(server.address() as net.AddressInfo).port}`;
+        server.on('connection', (socket) => socket.send('frame'));
+    });
+
+    afterEach(async () => {
+        observePipelineFrames(null);
+        await new Promise((resolve) => server.close(resolve));
+    });
+
+    it('delivers the frame to a handler assigned as onmessage, in the interactive lane', async () => {
+        const timings = [];
+        observePipelineFrames((timing) => timings.push(timing));
+        const socket = new globalThis.WebSocket(url);
+        const handler = vi.fn(function (event) {
+            return { lane: currentLane(), scope: callScope.getStore(), data: event.data, self: this };
+        });
+        // oxlint-disable-next-line unicorn/prefer-add-event-listener -- upstream assigns onmessage, and the wrapper hooks that setter
+        socket.onmessage = handler;
+        expect(socket.onmessage).toBe(handler);
+        await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
+        const seen = handler.mock.results[0].value;
+        expect(seen).toMatchObject({ lane: 'interactive', scope: undefined, data: 'frame' });
+        expect(seen.self).toBe(socket);
+        expect(timings).toHaveLength(1);
+        expect(timings[0].startedAt).toBeGreaterThanOrEqual(timings[0].arrivedAt);
+        // oxlint-disable-next-line unicorn/prefer-add-event-listener -- the setter must also clear the handler
+        socket.onmessage = null;
+        expect(socket.onmessage).toBeNull();
+        socket.close();
+    });
+
+    it("still matches how upstream's pipeline assigns its handler", () => {
+        // The lane is applied through the onmessage setter only. If upstream
+        // stops assigning `socket.onmessage`, frames silently lose the lane.
+        const source = readFileSync(
+            path.join(import.meta.dirname, '..', '..', 'vrcx', 'src', 'services', 'websocket.js'),
+            'utf8'
+        );
+        expect(source).toMatch(/\bsocket\.onmessage\s*=/);
+        expect(source).not.toMatch(/addEventListener\(\s*['"]message['"]/);
     });
 });

@@ -1,5 +1,15 @@
 import { defineConfig } from 'oxlint';
 
+/**
+ * Only server/src/db/ opens a SQLite connection. Part of every
+ * `no-restricted-imports` below that covers fork code, since a later
+ * override's setting replaces an earlier one's for the same file. Tests are
+ * exempt: several build fixture databases with node:sqlite directly.
+ */
+const SQLITE_MESSAGE =
+    'Only server/src/db/ opens a SQLite connection; use the database handle or window.SQLite instead.';
+const NODE_SQLITE = { name: 'node:sqlite', message: SQLITE_MESSAGE };
+
 export default defineConfig({
     options: {
         typeAware: true
@@ -145,6 +155,7 @@ export default defineConfig({
                 'no-restricted-imports': [
                     'error',
                     {
+                        paths: [NODE_SQLITE],
                         patterns: [
                             {
                                 group: ['**/server/**', '!**/server/src/rpc-codec.ts'],
@@ -162,6 +173,7 @@ export default defineConfig({
                 'no-restricted-imports': [
                     'error',
                     {
+                        paths: [NODE_SQLITE],
                         patterns: [
                             {
                                 group: ['**/vrcx/**', '**/server/**'],
@@ -240,6 +252,31 @@ export default defineConfig({
             excludeFiles: ['**/__tests__/**', '**/*.spec.*', '**/*.test.*'],
             env: {
                 node: true
+            }
+        },
+        {
+            // The server and scripts outside server/src/db/; the clients and
+            // shared/ carry the same path in their own overrides above.
+            files: ['server/**', 'scripts/**'],
+            excludeFiles: ['server/src/db/**', 'server/test/**'],
+            rules: {
+                'no-restricted-imports': ['error', { paths: [NODE_SQLITE] }]
+            }
+        },
+        {
+            // `no-restricted-imports` also catches `import('node:sqlite')`;
+            // this catches the built-in lookup it does not see.
+            files: ['server/**', 'shared/**', 'client-web/**', 'client-desktop/**', 'scripts/**'],
+            excludeFiles: ['server/src/db/**', 'server/test/**'],
+            rules: {
+                'eslint-js/no-restricted-syntax': [
+                    'error',
+                    {
+                        selector:
+                            "CallExpression[callee.property.name='getBuiltinModule'][arguments.0.value=/^(node:)?sqlite$/]",
+                        message: SQLITE_MESSAGE
+                    }
+                ]
             }
         },
         {

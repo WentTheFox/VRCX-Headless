@@ -53,7 +53,10 @@ import { getUpdateInfo } from './update-release.ts';
 import { getStoredUser } from './user-cache.ts';
 import { checkForWebBundleUpdate } from './web-bundle.ts';
 
-const targets: Record<string, (handle: import('./db.ts').DatabaseHandle, options: { apiEnabled?: boolean }) => any> = {
+const targets: Record<
+    string,
+    (handle: import('./db/database.ts').DatabaseHandle, options: { apiEnabled?: boolean }) => any
+> = {
     db: (handle) => handle.database,
     config: (handle) => handle.configRepository,
     webapi: () => globalThis.WebApi,
@@ -137,7 +140,7 @@ async function fetchJarUserId(): Promise<string | null> {
 }
 
 export async function dispatchRpc(
-    handle: import('./db.ts').DatabaseHandle,
+    handle: import('./db/database.ts').DatabaseHandle,
     request: { target?: unknown; method?: unknown; args?: unknown },
     options: { apiEnabled?: boolean; getCurrentUser?: () => any } = {}
 ): Promise<{ ok: boolean; result?: any; error?: string }> {
