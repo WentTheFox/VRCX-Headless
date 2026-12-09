@@ -508,7 +508,7 @@ export class Gateway {
         if (!this.#accepting && !this.#ownsTransaction(scope)) {
             return Promise.reject(new ShutdownError());
         }
-        const refusal = own ? null : this.#refusal(scope, sql);
+        const refusal = this.#refusal(scope, sql, own);
         if (refusal !== null) {
             return refusal.error === undefined ? Promise.resolve(0) : Promise.reject(refusal.error);
         }
@@ -544,15 +544,18 @@ export class Gateway {
     /**
      * Why a statement of `scope` may not run, if it may not: its transaction
      * was rolled back for stalling, an error ended its call's transaction, or
-     * its call failed.
+     * its call failed. The gateway's own statements of a call's transaction
+     * (`own`) are refused only for a stall: once that rolled the transaction
+     * back, its `COMMIT` must fail with the stall's error, and could otherwise
+     * commit a transaction someone else opened since.
      * A `ROLLBACK` is then a no-op (`error` undefined), so upstream rethrows
      * the error that caused it.
      */
-    #refusal(scope: Scope | undefined, sql: string): { error?: Error } | null {
+    #refusal(scope: Scope | undefined, sql: string, own = false): { error?: Error } | null {
         if (scope === undefined) {
             return null;
         }
-        const outer = this.#outer.get(scope);
+        const outer = own ? undefined : this.#outer.get(scope);
         const cause = outer?.ended ?? (outer?.state === 'failed' ? outer.failure : null);
         if (!this.#expired.has(scope) && cause === null) {
             return null;
@@ -604,7 +607,7 @@ export class Gateway {
                 break;
             }
             const item = this.#held[index];
-            const refusal = item.own ? null : this.#refusal(item.scope, item.sql);
+            const refusal = this.#refusal(item.scope, item.sql, item.own === true);
             if (refusal !== null) {
                 // Its transaction was rolled back or ended while it waited.
                 this.#take(index);
