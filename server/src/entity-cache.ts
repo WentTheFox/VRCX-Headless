@@ -192,8 +192,9 @@ export function extractEntities(
 }
 
 /**
- * Called by the WebApi shim with every response. Fire-and-forget, never
- * affects the response.
+ * Called by the WebApi shim with every response that came from the VRChat
+ * API origin on every hop, with `options.url` the URL actually fetched; it
+ * never sees another host's. Fire-and-forget, never affects the response.
  */
 export function recordFromResponse(options: Record<string, any>, result: { Item1: number; Item2: string }) {
     try {

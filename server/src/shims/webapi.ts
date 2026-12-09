@@ -16,6 +16,12 @@
  * `Error` object instead would be swallowed: `$throw` in
  * `src/services/request.js` does `typeof error === 'string' ? error :
  * JSON.stringify(error)`, and an Error stringifies to `{}`.
+ *
+ * Responses also feed the server's caches of users, worlds, avatars and groups
+ * and its Discord-id table, but only those fetched from the VRChat API origin
+ * the server uses (`vrchat-origin.ts`) without leaving it on any hop: a
+ * client's request can reach any host, which could otherwise plant
+ * rows that every client and the public API then read.
  */
 import { recordFromResponseBody } from '../discord-ids.ts';
 import { recordFromResponse as recordEntityFromResponse } from '../entity-cache.ts';
@@ -23,15 +29,18 @@ import { recordFromResponse as recordUserFromResponse } from '../user-cache.ts';
 import { log } from '../log.ts';
 import type { ExecutePolicy } from '../rpc-access.ts';
 import { NO_SAVED_PASSWORD, PASSWORD_PLACEHOLDER } from '../saved-credentials.ts';
+import { vrchatApiOrigin } from '../vrchat-origin.ts';
 
 type ExecuteResult = { Item1: number; Item2: string };
 
 /**
- * What `#send` learnt about the request it made: the URL of the last hop.
+ * What `#send` learnt about the request it made: the URL of the last hop, and
+ * whether every hop went to the VRChat API origin.
  */
 type SendOutcome = {
     result: ExecuteResult;
     finalUrl: string;
+    stayedOnOrigin: boolean;
     /** Whether the request went without the jar's `auth` cookie and no response set a new one. */
     sessionNotSent: boolean;
 };
@@ -176,11 +185,13 @@ export class WebApiShim {
                     Item2: `${upload} is not supported by the headless server yet`
                 };
             }
-            const { result, finalUrl, sessionNotSent } = await this.#send(options, rpcPolicy);
+            const { result, finalUrl, stayedOnOrigin, sessionNotSent } = await this.#send(options, rpcPolicy);
             if (!sessionNotSent) {
                 this.#noteSessionUser(options, result, finalUrl);
             }
-            return this.#observe(options, result);
+            const apiOrigin = vrchatApiOrigin();
+            const trusted = stayedOnOrigin && apiOrigin !== null && URL.parse(finalUrl)?.origin === apiOrigin;
+            return this.#observe(options, result, { finalUrl, trusted });
         } catch (err) {
             // Mirrors the catch-all at Dotnet/WebApi.cs:499.
             return { Item1: -1, Item2: describeFetchError(err) };
@@ -275,6 +286,7 @@ export class WebApiShim {
         const refused = (result: ExecuteResult): SendOutcome => ({
             result,
             finalUrl: String(options.url),
+            stayedOnOrigin: false,
             sessionNotSent: true
         });
         const method = String(options.method ?? 'GET').toUpperCase();
@@ -347,12 +359,18 @@ export class WebApiShim {
         }
         let sessionNotSent = omittedCookies.includes('auth');
 
+        const apiOrigin = vrchatApiOrigin();
+        let stayedOnOrigin = true;
+
         for (;;) {
             // Every hop, so a redirect cannot take a client's request where its first URL may not go.
             const refusal = rpcPolicy?.checkUrl(url);
             if (refusal) {
                 return refused({ Item1: -1, Item2: refusal });
             }
+            // Once a hop leaves the origin, a redirect back cannot vouch for
+            // what the other host chose to send there.
+            stayedOnOrigin &&= apiOrigin !== null && URL.parse(url)?.origin === apiOrigin;
             const cookieHeader = this.#cookies.headerFor(url, omittedCookies);
             const requestHeaders = { ...outgoing };
             if (savedPasswordOrigin && URL.parse(url)?.origin !== savedPasswordOrigin) {
@@ -391,7 +409,7 @@ export class WebApiShim {
                 continue;
             }
 
-            return { result: await this.#readBody(response), finalUrl: url, sessionNotSent };
+            return { result: await this.#readBody(response), finalUrl: url, stayedOnOrigin, sessionNotSent };
         }
     }
 
@@ -408,22 +426,30 @@ export class WebApiShim {
             };
         }
 
-        const text = await response.text();
-        // Side channel: remember any Discord id VRChat shows us (server-owned
-        // `discord_ids` table). Fire-and-forget; never affects the response.
-        recordFromResponseBody(text);
-        return { Item1: response.status, Item2: text };
+        return { Item1: response.status, Item2: await response.text() };
     }
 
     /**
      * Side channels for the persistent caches (`user-cache.ts`,
-     * `entity-cache.ts`), run on the final result of every `Execute`. Kept out
-     * of `#readBody` because they need the request (to tell `users/{id}` from
-     * `worlds/{id}`, or either from any other JSON).
+     * `entity-cache.ts`) and the Discord-id table (`discord-ids.ts`), run on
+     * the final result of every `Execute`. Only a response that came from the
+     * VRChat API origin on every hop is `trusted`; any other host could
+     * answer `users/usr_…` with a user of its own making. The caches classify
+     * the URL actually fetched, not the one asked for. Fire-and-forget; never
+     * affects the response.
      */
-    #observe(options: Record<string, any>, result: ExecuteResult) {
-        recordUserFromResponse(options, result);
-        recordEntityFromResponse(options, result);
+    #observe(
+        options: Record<string, any>,
+        result: ExecuteResult,
+        { finalUrl, trusted }: { finalUrl: string; trusted: boolean }
+    ): ExecuteResult {
+        if (!trusted) {
+            return result;
+        }
+        const fetched = { ...options, url: finalUrl };
+        recordUserFromResponse(fetched, result);
+        recordEntityFromResponse(fetched, result);
+        recordFromResponseBody(result.Item2);
         return result;
     }
 }
