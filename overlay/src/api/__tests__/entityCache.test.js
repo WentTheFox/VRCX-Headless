@@ -44,6 +44,8 @@ describe('worldRequest.getWorld', () => {
         expect(mocks.request).not.toHaveBeenCalled();
         expect(result.json.name).toBe('Fresh');
         expect(result.json.$lastFetch).toBe(5);
+        // A fresh-cache answer is a live answer, so it clears the flags too.
+        expect(result.json).toMatchObject({ $unavailable: false, $rebuiltFromHistory: false });
         expect(result.ref.applied).toBe(true);
     });
 
@@ -149,6 +151,26 @@ describe('avatarRequest.getAvatar', () => {
         expect(mocks.request).not.toHaveBeenCalled();
         expect(result.json.name).toBe('Fresh');
         expect(result.json.$lastFetch).toBe(7);
+        expect(result.json).toMatchObject({ $unavailable: false, $rebuiltFromHistory: false });
+    });
+
+    test('asks VRChat when nothing is fresh, then returns live data with the flags cleared', async () => {
+        const getFresh = vi.fn(async () => null);
+        globalThis.EntityCache = { getFresh, get: vi.fn() };
+        mocks.request.mockResolvedValue({ id: AVATAR, name: 'Live' });
+
+        const result = await avatarRequest.getAvatar({ avatarId: AVATAR });
+
+        expect(getFresh).toHaveBeenCalledWith('avatar', AVATAR);
+        expect(globalThis.EntityCache.get).not.toHaveBeenCalled();
+        // The dialog's ref is the shared avatar cache entry, so a live answer has
+        // to clear whatever an earlier unavailable one merged into it.
+        expect(result.json).toEqual({
+            id: AVATAR,
+            name: 'Live',
+            $unavailable: false,
+            $rebuiltFromHistory: false
+        });
     });
 
     test('serves the last stored copy for a private/deleted avatar', async () => {

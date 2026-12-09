@@ -246,7 +246,8 @@ export async function getFreshEntity(type, id) {
  * A stored world/avatar for the clients' "VRChat no longer has this, show the
  * last copy we saw" fallback. `backfilled` says the copy was rebuilt from the
  * database's history (game log, friends' locations, notifications) rather than
- * saved from a VRChat response, so the client can say most details are missing.
+ * saved from a VRChat response, so the client can warn that details may be
+ * missing.
  *
  * @param {'world' | 'avatar' | 'group'} type
  * @param {string} id

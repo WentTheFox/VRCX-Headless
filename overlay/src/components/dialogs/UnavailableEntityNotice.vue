@@ -14,8 +14,10 @@
     // avatar dialogs when VRChat says the entity is deleted or private and the
     // dialog shows the server's stored copy instead (src/api/entityCache.ts's
     // unavailableEntityJson). A copy rebuilt from history (game log, friends'
-    // locations, notifications) only has a name and a few ids, which is why the
-    // rest of the dialog is mostly empty; the notice says so.
+    // locations, notifications) often has little more than a name and a few
+    // ids, which is why the rest of the dialog is mostly empty; the notice says
+    // so, and says the details may be missing for one that a live fetch already
+    // filled in.
     import { computed } from 'vue';
     import { useI18n } from 'vue-i18n';
     import { TriangleAlert } from 'lucide-vue-next';
