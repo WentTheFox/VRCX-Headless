@@ -219,4 +219,18 @@ describe('game-log replay database copy', () => {
             rmSync(dir, { recursive: true, force: true });
         }
     });
+
+    it('refuses to copy a database onto itself, keeping its write-ahead log', () => {
+        const dir = mkdtempSync(path.join(tmpdir(), 'gamelog-replay-copy-'));
+        try {
+            const file = path.join(dir, 'VRCX.sqlite3');
+            writeFileSync(file, 'db');
+            writeFileSync(`${file}-wal`, 'log');
+
+            expect(() => copyDatabase(file, path.join(dir, '.', 'VRCX.sqlite3'))).toThrow(/onto itself/);
+            expect(readFileSync(`${file}-wal`, 'utf8')).toBe('log');
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
 });
