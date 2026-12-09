@@ -1,14 +1,14 @@
 /**
  * What the desktop client's Electron preload and main process give the
  * renderer in headless mode, for the headless client's desktop variant:
- * `window.vrcxDesktopAgent` (RPC and the client stream, carried by the main
+ * `window.vrcxDesktopAgent` (RPC and the sync channel, carried by the main
  * process with the bearer token from `/api/login`), and inert native objects
  * where Electron would install .NET's. Enough to boot; the device channel
  * gives it behaviour later.
  */
 import { record } from './recorder.ts';
 
-type StreamEvent = { type: 'open' | 'message' | 'close' | 'error'; data?: string; code?: number; reason?: string };
+type SyncEvent = { type: 'open' | 'message' | 'close'; query?: string; data?: string; code?: number; reason?: string };
 
 /**
  * A native object whose every method is recorded and answers `undefined`, or
@@ -37,43 +37,56 @@ const noLines = () => [];
  * @param fetchFromMain The process's own `fetch`, as Electron's main process has it: no page headers
  */
 export function installFakeDesktopPreload(origin: string, token: string, fetchFromMain: typeof fetch) {
-    const listeners: ((event: StreamEvent) => void)[] = [];
-    const emit = (event: StreamEvent) => listeners.forEach((listener) => listener(event));
+    const listeners: ((event: SyncEvent) => void)[] = [];
+    const emit = (event: SyncEvent) => listeners.forEach((listener) => listener(event));
     let socket: WebSocket | null = null;
     const NativeWebSocket = globalThis.WebSocket;
 
+    // What `src-electron/serverConnection.js` does, without the version gate or the backpressure.
     const agent = {
         mode: 'headless',
-        async rpc(target: string, method: string, args: unknown[]) {
-            const response = await fetchFromMain(new URL('/api/rpc', origin), {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-                body: JSON.stringify({ target, method, args })
-            });
-            return response.json();
+        async rpc(body: string, headers: Record<string, string>) {
+            try {
+                const response = await fetchFromMain(new URL('/api/rpc', origin), {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...headers },
+                    body
+                });
+                return { httpStatus: response.status, body: await response.text() };
+            } catch (err) {
+                return { transportError: 'unknown', error: String(err) };
+            }
         },
-        streamConnect() {
-            const url = new URL('/api/stream', origin);
+        syncConnect(query: string) {
+            agent.syncClose();
+            const url = new URL(`/api/sync?${query}`, origin);
             url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
             const opened = new NativeWebSocket(url, { headers: { Authorization: `Bearer ${token}` } } as any);
             socket = opened;
-            opened.addEventListener('open', () => emit({ type: 'open' }));
-            opened.addEventListener('message', (event) => emit({ type: 'message', data: String(event.data) }));
-            opened.addEventListener('error', () => emit({ type: 'error' }));
+            const live = () => socket === opened;
+            opened.addEventListener('open', () => live() && emit({ type: 'open', query }));
+            opened.addEventListener(
+                'message',
+                (event) => live() && emit({ type: 'message', data: String(event.data) })
+            );
             opened.addEventListener('close', (event) => {
-                if (socket === opened) {
+                if (live()) {
                     socket = null;
+                    emit({ type: 'close', query, code: event.code, reason: event.reason });
                 }
-                emit({ type: 'close', code: event.code, reason: event.reason });
             });
         },
-        streamClose() {
-            socket?.close();
+        syncClose() {
+            const current = socket;
             socket = null;
+            current?.close();
         },
-        onStreamEvent(listener: (event: StreamEvent) => void) {
+        syncAck() {},
+        onSyncEvent(listener: (event: SyncEvent) => void) {
             listeners.push(listener);
         },
+        getServerStatus: async () => ({ url: origin }),
+        logoutServer: async () => ({ ok: true }),
         getLocalUpdateInfo: async () => null
     };
 

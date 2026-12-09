@@ -132,7 +132,7 @@ Transport:
   setup-totp           Set up the TOTP secret that protects the HTTP/WS
                         server (scan/enter it in a 2FA app, e.g. Bitwarden)
   serve                Start the HTTP/WS server (TOTP auth, /api/rpc,
-                        /api/stream) and the updateLoop daemon
+                        /api/sync) and the updateLoop daemon
 
 Options:
   --db=PATH            Use this database file instead of the resolved one
@@ -790,7 +790,6 @@ async function main() {
         ready.catch(() => {});
 
         let server: import('node:http').Server;
-        let streamClientCount: () => number;
         let syncClientCount: () => number;
         let closeSockets: (force?: boolean) => void;
         let useHttps: boolean;
@@ -806,7 +805,7 @@ async function main() {
         });
 
         try {
-            ({ server, streamClientCount, syncClientCount, closeSockets, useHttps } = await createHttpServer(handle, {
+            ({ server, syncClientCount, closeSockets, useHttps } = await createHttpServer(handle, {
                 tls,
                 syncHub,
                 accountReady,
@@ -961,7 +960,7 @@ async function main() {
         console.log(
             importWasStaged
                 ? '\nA database import is staged; stopping to apply it (a supervisor must restart this process).'
-                : `\nShutting down (${syncClientCount()} sync client(s), ${streamClientCount()} stream client(s) connected).`
+                : `\nShutting down (${syncClientCount()} sync client(s) connected).`
         );
         // `close()` only resolves once every connection has ended, and browser
         // tabs hold WebSocket and keep-alive connections open indefinitely, so

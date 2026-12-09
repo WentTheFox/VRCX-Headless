@@ -13,7 +13,7 @@ import { rpcCall } from './agent-rpc.ts';
  * Found live (2026-08-17): the server is the sole owner of `VRCX.sqlite3`
  * (§1's ownership table), but this client still runs the real, unmodified
  * `handlePipeline` (`src/services/websocket.js`) against the frames relayed
- * from the server's own `/api/stream` (`client-desktop/shims/pipeline-relay.ts`)
+ * from the server over `/api/sync` (`shared/link`)
  * — and the server's own copy of the store graph is *also* independently
  * running the exact same `handlePipeline` against its real, direct pipeline
  * connection. Any DB write that's a pure side effect of pipeline processing

@@ -18,36 +18,8 @@
  * independent of any client, so there's nothing for a browser tab to do
  * here.
  */
-import { AppDebug } from '../../vrcx/src/services/appConfig.js';
+import { isPipelineTokenRequest, LOCAL_AUTH_REPLY } from './pipeline-token.ts';
 import { rpcCall } from './rpc-client.ts';
-
-/**
- * The server answers a pipeline-token request (`GET <endpoint>/auth`)
- * itself, and the token is not used: upstream's socket is the link's
- * stand-in. Answering here, without a request, lets upstream open it even
- * while the server cannot be reached, so held frames are not stuck.
- */
-const LOCAL_AUTH_REPLY = { Item1: 200, Item2: '{"ok":true,"token":"headless"}' };
-
-/** A URL's origin and path, without a trailing slash, or null when it is not a URL. */
-function originAndPath(url: string): string | null {
-    try {
-        const parsed = new URL(url);
-        return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
-    } catch {
-        return null;
-    }
-}
-
-/** Whether a request is upstream's pipeline-token request: a `GET` of the API endpoint's own `/auth`. */
-export function isPipelineTokenRequest(options: { url?: unknown; method?: unknown } | null | undefined): boolean {
-    const method = typeof options?.method === 'string' ? options.method : 'GET';
-    if (typeof options?.url !== 'string' || method.toUpperCase() !== 'GET') {
-        return false;
-    }
-    const target = originAndPath(options.url);
-    return target !== null && target === originAndPath(`${AppDebug.endpointDomain}/auth`);
-}
 
 export const webApiTarget = {
     async Execute(options) {

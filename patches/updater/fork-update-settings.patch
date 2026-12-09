@@ -91,10 +91,10 @@ index d5a642875313f91f099f1fad69e664262fc9475a..06695538848d436726c1901785f5cb18
      setTrayIconNotification(notify);
  });
 diff --git a/src-electron/preload.js b/src-electron/preload.js
-index a32580b812a5ebba7923d6e2de20fe377fdd2dae..9c0e93ea785475abb863accba2b7be56df30da9a 100644
+index bec03317bbb078c26b85ac09f579642eff0a6dd8..998e82e86fe3e99ec447c9adacaf76a2fac1c5a5 100644
 --- a/src-electron/preload.js
 +++ b/src-electron/preload.js
-@@ -81,6 +81,7 @@ contextBridge.exposeInMainWorld('electron', {
+@@ -82,6 +82,7 @@ contextBridge.exposeInMainWorld('electron', {
      getArch: () => ipcRenderer.invoke('app:getArch'),
      getClipboardText: () => ipcRenderer.invoke('app:getClipboardText'),
      getNoUpdater: () => ipcRenderer.invoke('app:getNoUpdater'),

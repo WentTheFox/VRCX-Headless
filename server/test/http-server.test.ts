@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { openDatabase } from '../src/db/database.ts';
 import { SESSION_TTL_MS, setServerTotp } from '../src/http-auth.ts';
 import { createHttpServer } from '../src/http-server.ts';
+import { createSyncHub } from '../src/sync/hub.ts';
 import { PASSWORD_PLACEHOLDER } from '../src/saved-credentials.ts';
 import { generateTotpCode, generateTotpSecret } from '../src/totp.ts';
 
@@ -29,10 +30,17 @@ async function startServer(
     const secret = generateTotpSecret();
     await setServerTotp(handle, secret);
 
-    const { server } = await createHttpServer(handle, options);
+    const { server } = await createHttpServer(handle, { syncHub: createSyncHub(), ...options });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
     const origin = `http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}`;
     return { dir, handle, server, origin, secret };
+}
+
+let syncClients = 0;
+/** A `/api/sync` address, each with its own client id so no connection replaces another. */
+function syncUrl(origin: string): string {
+    syncClients += 1;
+    return `${origin.replace('http', 'ws')}/api/sync?protocol=1&client=test-client-${String(syncClients).padStart(4, '0')}`;
 }
 
 async function post(origin: string, route: string, body: any, headers: Record<string, string> = {}) {
@@ -549,10 +557,13 @@ describe("/api/rpc — the update repository is the operator's", () => {
     it('refuses a client write and tells no other client about it', async () => {
         const { WebSocket } = await import('ws');
         const messages: any[] = [];
-        const socket = new WebSocket(`${ctx.origin.replace('http', 'ws')}/api/stream?client=watch-aaaa-0001`, {
+        const socket = new WebSocket(syncUrl(ctx.origin), {
             headers: { Authorization: `Bearer ${token}` }
         });
-        socket.on('message', (data) => messages.push(JSON.parse(data.toString())));
+        socket.on('message', (data) => {
+            const message = JSON.parse(data.toString());
+            if (message.t === 'config') messages.push(message);
+        });
         await new Promise((resolve, reject) => {
             socket.once('open', resolve);
             socket.once('error', reject);
@@ -621,7 +632,7 @@ describe('/api/rpc — saved logins stay on the server', () => {
     it('reads with the placeholder, relays a write without its value and keeps the stored password', async () => {
         const { WebSocket } = await import('ws');
         const frames: any[] = [];
-        const socket = new WebSocket(`${ctx.origin.replace('http', 'ws')}/api/stream?client=watch-cred-0001`, {
+        const socket = new WebSocket(syncUrl(ctx.origin), {
             headers: { Authorization: `Bearer ${token}` }
         });
         socket.on('message', (data) => {
@@ -666,20 +677,46 @@ describe('/api/rpc — saved logins stay on the server', () => {
     });
 });
 
-describe('stream shutdown', () => {
-    it('closes stream clients with 1012, which upstream treats as a drop and catches up after', async () => {
+describe('the old stream path', () => {
+    it('destroys an upgrade to /api/stream like any unknown path', async () => {
+        const ctx = await startServer('old-stream');
+        try {
+            const { WebSocket } = await import('ws');
+            const token = (await post(ctx.origin, '/api/login', { code: generateTotpCode(ctx.secret) })).body.token;
+            for (const route of ['/api/stream', '/api/stream/']) {
+                const socket = new WebSocket(`${ctx.origin.replace('http', 'ws')}${route}`, {
+                    headers: { Authorization: `Bearer ${token}` }
+                });
+                const outcome = await new Promise<string>((resolve) => {
+                    socket.once('open', () => resolve('open'));
+                    socket.once('unexpected-response', (_req, res) => resolve(`status ${res.statusCode}`));
+                    socket.once('error', (err) => resolve(`error ${err.message}`));
+                });
+                socket.terminate();
+                expect(outcome).toMatch(/^error /);
+            }
+        } finally {
+            await new Promise((resolve) => ctx.server.close(resolve));
+            ctx.handle.close();
+            rmSync(ctx.dir, { recursive: true, force: true });
+        }
+    });
+});
+
+describe('socket shutdown', () => {
+    it('closes sync clients with 4003, so they reconnect with back-off', async () => {
         const { WebSocket } = await import('ws');
         const dir = mkdtempSync(path.join(tmpdir(), 'vrcx-headless-http-server-shutdown-'));
         const handle = await openDatabase({ databasePath: path.join(dir, 'VRCX.sqlite3'), create: true });
         await handle.configRepository.init();
         const secret = generateTotpSecret();
         await setServerTotp(handle, secret);
-        const { server, closeSockets } = await createHttpServer(handle);
+        const { server, closeSockets } = await createHttpServer(handle, { syncHub: createSyncHub() });
         await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
         const origin = `http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}`;
         try {
             const login = await post(origin, '/api/login', { code: generateTotpCode(secret) });
-            const socket = new WebSocket(`${origin.replace('http', 'ws')}/api/stream/`, {
+            const socket = new WebSocket(syncUrl(origin), {
                 headers: { Authorization: `Bearer ${login.body.token}` }
             });
             await new Promise((resolve, reject) => {
@@ -688,7 +725,7 @@ describe('stream shutdown', () => {
             });
             const closed = new Promise((resolve) => socket.once('close', (code) => resolve(code)));
             closeSockets();
-            expect(await closed).toBe(1012);
+            expect(await closed).toBe(4003);
         } finally {
             await new Promise((resolve) => server.close(resolve));
             await handle.close();
@@ -804,12 +841,12 @@ describe('cookie requests must be same-origin JSON', () => {
         );
     });
 
-    it('refuses a cookie stream socket from another origin and accepts one from this origin', async () => {
+    it('refuses a cookie sync socket from another origin and accepts one from this origin', async () => {
         const { WebSocket } = await import('ws');
         const cookie = await browserCookie();
         const open = (origin: string) =>
             new Promise<number>((resolve) => {
-                const socket = new WebSocket(`${ctx.origin.replace('http', 'ws')}/api/stream/`, {
+                const socket = new WebSocket(syncUrl(ctx.origin), {
                     headers: { Cookie: cookie },
                     origin
                 });
@@ -940,9 +977,9 @@ describe('sockets follow their session', () => {
         rmSync(ctx.dir, { recursive: true, force: true });
     });
 
-    async function openStream(origin: string, headers: Record<string, string>) {
+    async function openSync(origin: string, headers: Record<string, string>) {
         const { WebSocket } = await import('ws');
-        const socket = new WebSocket(`${origin.replace('http', 'ws')}/api/stream/`, { headers, origin });
+        const socket = new WebSocket(syncUrl(origin), { headers, origin });
         await new Promise((resolve, reject) => {
             socket.once('open', resolve);
             socket.once('error', reject);
@@ -964,8 +1001,8 @@ describe('sockets follow their session', () => {
     it("closes a logged-out session's sockets with 4005 and leaves other sessions' open", async () => {
         const tokenA = await bearerLogin();
         const tokenB = await bearerLogin();
-        const a = await openStream(ctx.origin, { Authorization: `Bearer ${tokenA}` });
-        const b = await openStream(ctx.origin, { Authorization: `Bearer ${tokenB}` });
+        const a = await openSync(ctx.origin, { Authorization: `Bearer ${tokenA}` });
+        const b = await openSync(ctx.origin, { Authorization: `Bearer ${tokenB}` });
 
         expect((await post(ctx.origin, '/api/logout', {}, { Authorization: `Bearer ${tokenA}` })).status).toBe(200);
 
@@ -976,20 +1013,20 @@ describe('sockets follow their session', () => {
 
     it('moves a bearer socket to the refreshed session, and closes it when that one ends', async () => {
         const token = await bearerLogin();
-        const stream = await openStream(ctx.origin, { Authorization: `Bearer ${token}` });
+        const sync = await openSync(ctx.origin, { Authorization: `Bearer ${token}` });
 
         const refreshed = await post(ctx.origin, '/api/session/refresh', {}, { Authorization: `Bearer ${token}` });
         expect(refreshed.status).toBe(200);
-        expect(await stillOpen(stream.socket)).toBe(true);
+        expect(await stillOpen(sync.socket)).toBe(true);
 
         await post(ctx.origin, '/api/logout', {}, { Authorization: `Bearer ${refreshed.body.token}` });
-        expect(await stream.closed).toBe(4005);
+        expect(await sync.closed).toBe(4005);
     });
 
-    it("keeps every tab's stream open through a browser launch's cookie refresh", async () => {
+    it("keeps every tab's sync socket open through a browser launch's cookie refresh", async () => {
         const login = await post(ctx.origin, '/api/web/login', { code: generateTotpCode(ctx.secret) });
         const cookieA = login.setCookie.split(';')[0];
-        const tab = await openStream(ctx.origin, { Cookie: cookieA });
+        const tab = await openSync(ctx.origin, { Cookie: cookieA });
 
         const refreshed = await post(
             ctx.origin,
@@ -1018,12 +1055,12 @@ describe('sockets follow their session', () => {
 
     it('closes the moved sockets when the pre-refresh token logs out', async () => {
         const token = await bearerLogin();
-        const stream = await openStream(ctx.origin, { Authorization: `Bearer ${token}` });
+        const sync = await openSync(ctx.origin, { Authorization: `Bearer ${token}` });
         const refreshed = await post(ctx.origin, '/api/session/refresh', {}, { Authorization: `Bearer ${token}` });
         expect(refreshed.status).toBe(200);
 
         await post(ctx.origin, '/api/logout', {}, { Authorization: `Bearer ${token}` });
-        expect(await stream.closed).toBe(4005);
+        expect(await sync.closed).toBe(4005);
         const again = await post(ctx.origin, '/api/session/refresh', {}, { Authorization: `Bearer ${token}` });
         expect(again.status).toBe(401);
     });
@@ -1034,12 +1071,12 @@ describe('sockets follow their session', () => {
         try {
             const token = (await post(expiring.origin, '/api/login', { code: generateTotpCode(expiring.secret) })).body
                 .token;
-            const stream = await openStream(expiring.origin, { Authorization: `Bearer ${token}` });
+            const sync = await openSync(expiring.origin, { Authorization: `Bearer ${token}` });
 
             vi.setSystemTime(Date.now() + SESSION_TTL_MS + 1000);
             vi.advanceTimersByTime(60 * 1000);
 
-            expect(await stream.closed).toBe(4005);
+            expect(await sync.closed).toBe(4005);
         } finally {
             vi.useRealTimers();
             await new Promise((resolve) => expiring.server.close(resolve));

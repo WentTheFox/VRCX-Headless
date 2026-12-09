@@ -22,7 +22,7 @@ otherwise terminate TLS in a reverse proxy.
 - **Read-only.** `GET` is accepted on `/api/v1/*`; `POST` only on routes that
   declare it (batch lookups whose id list is too long for a URL), and never
   mutates anything. Keys never reach
-  `/api/rpc`, the `/api/stream` or `/api/agent` WebSockets, or key management.
+  `/api/rpc`, the `/api/sync` or `/api/agent` WebSockets, or key management.
 - **Local cache first.** Routes read `VRCX.sqlite3` and the already-logged-in
   user in memory. The one exception is `GET /api/v1/users/{userId}`, which may
   fetch a single unknown user from VRChat and cache it (see below); bulk routes

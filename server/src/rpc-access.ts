@@ -266,8 +266,8 @@ export function isAuthRoute(url: unknown, endpointDomain: string): boolean {
 /**
  * Whether an `Execute` is upstream's pipeline token request
  * (`src/services/websocket.js`), which the server answers itself: the token
- * would be the server's VRChat session, and clients only append it to
- * `/api/stream/?auth=`, which the server ignores.
+ * would be the server's VRChat session, and clients only append it to the
+ * address of their stand-in socket, which never uses it.
  *
  * @param endpointDomain The server's `AppDebug.endpointDomain`
  */

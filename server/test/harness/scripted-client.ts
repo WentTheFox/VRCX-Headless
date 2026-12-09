@@ -23,14 +23,6 @@ export type HarnessServer = { origin: string; totpSecret: string };
 
 export type HttpReply = { status: number; headers: http.IncomingHttpHeaders; body: string };
 
-export type ClientStream = {
-    /** Frames received so far, parsed as JSON where they are JSON. */
-    frames: unknown[];
-    socket: WebSocket;
-    waitForFrame: (predicate: (frame: any) => boolean, timeoutMs?: number) => Promise<any>;
-    close: () => Promise<void>;
-};
-
 export type SyncConnection = {
     /** Every frame received, parsed, in order. */
     frames: any[];
@@ -60,7 +52,6 @@ export type ScriptedClient = {
     /** A request with the browser's same-origin headers and the session cookie. */
     request: (method: string, path: string, body?: unknown) => Promise<HttpReply>;
     rpc: (target: RpcTarget, method: string, args?: unknown[], options?: { dropReply?: boolean }) => Promise<any>;
-    stream: () => Promise<ClientStream>;
     /**
      * Opens `/api/sync`. Rejects with the HTTP status when the upgrade is
      * refused (`Sync upgrade refused: 503`).
@@ -156,7 +147,6 @@ export async function connect(
         throw new Error(`Login refused: ${login.status} ${login.body}`);
     }
     const cookie = session;
-    const streams = new Set<ClientStream>();
     const syncs = new Set<SyncConnection>();
 
     const request = async (method: string, path: string, body?: unknown) =>
@@ -184,44 +174,6 @@ export async function connect(
                 throw new Error(`RPC ${target}.${method} failed: ${reply.status} ${parsed.error ?? reply.body}`);
             }
             return decodeRpcValue(parsed.result);
-        },
-        async stream() {
-            const url = new URL(`/api/stream?client=${encodeURIComponent(clientId)}`, origin);
-            url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-            const socket = new WebSocket(url, { headers: sameOriginHeaders(origin, cookie) });
-            const frames: unknown[] = [];
-            socket.on('message', (data) => frames.push(parseFrame(data)));
-            await new Promise<void>((resolve, reject) => {
-                socket.once('open', () => resolve());
-                socket.once('unexpected-response', (_req, res) =>
-                    reject(new Error(`Stream upgrade refused: ${res.statusCode}`))
-                );
-                socket.once('error', reject);
-            });
-            const handle: ClientStream = {
-                frames,
-                socket,
-                async waitForFrame(predicate, timeoutMs = 10_000) {
-                    let found: unknown;
-                    await waitFor(() => {
-                        found = frames.find(predicate);
-                        return found !== undefined;
-                    }, timeoutMs);
-                    return found;
-                },
-                close: () =>
-                    new Promise<void>((resolve) => {
-                        streams.delete(handle);
-                        if (socket.readyState === WebSocket.CLOSED) {
-                            resolve();
-                            return;
-                        }
-                        socket.once('close', () => resolve());
-                        socket.close();
-                    })
-            };
-            streams.add(handle);
-            return handle;
         },
         async connectSync({ protocol = 1, client = clientId, epoch, after } = {}) {
             const url = new URL('/api/sync', origin);
@@ -291,7 +243,7 @@ export async function connect(
             return handle;
         },
         async close() {
-            await Promise.all([...streams, ...syncs].map((stream) => stream.close()));
+            await Promise.all([...syncs].map((sync) => sync.close()));
         }
     };
 }

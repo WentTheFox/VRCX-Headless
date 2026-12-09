@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * The web client's link install (`client-web/shims/install-link.ts`):
- * upstream is pointed at the stand-in, not `/api/stream`, and every RPC
+ * upstream is pointed at the stand-in, not a socket of its own, and every RPC
  * goes through the link.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';

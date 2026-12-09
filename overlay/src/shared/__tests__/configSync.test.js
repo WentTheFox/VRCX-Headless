@@ -10,12 +10,7 @@ const configRepository = vi.hoisted(() => ({ applyRemote: vi.fn() }));
 vi.mock('vue-sonner', () => ({ toast }));
 vi.mock('../../services/config.js', () => ({ default: configRepository }));
 
-import {
-    CONFIG_CHANGED_TYPE,
-    handleConfigFrame,
-    registerLiveSetting,
-    tapConfigFrame
-} from '../../../../client-web/shims/config-sync.ts';
+import { handleConfigFrame, registerLiveSetting } from '../../../../client-web/shims/config-sync.ts';
 
 beforeEach(() => {
     vi.useFakeTimers();
@@ -90,15 +85,5 @@ describe('registerLiveSetting', () => {
         registerLiveSetting('VRCX_once', apply)();
         handleConfigFrame({ key: 'VRCX_once', method: 'setString', value: 'x' });
         expect(apply).not.toHaveBeenCalled();
-    });
-});
-
-describe('tapConfigFrame', () => {
-    it('handles config frames and leaves every other frame alone', () => {
-        expect(
-            tapConfigFrame(JSON.stringify({ type: CONFIG_CHANGED_TYPE, key: 'k', method: 'setInt', value: 1 }))
-        ).toBe(true);
-        expect(tapConfigFrame(JSON.stringify({ type: 'friend-online', content: '{}' }))).toBe(false);
-        expect(tapConfigFrame('not json')).toBe(false);
     });
 });

@@ -111,17 +111,6 @@ describe('scripted client', () => {
         await expect.poll(() => seen.some((s) => s.path === '/api/rpc')).toBe(true);
     });
 
-    it('stream upgrades with the cookie and the origin headers, and buffers frames', async () => {
-        const client = await connect({ origin, totpSecret }, { clientId: 'client-b' });
-        const stream = await client.stream();
-
-        expect(await stream.waitForFrame((frame) => frame.type === 'hello', 5_000)).toEqual({ type: 'hello' });
-        const upgrade = seen.find((s) => s.method === 'UPGRADE');
-        expectBrowserHeaders(upgrade.headers);
-        expect(upgrade.path).toBe('/api/stream?client=client-b');
-        await client.close();
-    });
-
     it('connectSync sends the query and the browser headers, logs frames and sees heartbeats', async () => {
         const client = await connect({ origin, totpSecret }, { clientId: 'client-c1' });
         const sync = await client.connectSync({ epoch: 'e1', after: 4 });
