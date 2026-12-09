@@ -1,21 +1,24 @@
 /**
- * S13: a burst of 2,000 statements must not hold the server's event loop.
+ * S13: 2,000 statements issued in one turn must not hold the server's event
+ * loop. The burst runs inside the server, through `window.SQLite` as an
+ * upstream loop of un-awaited writes does (the launcher's test-only
+ * preload, `LOOP_MONITOR`), and the longest block is read from that
+ * preload's event-loop monitor.
  *
- * Until the large-database generator exists this runs against the template
- * database, with the burst sent as 2,000 concurrent RPC writes and reads, and
- * reads the longest block from the server's own event-loop monitor. The
- * limit is ten times the 50 ms slice: wide enough for a slow runner, narrow
- * enough to catch the multi-second stall the time-slicer prevents.
+ * Until the large-database generator exists it runs against the template
+ * database. The limit is ten times the 50 ms slice: wide enough for a slow
+ * runner, narrow enough to catch the stall the time-slicer prevents (the
+ * same burst run unsliced holds the loop for seconds).
  */
 import { afterAll, beforeAll, expect } from 'vitest';
 
 import {
-    connect,
     LOOP_MONITOR,
     longestLoopBlock,
     prepareTemplateDatabase,
     startFakeVRChat,
     startServer,
+    waitFor,
     type FakeVRChat,
     type ServerUnderTest,
     type Template
@@ -43,20 +46,13 @@ afterAll(async () => {
 });
 
 scenario('S13', '2,000 statements are issued in one turn', async () => {
-    const client = await connect(server);
-    // Let boot's own work settle, so the window below holds only the burst.
+    // Let boot's own work settle, so the windows below hold only the burst.
     await new Promise((resolve) => setTimeout(resolve, 1_000));
     const before = server.logs().length;
 
-    const calls = Array.from({ length: STATEMENTS }, (_, i) =>
-        i % 2 === 0
-            ? client.rpc('config', 'setString', [`harness_burst_${i}`, String(i)])
-            : client.rpc('config', 'getString', [`harness_burst_${i - 1}`, ''])
-    );
-    await Promise.all(calls);
-    expect(await client.rpc('config', 'getString', [`harness_burst_${STATEMENTS - 2}`, ''])).toBe(
-        String(STATEMENTS - 2)
-    );
+    server.child.stdin.write(`burst ${STATEMENTS}\n`);
+    await waitFor(() => server.logs().slice(before).includes('loop-monitor burst-'), 120_000);
+    expect(server.logs().slice(before)).toContain(`loop-monitor burst-done statements=${STATEMENTS}`);
 
     // Two monitor windows after the burst, so its last one is reported.
     await new Promise((resolve) => setTimeout(resolve, 600));
