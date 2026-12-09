@@ -7,7 +7,7 @@
  * `main.js` requires it where the code used to be, and passes in the few
  * things it owns through `install()`.
  */
-const { ipcMain } = require('electron');
+const { ipcMain, shell } = require('electron');
 const { WebSocket: WsClient } = require('ws');
 const { refreshWithRetry, isTransientStatus } = require('./sessionRetry');
 
@@ -687,6 +687,70 @@ ipcMain.handle('vrcx-totp-confirm', async (_event, url, secret, code) => {
     }
     return result;
 });
+
+// #region | "Sign in with <provider>" (the server's VRCX_OIDC_*), which
+// replaces the code login on a server that has it: the device grant. The
+// server talks to the provider; this process only relays its answers, so it
+// needs no provider address, client ID or CA trust, and a session token
+// still only ever comes from the server's own response.
+
+ipcMain.handle('vrcx-oidc-config', async (_event, url) => {
+    const normalizedUrl = String(url).replace(/\/+$/, '');
+    try {
+        const response = await fetchJson(`${normalizedUrl}/api/oidc/config`);
+        return response.body?.enabled
+            ? { enabled: true, name: response.body.name }
+            : { enabled: false };
+    } catch {
+        // An older server without the route, or unreachable: the code form stays.
+        return { enabled: false };
+    }
+});
+
+ipcMain.handle('vrcx-oidc-device-start', async (_event, url) => {
+    const normalizedUrl = String(url).replace(/\/+$/, '');
+    let response;
+    try {
+        response = await fetchJson(`${normalizedUrl}/api/oidc/device/start`, { method: 'POST' });
+    } catch (err) {
+        return { ok: false, error: `Could not reach the server: ${err.message}` };
+    }
+    if (response.status !== 200 || !response.body?.ok) {
+        return { ok: false, error: response.body?.error ?? `Sign-in failed (${response.status})` };
+    }
+    const { deviceCode, userCode, verificationUri, verificationUriComplete, interval, expiresIn } = response.body;
+    // Open the approval page ourselves, but only ever an http(s) link.
+    const link = verificationUriComplete ?? verificationUri;
+    if (/^https?:\/\//i.test(link ?? '')) {
+        shell.openExternal(link).catch(() => {});
+    }
+    return { ok: true, deviceCode, userCode, link, interval, expiresIn };
+});
+
+ipcMain.handle('vrcx-oidc-device-poll', async (_event, url, deviceCode) => {
+    const normalizedUrl = String(url).replace(/\/+$/, '');
+    let response;
+    try {
+        response = await fetchJson(`${normalizedUrl}/api/oidc/device/poll`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ deviceCode })
+        });
+    } catch (err) {
+        return { ok: false, error: `Could not reach the server: ${err.message}` };
+    }
+    if (response.status !== 200 || !response.body?.ok) {
+        return { ok: false, error: response.body?.error ?? `Sign-in failed (${response.status})` };
+    }
+    if (response.body.status === 'ok' && response.body.token) {
+        completeSession(normalizedUrl, response.body.token);
+        host.loadRealApp();
+        return { ok: true, status: 'ok' };
+    }
+    return { ok: true, status: response.body.status };
+});
+
+// #endregion
 
 // #region | Multi-server: list/switch/remove/default, for
 // src/components/HeadlessServerStatus.vue's post-auth server-switcher

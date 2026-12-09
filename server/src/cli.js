@@ -22,6 +22,7 @@ import { buildServerVersion, buildUserAgent, readForkVersion, readVersion } from
 import { installGroupInstanceRelay } from './group-instance-relay.js';
 import { setServerTotp } from './http-auth.js';
 import { createHttpServer } from './http-server.js';
+import { loadOidcConfig } from './oidc.js';
 import { createPublicApiServer, isApiEnabled } from './public-api.js';
 import { acquireLock, installLockReleaseOnExit, isLocked, releaseLock, waitForForeignLock } from './lock.js';
 import { log } from './log.js';
@@ -150,6 +151,16 @@ Environment:
   VRCX_SERVER_TLS_KEY  PEM private key file, instead of --tls-key
   VRCX_SERVER_TRUST_PROXY
                        1 to trust X-Forwarded-Proto, instead of --trust-proxy
+  VRCX_OIDC_ISSUER     OpenID Connect provider URL (e.g. https://id.example.com);
+                       turns on "Sign in with ...", which REPLACES the TOTP code
+  VRCX_OIDC_CLIENT_ID  Its public (PKCE) client's ID
+  VRCX_OIDC_REDIRECT_BASE
+                       This server's public URL; the provider client's callback
+                       is <it>/api/web/oidc/callback
+  VRCX_OIDC_GROUP      Only members of this provider group may sign in
+                       (default: anyone the provider client allows)
+  VRCX_OIDC_NAME       Label for the button, "Sign in with <name>"
+                       (default: single sign-on)
 
   Both a cert and a key are required to serve over HTTPS; \`serve\` refuses
   to start on a partial pair rather than silently falling back to HTTP.
@@ -611,6 +622,7 @@ async function main() {
     if (command === 'serve') {
         const tls = resolveTlsOptions(flags);
         const trustProxy = resolveTrustProxy(flags);
+        const oidc = loadOidcConfig(); // throws on a half-configured setup
         const databasePath = openOptions.databasePath
             ? path.resolve(openOptions.databasePath)
             : resolveDatabasePath().databasePath;
@@ -674,6 +686,7 @@ async function main() {
             ({ server, streamClientCount, closeSockets, useHttps } = await createHttpServer(handle, {
                 tls,
                 trustProxy,
+                oidc,
                 apiEnabled: isApiEnabled(),
                 ready,
                 getCurrentUser: () => stores?.user.currentUser,

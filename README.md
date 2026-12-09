@@ -24,6 +24,7 @@ Everything here is on top of upstream VRCX, which keeps working as before. This 
 - **Browser client** (`PLATFORM=web`): the same Vue UI, served from any device, kept in sync with the server over an event stream. Settings are shared across devices.
 - **Electron desktop client** for Linux and Windows, connecting to your server. A .NET sidecar provides the machine-local parts: game log tailing, VR overlay, Discord Rich Presence, registry access, screenshots and game launch. The CefSharp client is gone.
 - **TOTP login** for the server, with first-time enrollment from the browser or CLI.
+- **Optional single sign-on** (OpenID Connect, built for passkey-only providers like Pocket ID) that replaces the code login when `VRCX_OIDC_*` is set: a link in the browser, a device login in the desktop app. Details in [`server/README.md`](./server/README.md).
 - **Multiple servers** on the desktop client: a server switcher, a remembered default and a setup screen.
 - **Reuses your existing database.** The server runs upstream's own data layer unchanged, so a desktop VRCX `VRCX.sqlite3` can be moved over (see [`server/README.md`](./server/README.md)).
 

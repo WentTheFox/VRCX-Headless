@@ -150,6 +150,32 @@ function renderLoginForm(error) {
 
     form.append(title, input, button);
 
+    // When the server has a provider configured (VRCX_OIDC_*) it *replaces*
+    // the code: only "Sign in with <provider>" is shown. A plain link: the
+    // whole flow is redirects, and the session cookie comes back on the
+    // callback like the TOTP route's. Hidden until the answer is in, so the
+    // code field never flashes up first.
+    form.style.visibility = 'hidden';
+    fetch('/api/oidc/config', { credentials: 'same-origin' })
+        .then((response) => (response.ok ? response.json() : null))
+        .then((config) => {
+            if (config?.enabled && form.isConnected) {
+                input.remove();
+                button.remove();
+                const link = document.createElement('a');
+                link.href = '/api/web/oidc/start';
+                link.textContent = `Sign in with ${config.name ?? 'single sign-on'}`;
+                link.style.cssText = `${BUTTON_STYLE}text-align:center;text-decoration:none;box-sizing:border-box;`;
+                form.append(link);
+            }
+        })
+        .catch(() => {
+            // An older server without the route: the code form stays.
+        })
+        .finally(() => {
+            form.style.visibility = '';
+        });
+
     if (error) {
         const errorText = document.createElement('p');
         errorText.textContent = error;

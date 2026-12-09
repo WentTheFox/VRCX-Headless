@@ -25,7 +25,7 @@ Upstream declines UI PRs (`.github/CONTRIBUTING.md`), so **everything we diverge
                     │  • VRChat REST  (undici + tough-cookie)   │
                     │  • VRChat pipeline WebSocket              │
                     │  • updateLoop daemon + bg coordinators    │
-                    │  • HTTP RPC + WS fan-out, TOTP auth        │
+                    │  • HTTP RPC + WS fan-out, TOTP/OIDC auth  │
                     └──────────────────────────────────────────┘
                         ▲  client channel        ▲  agent channel
                         │  (RPC + state stream)  │  (logs up, commands down)

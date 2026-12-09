@@ -235,6 +235,36 @@ function renderLoginForm(url, error) {
     button.style.cssText = BUTTON_STYLE;
 
     form.append(title, input, button);
+
+    // When the server has a provider configured (VRCX_OIDC_*) it *replaces*
+    // the code: only "Sign in with <provider>" is shown, as a device login so
+    // the approval happens in the user's own browser. Hidden until the
+    // answer is in, so the code field never flashes up first.
+    form.style.visibility = 'hidden';
+    window.vrcxDesktopAgent
+        .oidcConfig(url)
+        .then((config) => {
+            if (config?.enabled && button.isConnected) {
+                input.remove();
+                button.remove();
+                const oidcButton = document.createElement('button');
+                oidcButton.type = 'button';
+                oidcButton.textContent = `Sign in with ${config.name ?? 'single sign-on'}`;
+                oidcButton.style.cssText = BUTTON_STYLE;
+                oidcButton.addEventListener('click', () => {
+                    oidcButton.disabled = true;
+                    startOidcLogin(url);
+                });
+                title.after(oidcButton);
+            }
+        })
+        .catch(() => {
+            // An older server without the route: the code form stays.
+        })
+        .finally(() => {
+            form.style.visibility = '';
+        });
+
     appendChangeServerLink(form);
 
     if (error) {
@@ -263,6 +293,89 @@ function renderLoginForm(url, error) {
 
     wrapper.append(form);
     root.append(wrapper);
+}
+
+/**
+ * Device login: the server hands out a link and a code, the main process
+ * opens the link in the browser, and this screen shows both while it asks
+ * (at the pace the server names) whether it has been approved. On approval
+ * the main process loads the real app itself.
+ * @param {string} url
+ */
+async function startOidcLogin(url) {
+    const started = await window.vrcxDesktopAgent.oidcDeviceStart(url);
+    if (!started.ok) {
+        renderLoginForm(url, started.error);
+        return;
+    }
+
+    root.innerHTML = '';
+    const wrapper = document.createElement('div');
+    wrapper.style.cssText =
+        'display:flex;align-items:center;justify-content:center;height:100vh;';
+    const box = document.createElement('div');
+    box.style.cssText = FORM_STYLE;
+
+    const title = document.createElement('h1');
+    title.textContent = 'VRCX';
+    title.style.cssText = TITLE_STYLE;
+
+    const text = document.createElement('p');
+    text.textContent =
+        'Approve the sign-in in your browser (it should have opened). The page shows this code:';
+    text.style.cssText = 'margin:0;font-size:0.875rem;color:#bbb;';
+
+    const code = document.createElement('p');
+    code.textContent = started.userCode;
+    code.style.cssText =
+        'margin:0;font-size:1.5rem;letter-spacing:0.15em;text-align:center;';
+
+    const link = document.createElement('p');
+    link.textContent = started.link;
+    link.style.cssText = 'margin:0;font-size:0.75rem;color:#888;word-break:break-all;';
+
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.textContent = 'Cancel';
+    cancel.style.cssText = BUTTON_STYLE;
+
+    box.append(title, text, code, link, cancel);
+    wrapper.append(box);
+    root.append(wrapper);
+
+    let cancelled = false;
+    cancel.addEventListener('click', () => {
+        cancelled = true;
+        renderLoginForm(url);
+    });
+
+    const deadline = Date.now() + started.expiresIn * 1000;
+    let interval = Math.max(1, started.interval) * 1000;
+    // Asking "approved yet?" at the provider's pace is how device login
+    // works (RFC 8628); it stops at approval, refusal, expiry or Cancel.
+    while (!cancelled && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, interval));
+        if (cancelled) {
+            return;
+        }
+        const result = await window.vrcxDesktopAgent.oidcDevicePoll(
+            url,
+            started.deviceCode
+        );
+        if (!result.ok) {
+            renderLoginForm(url, result.error);
+            return;
+        }
+        if (result.status === 'ok') {
+            return; // the main process is loading the real app
+        }
+        if (result.status === 'slow_down') {
+            interval += 5000;
+        }
+    }
+    if (!cancelled) {
+        renderLoginForm(url, 'The sign-in link expired.');
+    }
 }
 
 /**

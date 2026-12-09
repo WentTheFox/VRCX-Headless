@@ -36,6 +36,14 @@ import {
     validateSession
 } from './http-auth.js';
 import { log } from './log.js';
+import {
+    finishWebLogin,
+    OIDC_STATE_COOKIE_NAME,
+    OidcDenied,
+    pollDeviceLogin,
+    startDeviceLogin,
+    startWebLogin
+} from './oidc.js';
 import { pipelineRelay } from './pipeline-relay.js';
 import { handlePublicApi } from './public-api.js';
 import { configChangeFrame, normalizeClientId } from './config-sync.js';
@@ -46,6 +54,15 @@ import { checkForUpdateSafe } from './update-check.js';
 import { getUpdateInfo } from './update-release.js';
 import { checkForWebBundleUpdate, getWebClientRoots, readInstalledWebBundle } from './web-bundle.js';
 import { generateTotpSecret, totpProvisioningUri, verifyTotpCode } from './totp.js';
+
+/** Every route that only exists for the 6-digit code. */
+const TOTP_ROUTES = new Set([
+    '/api/login',
+    '/api/web/login',
+    '/api/totp/setup',
+    '/api/totp/confirm',
+    '/api/web/totp/confirm'
+]);
 
 const MAX_BODY_BYTES = 1024 * 1024; // 1 MiB: every route but a signed-in /api/rpc
 /**
@@ -330,6 +347,132 @@ async function sendNewSession(handle, res, secure, includeToken) {
     });
 }
 
+/** @param {boolean} secure */
+function oidcStateCookie(value, maxAge, secure) {
+    // Lax, not Strict: the callback is a top-level navigation from the
+    // provider's own site, which a Strict cookie would not accompany.
+    return `${OIDC_STATE_COOKIE_NAME}=${value}; HttpOnly; SameSite=Lax; Path=/api/web/oidc; Max-Age=${maxAge}${secure ? '; Secure' : ''}`;
+}
+
+/**
+ * @param {http.ServerResponse} res
+ * @param {number} status
+ * @param {string} message
+ */
+function sendOidcError(res, status, message, headers = {}) {
+    const payload = `<!doctype html><meta charset="utf-8"><title>Sign-in failed</title><p>Sign-in failed: ${message.replace(/[<>&"]/g, '')}</p><p><a href="/">Back</a></p>`;
+    res.writeHead(status, {
+        'Content-Type': 'text/html;charset=utf-8',
+        'Content-Length': Buffer.byteLength(payload),
+        ...headers
+    });
+    res.end(payload);
+}
+
+/**
+ * Provider sign-in routes. Returns false for a path it doesn't handle.
+ * @param {import('./db.js').DatabaseHandle} handle
+ * @param {http.IncomingMessage} req
+ * @param {http.ServerResponse} res
+ * @param {boolean} secure
+ * @param {import('./oidc.js').OidcConfig} oidc
+ * @param {URL} url
+ * @returns {Promise<boolean>}
+ */
+async function handleOidcRoute(handle, req, res, secure, oidc, url) {
+    // Browser: send the user to the provider.
+    if (req.method === 'GET' && url.pathname === '/api/web/oidc/start') {
+        try {
+            const { url: target, state } = await startWebLogin(oidc);
+            res.writeHead(302, {
+                Location: target,
+                'Set-Cookie': oidcStateCookie(state, 600, secure)
+            });
+            res.end();
+        } catch (err) {
+            log.error('OIDC start failed', { message: err.message });
+            sendOidcError(res, 502, 'could not reach the sign-in provider');
+        }
+        return true;
+    }
+
+    // Browser: back from the provider with a code.
+    if (req.method === 'GET' && url.pathname === '/api/web/oidc/callback') {
+        const clear = oidcStateCookie('', 0, secure);
+        if (url.searchParams.get('error')) {
+            sendOidcError(res, 403, 'the provider refused the sign-in', {
+                'Set-Cookie': clear
+            });
+            return true;
+        }
+        try {
+            const cookieState = /(?:^|;\s*)vrcx_oidc_state=([^;]+)/.exec(
+                req.headers.cookie ?? ''
+            )?.[1];
+            const user = await finishWebLogin(oidc, {
+                code: url.searchParams.get('code'),
+                state: url.searchParams.get('state'),
+                cookieState
+            });
+            log.info('OIDC sign-in', { user: user.username });
+            const token = await createSession(handle);
+            res.writeHead(302, {
+                Location: '/',
+                'Set-Cookie': [sessionCookieHeader(token, secure), clear]
+            });
+            res.end();
+        } catch (err) {
+            log.warn('OIDC sign-in refused', { message: err.message });
+            sendOidcError(
+                res,
+                err instanceof OidcDenied ? 403 : 400,
+                err instanceof OidcDenied ? 'this account is not allowed here' : 'try again',
+                { 'Set-Cookie': clear }
+            );
+        }
+        return true;
+    }
+
+    // Desktop agent: start a device login; the server talks to the provider.
+    if (req.method === 'POST' && url.pathname === '/api/oidc/device/start') {
+        try {
+            sendJson(res, 200, { ok: true, ...(await startDeviceLogin(oidc)) });
+        } catch (err) {
+            log.error('OIDC device start failed', { message: err.message });
+            sendJson(res, 502, { ok: false, error: err.message });
+        }
+        return true;
+    }
+
+    // Desktop agent: has the user approved it yet?
+    if (req.method === 'POST' && url.pathname === '/api/oidc/device/poll') {
+        const body = await readJsonBody(req);
+        if (typeof body.deviceCode !== 'string' || !body.deviceCode) {
+            sendJson(res, 400, { ok: false, error: 'deviceCode is required' });
+            return true;
+        }
+        try {
+            const result = await pollDeviceLogin(oidc, body.deviceCode);
+            if (result.status !== 'ok') {
+                sendJson(res, 200, { ok: true, status: result.status });
+                return true;
+            }
+            log.info('OIDC sign-in (device)', { user: result.username });
+            const token = await createSession(handle);
+            sendJson(res, 200, { ok: true, status: 'ok', token });
+        } catch (err) {
+            log.warn('OIDC device sign-in refused', { message: err.message });
+            sendJson(res, err instanceof OidcDenied ? 403 : 400, {
+                ok: false,
+                error: err instanceof OidcDenied ? 'this account is not allowed here' : err.message
+            });
+        }
+        return true;
+    }
+
+    return false;
+}
+
 /**
  * @param {import('./db.js').DatabaseHandle} handle
  * @param {{ tls?: { cert: Buffer | string; key: Buffer | string } }} [options] `tls`, when given, must have both `cert` and `key` — the CLI's `serve`
@@ -337,6 +480,8 @@ async function sendNewSession(handle, res, secure, includeToken) {
  *   (`VRCX_SERVER_TLS_CERT`/`VRCX_SERVER_TLS_KEY`, or `--tls-cert`/
  *   `--tls-key`) and validates that a partial pair is a config error, not
  *   something this function silently papers over.
+ * @param {import('./oidc.js').OidcConfig | null} [options.oidc] Provider
+ *   sign-in (`loadOidcConfig()`); `null`/absent leaves TOTP the only way in.
  * @param {boolean} [options.apiEnabled] Opt-in (`VRCX_API_ENABLED`) for
  *   `/api/v1/*` and `/api/keys`; when falsy they 404 like any unknown path.
  * @param {() => any} [options.getCurrentUser] Returns the logged-in VRChat
@@ -373,7 +518,7 @@ export async function createHttpServer(handle, options = {}) {
     // outright once a secret exists. Every *other* route needs a valid
     // session, which is simply unreachable until enrollment finishes.
     const warnIfNoTotp = async () => {
-        if (!(await hasServerTotp(handle))) {
+        if (!options.oidc && !(await hasServerTotp(handle))) {
             log.warn(
                 'No TOTP secret configured yet — open the web client to finish enrollment, or run `setup-totp` / set VRCX_SERVER_TOTP_SECRET.'
             );
@@ -614,6 +759,40 @@ export async function createHttpServer(handle, options = {}) {
  */
 async function handleRequest(handle, req, res, secure, options = {}) {
     const url = new URL(req.url, 'http://localhost');
+    const oidc = options.oidc ?? null;
+
+    // Provider sign-in (see ./oidc.js). Its routes answer 404 unless
+    // `VRCX_OIDC_*` is configured, like the API routes do without
+    // VRCX_API_ENABLED. When it is, it *replaces* TOTP: the code-based
+    // routes are gone, so the provider is the only way in (take VRCX_OIDC_*
+    // out of the environment to get TOTP back, e.g. if the provider is down).
+    if (url.pathname === '/api/oidc/config' && req.method === 'GET') {
+        sendJson(res, 200, {
+            ok: true,
+            enabled: Boolean(oidc),
+            totp: !oidc,
+            ...(oidc ? { name: oidc.name } : {})
+        });
+        return;
+    }
+    if (oidc && TOTP_ROUTES.has(url.pathname)) {
+        // /api/totp/setup's 403 is how both clients already read "nothing to
+        // enroll, just log in".
+        sendJson(res, url.pathname === '/api/totp/setup' ? 403 : 404, {
+            ok: false,
+            error: 'Code sign-in is off: this server uses an identity provider'
+        });
+        return;
+    }
+    if (url.pathname.startsWith('/api/oidc/') || url.pathname.startsWith('/api/web/oidc/')) {
+        if (!oidc) {
+            sendJson(res, 404, { ok: false, error: 'Not found' });
+            return;
+        }
+        if (await handleOidcRoute(handle, req, res, secure, oidc, url)) {
+            return;
+        }
+    }
 
     // API-key-authenticated, read-only surface for external consumers; see
     // public-api.js. Handled first so a key can never reach a session route.

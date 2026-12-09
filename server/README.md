@@ -147,6 +147,16 @@ sqlite3 ~/.config/VRCX/VRCX.sqlite3 "DELETE FROM configs WHERE name = 'VRCX_Serv
 
 Off by default. `VRCX_API_ENABLED=1` enables scope-limited API keys and a read-only `/api/v1/*` API, optionally on its own port (`VRCX_PUBLIC_API_PORT`). Guide: [`docs/external-api.md`](../docs/external-api.md).
 
+## Signing in with an identity provider
+
+Optional, and when it is on it **replaces** TOTP: the code field and every code route (`/api/login`, `/api/web/login`, `/api/totp/*`) go away, so the provider is the only way in. If the provider is down, take the `VRCX_OIDC_*` variables out of the environment and restart to get the code login back (the TOTP secret is untouched). Built for [Pocket ID](https://pocket-id.org) (passkeys only) but any OpenID Connect provider with discovery, PKCE and the device authorization grant (RFC 8628) works. Set `VRCX_OIDC_ISSUER`, `VRCX_OIDC_CLIENT_ID` and `VRCX_OIDC_REDIRECT_BASE` (this server's public URL, e.g. `https://vrcx.example.com`); `serve` refuses to start on a partial set. In the provider, create a **public** client (PKCE on, no secret to keep) with the callback URL `<VRCX_OIDC_REDIRECT_BASE>/api/web/oidc/callback`, device code allowed, and allowed only for the group you name in `VRCX_OIDC_GROUP` (the server also checks that group itself from the provider's userinfo).
+
+- **Browser:** the login form shows just a "Sign in with ..." link: redirect to the provider, back to `/api/web/oidc/callback`, session cookie set exactly like the TOTP route. `state` is tied to the browser by a short-lived cookie and to the PKCE verifier held in memory.
+- **Desktop app:** a single button starts a device login: the app opens the provider's approval page in your browser and shows the code while it waits. The app never talks to the provider, only the server does, so the app needs no provider address, client ID or CA trust. Needs an app build that includes this (an older app still shows the code field, which the server then refuses).
+- **Provider behind a private CA:** the server's own TLS is Node's, so give it the CA with `NODE_EXTRA_CA_CERTS=/path/to/root_ca.crt`.
+
+Sessions from either flow are the same signed tokens as TOTP ones. Routes: `GET /api/oidc/config`, `GET /api/web/oidc/start`, `GET /api/web/oidc/callback`, `POST /api/oidc/device/start`, `POST /api/oidc/device/poll`; all but the first answer 404 when it's off.
+
 ## Environment
 
 - `VRCX_DATABASE`: absolute path to `VRCX.sqlite3`
@@ -164,6 +174,8 @@ Off by default. `VRCX_API_ENABLED=1` enables scope-limited API keys and a read-o
 - `VRCX_WEB_BUNDLE_UPDATE`: `0` disables the automatic web client update
 - `GITHUB_TOKEN` (or `GH_TOKEN`): optional, raises the GitHub API limit for `check-update` and update lookups from 60 to 5000/hour
 - `VRCX_SERVER_TLS_CERT`, `VRCX_SERVER_TLS_KEY`: PEM files, instead of `--tls-cert`/`--tls-key`
+- `VRCX_OIDC_ISSUER`, `VRCX_OIDC_CLIENT_ID`, `VRCX_OIDC_REDIRECT_BASE`: turn on provider sign-in, which replaces the code login (all three, or none), see "Signing in with an identity provider"
+- `VRCX_OIDC_GROUP`, `VRCX_OIDC_NAME`: provider group allowed in (default: anyone the provider client allows); label on the sign-in button
 - `HTTPS_PROXY`: honoured with `NODE_USE_ENV_PROXY=1` (set in the image)
 
 ---
