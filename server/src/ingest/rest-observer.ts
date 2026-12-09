@@ -203,7 +203,13 @@ export function observeResponse(
     options: { method?: unknown },
     finalUrl: string,
     result: { Item1: number; Item2: string },
-    stayedOnOrigin: boolean
+    stayedOnOrigin: boolean,
+    {
+        serverApplies = () => false
+    }: {
+        /** Asked when the apply runs: the server's own call shared the request, and upstream's code applies the answer. */
+        serverApplies?: () => boolean;
+    } = {}
 ): ObservedResponse | null {
     try {
         const method = String(options?.method ?? 'GET');
@@ -225,9 +231,14 @@ export function observeResponse(
         if (items === null || items.length === 0) {
             return null;
         }
-        // The server's own answers went through upstream's code already.
+        // The server's own answers went through upstream's code already. Deferred,
+        // so the client's reply is not held up by the apply.
         if (fromClient) {
-            applyForClient(kind, items, currentUserId);
+            setImmediate(() => {
+                if (!serverApplies()) {
+                    applyForClient(kind, items, currentUserId);
+                }
+            });
         }
         context.publish?.({
             t: 'observed',

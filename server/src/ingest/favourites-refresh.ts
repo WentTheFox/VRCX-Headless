@@ -7,7 +7,9 @@
  * to the VRChat favourites it re-runs upstream's refresh.
  *
  * Each re-run waits until changes have stopped for a while, so a burst of
- * edits (a group cleared one friend at a time) costs one reload.
+ * edits (a group cleared one friend at a time) costs one reload. Upstream's
+ * refresh returns at once while one is already running, and that one may
+ * have fetched before the latest change, so the re-run waits for it instead.
  */
 import { dbManifestEntry, type FavouritesTable } from '../../../shared/protocol/db-manifest.ts';
 import { log } from '../log.ts';
@@ -26,11 +28,13 @@ export type FavouritesLoaders = {
     getLocalWorldFavorites: GetLocalWorldFavorites;
     getLocalAvatarFavorites: GetLocalAvatarFavorites;
     refreshFavorites: RefreshFavorites;
+    /** Whether upstream's refresh is running, which makes another call to it do nothing. */
+    isRefreshing: () => boolean;
 };
 
 type Target = FavouritesTable | 'remote';
 
-const LOADER: Record<Target, keyof FavouritesLoaders> = {
+const LOADER: Record<Target, Exclude<keyof FavouritesLoaders, 'isRefreshing'>> = {
     friend: 'getLocalFriendFavorites',
     world: 'getLocalWorldFavorites',
     avatar: 'getLocalAvatarFavorites',
@@ -47,6 +51,10 @@ export function createFavouritesRefresh(
         clearTimeout(timers.get(target));
         const timer = setTimeout(() => {
             timers.delete(target);
+            if (target === 'remote' && loaders.isRefreshing()) {
+                schedule(target);
+                return;
+            }
             const name = LOADER[target];
             void runAsServer(() =>
                 Promise.resolve()
@@ -107,7 +115,10 @@ export function noteFavouritesRemoteChange() {
 /** Upstream's loaders, once the server's stores exist. */
 export async function loadFavouritesLoaders(): Promise<FavouritesLoaders> {
     const favourites = await import('../../../vrcx/src/coordinators/favoriteCoordinator.js');
+    const { useFavoriteStore } = await import('../../../vrcx/src/stores/favorite.js');
+    const store = useFavoriteStore();
     return {
+        isRefreshing: () => store.isFavoriteLoading === true,
         getLocalFriendFavorites: favourites.getLocalFriendFavorites,
         getLocalWorldFavorites: favourites.getLocalWorldFavorites,
         getLocalAvatarFavorites: favourites.getLocalAvatarFavorites,

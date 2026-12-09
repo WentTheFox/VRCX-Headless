@@ -121,32 +121,51 @@ describe('observeResponse', () => {
         });
     });
     afterEach(() => uninstall());
+    const applied = () => new Promise((resolve) => setImmediate(resolve));
 
-    it("applies a client's answer on the server and returns what it carried", () => {
+    it("applies a client's answer on the server after the reply, and returns what it carried", async () => {
         const observed = runAsRpcClient('desk-0001', () =>
             observeResponse({ method: 'GET' }, `${API}/users/${OTHER}`, ok(user), true)
         );
         expect(observed?.kind).toBe('user');
         expect(observed?.items).toEqual([expect.objectContaining(user)]);
+        expect(fns.applyUser).not.toHaveBeenCalled();
+        await applied();
         expect(fns.applyUser).toHaveBeenCalledTimes(1);
         expect(fns.applyUser.mock.calls[0][0]).toMatchObject(user);
     });
 
-    it("does not apply the server's own answer again", () => {
+    it("does not apply the server's own answer again", async () => {
         const observed = observeResponse({ method: 'GET' }, `${API}/users/${OTHER}`, ok(user), true);
         expect(observed?.kind).toBe('user');
+        await applied();
         expect(fns.applyUser).not.toHaveBeenCalled();
     });
 
-    it('applies a current user only when it is the signed-in user', () => {
+    it("does not apply a client's answer the server's own call shared", async () => {
+        let serverJoined = false;
+        const observed = runAsRpcClient('desk-0001', () =>
+            observeResponse({ method: 'GET' }, `${API}/users/${OTHER}`, ok(user), true, {
+                serverApplies: () => serverJoined
+            })
+        );
+        expect(observed?.kind).toBe('user');
+        serverJoined = true;
+        await applied();
+        expect(fns.applyUser).not.toHaveBeenCalled();
+    });
+
+    it('applies a current user only when it is the signed-in user', async () => {
         runAsRpcClient('desk-0001', () => {
             observeResponse({ method: 'GET' }, `${API}/auth/user`, ok({ id: OTHER }), true);
             observeResponse({ method: 'GET' }, `${API}/auth/user`, ok({ requiresTwoFactorAuth: ['totp'] }), true);
         });
+        await applied();
         expect(fns.applyCurrentUser).not.toHaveBeenCalled();
         runAsRpcClient('desk-0001', () =>
             observeResponse({ method: 'GET' }, `${API}/auth/user`, ok({ id: ME, displayName: 'Me' }), true)
         );
+        await applied();
         expect(fns.applyCurrentUser).toHaveBeenCalledTimes(1);
     });
 
@@ -160,7 +179,7 @@ describe('observeResponse', () => {
         expect(onFavouritesChanged).toHaveBeenCalledTimes(1);
     });
 
-    it('ignores what it cannot read, and an answer that does not fit its kind', () => {
+    it('ignores what it cannot read, and an answer that does not fit its kind', async () => {
         runAsRpcClient('desk-0001', () => {
             expect(
                 observeResponse({ method: 'GET' }, `${API}/users/${OTHER}`, { Item1: 200, Item2: 'nope' }, true)
@@ -168,18 +187,20 @@ describe('observeResponse', () => {
             expect(observeResponse({ method: 'GET' }, `${API}/auth/user/friends`, ok({ id: OTHER }), true)).toBeNull();
             expect(observeResponse({ method: 'GET' }, `${API}/auth/user/notifications`, ok([]), true)).toBeNull();
         });
+        await applied();
         expect(fns.applyUser).not.toHaveBeenCalled();
     });
 
-    it('applies nothing from another host', () => {
+    it('applies nothing from another host', async () => {
         const observed = runAsRpcClient('desk-0001', () =>
             observeResponse({ method: 'GET' }, `https://evil.invalid/api/1/users/${OTHER}`, ok(user), true)
         );
         expect(observed).toBeNull();
+        await applied();
         expect(fns.applyUser).not.toHaveBeenCalled();
     });
 
-    it("keeps a failing apply from reaching the client's answer", () => {
+    it("keeps a failing apply from reaching the client's answer", async () => {
         fns.applyUser.mockImplementation(() => {
             throw new Error('store broke');
         });
@@ -187,6 +208,8 @@ describe('observeResponse', () => {
             observeResponse({ method: 'GET' }, `${API}/users/${OTHER}`, ok(user), true)
         );
         expect(observed?.kind).toBe('user');
+        await applied();
+        expect(fns.applyUser).toHaveBeenCalledTimes(1);
     });
 });
 

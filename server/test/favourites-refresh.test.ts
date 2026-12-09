@@ -21,7 +21,8 @@ function loaders() {
         getLocalFriendFavorites: vi.fn(async () => {}),
         getLocalWorldFavorites: vi.fn(async () => {}),
         getLocalAvatarFavorites: vi.fn(async () => {}),
-        refreshFavorites: vi.fn()
+        refreshFavorites: vi.fn(),
+        isRefreshing: vi.fn(() => false)
     };
 }
 
@@ -68,6 +69,16 @@ describe('favourites refresh', () => {
         expect(fns.refreshFavorites).toHaveBeenCalledTimes(1);
     });
 
+    it('waits for a refresh already running, which may predate the change, then runs its own', async () => {
+        fns.isRefreshing.mockReturnValue(true);
+        runAsRpcClient('desk-0001', () => observeResponse({ method: 'POST' }, `${API}/favorites`, ok, true));
+        await vi.advanceTimersByTimeAsync(FAVOURITES_DEBOUNCE_MS * 3);
+        expect(fns.refreshFavorites).not.toHaveBeenCalled();
+        fns.isRefreshing.mockReturnValue(false);
+        await vi.advanceTimersByTimeAsync(FAVOURITES_DEBOUNCE_MS);
+        expect(fns.refreshFavorites).toHaveBeenCalledTimes(1);
+    });
+
     it("does not re-run for the server's own favourites change", async () => {
         observeResponse({ method: 'PUT' }, `${API}/favorite/group/friend/group_1/${ME}`, ok, true);
         await vi.advanceTimersByTimeAsync(FAVOURITES_DEBOUNCE_MS * 2);
@@ -91,7 +102,12 @@ describe('favourites refresh', () => {
         noteFavouritesWrite('setUserMemo');
         noteFavouritesWrite('addPrintToFavorites');
         await vi.advanceTimersByTimeAsync(FAVOURITES_DEBOUNCE_MS * 2);
-        for (const fn of Object.values(fns)) {
+        for (const fn of [
+            fns.getLocalFriendFavorites,
+            fns.getLocalWorldFavorites,
+            fns.getLocalAvatarFavorites,
+            fns.refreshFavorites
+        ]) {
             expect(fn).not.toHaveBeenCalled();
         }
     });

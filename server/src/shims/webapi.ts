@@ -47,6 +47,24 @@ type ExecuteResult = { Item1: number; Item2: string };
  * What `#send` learnt about the request it made: the URL of the last hop, and
  * whether every hop went to the VRChat API origin.
  */
+/** How long a shared `GET` may take, redirects and body included, before every caller gets a failure. */
+export const SHARED_REQUEST_TIMEOUT_MS = 30_000;
+
+/** What a shared `GET` did, for the callers that joined it. */
+type SharedTrace = {
+    /** Every URL the request went to, the first included. */
+    hops: string[];
+    /** The starting caller's policy refused a hop, so nothing answered it. */
+    policyRefused: boolean;
+};
+
+type SharedRequest = {
+    trace: SharedTrace;
+    result: Promise<ExecuteResult>;
+    /** The server's own call joined it: upstream's code applies the answer, so the REST observer must not. */
+    serverJoined: boolean;
+};
+
 type SendOutcome = {
     result: ExecuteResult;
     finalUrl: string;
@@ -211,7 +229,7 @@ export class WebApiShim {
      */
     #sessionUser: { origin: string; id: string } | null = null;
     /** Identical `GET`s in flight, by {@link sharedRequestKey}; each leaves when it settles. */
-    #inFlight: Map<string, Promise<ExecuteResult>> = new Map();
+    #inFlight: Map<string, SharedRequest> = new Map();
 
     constructor({ cookies, userAgent }: { cookies: import('../cookies.ts').CookieStore; userAgent: string }) {
         this.#cookies = cookies;
@@ -228,25 +246,56 @@ export class WebApiShim {
         if (key === null) {
             return this.#execute(options, rpcPolicy);
         }
-        // A client joining a request already in flight is still held to where its own request may go.
         const refusal = rpcPolicy?.checkUrl(String(options.url));
         if (refusal) {
             return { Item1: -1, Item2: refusal };
         }
         const pending = this.#inFlight.get(key);
         if (pending !== undefined) {
-            return pending;
+            return this.#join(pending, options, rpcPolicy);
         }
-        const request = this.#execute(options, rpcPolicy).finally(() => {
-            if (this.#inFlight.get(key) === request) {
+        const shared: SharedRequest = {
+            trace: { hops: [], policyRefused: false },
+            result: null,
+            serverJoined: false
+        };
+        shared.result = this.#execute(options, rpcPolicy, shared).finally(() => {
+            if (this.#inFlight.get(key) === shared) {
                 this.#inFlight.delete(key);
             }
         });
-        this.#inFlight.set(key, request);
-        return request;
+        this.#inFlight.set(key, shared);
+        return shared.result;
     }
 
-    async #execute(options: Record<string, any>, rpcPolicy?: ExecutePolicy): Promise<ExecuteResult> {
+    async #join(
+        shared: SharedRequest,
+        options: Record<string, any>,
+        rpcPolicy?: ExecutePolicy
+    ): Promise<ExecuteResult> {
+        if (!rpcPolicy) {
+            shared.serverJoined = true;
+        }
+        const result = await shared.result;
+        if (shared.trace.policyRefused) {
+            // Refused by the starter's policy, not answered: this caller's own may allow it.
+            return this.#execute(options, rpcPolicy);
+        }
+        // A joining client is held to where its own request may go, redirects included.
+        for (const hop of shared.trace.hops) {
+            const hopRefusal = rpcPolicy?.checkUrl(hop);
+            if (hopRefusal) {
+                return { Item1: -1, Item2: hopRefusal };
+            }
+        }
+        return result;
+    }
+
+    async #execute(
+        options: Record<string, any>,
+        rpcPolicy?: ExecutePolicy,
+        shared?: SharedRequest
+    ): Promise<ExecuteResult> {
         try {
             const upload = UPLOAD_FLAGS.find((flag) => options?.[flag]);
             if (upload) {
@@ -256,13 +305,18 @@ export class WebApiShim {
                     Item2: `${upload} is not supported by the headless server yet`
                 };
             }
-            const { result, finalUrl, stayedOnOrigin, sessionNotSent } = await this.#send(options, rpcPolicy);
+            const { result, finalUrl, stayedOnOrigin, sessionNotSent } = await this.#send(options, rpcPolicy, shared);
             if (!sessionNotSent) {
                 this.#noteSessionUser(options, result, finalUrl);
             }
             const apiOrigin = vrchatApiOrigin();
             const trusted = stayedOnOrigin && apiOrigin !== null && URL.parse(finalUrl)?.origin === apiOrigin;
-            return this.#observe(options, result, { finalUrl, trusted, stayedOnOrigin });
+            return this.#observe(options, result, {
+                finalUrl,
+                trusted,
+                stayedOnOrigin,
+                serverApplies: () => shared?.serverJoined === true
+            });
         } catch (err) {
             // Mirrors the catch-all at Dotnet/WebApi.cs:499.
             return { Item1: -1, Item2: describeFetchError(err) };
@@ -359,7 +413,7 @@ export class WebApiShim {
         return this.#userAgent;
     }
 
-    async #send(options: Record<string, any>, rpcPolicy?: ExecutePolicy): Promise<SendOutcome> {
+    async #send(options: Record<string, any>, rpcPolicy?: ExecutePolicy, shared?: SharedRequest): Promise<SendOutcome> {
         const refused = (result: ExecuteResult): SendOutcome => ({
             result,
             finalUrl: String(options.url),
@@ -438,11 +492,17 @@ export class WebApiShim {
 
         const apiOrigin = vrchatApiOrigin();
         let stayedOnOrigin = true;
+        // Every caller of a shared request waits on it: none may wait for ever.
+        const signal = shared ? AbortSignal.timeout(SHARED_REQUEST_TIMEOUT_MS) : undefined;
 
         for (;;) {
+            shared?.trace.hops.push(url);
             // Every hop, so a redirect cannot take a client's request where its first URL may not go.
             const refusal = rpcPolicy?.checkUrl(url);
             if (refusal) {
+                if (shared) {
+                    shared.trace.policyRefused = true;
+                }
                 return refused({ Item1: -1, Item2: refusal });
             }
             // Once a hop leaves the origin, a redirect back cannot vouch for
@@ -464,7 +524,8 @@ export class WebApiShim {
                 body,
                 // Redirects are followed by hand so the cookie jar is applied on
                 // every hop, which is what CookieContainer does natively.
-                redirect: 'manual'
+                redirect: 'manual',
+                signal
             });
 
             const setCookie = response.headers.getSetCookie?.() ?? [];
@@ -523,12 +584,17 @@ export class WebApiShim {
     #observe(
         options: Record<string, any>,
         result: ExecuteResult,
-        { finalUrl, trusted, stayedOnOrigin }: { finalUrl: string; trusted: boolean; stayedOnOrigin: boolean }
+        {
+            finalUrl,
+            trusted,
+            stayedOnOrigin,
+            serverApplies
+        }: { finalUrl: string; trusted: boolean; stayedOnOrigin: boolean; serverApplies: () => boolean }
     ): ExecuteResult {
         if (!trusted) {
             return result;
         }
-        observeResponse(options, finalUrl, result, stayedOnOrigin);
+        observeResponse(options, finalUrl, result, stayedOnOrigin, { serverApplies });
         const fetched = { ...options, url: finalUrl };
         // Callers of their own, so the request's caller never waits for or fails on these writes.
         runAsSeparateCaller(() => {
