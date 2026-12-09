@@ -2,7 +2,7 @@
   <!--
     Fork-only. Runs upstream's LogWatcher over a directory of VRChat logs and writes every item it emits as one JSON
     array per line: what the desktop client would send for those logs. Tests and replays take their input from it.
-    Run: dotnet run --project tests/dotnet/LogDump -- <logDir> <sinceIso> <out.jsonl>
+    Usage (dotnet run on this project): LogDump logDir sinceIso out.jsonl. See tests/fixtures/vrchat-logs/README.md.
   -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
