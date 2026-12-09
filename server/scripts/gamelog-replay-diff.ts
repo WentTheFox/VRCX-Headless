@@ -14,7 +14,10 @@ export const GAMELOG_TABLES: Record<string, string[]> = {
     gamelog_external: ['created_at', 'message']
 };
 
-export type Row = Record<string, unknown>;
+/** A row as `node:sqlite` returns it: SQLite's values, of which game-log tables hold text, integers and nulls. */
+export type Row = Record<string, string | number | bigint | null | undefined>;
+
+const byText = (a: string, b: string) => a.localeCompare(b);
 
 /**
  * - `equal`: the same row on both sides.
@@ -71,7 +74,7 @@ export type ReplayFacts = {
     closeWindowMs: number;
 };
 
-export function locationKey(createdAt: unknown, location: unknown): string {
+export function locationKey(createdAt: Row[string], location: Row[string]): string {
     return JSON.stringify([String(createdAt), String(location ?? '')]);
 }
 
@@ -82,7 +85,9 @@ function rowKey(table: string, row: Row): string {
 function differingColumns(reference: Row, replay: Row): string[] {
     const columns = new Set([...Object.keys(reference), ...Object.keys(replay)]);
     columns.delete('id');
-    return [...columns].filter((column) => String(reference[column] ?? '') !== String(replay[column] ?? '')).sort();
+    return [...columns]
+        .filter((column) => String(reference[column] ?? '') !== String(replay[column] ?? ''))
+        .toSorted(byText);
 }
 
 function isLeft(row: Row): boolean {
@@ -201,7 +206,7 @@ export function summaryMarkdown(summary: Summary, differences: Difference[]): st
     }
     if (columnSets.size > 0) {
         lines.push('', 'Columns that differ in `fieldDiff` rows:', '');
-        for (const [label, count] of [...columnSets].sort()) {
+        for (const [label, count] of [...columnSets].toSorted(([a], [b]) => byText(a, b))) {
             lines.push(`- ${label}: ${count}`);
         }
     }

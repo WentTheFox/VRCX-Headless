@@ -31,7 +31,7 @@ function location(createdAt: string, where: string, time = 0): Row {
 }
 
 function classes(differences: { class: string }[]) {
-    return differences.map((difference) => difference.class).sort();
+    return differences.map((difference) => difference.class).toSorted((a, b) => a.localeCompare(b));
 }
 
 describe('game-log replay comparison', () => {

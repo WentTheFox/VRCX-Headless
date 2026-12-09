@@ -21,7 +21,8 @@ import {
     locationKey,
     summarise,
     summaryMarkdown,
-    type Difference
+    type Difference,
+    type Row
 } from './gamelog-replay-diff.ts';
 
 const REPOSITORY = path.resolve(import.meta.dirname, '../..');
@@ -80,7 +81,7 @@ function readRows(databasePath: string, table: string, from: string, to: string)
         if (!exists) return [];
         return db
             .prepare(`SELECT * FROM ${table} WHERE created_at >= ? AND created_at <= ? ORDER BY created_at, id`)
-            .all(from, to) as Record<string, unknown>[];
+            .all(from, to) as Row[];
     } finally {
         db.close();
     }
@@ -123,7 +124,7 @@ async function main() {
 
     // The span the replay rewrites: from the first line to a close window after the last, since a desktop writes its
     // last "left" rows when it notices the game has gone.
-    const times = lines.map((line) => line[1]).sort();
+    const times = lines.map((line) => line[1]).toSorted((a, b) => a.localeCompare(b));
     const spanFrom = times[0];
     const spanTo = new Date(Date.parse(times[times.length - 1]) + CLOSE_WINDOW_MS).toISOString();
 
@@ -193,6 +194,7 @@ async function main() {
         const [fileName, dt, type, ...args] = lines[i];
         const isLastOfFile = i === lines.length - 1 || lines[i + 1][0] !== fileName;
         if (!running && type !== 'vrc-quit' && (i === 0 || lines[i - 1][0] !== fileName)) {
+            // oxlint-disable-next-line no-await-in-loop -- lines must be processed one at a time, in log order
             await runUpdateIsGameRunningFlow(true, false);
             running = true;
         }
@@ -205,6 +207,7 @@ async function main() {
             }
             const location = running ? locationStore.lastLocation.location : replayLocation;
             try {
+                // oxlint-disable-next-line no-await-in-loop -- each line depends on the state the one before left
                 await addGameLogEntry(gameLog, location);
             } catch (err) {
                 thrown.push({ dt, type, error: err instanceof Error ? err.message : String(err) });
@@ -212,6 +215,7 @@ async function main() {
         }
 
         if (running && (type === 'vrc-quit' || isLastOfFile)) {
+            // oxlint-disable-next-line no-await-in-loop -- a close must land before the next line is processed
             await close(dt);
         }
     }
