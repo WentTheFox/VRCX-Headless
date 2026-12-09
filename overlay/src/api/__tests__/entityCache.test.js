@@ -57,7 +57,13 @@ describe('worldRequest.getWorld', () => {
         expect(getFresh).toHaveBeenCalledWith('world', WORLD);
         expect(result.json.name).toBe('Live');
         expect(globalThis.EntityCache.get).not.toHaveBeenCalled();
-        expect(mocks.applyWorld).toHaveBeenCalledWith({ id: WORLD, name: 'Live' });
+        // A live answer clears any unavailable flags an earlier answer left on the cached ref.
+        expect(mocks.applyWorld).toHaveBeenCalledWith({
+            id: WORLD,
+            name: 'Live',
+            $unavailable: false,
+            $rebuiltFromHistory: false
+        });
     });
 
     test('force skips the cache-first window but keeps the gone fallback', async () => {
@@ -81,7 +87,20 @@ describe('worldRequest.getWorld', () => {
         expect(globalThis.EntityCache.get).toHaveBeenCalledWith('world', WORLD);
         expect(result.json.name).toBe('Old');
         expect(result.json.$lastFetch).toBe(3);
+        expect(result.json).toMatchObject({ $unavailable: true, $rebuiltFromHistory: false });
         expect(result.ref.applied).toBe(true);
+    });
+
+    test('flags a stored copy that was rebuilt from history', async () => {
+        globalThis.EntityCache = {
+            getFresh: vi.fn(async () => null),
+            get: vi.fn(async () => ({ ...storedWorld, backfilled: true }))
+        };
+        mocks.request.mockRejectedValue(httpError(404));
+
+        const result = await worldRequest.getWorld({ worldId: WORLD });
+
+        expect(result.json).toMatchObject({ $unavailable: true, $rebuiltFromHistory: true });
     });
 
     test('falls back for request.js’s repeat-failure -1 as well', async () => {
@@ -141,6 +160,7 @@ describe('avatarRequest.getAvatar', () => {
         expect(globalThis.EntityCache.get).toHaveBeenCalledWith('avatar', AVATAR);
         expect(result.json.name).toBe('Old');
         expect(result.json.$lastFetch).toBe(3);
+        expect(result.json.$unavailable).toBe(true);
     });
 
     test('rethrows when the cache has nothing', async () => {

@@ -69,3 +69,4 @@ split-seams/preload-oidc-sign-in.patch
 split-seams/desktop-opt-in-headless-mode.patch
 split-seams/preload-oidc-mode-move.patch
 build-and-packaging/package-ws-and-transfer-page.patch
+split-seams/unavailable-entity-notice.patch

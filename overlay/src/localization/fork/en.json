@@ -109,6 +109,16 @@
         }
     },
     "dialog": {
+        "unavailable_entity": {
+            "title": "No longer available on VRChat",
+            "group": "VRChat says this group was deleted or is private.",
+            "world": "VRChat says this world was deleted or is private.",
+            "avatar": "VRChat says this avatar was deleted or is private.",
+            "stored": "This is the last copy the server saved, {time} ago.",
+            "stored_no_time": "This is the last copy the server saved.",
+            "rebuilt": "Rebuilt from your logs and history (last seen {time} ago), so most details are missing.",
+            "rebuilt_no_time": "Rebuilt from your logs and history, so most details are missing."
+        },
         "temp_auto_accept": {
             "header": "Auto-accept invite requests from specific friends",
             "hint": "Pick friends whose invite requests are accepted automatically. Turns off again when the computer restarts.",

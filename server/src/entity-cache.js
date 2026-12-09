@@ -244,11 +244,13 @@ export async function getFreshEntity(type, id) {
 
 /**
  * A stored world/avatar for the clients' "VRChat no longer has this, show the
- * last copy we saw" fallback.
+ * last copy we saw" fallback. `backfilled` says the copy was rebuilt from the
+ * database's history (game log, friends' locations, notifications) rather than
+ * saved from a VRChat response, so the client can say most details are missing.
  *
  * @param {'world' | 'avatar' | 'group'} type
  * @param {string} id
- * @returns {Promise<{ entity: any; fetchedAt: number } | null>} Null if unknown; never expires
+ * @returns {Promise<{ entity: any; fetchedAt: number; backfilled: boolean } | null>} Null if unknown; never expires
  */
 export async function getStoredEntity(type, id) {
     if (!isType(type) || !isValidId(type, id)) {
@@ -258,8 +260,8 @@ export async function getStoredEntity(type, id) {
     if (!row) {
         return null;
     }
-    const { $backfilled: _, ...entity } = row.entity ?? {};
-    return { entity, fetchedAt: row.fetchedAt };
+    const { $backfilled: backfilled, ...entity } = row.entity ?? {};
+    return { entity, fetchedAt: row.fetchedAt, backfilled: Boolean(backfilled) };
 }
 
 /** Test hook. */
