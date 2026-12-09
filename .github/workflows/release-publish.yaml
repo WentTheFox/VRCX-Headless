@@ -9,58 +9,62 @@
 name: Release Publish
 
 on:
-    pull_request:
-        types:
-            - closed
+  pull_request:
+    types:
+      - closed
 
 permissions:
-    contents: write
-    actions: write
+  contents: write
+  actions: write
 
 jobs:
-    tag:
-        name: Tag and start the release builds
-        if: >-
-            github.event.pull_request.merged == true &&
-            github.event.pull_request.head.ref == 'release/next' &&
-            github.event.pull_request.base.ref == 'main'
-        runs-on: ubuntu-latest
-        steps:
-            - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-              with:
-                  # The reviewed release commit, not the branch head: the PR was
-                  # merged, and this is the commit the tag must point at.
-                  ref: ${{ github.event.pull_request.merge_commit_sha }}
-                  fetch-depth: 0
-                  fetch-tags: true
+  tag:
+    name: Tag and start the release builds
+    if: >-
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.head.ref == 'release/next' &&
+      github.event.pull_request.base.ref == 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          # The reviewed release commit, not the branch head: the PR was
+          # merged, and this is the commit the tag must point at.
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 0
+          fetch-tags: true
 
-            # Same scheme as docs/release.md: the root `Version` and the fork
-            # counter written by the release PR.
-            - name: Compute tag
-              id: tag
-              run: |
-                  set -euo pipefail
-                  tag="v$(tr -d '.\n' < Version).$(tr -d '\n' < server/VERSION)"
-                  echo "name=$tag" >> "$GITHUB_OUTPUT"
-                  if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
-                      echo "Tag $tag already exists; it was released before." >&2
-                      exit 1
-                  fi
+      # vrcx/Version, upstream's date, is the tag's first component.
+      - name: Check out the vrcx submodule (the pinned commit only)
+        run: git submodule update --init --depth 1 -- vrcx
 
-            - name: Create and push tag
-              run: |
-                  set -euo pipefail
-                  git config user.name "github-actions[bot]"
-                  git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-                  git tag -a "${{ steps.tag.outputs.name }}" -m "Release ${{ steps.tag.outputs.name }}"
-                  git push origin "refs/tags/${{ steps.tag.outputs.name }}"
+      # Same scheme as docs/release.md: `vrcx/Version` and the fork
+      # counter written by the release PR.
+      - name: Compute tag
+        id: tag
+        run: |
+          set -euo pipefail
+          tag="v$(tr -d '.\n' < vrcx/Version).$(tr -d '\n' < server/VERSION)"
+          echo "name=$tag" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+              echo "Tag $tag already exists; it was released before." >&2
+              exit 1
+          fi
 
-            - name: Start the release builds on the tag
-              env:
-                  GH_TOKEN: ${{ github.token }}
-              run: |
-                  gh workflow run server-docker.yaml --ref "${{ steps.tag.outputs.name }}"
-                  gh workflow run desktop-release.yaml --ref "${{ steps.tag.outputs.name }}"
+      - name: Create and push tag
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "${{ steps.tag.outputs.name }}" -m "Release ${{ steps.tag.outputs.name }}"
+          git push origin "refs/tags/${{ steps.tag.outputs.name }}"
 
-            - name: Delete the release branch
-              run: git push origin --delete release/next || true
+      - name: Start the release builds on the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run server-docker.yaml --ref "${{ steps.tag.outputs.name }}"
+          gh workflow run desktop-release.yaml --ref "${{ steps.tag.outputs.name }}"
+
+      - name: Delete the release branch
+        run: git push origin --delete release/next || true

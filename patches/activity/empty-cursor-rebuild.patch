@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Rebuild the Activity snapshot when its cursor is empty
+
+A first build with no Online/Offline rows stored an empty source cursor the
+incremental path never recovers from, so that friend's Activity tab stayed
+empty forever. ensureSnapshot now does a full rebuild then, keeping a wider
+cached range. Upstream bug; worth upstreaming.
+
+Patch-Topic: activity
+Patch-Name: empty-cursor-rebuild
+---
+ src/stores/activity.js | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/src/stores/activity.js b/src/stores/activity.js
+index 9785d9c63200c5d728cf3aa154d86950e446011e..6dcbc6c46a5fae0e431da578cafb9a0947a6c273 100644
+--- a/src/stores/activity.js
++++ b/src/stores/activity.js
+@@ -529,8 +529,11 @@ async function ensureSnapshot(userId, { isSelf, rangeDays, forceRefresh = false
+ 
+     const job = (async () => {
+         const snapshot = await hydrateSnapshot(userId, isSelf);
+-        if (forceRefresh || !snapshot.sync.updatedAt) {
+-            await fullRefresh(snapshot, rangeDays);
++        // An empty cursor means the last build found no source rows at all;
++        // incrementalRefresh() can't resume from it, so rebuild instead. Keep a
++        // wider range that is already cached, as expandRange() would.
++        if (forceRefresh || !snapshot.sync.updatedAt || !snapshot.sync.sourceLastCreatedAt) {
++            await fullRefresh(snapshot, Math.max(rangeDays, snapshot.sync.cachedRangeDays || 0));
+         } else {
+             await incrementalRefresh(snapshot);
+             if (rangeDays > snapshot.sync.cachedRangeDays) {

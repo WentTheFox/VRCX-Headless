@@ -1,0 +1,150 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Open a deleted group from its stored copy
+
+getGroup falls back to the server's stored copy (or this client's in-memory
+one) when VRChat answers 403/404, flagged $unavailable, so a deleted group
+opened from a notification shows its last known data instead of failing. The
+dialog then skips the posts, instances and calendar requests that would each
+toast a 404. Never cache-first: a group carries your own membership and roles.
+
+getGroup is the one request every group dialog goes through.
+
+Patch-Topic: split-seams
+Patch-Name: group-stored-copy
+---
+ src/api/group.ts                              | 60 ++++++++++++++-----
+ .../__tests__/groupCoordinator.test.js        | 12 ++++
+ src/coordinators/groupCoordinator.js          |  6 ++
+ 3 files changed, 64 insertions(+), 14 deletions(-)
+
+diff --git a/src/api/group.ts b/src/api/group.ts
+index 62a0d15cd36174ca4632574332d1bf04576643d6..d9a34af0135de03888e85663d94d84431a3862c4 100644
+--- a/src/api/group.ts
++++ b/src/api/group.ts
+@@ -77,10 +77,11 @@ import type {
+     UserAllGroupPermissions
+ } from 'vrchat';
+ import type { Json, VrcxGroup } from '../types/vrcx';
+-import { useUserStore } from '../stores';
++import { useGroupStore, useUserStore } from '../stores';
+ import { applyGroup } from '../coordinators/groupCoordinator';
+ import { queryClient } from '../queries';
+ import { request } from '../services/request';
++import { getStoredEntity, isUnavailableEntityError } from './entityCache';
+ 
+ function getCurrentUserId() {
+     return useUserStore().currentUser.id;
+@@ -106,6 +107,25 @@ type GroupLogsParams = GetGroupAuditLogs['path'] &
+         endDate?: string;
+     };
+ 
++/**
++ * Fork (VRCX-Headless): the last known copy of a group VRChat no longer
++ * returns, flagged `$unavailable` so `getGroupDialogGroup` skips the posts,
++ * instances and calendar requests that would only 404.
++ *
++ * @param groupId
++ */
++async function getUnavailableGroup(groupId: string): Promise<any | null> {
++    const stored = await getStoredEntity('group', groupId);
++    if (stored) {
++        return { ...stored.entity, $lastFetch: stored.fetchedAt, $unavailable: true };
++    }
++    const cached = useGroupStore().cachedGroups.get(groupId);
++    if (cached?.name) {
++        return { ...cached, $unavailable: true };
++    }
++    return null;
++}
++
+ const groupReq = {
+     setGroupRepresentation(groupId: string, params: UpdateGroupRepresentation['body']) {
+         return request(`groups/${groupId}/representation`, {
+@@ -146,22 +166,34 @@ const groupReq = {
+             return args;
+         });
+     },
+-    getGroup(
++    async getGroup(
+         params: { groupId: string } & GetGroup['query']
+     ): Promise<{ json: Json<Group>; params: { groupId: string } & GetGroup['query']; ref: VrcxGroup }> {
+-        return request(`groups/${params.groupId}`, {
+-            method: 'GET',
+-            params: {
+-                includeRoles: params.includeRoles || false
++        let json;
++        try {
++            json = await request(`groups/${params.groupId}`, {
++                method: 'GET',
++                params: {
++                    includeRoles: params.includeRoles || false
++                }
++            });
++            // Fork (VRCX-Headless): clear the flag below once VRChat answers again.
++            json.$unavailable = false;
++        } catch (err) {
++            // Fork (VRCX-Headless): a deleted/private group (403/404, or
++            // request.js's -1 bail for a repeat of one) opens from the last copy
++            // the server stored, else from this client's in-memory one.
++            json = isUnavailableEntityError(err) ? await getUnavailableGroup(params.groupId) : null;
++            if (!json) {
++                throw err;
+             }
+-        }).then((json) => {
+-            const args = {
+-                json,
+-                params,
+-                ref: applyGroup(json)
+-            };
+-            return args;
+-        });
++        }
++        const args = {
++            json,
++            params,
++            ref: applyGroup(json)
++        };
++        return args;
+     },
+     getRepresentedGroup(params: GetUserRepresentedGroup['path']): Promise<{ json: Json<RepresentedGroup>; params }> {
+         return request(`users/${params.userId}/groups/represented`, {
+diff --git a/src/coordinators/__tests__/groupCoordinator.test.js b/src/coordinators/__tests__/groupCoordinator.test.js
+index 93553f96645865da01aa0aa0afc257e27a7c67c8..bf1ec724f327cd7a399035641902e2efec8c0fb7 100644
+--- a/src/coordinators/__tests__/groupCoordinator.test.js
++++ b/src/coordinators/__tests__/groupCoordinator.test.js
+@@ -174,4 +174,16 @@ describe('getGroupDialogGroup', () => {
+         expect(mocks.getGroupModerationInstances).not.toHaveBeenCalled();
+         expect(mocks.instanceStore.applyGroupDialogInstances).toHaveBeenCalledWith([instance]);
+     });
++
++    // Fork (VRCX-Headless): a deleted group opened from its stored copy.
++    test('skips posts, instances and calendar for an unavailable group', async () => {
++        await getGroupDialogGroup('grp_a', { id: 'grp_a', roles: [], myMember: {}, $unavailable: true });
++        await flushPromises();
++
++        expect(mocks.groupStore.groupDialog.ref.id).toBe('grp_a');
++        expect(mocks.groupStore.getAllGroupPosts).not.toHaveBeenCalled();
++        expect(mocks.getGroupInstances).not.toHaveBeenCalled();
++        expect(mocks.getGroupModerationInstances).not.toHaveBeenCalled();
++        expect(mocks.fetchGroup).not.toHaveBeenCalled();
++    });
+ });
+diff --git a/src/coordinators/groupCoordinator.js b/src/coordinators/groupCoordinator.js
+index b2d694e4d3e3d2770beb08298520c07ef833737d..87891c8d51e968553b70ccd23a48adca7541e5ea 100644
+--- a/src/coordinators/groupCoordinator.js
++++ b/src/coordinators/groupCoordinator.js
+@@ -629,6 +629,12 @@ export function getGroupDialogGroup(groupId, existingRef) {
+                         D.memberRoles.push(role);
+                     }
+                 }
++                // Fork (VRCX-Headless): a group VRChat no longer returns, opened from
++                // its stored copy (src/api/group.ts), has no posts, instances or
++                // calendar to load; each request would only toast a 404.
++                if (ref.$unavailable) {
++                    return result.args || result;
++                }
+                 groupStore.getAllGroupPosts({
+                     groupId
+                 });

@@ -1,0 +1,324 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: The game log as a second notification source
+
+LogWatcher parses current VRChat's notification lines and can rescan the
+logs, and the store recovers invites missing from the table
+(gameLogNotifications.js), so invites still arrive when the VRChat pipeline is
+down. notification_delivery (a server-owned table) records when each source
+delivered a notification, to measure pipeline delays. The parser and the
+coordinator's switch have no seam.
+
+Patch-Topic: notifications
+Patch-Name: game-log-notification-source
+---
+ Dotnet/LogWatcher.cs                   |  87 +++++++++++++++++++--
+ src/coordinators/gameLogCoordinator.js |   1 +
+ src/services/database/notifications.js | 102 +++++++++++++++++++++++++
+ src/stores/notification/index.js       |  24 ++++++
+ 4 files changed, 206 insertions(+), 8 deletions(-)
+
+diff --git a/Dotnet/LogWatcher.cs b/Dotnet/LogWatcher.cs
+index e8b4991bebb20958072fa5f8c614118b966ef6bc..beb7a14781a5a6f8c18601774d7b633d456133a9 100644
+--- a/Dotnet/LogWatcher.cs
++++ b/Dotnet/LogWatcher.cs
+@@ -264,7 +264,8 @@ namespace VRCX
+                     }
+                     else
+                     {
+-                        if (ParseLogNowPlaying(fileInfo, logContext, line, offset) ||
++                        if (ParseLogNotification(fileInfo, logContext, line, offset) ||
++                            ParseLogNowPlaying(fileInfo, logContext, line, offset) ||
+                             ParseLogShaderKeywordsLimit(fileInfo, logContext, line, offset) ||
+                             ParseLogSDK2VideoPlay(fileInfo, logContext, line, offset) ||
+                             ParseApplicationQuit(fileInfo, logContext, line, offset) ||
+@@ -892,16 +893,12 @@ namespace VRCX
+         private bool ParseLogNotification(FileInfo fileInfo, LogContext logContext, string line, int offset)
+         {
+             // 2021.01.03 05:48:58 Log        -  [API] Received Notification: < Notification from username:pypy, sender user id:usr_4f76a584-9d4b-46f6-8209-8305eb683661 to of type: friendRequest, id: not_3a8f66eb-613c-4351-bee3-9980e6b5652c, created at: 01/14/2021 15:38:40 UTC, details: {{}}, type:friendRequest, m seen:False, message: ""> received at 01/02/2021 16:48:58 UTC
++            // 2026.11.05 23:48:49 Debug      -  Received Notification: <Notification from username:JustZen, sender user id:usr_..., to usr_... of type: requestInvite, id: not_..., created at: 11/05/2026 22:48:49 UTC, details: {{}}, type:requestInvite, m seen:False, message: "">
++            // (current VRChat: no "[API] " prefix and no "> received at" suffix; both forms are accepted)
+ 
+-            if (string.Compare(line, offset, "[API] Received Notification: <", 0, 30, StringComparison.Ordinal) != 0)
++            if (!TryGetNotificationData(line, offset, out var data))
+                 return false;
+ 
+-            var pos = line.LastIndexOf("> received at ", StringComparison.Ordinal);
+-            if (pos < 0)
+-                return false;
+-
+-            var data = line.Substring(offset + 30, pos - (offset + 30));
+-
+             AppendLog(new[]
+             {
+                 fileInfo.Name,
+@@ -913,6 +910,80 @@ namespace VRCX
+             return true;
+         }
+ 
++        private static bool TryGetNotificationData(string line, int offset, out string data)
++        {
++            data = string.Empty;
++            if (offset >= line.Length)
++                return false;
++
++            var prefixLength = line.AsSpan(offset).StartsWith("[API] Received Notification: <", StringComparison.Ordinal)
++                ? 30
++                : line.AsSpan(offset).StartsWith("Received Notification: <", StringComparison.Ordinal)
++                    ? 24
++                    : 0;
++            if (prefixLength == 0)
++                return false;
++
++            var pos = line.LastIndexOf("> received at ", StringComparison.Ordinal);
++            if (pos < 0)
++                pos = line.LastIndexOf('>');
++            if (pos < offset + prefixLength)
++                return false;
++
++            data = line.Substring(offset + prefixLength, pos - (offset + prefixLength));
++            return true;
++        }
++
++        /// <summary>
++        /// Every notification the game logged since <paramref name="sinceIso"/>, read straight from all
++        /// output_log files. Independent of <c>tillDate</c> and the incremental read positions, so a
++        /// notification older than the last game-log database entry (which the normal watcher skips)
++        /// is still found. Read-only and stateless: callers dedupe by notification id.
++        /// </summary>
++        public string[][] GetNotificationLog(string sinceIso)
++        {
++            var results = new List<string[]>();
++            if (!DateTime.TryParse(sinceIso, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var since))
++                since = DateTime.UtcNow.AddDays(-7);
++
++            try
++            {
++                m_LogDirectoryInfo.Refresh();
++                if (!((m_LogDirectoryInfo.LinkTarget == null && m_LogDirectoryInfo.Exists) || Directory.Exists(m_LogDirectoryInfo.LinkTarget)))
++                    return results.ToArray();
++
++                var fileInfos = m_LogDirectoryInfo.GetFiles("output_log_*.txt", SearchOption.TopDirectoryOnly);
++                Array.Sort(fileInfos, (a, b) => a.CreationTimeUtc.CompareTo(b.CreationTimeUtc));
++                foreach (var fileInfo in fileInfos)
++                {
++                    if (fileInfo.LastWriteTimeUtc < since)
++                        continue;
++
++                    using var stream = new FileStream(fileInfo.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 65536, FileOptions.SequentialScan);
++                    using var reader = new StreamReader(stream, Encoding.UTF8);
++                    string? line;
++                    while ((line = reader.ReadLine()) != null)
++                    {
++                        // "yyyy.MM.dd HH:mm:ss <Level> - " is 34 characters, same offset as ParseLog
++                        if (line.Length <= 36 || line[31] != '-' || !TryGetNotificationData(line, 34, out var data))
++                            continue;
++
++                        if (!DateTime.TryParseExact(line.Substring(0, 19), "yyyy.MM.dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var lineDate) ||
++                            lineDate.ToUniversalTime() < since)
++                            continue;
++
++                        results.Add(new[] { fileInfo.Name, ConvertLogTimeToISO8601(line), "notification", data });
++                    }
++                }
++            }
++            catch (Exception ex)
++            {
++                logger.Warn(ex, "Failed to scan log files for notifications: {0}", ex.Message);
++            }
++
++            return results.ToArray();
++        }
++
+         private bool ParseLogAPIRequest(FileInfo fileInfo, LogContext logContext, string line, int offset)
+         {
+             // 2021.10.03 09:49:50 Log        -  [API] [110] Sending Get request to https://api.vrchat.cloud/api/1/worlds?apiKey=JlE5Jldo5Jibnk5O5hTx6XVqsJu4WJ26&organization=vrchat&userId=usr_032383a7-748c-4fb2-94e4-bcb928e5de6b&n=99&order=descending&offset=0&releaseStatus=public&maxUnityVersion=2019.4.31f1&minUnityVersion=5.5.0f1&maxAssetVersion=4&minAssetVersion=0&platform=standalonewindows
+diff --git a/src/coordinators/gameLogCoordinator.js b/src/coordinators/gameLogCoordinator.js
+index db8b5f86f895ce25ce4fb5cd0b588499032b9951..9f5a80ec7297d7e94681bb32318b09ab6f9d8e4e 100644
+--- a/src/coordinators/gameLogCoordinator.js
++++ b/src/coordinators/gameLogCoordinator.js
+@@ -376,6 +376,7 @@ export async function addGameLogEntry(gameLog, location) {
+             }
+             break;
+         case 'notification':
++            notificationStore.handleGameLogNotification(gameLog);
+             break;
+         case 'event':
+             entry = {
+diff --git a/src/services/database/notifications.js b/src/services/database/notifications.js
+index 9d00ba41784c4b14e667bf56db84e09c7709f556..a7c07536450eb8ae4d01aa835240a47cfff3b4f2 100644
+--- a/src/services/database/notifications.js
++++ b/src/services/database/notifications.js
+@@ -216,6 +216,108 @@ const notifications = {
+         sqliteService.executeNonQuery(`DELETE FROM ${dbVars.userPrefix}_notifications_v2 WHERE id = @id`, {
+             '@id': id
+         });
++    },
++
++    // --- Fork-only (CLAUDE.md §5): game-log notification fallback + delivery timing ---
++
++    /**
++     * @param {string} id
++     * @returns {Promise<boolean>} Whether a v1 notification with this id is already stored
++     */
++    async hasNotification(id) {
++        let found = false;
++        await sqliteService.execute(
++            () => {
++                found = true;
++            },
++            `SELECT 1 FROM ${dbVars.userPrefix}_notifications WHERE id = @id LIMIT 1`,
++            { '@id': id }
++        );
++        return found;
++    },
++
++    /**
++     * Records when each of the two independent sources first saw a
++     * notification: the VRChat pipeline (stamped with this process's clock, so
++     * the server's when called over RPC) and the local game log (the log
++     * line's own timestamp). First write per source wins, so replaying the log
++     * or several clients reporting the same frame is harmless. Server-owned
++     * table, like `seen_avatars`: created on first use and ignored by the
++     * desktop app.
++     *
++     * @param {{
++     *     id: string;
++     *     type: string;
++     *     senderUsername: string;
++     *     createdAt: string;
++     *     source: 'pipeline' | 'log';
++     *     at?: string;
++     * }} entry
++     */
++    async recordNotificationDelivery({ id, type, senderUsername, createdAt, source, at }) {
++        await sqliteService.executeNonQuery(
++            `CREATE TABLE IF NOT EXISTS notification_delivery (id TEXT PRIMARY KEY, type TEXT, sender_username TEXT, created_at TEXT, pipeline_at TEXT, game_at TEXT)`
++        );
++        const when = at || new Date().toJSON();
++        await sqliteService.executeNonQuery(
++            `INSERT INTO notification_delivery (id, type, sender_username, created_at, pipeline_at, game_at)
++             VALUES (@id, @type, @sender_username, @created_at, @pipeline_at, @game_at)
++             ON CONFLICT (id) DO UPDATE SET
++                 pipeline_at = COALESCE(pipeline_at, excluded.pipeline_at),
++                 game_at = COALESCE(game_at, excluded.game_at)`,
++            {
++                '@id': id,
++                '@type': type,
++                '@sender_username': senderUsername,
++                '@created_at': createdAt,
++                '@pipeline_at': source === 'pipeline' ? when : null,
++                '@game_at': source === 'log' ? when : null
++            }
++        );
++    },
++
++    /**
++     * @param {number} [limit]
++     * @returns {Promise<
++     *     {
++     *         id: string;
++     *         type: string;
++     *         senderUsername: string;
++     *         createdAt: string;
++     *         pipelineAt: string | null;
++     *         gameAt: string | null;
++     *         delayMs: number | null;
++     *         status: 'both' | 'pipeline-only' | 'game-only';
++     *     }[]
++     * >}
++     *   Newest first. `delayMs` is how much later the pipeline
++     *   delivered it than the game logged it (negative: the pipeline was first); `game-only` rows are notifications
++     *   the pipeline never delivered.
++     */
++    async getNotificationDeliveries(limit = 100) {
++        const rows = [];
++        await sqliteService.executeNonQuery(
++            `CREATE TABLE IF NOT EXISTS notification_delivery (id TEXT PRIMARY KEY, type TEXT, sender_username TEXT, created_at TEXT, pipeline_at TEXT, game_at TEXT)`
++        );
++        await sqliteService.execute(
++            (dbRow) => {
++                const pipelineAt = dbRow[4];
++                const gameAt = dbRow[5];
++                rows.push({
++                    id: dbRow[0],
++                    type: dbRow[1],
++                    senderUsername: dbRow[2],
++                    createdAt: dbRow[3],
++                    pipelineAt,
++                    gameAt,
++                    delayMs: pipelineAt && gameAt ? Date.parse(pipelineAt) - Date.parse(gameAt) : null,
++                    status: pipelineAt && gameAt ? 'both' : pipelineAt ? 'pipeline-only' : 'game-only'
++                });
++            },
++            `SELECT id, type, sender_username, created_at, pipeline_at, game_at FROM notification_delivery ORDER BY created_at DESC LIMIT @limit`,
++            { '@limit': limit }
++        );
++        return rows;
+     }
+ };
+ 
+diff --git a/src/stores/notification/index.js b/src/stores/notification/index.js
+index 1669043336d70dd4d6a29a0065a6e6c2a931576f..01380d08c2efc1b7b2696665afcc87060926273d 100644
+--- a/src/stores/notification/index.js
++++ b/src/stores/notification/index.js
+@@ -28,6 +28,7 @@ import {
+ } from '../../shared/utils/notificationMessage';
+ import { database, dbVars } from '../../services/database';
+ import { getNotificationCategory, getNotificationTs } from '../../shared/utils/notificationCategory';
++import { useGameLogNotifications } from './gameLogNotifications'; // fork
+ import { AppDebug } from '../../services/appConfig';
+ import { createOverlayDispatch } from './overlayDispatch';
+ import { flashWindow } from '../../shared/utils/base/ui';
+@@ -195,6 +196,17 @@ export const useNotificationStore = defineStore('Notification', () => {
+     function handleNotification(args) {
+         args.ref = applyNotification(args.json);
+         const { ref } = args;
++        if (!args.fromGameLog) {
++            database
++                .recordNotificationDelivery({
++                    id: ref.id,
++                    type: ref.type,
++                    senderUsername: ref.senderUsername,
++                    createdAt: ref.created_at,
++                    source: 'pipeline'
++                })
++                .catch(() => {});
++        }
+         const array = notificationTable.value.data;
+         const { length } = array;
+         if (ref.seen) {
+@@ -245,6 +257,16 @@ export const useNotificationStore = defineStore('Notification', () => {
+         D.incomingRequest = true;
+     }
+ 
++    // Fork: notifications recovered from the game log (gameLogNotifications.js).
++    const { handleGameLogNotification, backfillNotificationsFromGameLog } = useGameLogNotifications({
++        userStore,
++        uiStore,
++        notificationTable,
++        unseenNotifications,
++        applyNotification,
++        handleNotification
++    });
++
+     /**
+      * @param notificationId
+      */
+@@ -1164,6 +1186,7 @@ export const useNotificationStore = defineStore('Notification', () => {
+         tableData.splice(dbVars.maxTableSize);
+         notificationTable.value.data = tableData;
+         refreshNotifications();
++        backfillNotificationsFromGameLog();
+     }
+ 
+     async function checkInventoryBundles() {
+@@ -1588,6 +1611,7 @@ export const useNotificationStore = defineStore('Notification', () => {
+         recentOtherNotifications,
+         hasUnseenNotifications,
+         getNotificationCategory,
++        handleGameLogNotification,
+         isNotificationExpired,
+         openNotificationLink,
+         queueMarkAsSeen,

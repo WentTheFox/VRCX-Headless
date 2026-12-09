@@ -1,0 +1,178 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: The desktop client talks to a server instead of SQLite and VRChat
+
+The Electron client no longer opens VRCX.sqlite3 or talks to VRChat: the
+SQLite and WebApi .NET objects are not initialised, startup loads the real app
+when a stored server session is still valid and the server-setup page
+otherwise, and the renderer reaches the server through a new preload bridge
+(server list, TOTP pairing, RPC, the relayed pipeline stream). The connection
+code lives in src-electron/serverConnection.js.
+
+Electron's main process and preload are single entry files with no alias
+layer.
+
+Patch-Topic: split-seams
+Patch-Name: desktop-client-connects-to-server
+---
+ src-electron/main.js    | 74 ++++++++++++++++++++++++++++++++++++-----
+ src-electron/preload.js | 37 +++++++++++++++++++++
+ 2 files changed, 103 insertions(+), 8 deletions(-)
+
+diff --git a/src-electron/main.js b/src-electron/main.js
+index 15eb3329b935c5aca3eb2f063d999a771f03dc8b..1841ec1fc4e8d5377c52c850f8bb26e5e60a1e4f 100644
+--- a/src-electron/main.js
++++ b/src-electron/main.js
+@@ -145,10 +145,13 @@ function createOverlayWindowShm() {
+ interopApi.getDotNetObject('ProgramElectron').PreInit(version, args);
+ interopApi.getDotNetObject('VRCXStorage').Load();
+ interopApi.getDotNetObject('ProgramElectron').Init();
+-interopApi.getDotNetObject('SQLite').Init();
++// Phase 5: SQLite and WebApi are no longer initialized here at all. §1's
++// ownership table says the .NET side stops opening VRCX.sqlite3 and
++// talking to api.vrchat.cloud directly, entirely — both are server-owned
++// now, exactly like the web client. VRCXStorage (above) is unaffected: it
++// manages VRCX.json, genuinely machine-local config, a separate concern.
+ interopApi.getDotNetObject('AppApiElectron').Init();
+ interopApi.getDotNetObject('Discord').Init();
+-interopApi.getDotNetObject('WebApi').Init();
+ interopApi.getDotNetObject('LogWatcher').Init();
+ 
+ interopApi.getDotNetObject('SystemMonitorElectron').Init();
+@@ -156,6 +159,13 @@ interopApi.getDotNetObject('AppApiVrElectron').Init();
+ 
+ ipcMain.handle('callDotNetMethod', (_event, className, methodName, args) => {
+     return interopApi.callMethod(className, methodName, args);
++// Fork: the headless server connection and its IPC handlers (serverConnection.js).
++const serverConnection = require('./serverConnection').install({
++    getMainWindow: () => mainWindow,
++    getVRCXStorage: () => VRCXStorage,
++    loadRealApp,
++    restartApp,
++    callDotNetMethodChecked
+ });
+ 
+ /** @type {Electron.CrossProcessExports.BrowserWindow} */
+@@ -295,6 +305,31 @@ ipcMain.handle('app:setTrayIconNotification', (_event, notify) => {
+     setTrayIconNotification(notify);
+ });
+ 
++/**
++ * Loads the real, unmodified upstream app — same debug/hot-reload branch as
++ * before phase 5, just factored out so both the initial boot path and a
++ * successful `vrcx-connect-server` call (from the setup screen) can reach
++ * it.
++ */
++function loadRealApp() {
++    const indexPath = path.join(rootDir, 'build/html/index.html');
++    mainWindow.loadFile(indexPath);
++    if (debug) {
++        mainWindow.loadURL('http://localhost:9000/index.html');
++        mainWindow.webContents.openDevTools();
++    }
++}
++
++/**
++ * `client-desktop/setup.html` needs no Vite build of its own — it's a
++ * plain password-and-server-URL form with no dependency on `src/**`, same
++ * reasoning as `client-web/bootstrap.js`'s login form being hand-rolled DOM
++ * rather than a Vue component.
++ */
++function loadServerSetup() {
++    mainWindow.loadFile(path.join(rootDir, 'client-desktop/setup.html'));
++}
++
+ ipcMain.handle('app:flashWindow', () => {
+     if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isFocused()) {
+         mainWindow.flashFrame(true);
+@@ -353,12 +388,35 @@ function createWindow() {
+     // purely a fork-side concern.
+     mainWindow.on('page-title-updated', (titleEvent) => titleEvent.preventDefault());
+     applyWindowState();
+-    const indexPath = path.join(rootDir, 'build/html/index.html');
+-    mainWindow.loadFile(indexPath);
+-    if (debug) {
+-        mainWindow.loadURL('http://localhost:9000/index.html');
+-        mainWindow.webContents.openDevTools();
+-    }
++
++    // Phase 5: gate on an already-connected, still-valid server session
++    // before loading the real app at all — mirrors client-web/bootstrap.js's
++    // own refreshSession() check. A stored token now survives a `serve`
++    // restart on its own (server/src/http-auth.js's signed, stateless
++    // tokens), and refreshServerSession() also slides its expiry forward on
++    // every launch — so this only falls through to the setup screen once
++    // the token is genuinely gone (never paired, explicitly logged out, or
++    // finally aged out past SESSION_TTL_MS with no launch in between).
++    // completeSession() (called inside refreshServerSession() on success)
++    // already opens the agent socket, so there's nothing left to do here
++    // beyond loading the real app.
++    //
++    // Reads the *default* entry from the multi-server list, not a flat
++    // single-server key — loadServers() also handles migrating an older
++    // install's VRCX_ServerUrl/VRCX_ServerToken into that list the first
++    // time it runs.
++    serverConnection.connectDefaultServer().then((connected) => {
++        if (connected) {
++            loadRealApp();
++        } else {
++            // The default server specifically failed — if there's at
++            // least one *other* stored server, client-desktop/setup.js's
++            // own multi-server picker (fed by vrcx-list-servers) surfaces
++            // it immediately instead of only offering a bare URL field for
++            // a server already known not to be working right now.
++            loadServerSetup();
++        }
++    });
+ 
+     // add proxy config, doesn't work, thanks electron
+     // const proxy = VRCXStorage.Get('VRCX_Proxy');
+diff --git a/src-electron/preload.js b/src-electron/preload.js
+index 3b924fd70a0bec1b628ba83acb4bf4ded7f76536..a32580b812a5ebba7923d6e2de20fe377fdd2dae 100644
+--- a/src-electron/preload.js
++++ b/src-electron/preload.js
+@@ -38,6 +38,43 @@ contextBridge.exposeInMainWorld('interopApi', {
+     }
+ });
+ 
++// Phase 5: routes client-desktop/shims/*.js's database/config/webapi calls
++// (and client-desktop/setup.js's initial connect) through the main
++// process, which does the actual authenticated fetch to the headless
++// server — see src-electron/main.js's own doc comment on why (CORS from a
++// renderer to a remote origin).
++contextBridge.exposeInMainWorld('vrcxDesktopAgent', {
++    connectToServer: (url, code) => ipcRenderer.invoke('vrcx-connect-server', url, code),
++    checkTotpSetupNeeded: (url) => ipcRenderer.invoke('vrcx-totp-setup', url),
++    confirmTotpSetup: (url, secret, code) => ipcRenderer.invoke('vrcx-totp-confirm', url, secret, code),
++    rpc: (target, method, args) => ipcRenderer.invoke('vrcx-rpc', target, method, args),
++    // Multi-server: src/components/HeadlessServerStatus.vue's post-auth
++    // switcher panel, and client-desktop/setup.js's pre-auth picker. Adding
++    // a *new* server reuses connectToServer/confirmTotpSetup above — see
++    // src-electron/main.js's own comment on why that half needs no separate
++    // IPC channel.
++    listServers: () => ipcRenderer.invoke('vrcx-list-servers'),
++    switchServer: (url) => ipcRenderer.invoke('vrcx-switch-server', url),
++    removeServer: (url) => ipcRenderer.invoke('vrcx-remove-server', url),
++    setDefaultServer: (url) => ipcRenderer.invoke('vrcx-set-default-server', url),
++    getServerStatus: () => ipcRenderer.invoke('vrcx-get-server-status'),
++    onServerStatusChanged: (callback) =>
++        registerManagedListener('vrcx-server-status-changed', (_event, status) => callback(status)),
++    // Self-signed-server TLS trust: see src-electron/main.js's
++    // `vrcx-import-ca-cert` doc comment for why this needs a restart
++    // (window.electron.restartApp()) to actually take effect.
++    importCaCert: () => ipcRenderer.invoke('vrcx-import-ca-cert'),
++    removeCaCert: () => ipcRenderer.invoke('vrcx-remove-ca-cert'),
++    getCaCertStatus: () => ipcRenderer.invoke('vrcx-get-ca-cert-status'),
++    // Pipeline relay (client-desktop/shims/pipeline-relay.js): `send`, not
++    // `invoke`, since these are fire-and-forget — the actual data comes back
++    // asynchronously via onStreamEvent, not as this call's return value.
++    streamConnect: () => ipcRenderer.send('vrcx-stream-connect'),
++    streamClose: () => ipcRenderer.send('vrcx-stream-close'),
++    onStreamEvent: (callback) => registerManagedListener('vrcx-stream-event', (_event, evt) => callback(evt)),
++    checkForUpdate: () => ipcRenderer.invoke('vrcx-check-update')
++});
++
+ const validChannels = ['launch-command'];
+ 
+ contextBridge.exposeInMainWorld('electron', {

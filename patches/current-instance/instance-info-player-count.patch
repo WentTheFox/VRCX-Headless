@@ -1,0 +1,90 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Instance pill counts players from the synced snapshot
+
+The users pill takes its count from the Current Instance snapshot when the
+pill's instance is the one in it, so a web client (no live player list)
+still gets a count, or from the players the Current Instance page passes.
+
+Patch-Topic: current-instance
+Patch-Name: instance-info-player-count
+---
+ src/components/InstanceInfo.vue | 36 ++++++++++++++++++++++++++++++---
+ 1 file changed, 33 insertions(+), 3 deletions(-)
+
+diff --git a/src/components/InstanceInfo.vue b/src/components/InstanceInfo.vue
+index 997fee7e7e53e4036fee931038a601ce44d34b47..15aeb870881e35315bc48a00f7cd67bbf0ad3ef7 100644
+--- a/src/components/InstanceInfo.vue
++++ b/src/components/InstanceInfo.vue
+@@ -61,9 +61,7 @@
+                     cn('flex items-center gap-0.5', instanceData.hasCapacityForYou === false ? 'text-red-500' : null)
+                 ">
+                 <UsersRound class="h-4 w-4" />
+-                <span v-if="location === lastLocation.location">
+-                    {{ lastLocation.playerList.size }}/{{ instanceData.capacity }}
+-                </span>
++                <span v-if="instancePlayerCount !== null"> {{ instancePlayerCount }}/{{ instanceData.capacity }} </span>
+                 <span v-else-if="instanceData.userCount">
+                     {{ instanceData.userCount }}/{{ instanceData.capacity }}
+                 </span>
+@@ -199,6 +197,7 @@
+     import { cn } from '@/lib/utils';
+ 
+     import { useGroupStore, useInstanceStore, useLocationStore, useUserStore } from '../stores';
++    import { useCurrentInstanceStore } from '../stores/currentInstance';
+     import { formatSeconds, languageClass } from '../shared/utils';
+     import { queryRequest } from '../api';
+     import GroupCalendarEventDetails from '../views/Tools/components/GroupCalendarEventDetails.vue';
+@@ -216,6 +215,10 @@
+         friendcount: {
+             type: Number,
+             default: undefined
++        },
++        players: {
++            type: Array,
++            default: null
+         }
+     });
+ 
+@@ -228,6 +231,7 @@
+     const { cachedInstances } = instanceStore;
+     const { instanceJoinHistory, lastInstanceApplied } = storeToRefs(instanceStore);
+     const { lastLocation } = storeToRefs(useLocationStore());
++    const { snapshot: currentInstanceSnapshot } = storeToRefs(useCurrentInstanceStore());
+ 
+     const instanceData = computed(() => {
+         lastInstanceApplied.value;
+@@ -294,6 +298,32 @@
+         return description;
+     });
+ 
++    // Fork addition: the pill counts who is in the instance.
++    // The Current Instance view passes `players` itself (it also shows the
++    // last known instance after the game closed). Everywhere else this is the
++    // logged-in user's *current* instance, read from the synced snapshot so a
++    // web client, which has no live player list, still gets a count.
++    const knownPlayers = computed(() => {
++        if (props.players) {
++            return props.players;
++        }
++        const current = currentInstanceSnapshot.value;
++        if (current?.gameRunning && current.location === props.location) {
++            // Those who already left are not "in" the instance any more.
++            return current.players.filter((p) => !p.leftTime);
++        }
++        return null;
++    });
++    const instancePlayerCount = computed(() => {
++        if (props.players) {
++            return props.players.length;
++        }
++        if (props.location === lastLocation.value.location) {
++            return lastLocation.value.playerList.size;
++        }
++        return knownPlayers.value ? knownPlayers.value.length : null;
++    });
++
+     const hasInstanceDetails = computed(() => {
+         const platforms = instanceData.value.platforms;
+         return Boolean(

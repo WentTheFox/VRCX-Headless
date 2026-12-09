@@ -2,6 +2,70 @@
 
 Fork-only changes, newest first. Upstream VRCX changes are not listed here.
 
+## v20261114.17.0 (2026-12-09)
+
+The server container must be redeployed for this release.
+
+### Requires a server redeploy
+
+- Stop the unhandled-rejection toast from repeating API errors ([#43](https://github.com/WentTheFox/VRCX-Headless/pull/43)) by [@GNimrodG](https://github.com/GNimrodG)
+- Add a Toasts tab to the Notification Center (629b6ce)
+- Mark $throw errors and stop failed GETs rejecting unhandled (a71bcc0)
+- Open deleted groups from their last stored copy (853c813)
+- Backfill the entity cache from history, and keep stored copies forever (0631919)
+- Clear the previous entity when a group, world or avatar dialog opens ([#45](https://github.com/WentTheFox/VRCX-Headless/pull/45)) by [@GNimrodG](https://github.com/GNimrodG)
+- Keep the shown entity on refresh, and guard bundle lookups while loading (1f1481f)
+- Show upstream VRCX's changelog again, and announce unseen releases on start (9a2830e)
+- Replay only state setters to a newly attached desktop agent (5e8101a)
+- Refuse server-only database methods over RPC, and clamp row limits (a194352)
+- Close client streams with 1012 when the server shuts down (39a464b)
+- Give the server an inert window.electron (4e21ab5)
+- Install the server image's dependencies from the lockfile (9c03213)
+- Keep oxfmt off upstream code, and format the fork's own files (3b3a53f)
+- Revert formatting-only edits to upstream files (2d5c559)
+- Check the fork's formatting inside upstream paths, without touching upstream's (f39fe89)
+- Fix the two CI failures from the lint and format commits (e20e08a)
+- Enforce coverage floors in CI: overall per suite, higher for changed lines (7839ac8)
+- Move the fork's English strings out of upstream's en.json (fca058b)
+- Move the fork updater out of the VRCX updater store (ecd9eb1)
+- Move the game-log notification source out of the notification store (1cd639f)
+- Move the fork's client globals out of interopApi.js (ceb63da)
+- AGENTS.md: cut history and noise, fix stale statements (a45f568)
+- C# format job: check only the files the fork touched (7160ef4)
+- Upstream VRCX as a submodule, fork edits as a labelled patch queue ([#47](https://github.com/WentTheFox/VRCX-Headless/pull/47)) by [@WentTheFox](https://github.com/WentTheFox)
+- Add optional sign-in with an OpenID Connect provider, replacing TOTP (c12c41c)
+- Format the provider sign-in code with oxfmt (73f5e36)
+- Desktop client: local mode by default, headless mode opt-in with a one-time database move (2f0a8ab)
+- Add local git hooks that run CI's checks before commit and push (4656446)
+- Fix the server image build: make `prepare` a no-op without the hooks script (4697a2e)
+- Let the move to a server sign in through an identity provider (050d8b2)
+- Stop requiring the desktop bundle to be free of native SQLite (1b7d9db)
+
+### Client-only changes
+
+- Reconnect the web client's stream after it closes (deb7386)
+- Move the fork's main-process code out of src-electron/main.js (6126924)
+- Re-export the opt-in patch after the rebase; note the OIDC limitation (35072cc)
+- Package ws and the move page in desktop builds (35be28d)
+
+## v20261114.16.0 (2026-12-08)
+
+The server container must be redeployed for this release.
+
+### Requires a server redeploy
+
+- Keep other callers' statements out of an open transaction in the SQLite time-slicer ([#37](https://github.com/WentTheFox/VRCX-Headless/pull/37)) by [@matty](https://github.com/matty)
+- Shut down when the write lock is lost, and refresh it from a worker thread ([#38](https://github.com/WentTheFox/VRCX-Headless/pull/38)) by [@matty](https://github.com/matty)
+- Relay a settings write with its decoded value, not its RPC wire encoding ([#39](https://github.com/WentTheFox/VRCX-Headless/pull/39)) by [@matty](https://github.com/matty)
+- Share the batched cache writer and the updater's version comparison ([#40](https://github.com/WentTheFox/VRCX-Headless/pull/40)) by [@matty](https://github.com/matty)
+- Count whole sessions in the Activity heatmap and overlap ([#41](https://github.com/WentTheFox/VRCX-Headless/pull/41)) by [@GNimrodG](https://github.com/GNimrodG)
+- Leave an undefined value out of a relayed settings write (75f2fd7)
+- Name users in a failed public_user_cache write's warning again (7c454d6)
+- Scope transaction ownership to the database call that began it (d94f0f2)
+- Fence the database when the write lock is lost, and stop the heartbeat cleanly (a18dcdd)
+- Keep the 8 h cap for guessed session lengths, and rebuild old activity caches (198ea70)
+- Keep upstream's 24 h for the still-running last game-log row (4009c74)
+
 ## v20261114.15.0 (2026-12-07)
 
 The server container must be redeployed for this release.

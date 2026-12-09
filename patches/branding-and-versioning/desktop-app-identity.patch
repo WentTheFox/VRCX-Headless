@@ -1,0 +1,315 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: The desktop client calls itself VRCX Headless Desktop
+
+Window titles, tray text, dialogs, the AppImage and .desktop file names, the
+.NET assembly (VRCX-Headless.cjs) and the version string all use the fork's
+name and release version. A machine with upstream VRCX installed would
+otherwise have the two overwrite each other's VRCX.AppImage and VRCX.desktop on
+every launch, and the reported version was upstream's date, not the fork
+release. The window ignores the page's own <title>, which would put the plain
+"VRCX" back.
+
+Also shows an error box when the .NET backend fails to load (most often a
+missing .NET 10 runtime) instead of exiting silently.
+
+Electron's main process is one CommonJS entry with no alias layer.
+
+Patch-Topic: branding-and-versioning
+Patch-Name: desktop-app-identity
+---
+ Dotnet/VRCX-Electron.csproj |   2 +-
+ src-electron/main.js        | 114 ++++++++++++++++++++++++++----------
+ src/stores/vrcxUpdater.js   |   2 +-
+ 3 files changed, 86 insertions(+), 32 deletions(-)
+
+diff --git a/Dotnet/VRCX-Electron.csproj b/Dotnet/VRCX-Electron.csproj
+index ea1c0654bc2bb4d591598c9d4c68a90e96cee5f2..0179f3f06188a49d6ace9937ba754e4ec5760357 100644
+--- a/Dotnet/VRCX-Electron.csproj
++++ b/Dotnet/VRCX-Electron.csproj
+@@ -12,7 +12,7 @@
+     <ApplicationRevision>0</ApplicationRevision>
+     <ApplicationVersion>1.0.0.*</ApplicationVersion>
+     <ApplicationIcon>..\images\VRCX.ico</ApplicationIcon>
+-    <AssemblyName>VRCX-Electron</AssemblyName>
++    <AssemblyName>VRCX-Headless</AssemblyName>
+     <AssemblyTitle>VRCX</AssemblyTitle>
+     <Product>VRCX</Product>
+     <Copyright>vrcx-team, pypy, natsumi</Copyright>
+diff --git a/src-electron/main.js b/src-electron/main.js
+index aae813419d6f8300d1ebb54b90a9e2870c760c5c..15eb3329b935c5aca3eb2f063d999a771f03dc8b 100644
+--- a/src-electron/main.js
++++ b/src-electron/main.js
+@@ -38,7 +38,10 @@ function dotnetSetup() {
+ 
+     if (!isDotNetInstalled()) {
+         app.whenReady().then(() => {
+-            dialog.showErrorBox('VRCX', 'Please install .NET 10.0 Runtime "dotnet-runtime-10.0" to run VRCX.');
++            dialog.showErrorBox(
++                'VRCX Headless Desktop',
++                'Please install .NET 10.0 Runtime "dotnet-runtime-10.0" to run VRCX Headless Desktop.'
++            );
+             app.quit();
+         });
+     }
+@@ -100,12 +103,25 @@ function getRid() {
+     return `${osName}-${arch}`;
+ }
+ 
+-if (app.isPackaged) {
+-    require(path.join(rootDir, 'build/Electron/VRCX-Electron.cjs'));
+-} else {
+-    // if debugging, we need to get from the platform dir ourselves
+-    const rid = getRid();
+-    require(path.join(rootDir, `build/Electron/${rid}/VRCX-Electron.cjs`));
++try {
++    if (app.isPackaged) {
++        require(path.join(rootDir, 'build/Electron/VRCX-Headless.cjs'));
++    } else {
++        // if debugging, we need to get from the platform dir ourselves
++        const rid = getRid();
++        require(path.join(rootDir, `build/Electron/${rid}/VRCX-Headless.cjs`));
++    }
++} catch (err) {
++    // node-api-dotnet throws a cryptic error when no .NET runtime is installed.
++    console.error('Failed to load the .NET backend:', err);
++    dialog.showErrorBox(
++        'VRCX Headless Desktop',
++        'Failed to start the .NET backend. This is most often because the .NET Runtime 10 is not installed.\n\n' +
++            'Download it from:\nhttps://dotnet.microsoft.com/en-us/download/dotnet/10.0\n\n' +
++            `Details: ${err.message}`
++    );
++    app.exit(1);
++    process.exit(1);
+ }
+ 
+ const InteropApi = require('./InteropApi');
+@@ -323,11 +339,19 @@ function createWindow() {
+         icon: path.join(rootDir, 'images/VRCX.png'),
+         autoHideMenuBar: true,
+         titleBarStyle: 'hiddenInset',
++        title: 'VRCX Headless Desktop',
+         webPreferences: {
+             backgroundThrottling: false,
+             preload: path.join(__dirname, 'preload.js')
+         }
+     });
++    // The real app's own build/html/index.html (upstream, untouched) still
++    // titles itself plain "VRCX" — Electron otherwise follows the loaded
++    // page's <title> on every navigation, which would silently revert the
++    // distinguishing name above the moment the real app finishes loading.
++    // Pinning it here, rather than editing that upstream file, keeps this
++    // purely a fork-side concern.
++    mainWindow.on('page-title-updated', (titleEvent) => titleEvent.preventDefault());
+     applyWindowState();
+     const indexPath = path.join(rootDir, 'build/html/index.html');
+     mainWindow.loadFile(indexPath);
+@@ -532,7 +556,7 @@ function createTray() {
+             }
+         },
+         {
+-            label: 'Quit VRCX',
++            label: 'Quit VRCX Headless Desktop',
+             type: 'normal',
+             click: function () {
+                 appIsQuitting = true;
+@@ -540,7 +564,7 @@ function createTray() {
+             }
+         }
+     ]);
+-    tray.setToolTip('VRCX');
++    tray.setToolTip('VRCX Headless Desktop');
+     tray.setContextMenu(contextMenu);
+ 
+     tray.on('click', () => {
+@@ -570,13 +594,17 @@ async function installVRCX() {
+         return;
+     }
+ 
+-    // rename AppImage to VRCX.AppImage
++    // Rename to this fork's own AppImage filename — deliberately not plain
++    // "VRCX.AppImage" (upstream's own convention here, otherwise
++    // unmodified): that's the exact filename the real desktop app installs
++    // to, so a machine with both installed would have each one silently
++    // overwrite the other's copy in ~/Applications on every launch.
+     const currentName = path.basename(appImagePath);
+-    const expectedName = 'VRCX.AppImage';
++    const expectedName = 'VRCX-Headless.AppImage';
+     if (currentName !== expectedName) {
+         const newPath = path.join(path.dirname(appImagePath), expectedName);
+         try {
+-            // remove existing VRCX.AppImage
++            // remove existing VRCX-Headless.AppImage
+             if (fs.existsSync(newPath)) {
+                 fs.unlinkSync(newPath);
+             }
+@@ -585,7 +613,7 @@ async function installVRCX() {
+             appImagePath = newPath;
+         } catch (err) {
+             console.error(`Error renaming AppImage ${newPath}`, err);
+-            dialog.showErrorBox('VRCX', `Failed to rename AppImage ${newPath}`);
++            dialog.showErrorBox('VRCX Headless Desktop', `Failed to rename AppImage ${newPath}`);
+             return;
+         }
+     }
+@@ -595,9 +623,9 @@ async function installVRCX() {
+     if (!hasAskedToMoveAppImage && appImagePath !== appImageHomePath) {
+         const result = dialog.showMessageBoxSync(mainWindow, {
+             type: 'question',
+-            title: 'VRCX',
+-            message: 'Do you want to install VRCX?',
+-            detail: 'VRCX will be moved to your ~/Applications folder.',
++            title: 'VRCX Headless Desktop',
++            message: 'Do you want to install VRCX Headless Desktop?',
++            detail: 'VRCX Headless Desktop will be moved to your ~/Applications folder.',
+             buttons: ['No', 'Yes']
+         });
+         if (result === 0) {
+@@ -614,7 +642,7 @@ async function installVRCX() {
+                 if (!fs.existsSync(applicationsPath)) {
+                     fs.mkdirSync(applicationsPath);
+                 }
+-                // remove existing VRCX.AppImage
++                // remove existing VRCX-Headless.AppImage
+                 if (fs.existsSync(appImageHomePath)) {
+                     fs.unlinkSync(appImageHomePath);
+                 }
+@@ -624,7 +652,7 @@ async function installVRCX() {
+                 await updateDesktopFile();
+             } catch (err) {
+                 console.error(`Error moving AppImage ${appImageHomePath}`, err);
+-                dialog.showErrorBox('VRCX', `Failed to move AppImage ${appImageHomePath}`);
++                dialog.showErrorBox('VRCX Headless Desktop', `Failed to move AppImage ${appImageHomePath}`);
+                 return;
+             }
+         }
+@@ -635,13 +663,29 @@ async function installVRCX() {
+ }
+ 
+ /**
+- * Create or update VRCX desktop file.
++ * Create or update this fork's desktop file.
+  *
+  * If the --no-desktop flag is set this function does nothing.
+  * If there is an existing .desktop file, it will be updated with the current AppImage path.
+  * If there is no .desktop file, the one inside the current AppImage will be copied to applications dir and
+  * updated to the path of the AppImage.
+  *
++ * Found live (2026-08-23): this used to read and write `VRCX.desktop` —
++ * the exact filename the real upstream desktop app installs to. Two
++ * bugs from that one filename: (1) it never actually matched anything
++ * real, since electron-builder's own `desktopName` (package.json) names
++ * the file bundled *inside* this fork's own AppImage `VRCX-Headless.desktop`,
++ * so the "no existing file" branch's `desktop-file-install` source path
++ * was always wrong and silently failed on every genuinely fresh install;
++ * (2) on a machine with the real desktop app also installed, whichever
++ * one launched most recently would silently overwrite the other's
++ * `~/.local/share/applications/VRCX.desktop` entry — the Name/Exec a user
++ * clicks in their app launcher would flip depending on launch order, the
++ * exact "which VRCX is this" confusion this fork's whole naming pass
++ * exists to avoid. Both are fixed by using this fork's own distinct
++ * filename throughout — it can never collide with the real app's entry,
++ * and now actually matches what's bundled.
++ *
+  * @returns Void
+  */
+ function updateDesktopFile() {
+@@ -650,8 +694,10 @@ function updateDesktopFile() {
+         return;
+     }
+ 
++    const desktopFileName = 'VRCX-Headless.desktop';
+     const applicationsDir = path.join(homePath, '.local/share/applications');
+-    const existingDesktopFilePath = path.join(applicationsDir, 'VRCX.desktop');
++    const existingDesktopFilePath = path.join(applicationsDir, desktopFileName);
++
+ 
+     // note that when using spawnSync you DO NOT quote any paths as they are passed directly to the process
+     try {
+@@ -664,13 +710,13 @@ function updateDesktopFile() {
+             ]);
+ 
+             if (editResult.error) {
+-                console.log('Error trying to update VRCX.desktop file: ', editResult.error.message);
++                console.log(`Error trying to update ${desktopFileName} file: `, editResult.error.message);
+             } else {
+                 console.log(`Updated desktop file: ${existingDesktopFilePath} to exec ${appImagePath}`);
+             }
+         } else {
+             const exeDir = path.dirname(app.getPath('exe'));
+-            const packageAppImagePath = path.join(exeDir, 'VRCX.desktop');
++            const packageAppImagePath = path.join(exeDir, desktopFileName);
+ 
+             var installResult = spawnSync('desktop-file-install', [
+                 '--set-key=Exec',
+@@ -681,14 +727,14 @@ function updateDesktopFile() {
+             ]);
+ 
+             if (installResult.error) {
+-                console.log('Error trying to install VRCX.desktop file: ', installResult.error.message);
++                console.log(`Error trying to install ${desktopFileName} file: `, installResult.error.message);
+             } else {
+                 console.log(`Installed desktop file to: ${applicationsDir} using exec ${appImagePath}`);
+             }
+         }
+     } catch (err) {
+         console.error('Error creating desktop file:', err);
+-        dialog.showErrorBox('VRCX', 'Failed to create desktop entry.');
++        dialog.showErrorBox('VRCX Headless Desktop', 'Failed to create desktop entry.');
+         return;
+     }
+ }
+@@ -738,17 +784,25 @@ function getVersion() {
+     try {
+         const versionFile = fs.readFileSync(path.join(rootDir, 'Version'), 'utf8').trim();
+ 
+-        // look for trailing git hash "-22bcd96" to indicate nightly build
++        // look for trailing git hash "-22bcd96" to indicate a nightly
++        // upstream build; the displayed number itself is this fork's own
++        // release version (package.json's `version`, patched at build time
++        // by build-scripts/patch-package-version.js to the same
++        // <vrcx-date-no-dots>.<fork-build>.0 scheme as the Docker/desktop
++        // release tag — see CLAUDE.md's "Server/Docker versioning") rather
++        // than upstream's own date-only `Version` file, so this actually
++        // identifies which fork release is installed
+         const version = versionFile.split('-');
+-        console.log('Version:', versionFile);
++        const forkVersion = app.getVersion();
++        console.log('Version:', versionFile, 'Fork version:', forkVersion);
+         if (version.length > 0 && version[version.length - 1].length == 7) {
+-            return `VRCX (Linux) Nightly ${versionFile}`;
++            return `VRCX Headless Nightly ${forkVersion}`;
+         } else {
+-            return `VRCX (Linux) ${versionFile}`;
++            return `VRCX Headless ${forkVersion}`;
+         }
+     } catch (err) {
+         console.error('Error reading Version:', err);
+-        return 'VRCX (Linux) Nightly Build';
++        return 'VRCX Headless Nightly Build';
+     }
+ }
+ 
+@@ -802,7 +856,7 @@ function tryCopyFromWinePrefix() {
+         }
+     } catch (err) {
+         console.error('Error copying from wine prefix:', err);
+-        dialog.showErrorBox('VRCX', 'Failed to copy database from wine prefix.');
++        dialog.showErrorBox('VRCX Headless Desktop', 'Failed to copy database from wine prefix.');
+     }
+ }
+ 
+diff --git a/src/stores/vrcxUpdater.js b/src/stores/vrcxUpdater.js
+index 2e7ddb249622d504d48e692be0c43c5ac0f04926..a34e5e7309222a8358e578e6050bc48fcd174bf4 100644
+--- a/src/stores/vrcxUpdater.js
++++ b/src/stores/vrcxUpdater.js
+@@ -99,7 +99,7 @@ export const useVRCXUpdaterStore = defineStore('VRCXUpdater', () => {
+         }
+     }
+ 
+-    const currentVersion = computed(() => appVersion.value.replace(' (Linux)', ''));
++    const currentVersion = computed(() => appVersion.value.replace(' Headless', ''));
+ 
+     /**
+      * @param {string} value

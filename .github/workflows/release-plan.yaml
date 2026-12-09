@@ -2,11 +2,11 @@
 # the last fork tag.
 #
 # The next version and the changelog sections come from the *changed files*
-# (server/scripts/release-plan.js), not from commit message conventions: a PR
+# (server/scripts/release-plan.ts), not from commit message conventions: a PR
 # author does not have to know whether their change reaches the server, and a
 # prose commit subject is enough for the changelog. Anything the running server
 # executes bumps MINOR, client-only code bumps PATCH, and a new VRCX base (root
-# `Version`) restarts at `<new-date>.1.0`.
+# `vrcx/Version`) restarts at `<new-date>.1.0`.
 #
 # Merging the PR is the release: release-publish.yaml tags the merge commit and
 # dispatches server-docker.yaml + desktop-release.yaml with the new tag, because
@@ -25,139 +25,147 @@
 name: Release Plan
 
 on:
-    push:
-        branches:
-            - main
-    workflow_dispatch:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
 
 permissions:
-    contents: write
-    pull-requests: write
-    # `gh workflow run` (the dispatch below) needs this.
-    actions: write
+  contents: write
+  pull-requests: write
+  # `gh workflow run` (the dispatch below) needs this.
+  actions: write
 
 concurrency:
-    group: release-plan
-    cancel-in-progress: true
+  group: release-plan
+  cancel-in-progress: true
 
 jobs:
-    plan:
-        name: Plan the next release
-        runs-on: ubuntu-latest
-        steps:
-            - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-              with:
-                  # The planner walks `lastTag..HEAD`, so it needs every commit
-                  # and tag in between.
-                  fetch-depth: 0
-                  fetch-tags: true
+  plan:
+    name: Plan the next release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          # The planner walks `lastTag..HEAD`, so it needs every commit
+          # and tag in between.
+          fetch-depth: 0
+          fetch-tags: true
 
-            - name: Plan
-              id: plan
-              env:
-                  # Lets the planner name the merged PR and link its author.
-                  GITHUB_TOKEN: ${{ github.token }}
-              run: |
-                  set -euo pipefail
-                  # The push that merges a release PR is not new work. Its tag
-                  # does not exist yet when this runs (Release Publish creates
-                  # it in parallel), so without this the planner would propose
-                  # the same version again and race the branch deletion.
-                  head_subject="$(git log -1 --format=%s)"
-                  second_subject=""
-                  if [ "$(git rev-list --parents -n1 HEAD | wc -w)" -gt 2 ]; then
-                      second_subject="$(git log -1 --format=%s HEAD^2)"
+      # vrcx/Version, upstream's date, decides whether the release starts a
+      # new base.
+      - name: Check out the vrcx submodule (the pinned commit only)
+        run: git submodule update --init --depth 1 -- vrcx
+
+      - name: Plan
+        id: plan
+        env:
+          # Lets the planner name the merged PR and link its author.
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # The push that merges a release PR is not new work. Its tag
+          # does not exist yet when this runs (Release Publish creates
+          # it in parallel), so without this the planner would propose
+          # the same version again and race the branch deletion.
+          head_subject="$(git log -1 --format=%s)"
+          second_subject=""
+          if [ "$(git rev-list --parents -n1 HEAD | wc -w)" -gt 2 ]; then
+              second_subject="$(git log -1 --format=%s HEAD^2)"
+          fi
+          case "$head_subject" in
+              "Release v"*)
+                  echo "This commit is a release; nothing to plan."
+                  echo "has=false" >> "$GITHUB_OUTPUT"
+                  exit 0
+                  ;;
+          esac
+          case "$second_subject" in
+              "Release v"*)
+                  echo "This commit merges a release; nothing to plan."
+                  echo "has=false" >> "$GITHUB_OUTPUT"
+                  exit 0
+                  ;;
+          esac
+          node server/scripts/release-plan.ts --json --exclude-upstream > plan.json
+          cat plan.json
+          echo "has=$(node -p "require('./plan.json').hasChanges")" >> "$GITHUB_OUTPUT"
+
+      # Nothing to release (only docs, tests or release tooling since the
+      # last tag): leave whatever is there alone. A merged release PR's
+      # branch is deleted by release-publish.yaml, so there is no stale PR
+      # to clean up here.
+      - name: Update the release PR
+        if: steps.plan.outputs.has == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$(node -p "require('./plan.json').tag")"
+          echo "Planning $tag"
+
+          # Authored by the owner, not github-actions[bot]: the ruleset
+          # requires an extra approval for commits not attributed to a
+          # GitHub user, and a bot commit is not one. The PR is still
+          # created by the bot, so the owner can approve it; only the
+          # commit attribution changes.
+          git config user.name "WentTheFox"
+          git config user.email "mail@went.tf"
+          git checkout -B release/next
+          node server/scripts/release-plan.ts --write --exclude-upstream > /dev/null
+          node server/scripts/release-plan.ts --notes "$tag" > release-notes.md
+          git add CHANGELOG.md server/VERSION
+          git commit -m "Release $tag"
+          git push --force origin release/next
+
+          # The PR body is the reviewed changelog, so the release notes
+          # can be checked before the tag exists.
+          {
+              cat release-notes.md
+              echo
+              echo "Merging this PR tags the merge commit and starts the server container and desktop client release builds."
+          } > pr-body.md
+
+          # Opened as a draft: GitHub skips the CODEOWNERS review request
+          # for drafts, and that request subscribes the owner to every
+          # later force-push of this branch. Mark it ready to merge it.
+          existing="$(gh pr list --state open --head release/next --json number --jq '.[0].number // empty')"
+          if [ -n "$existing" ]; then
+              gh pr edit "$existing" --title "Release $tag" --body-file pr-body.md
+          else
+              gh pr create --draft --base main --head release/next --title "Release $tag" --body-file pr-body.md
+          fi
+
+      # A push made with GITHUB_TOKEN creates the pull_request runs but
+      # holds them for approval, so their checks never reach the PR and
+      # required status checks stay "Expected". Approving them starts the
+      # runs and puts their checks in the PR's rollup. Dispatching the
+      # workflows instead (`gh workflow run`) executes the jobs, but a
+      # workflow_dispatch run is not part of the PR's statusCheckRollup,
+      # so it cannot satisfy a required check.
+      - name: Start the release PR's checks
+        if: steps.plan.outputs.has == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          head="$(git rev-parse HEAD)"
+          for workflow in ci.yaml server-docker.yaml fork-format.yaml coverage.yaml; do
+              run_id=""
+              for _ in $(seq 1 15); do
+                  run_id="$(gh run list --workflow "$workflow" --branch release/next \
+                      --event pull_request --limit 20 \
+                      --json databaseId,headSha,status,conclusion \
+                      --jq ".[] | select(.headSha == \"$head\" and (.conclusion == \"action_required\" or .status == \"waiting\")) | .databaseId" \
+                      | head -n1)"
+                  if [ -n "$run_id" ]; then
+                      break
                   fi
-                  case "$head_subject" in
-                      "Release v"*)
-                          echo "This commit is a release; nothing to plan."
-                          echo "has=false" >> "$GITHUB_OUTPUT"
-                          exit 0
-                          ;;
-                  esac
-                  case "$second_subject" in
-                      "Release v"*)
-                          echo "This commit merges a release; nothing to plan."
-                          echo "has=false" >> "$GITHUB_OUTPUT"
-                          exit 0
-                          ;;
-                  esac
-                  node server/scripts/release-plan.js --json --exclude-upstream > plan.json
-                  cat plan.json
-                  echo "has=$(node -p "require('./plan.json').hasChanges")" >> "$GITHUB_OUTPUT"
-
-            # Nothing to release (only docs, tests or release tooling since the
-            # last tag): leave whatever is there alone. A merged release PR's
-            # branch is deleted by release-publish.yaml, so there is no stale PR
-            # to clean up here.
-            - name: Update the release PR
-              if: steps.plan.outputs.has == 'true'
-              env:
-                  GH_TOKEN: ${{ github.token }}
-              run: |
-                  set -euo pipefail
-                  tag="$(node -p "require('./plan.json').tag")"
-                  echo "Planning $tag"
-
-                  # Authored by the owner, not github-actions[bot]: the ruleset
-                  # requires an extra approval for commits not attributed to a
-                  # GitHub user, and a bot commit is not one. The PR is still
-                  # created by the bot, so the owner can approve it; only the
-                  # commit attribution changes.
-                  git config user.name "WentTheFox"
-                  git config user.email "mail@went.tf"
-                  git checkout -B release/next
-                  node server/scripts/release-plan.js --write --exclude-upstream > /dev/null
-                  node server/scripts/release-plan.js --notes "$tag" > release-notes.md
-                  git add CHANGELOG.md server/VERSION
-                  git commit -m "Release $tag"
-                  git push --force origin release/next
-
-                  # The PR body is the reviewed changelog, so the release notes
-                  # can be checked before the tag exists.
-                  {
-                      cat release-notes.md
-                      echo
-                      echo "Merging this PR tags the merge commit and starts the server container and desktop client release builds."
-                  } > pr-body.md
-
-                  existing="$(gh pr list --state open --head release/next --json number --jq '.[0].number // empty')"
-                  if [ -n "$existing" ]; then
-                      gh pr edit "$existing" --title "Release $tag" --body-file pr-body.md
-                  else
-                      gh pr create --base main --head release/next --title "Release $tag" --body-file pr-body.md
-                  fi
-
-            # A push made with GITHUB_TOKEN creates the pull_request runs but
-            # holds them for approval, so their checks never reach the PR and
-            # required status checks stay "Expected". Approving them starts the
-            # runs and puts their checks in the PR's rollup. Dispatching the
-            # workflows instead (`gh workflow run`) executes the jobs, but a
-            # workflow_dispatch run is not part of the PR's statusCheckRollup,
-            # so it cannot satisfy a required check.
-            - name: Start the release PR's checks
-              if: steps.plan.outputs.has == 'true'
-              env:
-                  GH_TOKEN: ${{ github.token }}
-              run: |
-                  set -euo pipefail
-                  head="$(git rev-parse HEAD)"
-                  for workflow in ci.yaml server-docker.yaml; do
-                      run_id=""
-                      for _ in 1 2 3 4 5 6; do
-                          run_id="$(gh run list --workflow "$workflow" --branch release/next \
-                              --event pull_request --limit 20 \
-                              --json databaseId,headSha,status,conclusion \
-                              --jq ".[] | select(.headSha == \"$head\" and (.conclusion == \"action_required\" or .status == \"waiting\")) | .databaseId" \
-                              | head -n1)"
-                          if [ -n "$run_id" ]; then
-                              break
-                          fi
-                          sleep 2
-                      done
-                      if [ -z "$run_id" ]; then
-                          echo "::error::No action_required $workflow run for $head; approve the release PR's checks by hand."
-                          exit 1
-                      fi
-                      gh api --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/approve" > /dev/null
-                  done
+                  sleep 2
+              done
+              if [ -z "$run_id" ]; then
+                  echo "::error::No action_required $workflow run for $head; approve the release PR's checks by hand."
+                  exit 1
+              fi
+              gh api --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/approve" > /dev/null
+          done

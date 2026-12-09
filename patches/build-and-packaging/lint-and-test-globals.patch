@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Register the fork's compile-time globals with oxlint and Vitest
+
+WEB, VERSION and updateService are globals in fork-touched code under src/.
+Without them oxlint's no-undef fails, and mounting StatusBar.vue under test
+throws "WEB is not defined". Tool config can't be aliased.
+
+Patch-Topic: build-and-packaging
+Patch-Name: lint-and-test-globals
+---
+ oxlint.config.mts | 4 +++-
+ vitest.config.js  | 4 +++-
+ 2 files changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/oxlint.config.mts b/oxlint.config.mts
+index e8f2bbbb32641d095b1f1d8df8dd4e3e0444f897..a2968b40fffbed24a8caa3b56d986f126cc5f464 100644
+--- a/oxlint.config.mts
++++ b/oxlint.config.mts
+@@ -112,11 +112,13 @@ export default defineConfig({
+                 AssetBundleManager: 'readonly',
+                 WINDOWS: 'readonly',
+                 LINUX: 'readonly',
++                WEB: 'readonly',
+                 VERSION: 'readonly',
+                 NIGHTLY: 'readonly',
+                 webApiService: 'readonly',
+                 process: 'readonly',
+-                AppDebug: 'readonly'
++                AppDebug: 'readonly',
++                updateService: 'readonly'
+             },
+             rules: {
+                 'eslint-js/no-restricted-syntax': [
+diff --git a/vitest.config.js b/vitest.config.js
+index d84ecebdd88b2096c9743a642758732104ff5c42..6e9644f9943b849e1f749486c927ac6491e4d598 100644
+--- a/vitest.config.js
++++ b/vitest.config.js
+@@ -10,7 +10,9 @@ export default defineConfig({
+     define: {
+         NIGHTLY: JSON.stringify(false),
+         WINDOWS: JSON.stringify(true),
+-        LINUX: JSON.stringify(false)
++        LINUX: JSON.stringify(false),
++        WEB: JSON.stringify(false),
++        VERSION: JSON.stringify('2026.01.01')
+     },
+     test: {
+         globals: true,

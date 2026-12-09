@@ -5,19 +5,19 @@
     "description": "Headless VRCX server: sole owner of VRCX.sqlite3 and (from phase 2) the VRChat API connection",
     "license": "MIT",
     "bin": {
-        "vrcx-server": "./src/cli.js"
+        "vrcx-server": "./src/cli.ts"
     },
     "type": "module",
     "main": "src/index.js",
     "scripts": {
-        "start": "node --import ./register-hooks.mjs src/cli.js serve",
-        "cli": "node --import ./register-hooks.mjs src/cli.js",
-        "check-deps": "node ./scripts/check-deps.js",
+        "start": "node --import ./register-hooks.mts src/cli.ts serve",
+        "cli": "node --import ./register-hooks.mts src/cli.ts",
+        "check-deps": "node ./scripts/check-deps.ts",
         "test": "vitest run"
     },
     "dependencies": {
         "@tanstack/vue-query": "^5.101.4",
-        "@vue/runtime-core": "^3.5.40",
+        "@vue/runtime-core": "^3.5.46",
         "dayjs": "^1.11.23",
         "pinia": "^4.1.0",
         "tough-cookie": "^6.0.1",
@@ -27,6 +27,6 @@
         "ws": "^8.21.2"
     },
     "engines": {
-        "node": ">=22.5.0"
+        "node": ">=24.15.0"
     }
 }

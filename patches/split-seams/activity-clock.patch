@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Activity "now" comes from a clock the server can freeze
+
+"Now" for a still-open session comes from src/shared/utils/clock.js, which the
+server aliases to a clock frozen at the desktop agent's last disconnect. A
+24/7 server with no desktop client open treated the last joined world as
+ongoing forever, so the Activity overlap with any friend read about 100%.
+After changing this, `pnpm run server -- reset-activity-cache` rebuilds
+stored numbers.
+
+Lines inside an upstream store; the clock module is what gets aliased.
+
+Patch-Topic: split-seams
+Patch-Name: activity-clock
+---
+ src/stores/activity.js | 7 ++++---
+ 1 file changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/src/stores/activity.js b/src/stores/activity.js
+index 231d55ea9b11654cc3cb805aea60797e5afcc5b3..9785d9c63200c5d728cf3aa154d86950e446011e 100644
+--- a/src/stores/activity.js
++++ b/src/stores/activity.js
+@@ -2,6 +2,7 @@ import { defineStore } from 'pinia';
+ import { ref } from 'vue';
+ 
+ import { database } from '../services/database';
++import { now } from '../shared/utils/clock.js';
+ import { mergeSessions } from '../shared/utils/activityEngine.js';
+ import { runActivityWorkerTask } from '../workers/activityWorkerRunner.js';
+ 
+@@ -557,7 +558,7 @@ async function fullRefresh(snapshot, rangeDays) {
+         rows: snapshot.isSelf ? sourceItems : undefined,
+         events: snapshot.isSelf ? undefined : sourceItems,
+         initialStart: null,
+-        nowMs: Date.now(),
++        nowMs: now(),
+         mayHaveOpenTail: snapshot.isSelf,
+         sourceRevision: sourceLastCreatedAt
+     });
+@@ -600,7 +601,7 @@ async function incrementalRefresh(snapshot) {
+         rows: snapshot.isSelf ? sourceItems : undefined,
+         events: snapshot.isSelf ? undefined : sourceItems,
+         initialStart: snapshot.isSelf ? null : snapshot.sync.pendingSessionStartAt,
+-        nowMs: Date.now(),
++        nowMs: now(),
+         mayHaveOpenTail: snapshot.isSelf,
+         sourceRevision: sourceLastCreatedAt
+     });
+@@ -646,7 +647,7 @@ async function expandRange(snapshot, rangeDays) {
+         rows: snapshot.isSelf ? sourceItems : undefined,
+         events: snapshot.isSelf ? undefined : sourceItems,
+         initialStart: null,
+-        nowMs: Date.now(),
++        nowMs: now(),
+         mayHaveOpenTail: false,
+         sourceRevision: snapshot.sync.sourceLastCreatedAt
+     });

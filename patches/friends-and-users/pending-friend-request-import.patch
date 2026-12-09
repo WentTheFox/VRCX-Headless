@@ -1,0 +1,359 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Log friend requests VRChat shows with no notification
+
+Requests VRChat reports with no live notification (hidden or ignored ones)
+are logged once as PendingFriendRequestImport. Accepting one accepts the
+imported notification instead of sending a new request (no misleading
+FriendRequest row); declining clears the profile's request dot at once and
+logs PendingFriendRequestDeclined. Both types are in the Friend Log filter.
+
+Patch-Topic: friends-and-users
+Patch-Name: pending-friend-request-import
+---
+ .../dialogs/UserDialog/UserDialog.vue         |  7 +-
+ .../UserDialog/useUserDialogCommands.js       | 93 ++++++++++++++-----
+ .../friendRelationshipCoordinator.js          | 82 ++++++++++++++++
+ src/coordinators/userCoordinator.js           |  3 +-
+ src/stores/notification/index.js              |  4 +-
+ src/views/FriendLog/FriendLog.vue             |  2 +
+ 6 files changed, 165 insertions(+), 26 deletions(-)
+
+diff --git a/src/components/dialogs/UserDialog/UserDialog.vue b/src/components/dialogs/UserDialog/UserDialog.vue
+index 868d17a2cd3f795f6a8684a6612a584bd91e2cec..84ec806e21b00df6c0766ba20d3be6b5e4bd2680 100644
+--- a/src/components/dialogs/UserDialog/UserDialog.vue
++++ b/src/components/dialogs/UserDialog/UserDialog.vue
+@@ -103,7 +103,11 @@
+     import { useUserDialogCommands } from './useUserDialogCommands';
+     import { showAvatarDialog, showAvatarAuthorDialog } from '../../../coordinators/avatarCoordinator';
+     import { showUserDialog, refreshUserDialogAvatars } from '../../../coordinators/userCoordinator';
+-    import { getFriendRequest, handleFriendDelete } from '../../../coordinators/friendRelationshipCoordinator';
++    import {
++        getFriendRequest,
++        getIgnoredFriendRequest,
++        handleFriendDelete
++    } from '../../../coordinators/friendRelationshipCoordinator';
+ 
+     import DialogJsonTab from '../DialogJsonTab.vue';
+     import SendInviteDialog from '../InviteDialog/SendInviteDialog.vue';
+@@ -209,6 +213,7 @@
+         showModerationReportDialog,
+         showGalleryPage,
+         getFriendRequest,
++        getIgnoredFriendRequest,
+         handleFriendDelete,
+         applyPlayerModeration,
+         handlePlayerModerationDelete,
+diff --git a/src/components/dialogs/UserDialog/useUserDialogCommands.js b/src/components/dialogs/UserDialog/useUserDialogCommands.js
+index e85979a6b3a0f6520b2458bbb3384aa1962ce736..63285019edba69cc4b4f4c29a2f1fb9e4cf2e1b8 100644
+--- a/src/components/dialogs/UserDialog/useUserDialogCommands.js
++++ b/src/components/dialogs/UserDialog/useUserDialogCommands.js
+@@ -35,6 +35,7 @@ import { recordRecentAction } from '../../../composables/useRecentActions';
+  * @param deps.showModerationReportDialog
+  * @param deps.showGalleryPage
+  * @param deps.getFriendRequest
++ * @param deps.getIgnoredFriendRequest
+  * @param deps.handleFriendDelete
+  * @param deps.applyPlayerModeration
+  * @param deps.handlePlayerModerationDelete
+@@ -66,6 +67,7 @@ export function useUserDialogCommands(
+         showModerationReportDialog,
+         showGalleryPage,
+         getFriendRequest,
++        getIgnoredFriendRequest,
+         handleFriendDelete,
+         applyPlayerModeration,
+         handlePlayerModerationDelete,
+@@ -89,20 +91,24 @@ export function useUserDialogCommands(
+ 
+     /**
+      * @param {object} args
++     * @param {{ log?: boolean }} [options] Log: false skips the friend log entry (accepting an imported pending
++     *   request)
+      */
+-    function handleSendFriendRequest(args) {
++    function handleSendFriendRequest(args, { log = true } = {}) {
+         const ref = cachedUsers.get(args.params.userId);
+         if (typeof ref === 'undefined') {
+             return;
+         }
+-        const friendLogHistory = {
+-            created_at: new Date().toJSON(),
+-            type: 'FriendRequest',
+-            userId: ref.id,
+-            displayName: ref.displayName
+-        };
+-        friendLogTable.value.data.push(friendLogHistory);
+-        database.addFriendLogHistory(friendLogHistory);
++        if (log) {
++            const friendLogHistory = {
++                created_at: new Date().toJSON(),
++                type: 'FriendRequest',
++                userId: ref.id,
++                displayName: ref.displayName
++            };
++            friendLogTable.value.data.push(friendLogHistory);
++            database.addFriendLogHistory(friendLogHistory);
++        }
+ 
+         const D = userDialog.value;
+         if (D.visible === false || D.id !== args.params.userId) {
+@@ -117,15 +123,17 @@ export function useUserDialogCommands(
+ 
+     /**
+      * @param {object} args
++     * @param {{ type?: string }} [options] Type: friend log type to write (declining a pending incoming request logs
++     *   PendingFriendRequestDeclined, so it isn't mistaken for cancelling a request you sent)
+      */
+-    function handleCancelFriendRequest(args) {
++    function handleCancelFriendRequest(args, { type = 'CancelFriendRequest' } = {}) {
+         const ref = cachedUsers.get(args.params.userId);
+         if (typeof ref === 'undefined') {
+             return;
+         }
+         const friendLogHistory = {
+             created_at: new Date().toJSON(),
+-            type: 'CancelFriendRequest',
++            type,
+             userId: ref.id,
+             displayName: ref.displayName
+         };
+@@ -136,6 +144,7 @@ export function useUserDialogCommands(
+             return;
+         }
+         D.outgoingRequest = false;
++        D.incomingRequest = false;
+     }
+ 
+     /**
+@@ -385,10 +394,34 @@ export function useUserDialogCommands(
+                 handler: async (userId) => {
+                     const key = getFriendRequest(userId);
+                     if (key === '') {
++                        // No live friendRequest notification. VRChat still lists an ignored (hidden) request
++                        // as pending, so accept that notification when we imported one; otherwise (or if
++                        // that fails) sending a request is treated by VRChat as an accept. Either way the
++                        // discovery was logged as PendingFriendRequestImport on profile open.
++                        const ignoredId = getIgnoredFriendRequest(userId)?.id;
++                        if (ignoredId) {
++                            try {
++                                const args = await notificationRequest.acceptFriendRequestNotification({
++                                    notificationId: ignoredId
++                                });
++                                useNotificationStore().handleNotificationAccept(args);
++                                const D = userDialog.value;
++                                if (D.id === userId) {
++                                    D.isFriend = true;
++                                    D.incomingRequest = false;
++                                }
++                                return;
++                            } catch (err) {
++                                console.error(
++                                    'Accepting ignored friend request failed, sending a request instead',
++                                    err
++                                );
++                            }
++                        }
+                         const args = await friendRequest.sendFriendRequest({
+                             userId
+                         });
+-                        handleSendFriendRequest(args);
++                        handleSendFriendRequest(args, { log: false });
+                     } else {
+                         notificationRequest
+                             .acceptFriendRequestNotification({
+@@ -414,19 +447,33 @@ export function useUserDialogCommands(
+                 }),
+                 handler: async (userId) => {
+                     const key = getFriendRequest(userId);
+-                    if (key === '') {
+-                        const args = await friendRequest.cancelFriendRequest({
+-                            userId
+-                        });
+-                        handleCancelFriendRequest(args);
+-                    } else {
+-                        notificationRequest
+-                            .hideNotification({
++                    // clear the profile's request dot right away, put it back if the API call fails
++                    const D = userDialog.value;
++                    const wasIncoming = D.id === userId && D.incomingRequest;
++                    if (wasIncoming) {
++                        D.incomingRequest = false;
++                    }
++                    try {
++                        if (key === '') {
++                            const ignoredId = getIgnoredFriendRequest(userId)?.id;
++                            const args = await friendRequest.cancelFriendRequest({
++                                userId
++                            });
++                            handleCancelFriendRequest(args, { type: 'PendingFriendRequestDeclined' });
++                            if (ignoredId) {
++                                useNotificationStore().handleNotificationHide(ignoredId);
++                            }
++                        } else {
++                            await notificationRequest.hideNotification({
+                                 notificationId: key
+-                            })
+-                            .then(() => {
+-                                useNotificationStore().handleNotificationHide(key);
+                             });
++                            useNotificationStore().handleNotificationHide(key);
++                        }
++                    } catch (err) {
++                        if (wasIncoming && D.id === userId) {
++                            D.incomingRequest = true;
++                        }
++                        console.error('Declining friend request failed', err);
+                     }
+                 }
+             },
+diff --git a/src/coordinators/friendRelationshipCoordinator.js b/src/coordinators/friendRelationshipCoordinator.js
+index 1310861b68fe12e7d4945f7c5abf07aaa73aef82..8cd9dd5ea9e6b9f71a48804f5600edbc5862b169 100644
+--- a/src/coordinators/friendRelationshipCoordinator.js
++++ b/src/coordinators/friendRelationshipCoordinator.js
+@@ -75,6 +75,88 @@ export function getFriendRequest(userId) {
+     return '';
+ }
+ 
++// Not a tray-dot type: written on profile open, so it never raises the dot. Kept as a constant so trayDot.test.js,
++// which scans this file for inline type literals, does not expect it in the registry.
++const PENDING_IMPORT_TYPE = 'PendingFriendRequestImport';
++
++/**
++ * The ignored (hidden) friend request notification from a user, if one was imported.
++ * VRChat still treats these as pending, so the profile offers Accept for them.
++ *
++ * @param {string} userId
++ * @returns {object | undefined}
++ */
++export function getIgnoredFriendRequest(userId) {
++    const notificationStore = useNotificationStore();
++    const array = notificationStore.notificationTable.data;
++    for (let i = array.length - 1; i >= 0; i--) {
++        if (array[i].type === 'ignoredFriendRequest' && array[i].senderUserId === userId) {
++            return array[i];
++        }
++    }
++    return undefined;
++}
++
++/**
++ * Write a PendingFriendRequestImport friend-log entry for an incoming request that isn't a live
++ * `friendRequest` notification (an ignored one), so a later accept isn't mistaken for a
++ * user-initiated request. Idempotent: an entry with the same sender and received time is never
++ * added twice in memory, and the server's friend-log dedupe (`server/src/feed-dedup.js`) covers the
++ * database across restarts and across the server and every connected client.
++ *
++ * @param {string} userId
++ * @param {string} displayName
++ * @param {string} [createdAt] When VRChat received the request; omit when unknown (logs now, once)
++ */
++export function logPendingFriendRequestImport(userId, displayName, createdAt) {
++    if (!userId) {
++        return;
++    }
++    const friendStore = useFriendStore();
++    if (friendStore.friends.has(userId)) {
++        // already a friend: the request is stale, nothing is pending
++        return;
++    }
++    const { friendLogTable } = storeToRefs(friendStore);
++    const data = friendLogTable.value.data;
++    if (createdAt) {
++        if (data.some((e) => e.userId === userId && e.type === PENDING_IMPORT_TYPE && e.created_at === createdAt)) {
++            return;
++        }
++    } else {
++        for (let i = data.length - 1; i >= 0; i--) {
++            if (data[i].userId === userId) {
++                if (data[i].type === PENDING_IMPORT_TYPE) {
++                    return;
++                }
++                break;
++            }
++        }
++    }
++    const friendLogHistory = {
++        created_at: createdAt || new Date().toJSON(),
++        type: PENDING_IMPORT_TYPE,
++        userId,
++        displayName
++    };
++    data.push(friendLogHistory);
++    database.addFriendLogHistory(friendLogHistory);
++}
++
++/**
++ * Profile-open path: the profile shows a pending incoming request but there is no live
++ * `friendRequest` notification. Uses the imported ignored request's real received time when there is one.
++ *
++ * @param {string} userId
++ * @param {string} displayName
++ */
++export function recordPendingFriendRequestImport(userId, displayName) {
++    if (getFriendRequest(userId) !== '') {
++        return;
++    }
++    logPendingFriendRequestImport(userId, displayName, getIgnoredFriendRequest(userId)?.created_at);
++}
++
+ /**
+  * @param {string} userId
+  */
+diff --git a/src/coordinators/userCoordinator.js b/src/coordinators/userCoordinator.js
+index 46cd98f2e540cac215e0524e98854aade1b13656..774b3fc3e2b8d49ff2779e6447689d617c544eba 100644
+--- a/src/coordinators/userCoordinator.js
++++ b/src/coordinators/userCoordinator.js
+@@ -34,7 +34,7 @@ import {
+ import { runHandleUserUpdateFlow } from './userEventCoordinator';
+ import { runUpdateCurrentUserLocationFlow } from './locationCoordinator';
+ import { runUpdateFriendFlow } from './friendPresenceCoordinator';
+-import { userOnFriend } from './friendRelationshipCoordinator';
++import { recordPendingFriendRequestImport, userOnFriend } from './friendRelationshipCoordinator';
+ import { handleGroupRepresented } from './groupCoordinator';
+ import { useAppearanceSettingsStore } from '../stores/settings/appearance';
+ import { useAuthStore } from '../stores/auth';
+@@ -488,6 +488,7 @@ export function showUserDialog(userId) {
+                     favoriteStore.getCachedFavoritesByObjectId(D.id) || favoriteStore.isInAnyLocalFriendGroup(D.id);
+                 if (D.ref.friendRequestStatus === 'incoming') {
+                     D.incomingRequest = true;
++                    recordPendingFriendRequestImport(D.id, D.ref.displayName);
+                 } else if (D.ref.friendRequestStatus === 'outgoing') {
+                     D.outgoingRequest = true;
+                 }
+diff --git a/src/stores/notification/index.js b/src/stores/notification/index.js
+index 43ff74b1a4ad86b0b6abdf27c6f4918c86da9d71..6f46548232fd1c78e3feae0369d0e730136f2f9b 100644
+--- a/src/stores/notification/index.js
++++ b/src/stores/notification/index.js
+@@ -36,7 +36,7 @@ import { flashWindow } from '../../shared/utils/base/ui';
+ import { useAdvancedSettingsStore } from '../settings/advanced';
+ import { useFavoriteStore } from '../favorite';
+ import { useFriendStore } from '../friend';
+-import { handleFriendAdd } from '../../coordinators/friendRelationshipCoordinator';
++import { handleFriendAdd, logPendingFriendRequestImport } from '../../coordinators/friendRelationshipCoordinator';
+ import { useGameStore } from '../game';
+ import { useGeneralSettingsStore } from '../settings/general';
+ 
+@@ -816,6 +816,8 @@ export const useNotificationStore = defineStore('Notification', () => {
+                             notificationId: json.id
+                         }
+                     });
++                    // still pending on VRChat's side: log when it was received
++                    logPendingFriendRequestImport(json.senderUserId, json.senderUsername, json.created_at);
+                 }
+                 params.offset += 100;
+                 if (args.json.length < 100) {
+diff --git a/src/views/FriendLog/FriendLog.vue b/src/views/FriendLog/FriendLog.vue
+index 23bab372336c3eb2112754ec2762e77c9da8a169..ca84855e92fcc3f910d02902f7865b394e99cead 100644
+--- a/src/views/FriendLog/FriendLog.vue
++++ b/src/views/FriendLog/FriendLog.vue
+@@ -25,6 +25,8 @@
+                                         'Friend',
+                                         'Unfriend',
+                                         'FriendRequest',
++                                        'PendingFriendRequestImport',
++                                        'PendingFriendRequestDeclined',
+                                         'CancelFriendRequest',
+                                         'DisplayName',
+                                         'TrustLevel'

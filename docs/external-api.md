@@ -2,19 +2,17 @@
 
 Persistent, scope-limited API keys let external tools (a stream overlay, a bot,
 a personal site) read from the headless server's local cache. Code:
-`server/src/api-keys.js` (keys), `server/src/public-api-routes.js` (route table + OpenAPI generation), `server/src/public-api.js` (dispatch and the
-public-only listener), tests in `server/test/api-keys.test.js`.
+`server/src/api-keys.ts` (keys), `server/src/public-api-routes.ts` (route table + OpenAPI generation), `server/src/public-api.ts` (dispatch and the
+public-only listener), tests in `server/test/api-keys.test.ts`.
 
 This feature is **off by default** and lives entirely under `server/`, so it
 adds no upstream-merge surface.
 
 ## Enabling
 
-| Variable | Effect |
-|---|---|
-| `VRCX_API_ENABLED=1` | Turns the feature on (`1`/`true`/`yes`/`on`). Without it, `/api/v1/*` and `/api/keys` return 404 like any unknown path, and the public listener never starts. |
-| `VRCX_PUBLIC_API_PORT` | Opens a second listener serving **only** `/api/v1/*` (needs `VRCX_API_ENABLED`; if set without it, a warning is logged and the API stays off). |
-| `VRCX_PUBLIC_API_HOST` | Bind address for that listener, default `0.0.0.0`. |
+- `VRCX_API_ENABLED=1`: turns the feature on (`1`/`true`/`yes`/`on`). Without it, `/api/v1/*` and `/api/keys` return 404 like any unknown path, and the public listener never starts.
+- `VRCX_PUBLIC_API_PORT`: opens a second listener serving **only** `/api/v1/*` (needs `VRCX_API_ENABLED`; set alone, a warning is logged and the API stays off).
+- `VRCX_PUBLIC_API_HOST`: bind address for that listener, default `0.0.0.0`.
 
 The public listener reuses the main listener's TLS cert/key when configured;
 otherwise terminate TLS in a reverse proxy.
@@ -49,28 +47,26 @@ otherwise terminate TLS in a reverse proxy.
 
 ## OpenAPI spec
 
-The routes are a single table in `server/src/public-api-routes.js` (path,
+The routes are a single table in `server/src/public-api-routes.ts` (path,
 scope, parameters, response schema, handler); the server dispatches from it and
 the spec is generated from it, so they cannot describe different things.
 
 - Live: `GET /api/v1/openapi.json` (no key needed; it describes the API but
   exposes no data, and exists only when the API is enabled).
 - Committed: [`docs/openapi.json`](openapi.json). Regenerate with
-  `pnpm run openapi` after changing a route; `server/test/openapi.test.js`
+  `pnpm run openapi` after changing a route; `server/test/openapi.test.ts`
   fails if the committed file is stale, and also checks scopes, `$ref`s and
   that every path is routable.
 
 ## Scopes
 
-| Scope | Unlocks |
-|---|---|
-| `profile:read` | `GET /api/v1/me` |
-| `playtime:read` | `GET /api/v1/time-together`, `POST /api/v1/time-together`, `GET /api/v1/time-together/{userId}` |
-| `users:read` | `GET /api/v1/users?ids=`, `POST /api/v1/users`, `GET /api/v1/users/{userId}` |
-| `friends:read` | `GET /api/v1/friends` |
-| `notes:read` | Adds `note` to user and friend entries; unlocks no route on its own |
+- `profile:read`: `GET /api/v1/me`
+- `playtime:read`: `GET /api/v1/time-together`, `POST /api/v1/time-together`, `GET /api/v1/time-together/{userId}`
+- `users:read`: `GET /api/v1/users?ids=`, `POST /api/v1/users`, `GET /api/v1/users/{userId}`
+- `friends:read`: `GET /api/v1/friends`
+- `notes:read`: adds `note` to user and friend entries; unlocks no route on its own
 
-New endpoint = add its scope to `SCOPES` in `server/src/api-keys.js` if it needs a new one, add a route entry in `public-api-routes.js`, then `pnpm run openapi`.
+New endpoint = add its scope to `SCOPES` in `server/src/api-keys.ts` if it needs a new one, add a route entry in `public-api-routes.js`, then `pnpm run openapi`.
 
 ## Endpoints
 
@@ -86,17 +82,28 @@ server isn't logged in to VRChat.
 
 ### `GET /api/v1/time-together` (`playtime:read`)
 
-*When* you were in the same instance as another player, for mapping onto a
+_When_ you were in the same instance as another player, for mapping onto a
 calendar. One entry per shared stay, newest first:
 
 ```json
-{ "ok": true, "since": "2026-08-07T11:41:25Z", "total": 3, "results": [
-    { "userId": "usr_…", "start": "2026-11-03T11:40:51Z", "end": "2026-11-03T12:30:51Z",
-      "durationMs": 3000000, "otherPlayerCount": 1 } ] }
+{
+  "ok": true,
+  "since": "2026-08-07T11:41:25Z",
+  "total": 3,
+  "results": [
+    {
+      "userId": "usr_…",
+      "start": "2026-11-03T11:40:51Z",
+      "end": "2026-11-03T12:30:51Z",
+      "durationMs": 3000000,
+      "otherPlayerCount": 1
+    }
+  ]
+}
 ```
 
 - **Keyed by user id only.** No names; resolve them with `/api/v1/users`.
-- `otherPlayerCount` is the number of *other* distinct players (not you, not
+- `otherPlayerCount` is the number of _other_ distinct players (not you, not
   `userId`) present at any point during the interval, so `0` is a 1-on-1 and
   larger values are group hangouts.
 - Query: `days` (default and **maximum 90**), `maxOthers` (e.g. `0` for 1-on-1
@@ -142,9 +149,20 @@ Your friend list from the server's in-memory friend store; VRChat is never queri
 (case-insensitive), paginated:
 
 ```json
-{ "ok": true, "total": 212, "results": [
-    { "id": "usr_…", "displayName": "Carol", "state": "online", "status": "join me",
-      "profilePictureUrl": "https://…", "avatarThumbnailUrl": "https://…" } ] }
+{
+  "ok": true,
+  "total": 212,
+  "results": [
+    {
+      "id": "usr_…",
+      "displayName": "Carol",
+      "state": "online",
+      "status": "join me",
+      "profilePictureUrl": "https://…",
+      "avatarThumbnailUrl": "https://…"
+    }
+  ]
+}
 ```
 
 - `state` is `online`, `active` or `offline`; filter with `?state=online,active` (anything else is a `400`).
@@ -157,7 +175,7 @@ Your friend list from the server's in-memory friend store; VRChat is never queri
 
 `/me`, `/users` and `/friends` entries carry `discordId`: the user's Discord user id, or `null`. VRChat only
 returns it for users who linked Discord and allow it to be shown, so many users stay `null`. The server records
-every id it sees in any VRChat response (`server/src/discord-ids.js`) into a server-owned `discord_ids` table
+every id it sees in any VRChat response (`server/src/discord-ids.ts`) into a server-owned `discord_ids` table
 (`user_id`, `discord_id`, `first_seen`, `last_seen`; global, additive, ignored by the desktop app), so the id
 survives restarts and is returned even for users no longer in the cache. A user who later unlinks Discord keeps
 their last known id. Nothing extra is fetched from VRChat.
@@ -182,7 +200,7 @@ when the cache holds none of them (and an id missing from the cache has no data 
 ### One form, embedded everywhere
 
 There is exactly one implementation of the key form: the self-contained page the
-server serves at **`/admin/api-keys`** (`server/src/api-keys-page.js`). The apps
+server serves at **`/admin/api-keys`** (`server/src/api-keys-page.ts`). The apps
 embed it in an iframe instead of reimplementing it, so it always matches the
 server version it manages and there is no second copy to keep in sync.
 
@@ -196,7 +214,7 @@ server version it manages and there is no second copy to keep in sync.
   process), so the framed page runs in **bridge mode** (`?bridge=1`): it sends
   its three operations (`list`/`create`/`revoke`) to its parent with
   `postMessage`, and the app forwards them over its existing authenticated RPC
-  channel (the `apikeys` target in `server/src/rpc.js`). The dialog
+  channel (the `apikeys` target in `server/src/rpc.ts`). The dialog
   (`src/components/HeadlessApiKeysDialog.vue`) only serves messages from its
   own iframe, from the server's origin, for those three methods, and replies to
   that origin only. The page never sees the session token.
@@ -215,8 +233,8 @@ web client needs. The desktop app's `file://` page is a different origin, so
 `src-electron/apiKeysFrame.js` (wired in `main.js`) strips those headers for
 exactly one request shape: that URL, as a sub-frame, on the server the app is
 connected to. The server never allows `file://` or carries an allowed-origins
-list. The directive is *removed*, not set to `*`, because CSP's `*` never
-matches `file:` (found live in Electron). A hostile page framing it gets
+list. The directive is _removed_, not set to `*`, because CSP's `*` never
+matches `file:`. A hostile page framing it gets
 nothing: standalone auth is `SameSite=Strict`, so there is no cookie in that
 context, and the page only talks to its parent.
 
@@ -234,13 +252,11 @@ context, and the page only talks to its parent.
 status dot and the server's host in the status bar, and a popover with the
 server list and the API keys section. Only the backend differs:
 
-| | Desktop (Electron) | Web client |
-|---|---|---|
-| Active server | the paired server, via the main process | the page's own origin |
-| Other servers | paired and stored by the main process, with TOTP pairing, a default (★) and a custom CA cert | links remembered in this browser only (`localStorage` key `vrcx_headless_servers`), added by URL |
-| Choosing one | confirm, then the app restarts against it | confirm, then a **full-page navigation** to that server; its own web client does its own sign-in |
-| Reachability | pushed by the main process | a check on load and when the popover opens, plus the browser's `online`/`offline` events (no polling) |
-| API keys | **Manage API keys** (in-app dialog) and **Open in browser** | **Manage API keys** |
+- **Active server:** desktop, the paired server (via the main process); web, the page's own origin.
+- **Other servers:** desktop, paired and stored by the main process, with TOTP pairing, a default (★) and a custom CA cert; web, links remembered in this browser only (`localStorage` key `vrcx_headless_servers`), added by URL.
+- **Choosing one:** desktop, confirm and the app restarts against it; web, confirm and a **full-page navigation** to that server, whose web client signs in on its own.
+- **Reachability:** desktop, pushed by the main process; web, checked on load and when the popover opens, plus the browser's `online`/`offline` events (no polling).
+- **API keys:** desktop, **Manage API keys** (in-app dialog) and **Open in browser**; web, **Manage API keys**.
 
 The status bar's right-click menu has the same "Headless" visibility toggle on
 both. The remembered links are per browser and never sent to any server.

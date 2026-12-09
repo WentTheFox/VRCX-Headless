@@ -1,0 +1,104 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Let the desktop client run as upstream's local app, with headless
+ mode opt-in
+
+The desktop client used to be headless-only: it refused to load the app without a
+server session and had no local database. Now the default is upstream's desktop
+app (local VRCX.sqlite3 and VRChat session), and talking to a headless server is
+something an advanced user switches to, moving their local database to the server
+once at that point. Without this the fork forces a server on every desktop user.
+
+The edits are hooks into fork modules (desktopMode.js, headlessTransfer.js):
+upstream's SQLite/WebApi Init() are run again in local mode, createWindow waits
+for a server session only in headless mode, and the renderer is told the mode
+(--vrcx-mode, exposed by the preload as vrcxDesktopAgent.mode) so the
+client-desktop dispatchers can choose between upstream's database/config/
+updateLoop modules and the server-backed ones. These can't be aliases: the main
+process decides whether a database exists at all, and the preload is the only
+place a sandboxed renderer can learn the mode synchronously. The preload also exposes
+getLocalUpdateInfo, so local mode (no server to ask) can run the Settings update check
+through the main process.
+
+Patch-Topic: split-seams
+Patch-Name: desktop-opt-in-headless-mode
+---
+ src-electron/main.js    | 20 ++++++++++++++++++--
+ src-electron/preload.js | 11 +++++++++++
+ 2 files changed, 29 insertions(+), 2 deletions(-)
+
+diff --git a/src-electron/main.js b/src-electron/main.js
+index 9ad8c336da2dcd4f4111a8635f21e872cc135ced..61832ac49405edc4592b08c15a4c4e8bca8114a7 100644
+--- a/src-electron/main.js
++++ b/src-electron/main.js
+@@ -211,6 +211,8 @@ interopApi.getDotNetObject('ProgramElectron').Init();
+ // talking to api.vrchat.cloud directly, entirely — both are server-owned
+ // now, exactly like the web client. VRCXStorage (above) is unaffected: it
+ // manages VRCX.json, genuinely machine-local config, a separate concern.
++// Fork: local mode (the default) is upstream's desktop app, so it opens them here as upstream did.
++require('./desktopMode').initLocalNative(interopApi, interopApi.getDotNetObject('VRCXStorage'));
+ interopApi.getDotNetObject('AppApiElectron').Init();
+ interopApi.getDotNetObject('Discord').Init();
+ interopApi.getDotNetObject('LogWatcher').Init();
+@@ -273,6 +275,19 @@ const serverConnection = require('./serverConnection').install({
+     restartApp,
+     callDotNetMethodChecked
+ });
++// Fork: opt-in headless mode (desktopMode.js) and the one-time move of the local database to a server.
++const desktopMode = require('./desktopMode');
++require('./headlessTransfer').install(
++    {
++        getMainWindow: () => mainWindow,
++        getVRCXStorage: () => VRCXStorage,
++        loadRealApp,
++        restartApp,
++        callDotNetMethodChecked,
++        rootDir
++    },
++    serverConnection
++);
+ 
+ /** @type {Electron.CrossProcessExports.BrowserWindow} */
+ let mainWindow = undefined;
+@@ -614,7 +629,8 @@ function createWindow() {
+         title: 'VRCX Headless Desktop',
+         webPreferences: {
+             backgroundThrottling: false,
+-            preload: path.join(__dirname, 'preload.js')
++            preload: path.join(__dirname, 'preload.js'),
++            additionalArguments: desktopMode.rendererArguments(VRCXStorage)
+         }
+     });
+     // The real app's own build/html/index.html (upstream, untouched) still
+@@ -644,7 +660,7 @@ function createWindow() {
+     // single-server key — loadServers() also handles migrating an older
+     // install's VRCX_ServerUrl/VRCX_ServerToken into that list the first
+     // time it runs.
+-    serverConnection.connectDefaultServer().then((connected) => {
++    desktopMode.connectForMode(serverConnection, VRCXStorage).then((connected) => {
+         if (connected) {
+             loadRealApp();
+         } else {
+diff --git a/src-electron/preload.js b/src-electron/preload.js
+index 33f9a5dc2df3284d05a53b95d86738eb2eac99f0..312ad063ad66e1f7d14c2907e467a0a893b5322c 100644
+--- a/src-electron/preload.js
++++ b/src-electron/preload.js
+@@ -44,6 +44,17 @@ contextBridge.exposeInMainWorld('interopApi', {
+ // server — see src-electron/main.js's own doc comment on why (CORS from a
+ // renderer to a remote origin).
+ contextBridge.exposeInMainWorld('vrcxDesktopAgent', {
++    // 'local' (upstream's desktop app) or 'headless' (a server owns the data):
++    // chosen by the main process (desktopMode.js) and fixed for the session.
++    mode: (process.argv.find((arg) => arg.startsWith('--vrcx-mode=')) ?? '').slice('--vrcx-mode='.length) || 'headless',
++    // Local -> headless: send the local database to a server, or join one that already has its data.
++    transferToServer: (url, code) => ipcRenderer.invoke('vrcx-mode-transfer', url, code),
++    useExistingServer: (url, code) => ipcRenderer.invoke('vrcx-mode-use-server', url, code),
++    getTransferState: () => ipcRenderer.invoke('vrcx-transfer-state'),
++    abortTransfer: () => ipcRenderer.invoke('vrcx-transfer-abort'),
++    getLocalUpdateInfo: () => ipcRenderer.invoke('vrcx-local-update-info'),
++    onTransferProgress: (callback) =>
++        registerManagedListener('vrcx-transfer-progress', (_event, state) => callback(state)),
+     connectToServer: (url, code) => ipcRenderer.invoke('vrcx-connect-server', url, code),
+     oidcConfig: (url) => ipcRenderer.invoke('vrcx-oidc-config', url),
+     oidcDeviceStart: (url) => ipcRenderer.invoke('vrcx-oidc-device-start', url),

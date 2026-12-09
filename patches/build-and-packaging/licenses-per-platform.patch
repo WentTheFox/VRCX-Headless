@@ -1,0 +1,80 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Third-party licenses list what each build ships
+
+The license generator writes into the same folder Vite built into
+(build/html-web for PLATFORM=web) and skips the .NET/NuGet scan on the web
+build, which ships none of that code. Without it the web build's license page
+was missing, and listed .NET packages a browser never runs.
+
+The Electron build skips VRCX-Cef.csproj: the fork ships only the Electron
+client and keeps upstream's CefSharp project in the tree unbuilt. When the
+fork deleted that project the scan never saw it; with upstream unmodified in
+the vrcx/ submodule, the desktop notices listed CefSharp, Silk.NET and the UWP
+toolkit, none of which the app ships.
+
+Standalone CLI script, nothing to alias.
+
+Patch-Topic: build-and-packaging
+Patch-Name: licenses-per-platform
+---
+ .../generate-third-party-licenses.js          | 38 ++++++++++++++-----
+ 1 file changed, 28 insertions(+), 10 deletions(-)
+
+diff --git a/build-scripts/generate-third-party-licenses.js b/build-scripts/generate-third-party-licenses.js
+index a0adeb7617ce045498df18faeab5e444b1375fb5..e39fc08848c1657a20e91ee23ad18c45d8d191a3 100644
+--- a/build-scripts/generate-third-party-licenses.js
++++ b/build-scripts/generate-third-party-licenses.js
+@@ -31,8 +31,16 @@ const os = require('os');
+ const path = require('path');
+ 
+ const rootDir = path.join(__dirname, '..');
+-const frontendLicensePath = path.join(rootDir, 'build', 'html', '.vite', 'license.md');
+-const outputDir = path.join(rootDir, 'build', 'html', 'licenses');
++// Mirrors src/vite.config.js's own `isWeb ? '../build/html-web' :
++// '../build/html'` outDir split — vite's `build.license: true` option
++// already writes .vite/license.md into whichever outDir a given build
++// used, so this has to follow it there, not assume the Windows/Electron
++// path unconditionally. The web build's Vite root is VRCX-Headless's
++// client-web/, beside this checkout, so its output is too.
++const isWeb = process.env.PLATFORM === 'web';
++const htmlDir = isWeb ? path.join(rootDir, '..', 'build', 'html-web') : path.join(rootDir, 'build', 'html');
++const frontendLicensePath = path.join(htmlDir, '.vite', 'license.md');
++const outputDir = path.join(htmlDir, 'licenses');
+ const outputManifestPath = path.join(outputDir, 'third-party-licenses.json');
+ const outputNoticePath = path.join(outputDir, 'THIRD_PARTY_NOTICES.txt');
+ const dotnetDir = path.join(rootDir, 'Dotnet');
+@@ -468,14 +476,24 @@ function main() {
+ 
+     const frontendLicenseMarkdown = readFileIfExists(frontendLicensePath) || '';
+     const frontendEntries = parseFrontendLicenses(frontendLicenseMarkdown);
+-    const csprojFiles = fs
+-        .readdirSync(dotnetDir)
+-        .filter((fileName) => fileName.endsWith('.csproj'))
+-        .map((fileName) => path.join(dotnetDir, fileName))
+-        .concat(path.join(dotnetDir, 'DBMerger', 'DBMerger.csproj'))
+-        .filter((filePath, index, filePaths) => filePaths.indexOf(filePath) === index && fs.existsSync(filePath));
+-
+-    const dotnetEntries = enrichDotnetEntries(mergeDotnetEntries(csprojFiles));
++    // The web client ships none of the .NET code these entries describe —
++    // skip scanning Dotnet/** entirely rather than just guarding against
++    // it being absent (e.g. a web-only build context, like
++    // server/Dockerfile's), since including it even when present would be
++    // inaccurate for what actually ships to a browser.
++    const csprojFiles = isWeb
++        ? []
++        : fs
++              .readdirSync(dotnetDir)
++              .filter((fileName) => fileName.endsWith('.csproj'))
++              // The fork ships only the Electron client; the CefSharp one
++              // stays in the tree unbuilt, so its packages are not shipped.
++              .filter((fileName) => fileName !== 'VRCX-Cef.csproj')
++              .map((fileName) => path.join(dotnetDir, fileName))
++              .concat(path.join(dotnetDir, 'DBMerger', 'DBMerger.csproj'))
++              .filter((filePath, index, filePaths) => filePaths.indexOf(filePath) === index && fs.existsSync(filePath));
++
++    const dotnetEntries = isWeb ? [] : enrichDotnetEntries(mergeDotnetEntries(csprojFiles));
+     const manifest = {
+         generatedAt: new Date().toISOString(),
+         noticePath: 'licenses/THIRD_PARTY_NOTICES.txt',

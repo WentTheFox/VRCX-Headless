@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Expose the server's provider sign-in to the desktop login screen
+
+When a server has VRCX_OIDC_* set it replaces the code login, and the
+login screen (overlay/client-desktop/setup.js) has to ask the main
+process whether to show "Sign in with <provider>" and to run the device
+login. The handlers live in the fork's own serverConnection.js; the
+contextBridge is upstream's file, so exposing them to the renderer is
+this three-line edit. Without it an old preload leaves the screen unable
+to sign in at all, so the two ship together.
+
+Patch-Topic: split-seams
+Patch-Name: preload-oidc-sign-in
+---
+ src-electron/preload.js | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/src-electron/preload.js b/src-electron/preload.js
+index e524940b8d86681ed1b3b99bdeb9688e8741cc85..33f9a5dc2df3284d05a53b95d86738eb2eac99f0 100644
+--- a/src-electron/preload.js
++++ b/src-electron/preload.js
+@@ -45,6 +45,9 @@ contextBridge.exposeInMainWorld('interopApi', {
+ // renderer to a remote origin).
+ contextBridge.exposeInMainWorld('vrcxDesktopAgent', {
+     connectToServer: (url, code) => ipcRenderer.invoke('vrcx-connect-server', url, code),
++    oidcConfig: (url) => ipcRenderer.invoke('vrcx-oidc-config', url),
++    oidcDeviceStart: (url) => ipcRenderer.invoke('vrcx-oidc-device-start', url),
++    oidcDevicePoll: (url, deviceCode) => ipcRenderer.invoke('vrcx-oidc-device-poll', url, deviceCode),
+     checkTotpSetupNeeded: (url) => ipcRenderer.invoke('vrcx-totp-setup', url),
+     confirmTotpSetup: (url, secret, code) => ipcRenderer.invoke('vrcx-totp-confirm', url, secret, code),
+     rpc: (target, method, args) => ipcRenderer.invoke('vrcx-rpc', target, method, args),

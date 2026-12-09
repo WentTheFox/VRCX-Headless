@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Let the server connection load the setup screen on logout
+
+Logging out of the active server has to stop the connection and show
+this app's setup page again, which `main.js` already owns
+(`loadServerSetup`). The server connection module gets it through the
+same `install()` object as `loadRealApp`, so it can show the sign-in
+form without duplicating the page path there. Without this line the
+"Log out" control has nowhere to send the app.
+
+Patch-Topic: split-seams
+Patch-Name: desktop-server-logout-wiring
+---
+ src-electron/main.js | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/src-electron/main.js b/src-electron/main.js
+index 61832ac49405edc4592b08c15a4c4e8bca8114a7..e865cc57d1f9940bdcf022385eaf20439aae27c7 100644
+--- a/src-electron/main.js
++++ b/src-electron/main.js
+@@ -272,6 +272,7 @@ const serverConnection = require('./serverConnection').install({
+     getMainWindow: () => mainWindow,
+     getVRCXStorage: () => VRCXStorage,
+     loadRealApp,
++    loadServerSetup,
+     restartApp,
+     callDotNetMethodChecked
+ });

@@ -1,0 +1,90 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Group, world and avatar dialogs clear the previous one
+
+Opening a different group, world or avatar clears the dialog's previous data,
+so a slow or failed load no longer shows the last one's name and banner.
+Refreshing the same entity keeps it on screen.
+
+Patch-Topic: friends-and-users
+Patch-Name: dialog-clears-previous-entity
+---
+ src/coordinators/avatarCoordinator.js | 5 +++++
+ src/coordinators/groupCoordinator.js  | 6 ++++++
+ src/coordinators/worldCoordinator.js  | 6 ++++++
+ src/shared/utils/base/devtool.js      | 4 ++--
+ 4 files changed, 19 insertions(+), 2 deletions(-)
+
+diff --git a/src/coordinators/avatarCoordinator.js b/src/coordinators/avatarCoordinator.js
+index 7c90b5323c4fa3f3eebd1920e80e3d37e635f05b..cc50cedeb41e9ac847ffc80f01d5a2df5f608ec3 100644
+--- a/src/coordinators/avatarCoordinator.js
++++ b/src/coordinators/avatarCoordinator.js
+@@ -117,6 +117,11 @@ export function showAvatarDialog(avatarId, options = {}) {
+         D.ref = ref2;
+         uiStore.setDialogCrumbLabel('avatar', D.id, D.ref?.name || D.id);
+         nextTick(() => (D.loading = false));
++    } else if (D.ref?.id !== avatarId) {
++        // Fork: clear the previous avatar, as showUserDialog does, so an
++        // uncached avatar that is still loading (or fails to load) never
++        // shows the last one's data. A refresh of the same avatar keeps it.
++        D.ref = {};
+     }
+     const loadAvatarRequest = forceRefresh
+         ? avatarRequest.getAvatar({ avatarId }, { force: true })
+diff --git a/src/coordinators/groupCoordinator.js b/src/coordinators/groupCoordinator.js
+index 87891c8d51e968553b70ccd23a48adca7541e5ea..3c5f08792bd00717dbd66943a7e3193484b62d97 100644
+--- a/src/coordinators/groupCoordinator.js
++++ b/src/coordinators/groupCoordinator.js
+@@ -290,6 +290,12 @@ export function showGroupDialog(groupId, options = {}) {
+     }
+     D.loading = true;
+     D.id = groupId;
++    // Fork: clear the previous group, as showUserDialog does, so a group that
++    // is still loading (or fails to load) never shows the last one's data.
++    // A refresh of the same group keeps it.
++    if (D.ref?.id !== groupId) {
++        D.ref = {};
++    }
+     D.inGroup = false;
+     D.ownerDisplayName = '';
+     D.announcement = {};
+diff --git a/src/coordinators/worldCoordinator.js b/src/coordinators/worldCoordinator.js
+index 8e7b503b47d7152d565788de678d4004e5781551..567debda7a9f9f73ffef96b2a7f9470ef49fcc97 100644
+--- a/src/coordinators/worldCoordinator.js
++++ b/src/coordinators/worldCoordinator.js
+@@ -64,6 +64,12 @@ export function showWorldDialog(tag, shortName = null, options = {}) {
+     }
+     L.shortName = shortName;
+     D.id = L.worldId;
++    // Fork: clear the previous world, as showUserDialog does, so a world that
++    // is still loading (or fails to load) never shows the last one's data.
++    // A refresh of the same world keeps it.
++    if (D.ref?.id !== L.worldId) {
++        D.ref = {};
++    }
+     D.$location = L;
+     D.loading = true;
+     D.inCache = false;
+diff --git a/src/shared/utils/base/devtool.js b/src/shared/utils/base/devtool.js
+index f89f7f272932bc3b79d91ac4cb6abb2148137f11..dcd341f28993725d3c2381ffedade07911ac42b5 100644
+--- a/src/shared/utils/base/devtool.js
++++ b/src/shared/utils/base/devtool.js
+@@ -17,7 +17,7 @@ async function getBundleLocation(input) {
+     let variant = '';
+     if (assetUrl) {
+         // continue
+-    } else if (avatarStore.avatarDialog.visible && avatarStore.avatarDialog.ref.unityPackages.length > 0) {
++    } else if (avatarStore.avatarDialog.visible && avatarStore.avatarDialog.ref.unityPackages?.length > 0) {
+         unityPackages = avatarStore.avatarDialog.ref.unityPackages;
+         for (let i = unityPackages.length - 1; i > -1; i--) {
+             unityPackage = unityPackages[i];
+@@ -37,7 +37,7 @@ async function getBundleLocation(input) {
+         }
+     } else if (avatarStore.avatarDialog.visible && avatarStore.avatarDialog.ref.assetUrl) {
+         assetUrl = avatarStore.avatarDialog.ref.assetUrl;
+-    } else if (worldStore.worldDialog.visible && worldStore.worldDialog.ref.unityPackages.length > 0) {
++    } else if (worldStore.worldDialog.visible && worldStore.worldDialog.ref.unityPackages?.length > 0) {
+         unityPackages = worldStore.worldDialog.ref.unityPackages;
+         for (let i = unityPackages.length - 1; i > -1; i--) {
+             unityPackage = unityPackages[i];

@@ -2,8 +2,7 @@
 #
 # The "Protect default branch" ruleset on `main` requires a code owner review,
 # so this makes that rule effective: a pull request from anyone else needs
-# @WentTheFox's approval before it can merge. It also keeps that true if write
-# access is ever granted again — the collaborators' role alone is what limits
-# merging today (merging requires write, and only the owner has it).
-*
-@WentTheFox
+# @WentTheFox's approval before it can merge. Once approved, anyone with write
+# access can merge it. The owner/pattern pair must stay on one line: a pattern
+# on a line of its own has no owner, and GitHub reports no error for it.
+* @WentTheFox

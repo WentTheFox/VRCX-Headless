@@ -1,32 +1,45 @@
-# Build context for server/Dockerfile is the repo root. The final image only
-# needs server/**, src/** and Version, but the web-client build stage (see
-# the Dockerfile) also needs client-web/**, client-desktop/**, build-scripts/
-# (pnpm run build:licenses), images/ (a few onboarding components import the
-# VRCX logo from here), and the root package.json/pnpm-lock.yaml/
-# pnpm-workspace.yaml — everything below this comment is either desktop-only
-# (src-electron, Installer, Dotnet) or build tooling neither stage needs,
-# that would otherwise be uploaded to the daemon on every build.
+# Build context for server/Dockerfile is the repo root, with vrcx/ prepared
+# (`pnpm run vrcx:apply`: upstream plus the fork's patches and overlay). The
+# final image only needs server/**, vrcx/src/** and vrcx/Version, but the
+# web-client build stage (see the Dockerfile) also needs client-web/**,
+# client-desktop/**, vrcx/build-scripts/ (the license manifest),
+# vrcx/images/ (a few onboarding components import the VRCX logo from
+# there), and the root package.json/pnpm-lock.yaml/pnpm-workspace.yaml plus
+# vrcx/package.json — everything below this comment is either desktop-only
+# (src-electron, Installer, Dotnet), already applied into vrcx/ (patches,
+# overlay) or build tooling neither stage needs, that would otherwise be
+# uploaded to the daemon on every build.
 .git
 .github
-node_modules
+# Every level: server/ is a pnpm workspace package, so a checkout that ran
+# pnpm install has a server/node_modules of symlinks into the root store,
+# which `COPY server ./server` would otherwise carry into the image.
+**/node_modules
 build
 coverage
 
-Dotnet
-src-electron
-Installer
-README
+vrcx/.git
+vrcx/Dotnet
+vrcx/src-electron
+vrcx/Installer
+vrcx/README
+vrcx/build
+vrcx/dist
+patches
+overlay
+tests
 *.md
-# The Change Log dialog imports the fork changelog with `?raw`, so the web
-# build stage needs this one markdown file even though the rest are junk to
-# both stages.
+# The Change Log dialog imports the fork and upstream changelogs with `?raw`,
+# so the web build stage needs these two markdown files even though the rest
+# are junk to both stages.
 !CHANGELOG.md
+!UPSTREAM_CHANGELOG.md
 
 .vscode
 .idea
 *.log
 
-# NOTE: `src/**` is deliberately kept whole. It is tempting to drop
+# NOTE: `vrcx/src/**` is deliberately kept whole. It is tempting to drop
 # src/components and src/views since the server renders nothing, but
 # src/stores/gameLog/index.js imports a pure helper from
 # src/views/GameLog/sessions/buildGameLogSessions.js, and future upstream

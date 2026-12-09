@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Expose logging out of a server and signing back in to it
+
+Logging out has to keep the server entry (URL, label, default) and only
+drop its token, so the status bar needs a way to sign out of the active
+server and, later, to open the setup page on that entry's sign-in form.
+The handlers live in the fork's own serverConnection.js; the
+contextBridge is upstream's file, so exposing them to the renderer is
+this three-line edit. Without it the "Log out" and "Sign in" controls
+have no IPC channel to call.
+
+Patch-Topic: split-seams
+Patch-Name: preload-server-logout
+---
+ src-electron/preload.js | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/src-electron/preload.js b/src-electron/preload.js
+index 25b1dfea298b1abe49a0dd44b888324a33fdd15c..81299d36ba0313668909594bbc5b7122c6ac372d 100644
+--- a/src-electron/preload.js
++++ b/src-electron/preload.js
+@@ -72,6 +72,9 @@ contextBridge.exposeInMainWorld('vrcxDesktopAgent', {
+     listServers: () => ipcRenderer.invoke('vrcx-list-servers'),
+     switchServer: (url) => ipcRenderer.invoke('vrcx-switch-server', url),
+     removeServer: (url) => ipcRenderer.invoke('vrcx-remove-server', url),
++    logoutServer: (url) => ipcRenderer.invoke('vrcx-logout-server', url),
++    signInServer: (url) => ipcRenderer.invoke('vrcx-sign-in-server', url),
++    takeSignInUrl: () => ipcRenderer.invoke('vrcx-take-sign-in-url'),
+     setDefaultServer: (url) => ipcRenderer.invoke('vrcx-set-default-server', url),
+     getServerStatus: () => ipcRenderer.invoke('vrcx-get-server-status'),
+     onServerStatusChanged: (callback) =>

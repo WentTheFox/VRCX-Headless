@@ -1,179 +1,69 @@
 # Building the desktop client
 
-The Electron desktop client (`client-desktop/**` + `src-electron/**`) never
-opens `VRCX.sqlite3` or talks to VRChat directly — see
-[`CLAUDE.md`](../CLAUDE.md)'s phase 5 write-up. It always connects to a
-`serve` instance running elsewhere (Docker, another machine, or the same box
-run manually — see [`server/README.md`](../server/README.md)). There is no
-CI pipeline for this build yet (see "Not covered here" below), so this is
-the manual sequence that produces one, traced from the upstream CI workflow
-this fork hasn't adapted.
+The Electron desktop client (`client-desktop/**` + `vrcx/src-electron/**`, with the fork's patches) never opens `VRCX.sqlite3` or talks to VRChat's API itself: it always connects to a `serve` instance running elsewhere ([`server/README.md`](../server/README.md)). Releases are built by CI ([`docs/release.md`](../docs/release.md)); this is the manual sequence.
 
 ## Prerequisites
 
-- .NET 10 SDK (`dotnet --version`)
-- Node ≥ 24.15, `pnpm install --frozen-lockfile` already run at the repo root
+- .NET 10 SDK
+- Node ≥ 24.15, with `pnpm run vrcx:apply` and then `pnpm install --frozen-lockfile` run at the repo root (README's "Building from source")
 
 ## 1. Build the .NET side
 
-This compiles `AppApiElectron`/`Discord`/`LogWatcher`/`AssetBundleManager`/
-`AppApiVrElectron` — the real native-capability bindings phase 5 left
-untouched (only `SQLite`/`WebApi` were dropped). Output goes to
-`build/Electron/<rid>/` (e.g. `build/Electron/linux-x64/`), which the next
-step expects to already be there. One project covers every OS/arch; the RID
-picks the target.
+Compiles the native bindings (`AppApiElectron`, `Discord`, `LogWatcher`, `AssetBundleManager`, `AppApiVrElectron`) into `vrcx/build/Electron/<rid>/`. One project covers every OS and arch; the RID picks the target (`linux-x64`, `linux-arm64`, `win-x64`, `win-arm64`).
 
 ```bash
-# x64
-dotnet build 'Dotnet/VRCX-Electron.csproj' -p:Configuration=Release -p:WarningLevel=0 -p:Platform=x64 -t:"Restore;Clean;Build" -m -r linux-x64
-
-# arm64, instead
-dotnet build 'Dotnet/VRCX-Electron.csproj' -p:Configuration=Release -p:WarningLevel=0 -p:Platform=arm64 -t:"Restore;Clean;Build" -m -r linux-arm64
+dotnet build 'vrcx/Dotnet/VRCX-Electron.csproj' -p:Configuration=Release -p:WarningLevel=0 -p:Platform=x64 -t:"Restore;Clean;Build" -m -r linux-x64
 ```
 
-## 2. Build the Vue app and package the Electron app
+## 2. Build the Vue app and package
 
 ```bash
-pnpm run prod-linux      # -> build/html (the real, unmodified Vue app, PLATFORM=linux)
-pnpm run build-electron  # x64: downloads a self-contained .NET runtime, then electron-builder
-# or, for arm64:
-pnpm run build-electron-arm64
+pnpm run prod-linux            # vrcx/build/html; "linux" means the Electron build, on every OS
+pnpm run build-electron        # x64; or build-electron-arm64
 ```
 
-`build-electron`/`build-electron-arm64` also run
-`src-electron/download-dotnet-runtime.js`, which needs network access —
-it's a separate download from the `dotnet build` step above, not something
-that step already produced. The result is an AppImage under `build/`
-(`VRCX_<version>_x64.AppImage` or the arm64 equivalent).
+`build-electron` first downloads a self-contained .NET runtime (needs network), then runs electron-builder. Output in `vrcx/build/`: an AppImage on Linux, an NSIS installer plus `win-unpacked/` on Windows. For a quick unpackaged run: `pnpm run start-electron` after `prod-linux`.
 
-## Windows
+The `PLATFORM=linux`/`LINUX` naming is upstream's and means "Electron", not the host OS; see `AGENTS.md` §1 for what each OS supports.
 
-The `PLATFORM=linux` build flag is historical, not descriptive — it means
-"the Electron client," as opposed to `PLATFORM=windows`'s **CefSharp**
-client, not "runs only on Linux." The Electron shell and its headless-server
-connection code are plain cross-platform Node/Chromium and run on Windows
-the same way. Live-verified on Windows (2026-08-17): server connection
-(including importing a self-signed CA cert from the connection screen, for
-a server with an OS-trusted-but-not-Node-trusted cert — see `CLAUDE.md`'s
-`vrcx-import-ca-cert` note if you hit `fetch failed` on a self-hosted
-server), VRChat autodetect/launch, the `/api/stream` pipeline relay, and
-local-machine polling (game running, SteamVR, GameLog tailing) all work —
-see `CLAUDE.md`'s "Desktop client OS support" table (§1) for exactly which
-native capabilities are and aren't OS-branched yet.
+## Local and headless mode
 
-Steps 1–2 above are unchanged on Windows (`dotnet build` needs no
-Windows-specific flags; `pnpm run prod-linux` still means "build for the
-Electron client," not "for Linux"). Both the raw run and the packaged
-installer are verified:
+The desktop client has two modes, kept in `VRCX.json` as `VRCX_DesktopMode`:
 
-```powershell
-pnpm run prod-linux
-& .\node_modules\.bin\electron.exe .          # raw, unpacked run
-pnpm run build-electron                        # packaged NSIS installer
-& .\build\win-unpacked\VRCX.exe               # smoke-test the packaged app directly, same as CI does for the AppImage
-```
+- **`local`** (the default for a new install): upstream's desktop app. `VRCX.sqlite3` and the VRChat login live on this machine. The status bar shows **Local**, which opens the way to the other mode.
+- **`headless`**: a headless server owns both and this client relays to it (everything below). An install that already had a server stays in this mode.
 
-`package.json`'s electron-builder config has no explicit `win` block (only
-`linux`/`mac`) — turns out electron-builder's own built-in Windows defaults
-(NSIS installer) are enough as-is, confirmed live (2026-08-17):
-`build-electron` produced `build\VRCX Setup <version>.exe` and
-`build\win-unpacked\VRCX.exe` unmodified, and the unpacked app launched
-cleanly and picked up an already-paired session straight into the real app,
-same as every other verified pass this session. `download-dotnet-runtime.js`
-deliberately skips bundling a self-contained .NET runtime on Windows (it
-only handles the `.tar.gz` distribution, not the Windows `.zip` one) — the
-target machine needs .NET 10 installed already, same requirement `main.js`'s
-own startup check already enforces.
+The status bar's **Local** entry offers **Move my data to a server** (sends a snapshot of this database to the server, which replaces its own data after a backup, then the app reopens as its client) and **Use a server that already has my data** (connect only; nothing is sent). Both ask for the server URL and a current 6-digit code, and the server must already have TOTP set up. The local database is never changed or deleted. There is no way back in the UI yet. See [`server/README.md`](../server/README.md#importing-a-desktop-database) for what the server does with it.
 
-Not yet done: an actual install-and-launch pass through the NSIS installer
-itself (only the unpacked output has been smoke-tested), and no CI coverage
-— `.github/workflows/client-desktop.yaml` still only builds/tests the Linux
-AppImage.
+## First run (headless mode)
 
-## First run
-
-There is no bundled server and no same-origin default — phase 5's "always
-external" decision, made deliberately so the desktop client never manages a
-server's lifecycle. The AppImage's first launch (or any launch without a
-still-valid stored session) opens `client-desktop/setup.html` instead of the
-real app. A stored session survives a `serve` restart on its own now, and
-every successful launch rotates it into a fresh one with a full new expiry
-(`/api/session/refresh`) — so this screen only reappears once the token is
-genuinely gone: never paired, explicitly logged out, or not reopened for
-longer than its 180-day window.
+There is no bundled server. Without a valid stored session the client opens its setup page (`overlay/client-desktop/setup.html`):
 
 1. Enter the URL of a running `serve` instance.
-2. If that server has never been paired with a TOTP secret yet, this page
-   shows the same one-shot QR-code enrollment flow the web client's login
-   gate uses (`client-web/bootstrap.js`) — scan it, confirm a code, and
-   you're connected immediately. If it's already enrolled, just enter the
-   current 6-digit code instead.
+2. Enter the current 6-digit TOTP code, or, if the server has never been enrolled, scan the QR code shown and confirm a code (the server side: `server/README.md`'s "TOTP setup").
 
-See `server/README.md`'s "TOTP setup" section for the server side of this
-same flow, including how to reset it if you're locked out.
+Sessions survive `serve` restarts and are refreshed at every launch, so this screen returns only if you were never paired, logged out, or didn't open the app for 180 days.
 
-If more than one server is already known (this screen doubles as the
-post-boot-failure landing page when the *default* one couldn't be reached —
-see "Troubleshooting" below if that keeps happening), clicking any entry
-tries to reconnect with its already-stored session token first — no code
-needed unless that token has actually expired or been revoked. Each
-non-default entry also has its own **Set default** action, so switching
-which server this client connects to on its next cold boot doesn't require
-successfully connecting to it right now.
+When several servers are known, the screen lists them all: clicking one reuses its stored session, and **Set default** chooses which one the next launch connects to. A self-signed server certificate can be imported from this screen.
 
 ## Troubleshooting (Linux)
 
-**The app crashes immediately, or the taskbar icon appears and disappears with no window ever showing up.** Two distinct, confirmed causes:
+**Opens to the setup screen although it was paired.** The _default_ server (★) is probably the unreachable one, e.g. an old test server. Pick another entry, and use **Set default**.
 
-- **A GPU/Vulkan driver crash.** Some Linux graphics stacks crash Chromium's GPU process outright — under Wayland this shows as `'--ozone-platform=wayland' is not compatible with Vulkan` followed by repeated `GPU process launch failed` and a fatal `GPU process isn't usable. Goodbye.`; under X11 (e.g. after adding `--x11`) it can instead show as `GPU process exited unexpectedly` with a SIGSEGV. Run the AppImage from a terminal to see which one you're hitting. The fix is `--disable-gpu`, added either to the launch command directly or to your `.desktop` file's `Exec=` line (see below) — this forces software rendering and reliably avoids both crash modes. It's **not** applied by default: it's a driver-specific problem this fork has no way to detect, and forcing it on everyone would cost every working-GPU user their hardware acceleration for nothing.
-- **A stale FUSE mount from a previous instance that was force-killed.** If a running instance is ever terminated with `kill -9` instead of a normal quit, the AppImage's FUSE mount can be left in a broken "Transport endpoint is not connected" state — every later launch (including a plain double-click) then fails silently, with nothing in any log. Check with `mount | grep AppImage`; a stale entry shows up there even though nothing is actually running. `fusermount -u <mount path>` (or `umount -l` as a fallback if that reports "not mounted") clears it — a normal, ungraceful `kill` (`SIGTERM`, not `-9`) doesn't have this problem, since the AppImage runtime gets a chance to unmount on its way out.
+**Crashes at launch, or the taskbar icon appears and vanishes.** Run the AppImage from a terminal:
 
-**A custom CA cert is imported (`vrcx-import-ca-cert`, for a self-signed `serve` instance) and the app intermittently produces no window and no logs at all on launch.** The self-relaunch that sets `NODE_EXTRA_CA_CERTS` for the imported cert (`customCaCertPath`'s own doc comment in `src-electron/main.js`) is known to be unreliable specifically in a *packaged* AppImage build — confirmed reproducible every time on at least one real machine, despite the identical code working fine in an unpackaged dev run; the packaged-vs-dev discrepancy itself hasn't been root-caused. A fresh install's `.desktop` file (or one refreshed by a later app launch, since this runs on every startup) now bakes the env var directly into `Exec=` instead, so that relaunch never has to fire for a desktop-icon launch — the self-relaunch itself is left in place as a fallback for any other launch path (a terminal, a file manager, `--startup`). An install whose `.desktop` file predates this fix can apply it by hand:
+- **GPU/Vulkan driver crash** (`'--ozone-platform=wayland' is not compatible with Vulkan` … `GPU process isn't usable. Goodbye.`, or a SIGSEGV of the GPU process under X11): launch with `--disable-gpu`, on the command line or in the `.desktop` file's `Exec=` line. It isn't the default because it costs working GPUs their acceleration.
+- **Stale FUSE mount** after a `kill -9`: every launch fails silently. `mount | grep AppImage` shows it; clear it with `fusermount -u <mount path>` (or `umount -l`). A normal `kill` doesn't cause this.
+
+**No window and no logs at all, with a custom CA certificate imported.** The self-relaunch that sets `NODE_EXTRA_CA_CERTS` is unreliable in packaged AppImages, so the app writes the variable into the `.desktop` file's `Exec=` line at every start. If you launch some other way, set it yourself:
 
 ```
 Exec=env NODE_EXTRA_CA_CERTS=<path-to-custom-ca.pem> <path-to-AppImage> --ozone-platform-hint=auto
 ```
 
-(`custom-ca.pem` lives at `~/.config/VRCX/custom-ca.pem`; the `.desktop` file itself is normally at `~/.local/share/applications/VRCX-Headless.desktop`.) Combine with `--disable-gpu` too if you're also hitting the GPU crash above.
-
-**The client opens straight to the setup/pairing screen instead of connecting, even though it was already paired with a server.** Usually means the *default* server (marked ★ in `VRCX_Servers`, e.g. left over from a local dev/test server that's since been shut down) is what's actually unreachable, not that pairing was ever lost — a `serve` restart alone doesn't require re-pairing (see "First run" above). This screen lists every known server, not just the default, and clicking one reuses its own stored token rather than demanding a fresh code; use each entry's **Set default** action to stop the dead one from being tried first on the next cold boot.
+The certificate is at `~/.config/VRCX/custom-ca.pem`; the `.desktop` file is normally `~/.local/share/applications/VRCX-Headless.desktop`.
 
 ## CI
 
-`.github/workflows/client-desktop.yaml` automates the sequence above on
-every push/PR touching `client-desktop/**`, `src-electron/**`, `Dotnet/**`,
-or `src/**`: builds the .NET side, the Vue app, and the AppImage, then boots
-it under `xvfb-run` (via `--appimage-extract-and-run`, since FUSE isn't
-guaranteed present) to confirm it doesn't crash on launch, and uploads the
-AppImage as a workflow artifact. Deliberately narrower than
-`.github/workflows/github_actions.yml` (upstream's own Windows/CefSharp +
-Azure-signing release pipeline, untouched): x64 only, no code signing, no
-publish step — this exists to catch build breaks early, not to ship
-releases.
-
-## CI (release)
-
-`.github/workflows/desktop-release.yaml` is the actual release path, separate
-from the build-verification CI above: triggered by the same `v*` tag push
-that cuts a Docker release (CLAUDE.md's "Cutting a release"), it builds
-Windows and Linux (x64+arm64), self-
-signs the Windows artifacts with the cert from
-`build-scripts/generate-self-signed-certs.sh`, and attaches everything to a
-published GitHub Release — see docs/release.md for the full details. Windows
-signing is confirmed actually working (`signtool.exe` verified signing the
-real installer), and the Linux/Windows build mechanics are proven repeatable.
-There is no macOS build (dropped 2026-11-04: the runner never got dispatched
-reliably).
-
-## Not covered here
-
-- **Shrinking the bundled `.NET`/`node-api-dotnet` footprint.** Still fully
-  justified as of phase 5 — `AppApiElectron`/`Discord`/`LogWatcher`/
-  `AssetBundleManager`/`AppApiVrElectron` are all real, in-process .NET
-  objects the renderer calls directly; only `SQLite`/`WebApi` were dropped.
-- **A visible Discord Rich Presence end to end.** The agent-channel
-  mechanism itself is live-verified (see `CLAUDE.md`'s phase 5 write-up) —
-  real agent connection, real `Discord.SetActive` round-trip, no errors.
-  What's unconfirmed is the actual presence display, which needs the
-  account in a live VRChat world instance, not something a build/CI pass
-  can produce on its own.
+- `.github/workflows/client-desktop.yaml` (pushes and PRs touching client code): builds the .NET side, the Vue app and the x64 AppImage, boots it under `xvfb-run` to check it starts, uploads it as an artifact, and builds both client bundles on Windows too. No signing, no publishing.
+- `.github/workflows/desktop-release.yaml`: the release build, on a release tag ([`docs/release.md`](../docs/release.md)).

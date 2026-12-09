@@ -1,7 +1,8 @@
 name: CI
+# Started from upstream's ci.yaml (which runs in vrcx/'s own repository, not
+# here) and now the fork's: every job runs against vrcx/ as prepared by
+# .github/actions/prepare-vrcx (upstream at the pin, plus patches/ and overlay/).
 on:
-  # Fork change: upstream leaves this disabled, but this fork carries a large
-  # refactor that must survive every upstream merge, so PR checks are required.
   pull_request:
     branches:
       - main
@@ -14,25 +15,25 @@ permissions:
   contents: read
 
 jobs:
-  lint_js:
-    name: Lint JS (Oxlint)
+  # The patch queue is canonical: the pin is an unmodified upstream commit,
+  # every patch applies in series order, and re-exporting the result gives
+  # patches/ back byte for byte (scripts/vrcx-patches.mts check).
+  patch_queue:
+    name: Patch queue (vrcx:check)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/prepare-vrcx
         with:
-          fetch-depth: 0
-      - uses: oxc-project/oxlint-action@d77e44ee001f4d94c4191fdb03af8be0c98f3d35 # v2.0.1
-        with:
-          config: oxlint.config.mts
-        continue-on-error: true
+          full-history: true
+      - run: node scripts/vrcx-patches.mts check
 
   format_js:
     name: Format JS (Oxfmt)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          fetch-depth: 0
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
@@ -41,13 +42,28 @@ jobs:
       - uses: ./.github/actions/install-deps
       - run: pnpm run format:check
 
+  # The fork's own code (server/, client-web/, client-desktop/, scripts/) is
+  # TypeScript, run by Node's type stripping and bundled by Vite. This is the
+  # only place the types are checked: nothing emits JS from them.
+  typecheck:
+    name: Typecheck (tsc)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: ./.github/actions/install-deps
+      - run: pnpm run typecheck
+
   test_js:
+    # The main ruleset requires this name; the suite now runs in vrcx/.
     name: Root tests (Vitest)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          fetch-depth: 0
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
@@ -57,7 +73,7 @@ jobs:
       - run: pnpm test
 
   # Fork-only: runs the generated apply-update.vbs under real wscript.exe/WMI against dummy executables
-  # (server/test/windows-update-script.test.js). The same tests skip on Linux, where server-docker.yaml runs
+  # (server/test/windows-update-script.test.ts). The same tests skip on Linux, where server-docker.yaml runs
   # the rest of the server suite, so this is the only place the Windows update chain is actually exercised.
   test_windows_update:
     name: Windows update script (Vitest)
@@ -73,11 +89,11 @@ jobs:
       - uses: ./.github/actions/install-deps
       - name: Run the update script tests
         shell: bash
-        run: pnpm exec vitest run --config server/vitest.config.js windows-update-script --reporter=default --reporter=json --outputFile.json=update-test.json
+        run: pnpm exec vitest run --config server/vitest.config.ts windows-update-script --reporter=default --reporter=json --outputFile.json=update-test.json
       # A skipped describe is a green run, so assert the real-wscript half actually executed and passed.
       - name: Check the real-wscript tests ran
         shell: bash
-        run: node server/scripts/check-update-tests.js update-test.json
+        run: node server/scripts/check-update-tests.ts update-test.json
 
   format_c_sharp:
     name: Format C# (dotnet format)
@@ -85,16 +101,19 @@ jobs:
     continue-on-error: true
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          fetch-depth: 0
+      - uses: ./.github/actions/prepare-vrcx
       - name: Setup .NET 10
         uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: '10.0.x'
       - name: Run Dotnet format
+        # Whitespace only on the fork's C# files and the upstream files a
+        # patch modifies; upstream ships its own files unformatted
+        # (scripts/dotnet-format.mts). The CefSharp project in vrcx/ is
+        # upstream's and unused, so style is checked on the Electron one.
         run: |
-          dotnet format whitespace --no-restore --verify-no-changes
-          dotnet format style --no-restore --verify-no-changes
+          node scripts/dotnet-format.mts --check --touched
+          dotnet format style vrcx/Dotnet/VRCX-Electron.csproj --verify-no-changes
 
   # Compiles the shipped .NET side (the Electron sidecar) on every PR and push,
   # so a C# error surfaces here instead of when a release tag is built by
@@ -117,13 +136,14 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/prepare-vrcx
       - name: Setup .NET 10
         uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: '10.0.x'
       - name: Build the Electron .NET project
         timeout-minutes: 10
-        run: dotnet build Dotnet/VRCX-Electron.csproj -p:Configuration=Release -p:WarningLevel=0 -p:Platform=x64 -p:PlatformTarget=x64 -p:RestorePackagesConfig=true -t:"Restore;Clean;Build" -m -r ${{ matrix.rid }}
+        run: dotnet build vrcx/Dotnet/VRCX-Electron.csproj -p:Configuration=Release -p:WarningLevel=0 -p:Platform=x64 -p:PlatformTarget=x64 -p:RestorePackagesConfig=true -t:"Restore;Clean;Build" -m -r ${{ matrix.rid }}
       # Fork-only: tests/dotnet covers the Windows registry/explorer/clipboard code, the Windows overlay
       # frame conversion and the system monitor counters. The Windows leg runs the registry tests against a
       # scratch key; the Linux leg skips those and runs the portable ones.
