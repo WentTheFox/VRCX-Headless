@@ -148,7 +148,7 @@ async function main() {
     const { mountHeadlessApp } = await import('../src/app.ts');
     const handle = await openDatabase({ databasePath: replayPath, create: false });
     await migrate(handle, { userId: user });
-    installWebApi(handle, { userAgent: buildUserAgent(readVersion()) });
+    await installWebApi(handle, { userAgent: buildUserAgent(readVersion()) });
     const { AppDebug } = await import('../../vrcx/src/services/appConfig.js');
     AppDebug.endpointDomain = fake.apiBase;
     AppDebug.websocketDomain = fake.wsBase;
