@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 /**
- * Fails if a file under tests/fixtures/ looks like it holds a real person's data: a `usr_` id that is not one the
- * anonymiser makes, or a join or leave line naming someone other than `Player NNN`. Recorded logs go through
- * scripts/anonymise-vrchat-log.mts first; this catches one that skipped it, or a hand edit.
+ * Fails if a file under tests/fixtures/ looks like it holds a real person's data: an id the anonymiser did not make
+ * (`usr_`, `wrld_` and the other prefixed ids, or an old 10-character user id), a player name other than `Player NNN`
+ * where a line names a player (joins and leaves, sign-in, avatar switches and the rest the anonymiser knows), or a
+ * user folder in a path other than `user`. Recorded logs go through scripts/anonymise-vrchat-log.mts first; this
+ * catches one that skipped it, or a hand edit. It checks with the anonymiser's own patterns.
  *
  * Usage: `node scripts/check-fixtures.mts [dir]` (default tests/fixtures)
  */
@@ -10,25 +12,51 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { FAKE_ID_PREFIX } from './anonymise-vrchat-log.mts';
+import {
+    FAKE_ID_PREFIX,
+    FAKE_LEGACY_ID,
+    FAKE_USER_FOLDERS,
+    ID,
+    LEGACY_ID_PLACES,
+    NAMED,
+    USER_FOLDERS
+} from './anonymise-vrchat-log.mts';
 
-const USER_ID = /usr_[0-9A-Za-z-]+/g;
-const FAKE_USER_ID = new RegExp(`^usr_${FAKE_ID_PREFIX}[0-9a-f]{12}$`);
-const JOIN_OR_LEAVE = /\] OnPlayer(?:Joined|Left) (.+?)(?: \(usr_[^)]*\))?$/;
-const FAKE_NAME = /^Player \d{3,}$/;
+const FAKE_ID = new RegExp(`^[a-z]+_${FAKE_ID_PREFIX}[0-9a-f]{12}$`);
+const FAKE_PLAYER = /^Player \d{3,}$/;
 
 /** Problems in one file's text, as `line N: ...`. */
 export function findProblems(text: string): string[] {
     const problems = [];
     text.split(/\r?\n/).forEach((line, index) => {
-        for (const [id] of line.matchAll(USER_ID)) {
-            if (!FAKE_USER_ID.test(id)) {
-                problems.push(`line ${index + 1}: user id ${id} is not an anonymised one`);
+        const at = `line ${index + 1}:`;
+        for (const [id] of line.matchAll(ID)) {
+            if (!FAKE_ID.test(id)) {
+                problems.push(`${at} id ${id} is not an anonymised one`);
             }
         }
-        const name = JOIN_OR_LEAVE.exec(line)?.[1];
-        if (name !== undefined && !FAKE_NAME.test(name)) {
-            problems.push(`line ${index + 1}: display name "${name}" is not of the form "Player NNN"`);
+        for (const place of LEGACY_ID_PLACES) {
+            for (const match of line.matchAll(place)) {
+                if (!FAKE_LEGACY_ID.test(match[2])) {
+                    problems.push(`${at} old-style user id ${match[2]} is not an anonymised one`);
+                }
+            }
+        }
+        for (const { pattern, kinds } of NAMED) {
+            const match = pattern.exec(line);
+            kinds.forEach((kind, group) => {
+                const name = match?.[group + 1];
+                if (kind === 'player' && name !== undefined && !FAKE_PLAYER.test(name)) {
+                    problems.push(`${at} display name "${name}" is not of the form "Player NNN"`);
+                }
+            });
+        }
+        for (const folder of USER_FOLDERS) {
+            for (const match of line.matchAll(folder)) {
+                if (!FAKE_USER_FOLDERS.has(match[2])) {
+                    problems.push(`${at} user folder "${match[2]}" in a path`);
+                }
+            }
         }
     });
     return problems;

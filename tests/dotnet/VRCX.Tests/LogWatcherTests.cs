@@ -104,8 +104,12 @@ namespace VRCX.Tests
             Assert.Equal(live.Select(item => JsonSerializer.Serialize(item)), queued);
         }
 
+        /// <summary>
+        /// What the desktop reader does to replay from a cursor: SetDateTill(), Reset(), then drain Get(), which runs
+        /// the pass itself. The replay is a first pass again, so nothing reaches the live queue.
+        /// </summary>
         [Fact]
-        public void Reset_replays_from_SetDateTill()
+        public void Get_after_Reset_replays_only_the_lines_after_SetDateTill()
         {
             var now = DateTime.Now;
             var log = new StringBuilder();
@@ -113,18 +117,16 @@ namespace VRCX.Tests
                 log.Append(LogLine(now.AddMinutes(-50 + i * 10), $"[Behaviour] OnPlayerJoined Player 00{i}"));
             File.WriteAllText(Path.Combine(_logDirectory, "output_log_reset.txt"), log.ToString());
 
-            StartWithThread(now.AddMinutes(-60).ToString("o", CultureInfo.InvariantCulture));
-            // The thread reads the file at once, then sleeps a second: drain while it sleeps.
-            Thread.Sleep(1500);
+            StartWithoutThread(now.AddMinutes(-60).ToString("o", CultureInfo.InvariantCulture));
             Assert.Equal(4, Drain().Count);
 
             // Between the second line (-30 min) and the third (-20 min).
             _watcher.SetDateTill(now.AddMinutes(-25).ToString("o", CultureInfo.InvariantCulture));
             _watcher.Reset();
-            Thread.Sleep(2500);
 
             var replayed = Drain().Select(item => item[3]);
             Assert.Equal(new[] { "Player 003", "Player 004" }, replayed);
+            Assert.Empty(_watcher.GetLogLines());
         }
 
         [Fact]

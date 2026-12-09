@@ -6,6 +6,8 @@ Nothing here may hold a real person's data. `node scripts/check-fixtures.mts` fa
 
 ## The files
 
+All three logs are synthetic, written by hand to LogWatcher's line formats. Recorded, anonymised logs from the owner's own play are still to come; until they arrive, nothing here has been checked against what VRChat writes today.
+
 | File                                 | What it is                                                                                                                                          |
 | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `output_log_2026-02-14_19-58-02.txt` | Synthetic. A VR evening: three worlds, joins and leaves, avatar changes, two videos, a portal, a screenshot, a string download, a clean quit. CRLF. |

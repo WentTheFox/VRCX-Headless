@@ -90,6 +90,66 @@ describe('anonymise-vrchat-log', () => {
         expect(kept).not.toContain('Night Owl');
     });
 
+    it('never replaces a name inside the prefix, a tag or wording LogWatcher parses', () => {
+        const raw = [
+            line('20:00:00', '[Behaviour] OnPlayerJoined Video (usr_4f76a584-9d4b-46f6-8209-8305eb683661)'),
+            line('20:00:01', '[Behaviour] OnPlayerJoined Joining (usr_032383a7-748c-4fb2-94e4-bcb928e5de6b)'),
+            line('20:00:02', "[Video Playback] Attempting to resolve URL 'https://www.youtube.com/watch?v=x'"),
+            line('20:00:03', '[Behaviour] Joining wrld_4432ea9b-729c-46e3-8eaf-846aa0a37fdd:1~region(eu)'),
+            line('20:00:04', '[UdonBehaviour] Video says hi to Joining')
+        ].join('\n');
+        const out = anonymiseLog(raw, { key: KEY }).split('\n');
+        expect(out[0]).toMatch(/OnPlayerJoined Player 001 \(usr_/);
+        expect(out[2]).toBe(line('20:00:02', "[Video Playback] Attempting to resolve URL 'https://www.youtube.com/'"));
+        expect(out[3]).toMatch(/\] Joining wrld_00000000-0000-4000-8000-[0-9a-f]{12}:1~region\(eu\)$/);
+        expect(out[4]).toBe(line('20:00:04', '[UdonBehaviour] Player 001 says hi to Player 002'));
+    });
+
+    it('replaces Wine and Unix home folders, microphones, notification details, old ids, IPv6 and prnt_ ids', () => {
+        const raw = [
+            line('20:00:00', '[VRC Camera] Took screenshot to: Z:\\home\\alice\\Pictures\\VRChat\\a.png'),
+            line('20:00:01', 'Loading /home/alice/.steam/config.vdf'),
+            line('20:00:02', "[Always] uSpeak: SetInputDevice 0 (2 total) 'Alice AirPods'"),
+            line('20:00:03', "[Always] uSpeak: SetInputDevice by name 'Alice AirPods' (2 total)"),
+            line(
+                '20:00:04',
+                '[API] Received Notification: <Notification from username:Night Owl, sender user id:8JoV9XEdpo to of ' +
+                    'type: invite, id: not_3a8f66eb-613c-4351-bee3-9980e6b5652c, created at: x, details: ' +
+                    '{{worldId=wrld_4432ea9b-729c-46e3-8eaf-846aa0a37fdd:1~private(8JoV9XEdpo), worldName=Cozy Treehouse, ' +
+                    'inviteMessage=meet me, at the door}}, type:invite, m seen:False, message: "hi Alice">'
+            ),
+            line('20:00:05', '[Behaviour] OnPlayerJoined Night Owl (8JoV9XEdpo)'),
+            line('20:00:06', 'Connected to 2001:4860:4860::8888 and fe80::1ff:fe23:4567:890a'),
+            line('20:00:07', 'Loaded prnt_4f76a584-9d4b-46f6-8209-8305eb683661')
+        ].join('\n');
+        const anonymised = anonymiseLog(raw, { key: KEY });
+        for (const secret of [
+            'alice',
+            'Alice',
+            '8JoV9XEdpo',
+            'Cozy Treehouse',
+            'meet me',
+            'at the door',
+            'Night Owl',
+            '4860',
+            'fe80',
+            'prnt_4f76'
+        ]) {
+            expect(anonymised).not.toContain(secret);
+        }
+        const out = anonymised.split('\n');
+        expect(out[0]).toContain('Z:\\home\\user\\Pictures');
+        expect(out[1]).toContain('/home/user/.steam');
+        expect(out[2]).toContain("'Microphone 001'");
+        expect(out[3]).toContain("'Microphone 001'");
+        expect(out[4]).toMatch(/worldName=World 001, inviteMessage=message\}\}/);
+        expect(out[4]).toMatch(/~private\(0000[0-9a-f]{6}\)/);
+        expect(out[4]).toContain('message: "message">');
+        expect(out[5]).toMatch(/OnPlayerJoined Player 001 \(0000[0-9a-f]{6}\)$/);
+        expect(out[6]).toBe(line('20:00:06', 'Connected to 2001:db8::1 and 2001:db8::1'));
+        expect(findProblems(anonymised)).toEqual([]);
+    });
+
     it('uses a new key each run, so fakes cannot be matched across files', () => {
         const id = /usr_00000000-0000-4000-8000-[0-9a-f]{12}/;
         expect(anonymiseLog(RAW).match(id)[0]).not.toBe(anonymiseLog(RAW).match(id)[0]);
@@ -131,8 +191,24 @@ describe('the anonymiser and fixture check on disk', () => {
         writeFileSync(join(dir, 'with-id.txt'), fixture.replace('usr_00000000-0000-4000-8000-000000000002', REAL_ID));
         const errors = [];
         expect(checkMain([dir], { log: () => {}, error: (e) => errors.push(e) })).toBe(1);
-        expect(errors[0]).toContain(`user id ${REAL_ID}`);
+        expect(errors[0]).toContain(`id ${REAL_ID} is not an anonymised one`);
 
+        expect(
+            findProblems(
+                [
+                    line('20:00:00', 'User Authenticated: Night Owl (8JoV9XEdpo)'),
+                    line('20:00:01', '[Behaviour] Switching Night Owl to avatar Avatar 001'),
+                    line('20:00:02', '[Behaviour] Initialized PlayerAPI "Night Owl" is local'),
+                    line('20:00:03', 'Saved C:\\Users\\Tea\\a.png')
+                ].join('\n')
+            )
+        ).toEqual([
+            'line 1: old-style user id 8JoV9XEdpo is not an anonymised one',
+            'line 1: display name "Night Owl" is not of the form "Player NNN"',
+            'line 2: display name "Night Owl" is not of the form "Player NNN"',
+            'line 3: display name "Night Owl" is not of the form "Player NNN"',
+            'line 4: user folder "Tea" in a path'
+        ]);
         expect(findProblems(line('20:00:00', '[Behaviour] OnPlayerLeft Night Owl'))).toEqual([
             'line 1: display name "Night Owl" is not of the form "Player NNN"'
         ]);
