@@ -92,8 +92,11 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - name: Run Dotnet format
+        # Fork: whitespace only on the C# files the fork added or modified;
+        # upstream ships its own files unformatted (scripts/dotnet-format.mjs).
         run: |
-          dotnet format whitespace --no-restore --verify-no-changes
+          git fetch --no-tags https://github.com/vrcx-team/VRCX.git master
+          node scripts/dotnet-format.mjs --check --touched --upstream=FETCH_HEAD
           dotnet format style --no-restore --verify-no-changes
 
   # Compiles the shipped .NET side (the Electron sidecar) on every PR and push,

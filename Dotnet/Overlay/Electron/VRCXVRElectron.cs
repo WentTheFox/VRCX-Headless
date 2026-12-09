@@ -104,11 +104,13 @@ namespace VRCX
             _overlayMMF?.Dispose();
             _overlayMMF = null;
 
-            if (!OperatingSystem.IsWindows())
+            if (OperatingSystem.IsWindows())
             {
+                return;
+            }
+
             GLContextX11.Cleanup();
             GLContextWayland.Cleanup();
-        }
         }
 
         public override void Restart()
@@ -176,6 +178,20 @@ namespace VRCX
         private void UpgradeDevice()
         {
 
+        }
+
+        /// <summary>
+        /// Opens the overlay frame file Electron writes to. Windows frames arrive in-process instead (FrameMailbox).
+        /// </summary>
+        private void OpenOverlayFrameFile()
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                return;
+            }
+
+            _overlayMMF = MemoryMappedFile.CreateFromFile(OVERLAY_SHM_PATH, FileMode.Open, null, SHARED_FRAME_SIZE + 1);
+            _overlayAccessor = _overlayMMF.CreateViewAccessor();
         }
 
         /// <summary>
@@ -741,12 +757,8 @@ namespace VRCX
                         return err;
                     }
 
-                    if (!OperatingSystem.IsWindows()) // Windows frames arrive in-process (FrameMailbox)
-                    {
-                    _overlayMMF = MemoryMappedFile.CreateFromFile(OVERLAY_SHM_PATH, FileMode.Open, null, SHARED_FRAME_SIZE + 1);
-                    _overlayAccessor = _overlayMMF.CreateViewAccessor();
+                    OpenOverlayFrameFile();
                 }
-            }
             }
 
             if (overlayIndex != OpenVR.k_unTrackedDeviceIndexInvalid)
@@ -904,12 +916,8 @@ namespace VRCX
                         return err;
                     }
 
-                    if (!OperatingSystem.IsWindows()) // Windows frames arrive in-process (FrameMailbox)
-                    {
-                    _overlayMMF = MemoryMappedFile.CreateFromFile(OVERLAY_SHM_PATH, FileMode.Open, null, SHARED_FRAME_SIZE + 1);
-                    _overlayAccessor = _overlayMMF.CreateViewAccessor();
+                    OpenOverlayFrameFile();
                 }
-            }
             }
 
             if (!dashboardVisible)
