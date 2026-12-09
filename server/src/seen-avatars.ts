@@ -134,6 +134,7 @@ export async function backfill(userPrefix: string) {
         const batch: Map<string, Record<string, any>> = new Map();
         let lastId = cursor;
         let count = 0;
+        // oxlint-disable-next-line eslint/no-await-in-loop -- batches run in turn so the server stays responsive
         await sqliteService.execute(
             (row) => {
                 const [id, createdAt, ownerId, avatarName, imageUrl, thumbnailImageUrl] = row;
@@ -181,15 +182,18 @@ export async function backfill(userPrefix: string) {
                 entry.first ?? now,
                 entry.last ?? now
             ]);
+            // oxlint-disable-next-line eslint/no-await-in-loop -- batches run in turn so the server stays responsive
             await sqliteService.executeNonQuery(UPSERT_BATCH, { '@rows': JSON.stringify(rows) });
         }
         cursor = lastId;
         scanned += count;
+        // oxlint-disable-next-line eslint/no-await-in-loop -- batches run in turn so the server stays responsive
         await sqliteService.executeNonQuery(
             'INSERT INTO seen_avatars_meta (key, value) VALUES (@key, @value) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
             { '@key': BACKFILL_KEY, '@value': String(cursor) }
         );
         // A real yield: timers and sockets get a turn before the next batch.
+        // oxlint-disable-next-line eslint/no-await-in-loop -- yields between batches
         await new Promise((resolve) => setImmediate(resolve));
     }
     if (scanned > 0) {
@@ -230,23 +234,26 @@ export function installSeenAvatars(database: Record<string, Function>, dbVars: {
         return row;
     };
 
-    database.getSeenAvatarsByOwner = async function getSeenAvatarsByOwner(ownerId) {
-        const rows = [];
-        await sqliteService.execute(
-            (row) => {
-                rows.push({
-                    ownerId: row[0],
-                    fileId: row[1],
-                    name: row[2],
-                    imageUrl: row[3],
-                    thumbnailImageUrl: row[4],
-                    firstSeen: row[5],
-                    lastSeen: row[6]
-                });
-            },
-            'SELECT owner_id, file_id, avatar_name, image_url, thumbnail_image_url, first_seen, last_seen FROM seen_avatars WHERE owner_id = @owner_id ORDER BY last_seen DESC',
-            { '@owner_id': ownerId }
-        );
-        return rows;
-    };
+    database.getSeenAvatarsByOwner = getSeenAvatarsByOwner;
+}
+
+/** The read the client calls over RPC. */
+async function getSeenAvatarsByOwner(ownerId) {
+    const rows = [];
+    await sqliteService.execute(
+        (row) => {
+            rows.push({
+                ownerId: row[0],
+                fileId: row[1],
+                name: row[2],
+                imageUrl: row[3],
+                thumbnailImageUrl: row[4],
+                firstSeen: row[5],
+                lastSeen: row[6]
+            });
+        },
+        'SELECT owner_id, file_id, avatar_name, image_url, thumbnail_image_url, first_seen, last_seen FROM seen_avatars WHERE owner_id = @owner_id ORDER BY last_seen DESC',
+        { '@owner_id': ownerId }
+    );
+    return rows;
 }

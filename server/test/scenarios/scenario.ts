@@ -39,17 +39,11 @@ export function scenarioMode(row: ScenarioRow, run: ScenarioRun): ScenarioMode {
  * @param timeoutMs Defaults to the integration config's test timeout
  */
 export function scenario(id: ScenarioId, title: string, body: () => Promise<void> | void, timeoutMs?: number) {
-    const row = SCENARIOS[id] as ScenarioRow | undefined;
+    const row: ScenarioRow = SCENARIOS[id];
     if (!row) {
         throw new Error(`${id} has no row in status.ts`);
     }
     const name = `${id}: ${title}`;
-    const mode = scenarioMode(row, scenarioRun());
-    if (mode === 'skip') {
-        test.skip(name, body);
-    } else if (mode === 'fails') {
-        test.fails(name, body, timeoutMs);
-    } else {
-        test(name, body, timeoutMs);
-    }
+    const register = { skip: test.skip, fails: test.fails, run: test }[scenarioMode(row, scenarioRun())];
+    register(name, body, timeoutMs);
 }

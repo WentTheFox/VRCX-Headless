@@ -171,6 +171,11 @@ function stampPath() {
     return resolve(sub, sg(['rev-parse', '--git-path', 'vrcx-headless-applied']));
 }
 
+/** The order `sort()` gives strings by default, written out. */
+function byCodeUnits(a: string, b: string) {
+    return a < b ? -1 : a > b ? 1 : 0;
+}
+
 /** A hash of everything `apply` builds from. */
 function inputsHash(pinSha) {
     const h = createHash('sha256');
@@ -178,10 +183,10 @@ function inputsHash(pinSha) {
     // Only what apply reads: the series and the patches, not README.md.
     for (const f of walk(patchesDir)
         .filter((p) => p.endsWith('.patch') || p === seriesFile)
-        .sort()) {
+        .toSorted(byCodeUnits)) {
         h.update(`patch ${toPosix(relative(patchesDir, f))}\n`).update(readFileSync(f));
     }
-    for (const f of overlayFiles().sort()) {
+    for (const f of overlayFiles().toSorted(byCodeUnits)) {
         h.update(`overlay ${f}\n`).update(readFileSync(join(overlayDir, f)));
     }
     return h.digest('hex');

@@ -343,10 +343,10 @@ function pullEntry(pull: {
 }
 
 /**
- * @param path E.g. `commits/<hash>/pulls`
+ * @param endpoint E.g. `commits/<hash>/pulls`
  */
-async function githubGet(github: { repo: string; token: string }, path: string): Promise<any> {
-    const response = await fetch(`https://api.github.com/repos/${github.repo}/${path}`, {
+async function githubGet(github: { repo: string; token: string }, endpoint: string): Promise<any> {
+    const response = await fetch(`https://api.github.com/repos/${github.repo}/${endpoint}`, {
         headers: {
             accept: 'application/vnd.github+json',
             authorization: `Bearer ${github.token}`,
@@ -614,12 +614,14 @@ export async function planRelease({
         if (level === 'none') {
             continue;
         }
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one GitHub request at a time, within its rate limit
         let pr = github ? await fetchPullRequest(github, hash) : null;
         if (github && pr === null) {
             // GitHub has no merged PR for this commit. A PR closed before its
             // merge still has one named by the merge commit that landed it.
             const number = mergePullRequestNumber(hash, to);
             if (number !== null) {
+                // oxlint-disable-next-line eslint/no-await-in-loop -- one GitHub request at a time, within its rate limit
                 pr = await fetchPullRequestByNumber(github, number, pullCache);
             }
         }
@@ -794,12 +796,10 @@ export async function main(argv = process.argv.slice(2)) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-    main()
-        .then((code) => {
-            process.exitCode = code;
-        })
-        .catch((err) => {
-            process.stderr.write(`${err.message}\n`);
-            process.exitCode = 1;
-        });
+    try {
+        process.exitCode = await main();
+    } catch (err) {
+        process.stderr.write(`${err.message}\n`);
+        process.exitCode = 1;
+    }
 }

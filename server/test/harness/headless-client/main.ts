@@ -77,10 +77,7 @@ function installPage() {
     class PageWebSocket extends NativeWebSocket {
         constructor(input: string | URL, protocols?: string | string[]) {
             const url = new URL(input, page);
-            super(
-                url,
-                isSameOrigin(url) ? ({ protocols, headers: pageHeaders('GET', true) } as any) : (protocols as any)
-            );
+            super(url, isSameOrigin(url) ? ({ protocols, headers: pageHeaders('GET', true) } as any) : protocols);
         }
     }
     globalThis.window.WebSocket = PageWebSocket;
@@ -126,17 +123,19 @@ async function answer({ op, args }: ClientRequest): Promise<unknown> {
         const [store, action, actionArgs = []] = args as [string, string, unknown[]];
         return stores[store][action](...actionArgs);
     }
-    throw new Error(`Unknown request ${op}`);
+    throw new Error(`Unknown request ${String(op)}`);
 }
 
-process.on('message', async (message: ClientRequest) => {
+async function reply(message: ClientRequest) {
     try {
         const result = encodeRpcValue(await answer(message));
         process.send({ id: message.id, ok: true, result });
     } catch (err) {
         process.send({ id: message.id, ok: false, error: err instanceof Error ? err.message : String(err) });
     }
-});
+}
+
+process.on('message', (message: ClientRequest) => void reply(message));
 
 process.send({ ready: true });
 void stores.auth.autoLoginAfterMounted();

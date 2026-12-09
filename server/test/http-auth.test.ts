@@ -264,9 +264,11 @@ describe('refreshing a session', () => {
         const logout = () => destroySession(handle, old).then(() => null);
         const refresh = () => refreshSession(handle, old);
         const results = await Promise.all(logoutFirst ? [logout(), refresh()] : [refresh(), logout()]);
-        const issued = results.find((token) => typeof token === 'string');
-        if (issued) {
-            expect(await validateSession(handle, issued)).toBe(false);
+        // A refresh that wins the race issues one token, which must not survive the logout.
+        const issued = results.filter((token) => typeof token === 'string');
+        expect(issued).toHaveLength(logoutFirst ? 0 : 1);
+        for (const token of issued) {
+            expect(await validateSession(handle, token)).toBe(false);
         }
         expect(await validateSession(handle, old)).toBe(false);
         expect(await refreshSession(handle, old)).toBeNull();

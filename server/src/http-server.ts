@@ -560,7 +560,7 @@ export async function createHttpServer(handle: import('./db.ts').DatabaseHandle,
             );
         }
     };
-    if (ready) {
+    if (ready !== null) {
         // The database may not be open yet; check once it is.
         ready.then(warnIfNoTotp, () => {});
     } else {
@@ -600,12 +600,12 @@ export async function createHttpServer(handle: import('./db.ts').DatabaseHandle,
     // on the socket, so the client's own timeout is the only limit.
     // Revoked sessions are loaded before anything is let through, so a token
     // revoked before a restart is never accepted after it.
-    const gate: Promise<void> | null = ready ? ready.then(() => loadRevokedSessions(handle)) : null;
-    if (!gate) {
+    const gate: Promise<void> | null = ready !== null ? ready.then(() => loadRevokedSessions(handle)) : null;
+    if (gate === null) {
         await loadRevokedSessions(handle);
     }
-    let gateState: 'pending' | 'ready' | 'failed' = gate ? 'pending' : 'ready';
-    if (gate) {
+    let gateState: 'pending' | 'ready' | 'failed' = gate !== null ? 'pending' : 'ready';
+    if (gate !== null) {
         gate.then(
             () => {
                 gateState = 'ready';

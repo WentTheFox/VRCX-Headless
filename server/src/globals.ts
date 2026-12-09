@@ -166,7 +166,7 @@ export function installWebSocketUserAgentPolyfill() {
         }
     }
     (UserAgentWebSocket as any).__vrcxUserAgentPatched = true;
-    globalThis.WebSocket = UserAgentWebSocket as any;
+    globalThis.WebSocket = UserAgentWebSocket;
 }
 
 /**
@@ -392,6 +392,7 @@ function createAgentAwarePolyfill(
                         // are on `updateLoop`'s poll path and would
                         // otherwise spam the log every cycle.
                         log.debug(`${className}.${prop} suppressed (no desktop agent connected)`, { args });
+                        return undefined;
                     };
                     cache.set(prop, fn);
                 }

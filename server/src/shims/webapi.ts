@@ -380,6 +380,7 @@ export class WebApiShim {
                 requestHeaders.Cookie = cookieHeader;
             }
 
+            // oxlint-disable-next-line eslint/no-await-in-loop -- redirects are followed one hop at a time
             const response = await fetch(url, {
                 method,
                 headers: requestHeaders,
@@ -409,6 +410,7 @@ export class WebApiShim {
                 continue;
             }
 
+            // oxlint-disable-next-line eslint/no-await-in-loop -- redirects are followed one hop at a time
             return { result: await this.#readBody(response), finalUrl: url, stayedOnOrigin, sessionNotSent };
         }
     }

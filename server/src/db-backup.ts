@@ -294,7 +294,7 @@ export const BACKUP_ANCHOR_AGE_MS = 24 * 60 * 60 * 1000;
 function rotateBackups(directory: string, keep: number, now: Date) {
     const names = readdirSync(directory)
         .filter((name) => BACKUP_MAIN.test(name))
-        .sort();
+        .toSorted();
     const kept: Set<string> = new Set();
     if (keep >= 2 && names.length > keep) {
         const cutoff = now.getTime() - BACKUP_ANCHOR_AGE_MS;
