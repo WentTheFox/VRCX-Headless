@@ -792,12 +792,16 @@ async function main() {
             }));
             assertUpdateRepoEnv();
             const host = process.env.VRCX_SERVER_HOST || '0.0.0.0';
-            const port = Number(process.env.VRCX_SERVER_PORT) || 9000;
+            // 0 asks for any free port, so only an unset, blank or unreadable value means the default.
+            const configuredPort = Number(process.env.VRCX_SERVER_PORT?.trim() || Number.NaN);
+            const requestedPort = Number.isNaN(configuredPort) ? 9000 : configuredPort;
 
             await new Promise<void>((resolve, reject) => {
                 server.once('error', reject);
-                server.listen(port, host, () => resolve());
+                server.listen(requestedPort, host, () => resolve());
             });
+            const address = server.address();
+            const port = typeof address === 'object' && address !== null ? address.port : requestedPort;
             console.log(
                 `Listening on ${useHttps ? 'https' : 'http'}://${host}:${port}; requests wait for the database.`
             );
