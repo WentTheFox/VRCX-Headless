@@ -37,7 +37,15 @@ const suites = [
         name: 'server',
         cwd: '.',
         config: 'server/vitest.config.js',
-        include: ['server/src/**/*.js', 'server/scripts/**/*.js', 'client-web/**/*.js', 'client-desktop/**/*.js'],
+        include: [
+            'server/src/**/*.js',
+            'server/scripts/**/*.js',
+            'client-web/**/*.js',
+            'client-desktop/**/*.js',
+            // Its fork branches (WEB, Electron) are compiled out of the root
+            // suite, which defines WINDOWS as true: server/test/interop-api.test.js.
+            'vrcx/src/plugins/interopApi.js'
+        ],
         thresholds: { lines: 56, statements: 55, branches: 57, functions: 49 }
     }
 ];

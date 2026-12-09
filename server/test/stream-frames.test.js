@@ -11,9 +11,17 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { INTERNAL_FRAME_TYPES, isInternalFrame } from '../../client-web/shims/stream-frames.js';
+import {
+    GROUP_INSTANCES_TYPE,
+    INTERNAL_FRAME_TYPES,
+    isInternalFrame,
+    tapInternalFrame
+} from '../../client-web/shims/stream-frames.js';
+
+const groupCoordinator = vi.hoisted(() => ({ handleGroupUserInstances: vi.fn() }));
+vi.mock('../../vrcx/src/coordinators/groupCoordinator.js', () => groupCoordinator);
 
 const repoRoot = resolve(import.meta.dirname, '..', '..');
 const read = (relative) => readFileSync(join(repoRoot, relative), 'utf8');
@@ -53,6 +61,24 @@ describe('stream frames', () => {
         expect(read('client-web/bootstrap.js')).toContain('tapInternalFrame');
         expect(read('client-web/bootstrap.js')).toContain('isInternalFrame');
         expect(read('client-desktop/shims/pipeline-relay.js')).toContain('tapInternalFrame');
+    });
+});
+
+describe('group instances frame', () => {
+    it('hands the relayed group instances to the group coordinator', async () => {
+        const content = { instances: [{ instanceId: 'wrld_1:123' }] };
+        expect(tapInternalFrame(JSON.stringify({ type: GROUP_INSTANCES_TYPE, content: JSON.stringify(content) }))).toBe(
+            true
+        );
+        await vi.waitFor(() =>
+            expect(groupCoordinator.handleGroupUserInstances).toHaveBeenCalledWith({ json: content })
+        );
+    });
+
+    it('drops a frame whose content is not JSON', () => {
+        groupCoordinator.handleGroupUserInstances.mockClear();
+        expect(tapInternalFrame(JSON.stringify({ type: GROUP_INSTANCES_TYPE, content: '{not json' }))).toBe(true);
+        expect(groupCoordinator.handleGroupUserInstances).not.toHaveBeenCalled();
     });
 });
 
