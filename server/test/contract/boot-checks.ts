@@ -1,0 +1,155 @@
+/**
+ * The checks the boot test applies to a recorded `serve` boot, as pure
+ * functions over its log and module record, so each can be tested on a
+ * fixture. Each returns the problems it found, and throws when its input
+ * is empty: a check over nothing would pass whatever the server did.
+ */
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { packageOf, isBareSpecifier, type ModuleRecord } from '../harness/one-copy.ts';
+import { expectFound } from './scan.ts';
+
+/** Log lines that mean a module failed to load, or a promise failed with no one listening. */
+const BOOT_FAILURES: { what: string; pattern: RegExp }[] = [
+    { what: 'a missing module', pattern: /ERR_MODULE_NOT_FOUND|Cannot find (module|package)/ },
+    { what: 'a missing export', pattern: /does not provide an export named/ },
+    { what: 'an unhandled rejection', pattern: /Unhandled rejection/ },
+    { what: 'an uncaught exception', pattern: /Uncaught exception|uncaughtException/i }
+];
+
+/**
+ * A request the harness refused because it left loopback. Upstream's
+ * `vrcStatus` store fetches status.vrchat.com at boot without a catch, and
+ * the server logs the refusal as an unhandled rejection; with a network it
+ * succeeds.
+ */
+const REFUSED_OFF_LOOPBACK = /Unhandled rejection .*fetch failed .*(Proxy response \(403\)|ECONNREFUSED [\d.]+:9\b)/;
+
+/**
+ * Lines of a boot's output that show a module failing to load, or an
+ * unhandled rejection or exception.
+ *
+ * @param refusedOffLoopback How many requests the harness refused for leaving loopback (`fake.offLoopback`): up to that
+ *   many unhandled rejections from a refused fetch are the harness's doing, not the server's
+ */
+export function bootLogProblems(logs: string, refusedOffLoopback: number): string[] {
+    const lines = expectFound(
+        logs.split('\n').filter((line) => line.trim() !== ''),
+        'lines in the boot log'
+    );
+    if (!lines.some((line) => line.includes('Serving on '))) {
+        return ['The boot log has no "Serving on" line'];
+    }
+    const problems: string[] = [];
+    let refused = 0;
+    for (const line of lines) {
+        if (REFUSED_OFF_LOOPBACK.test(line) && refused < refusedOffLoopback) {
+            refused++;
+            continue;
+        }
+        const failure = BOOT_FAILURES.find(({ pattern }) => pattern.test(line));
+        if (failure) {
+            problems.push(`${failure.what}: ${line.trim()}`);
+        }
+    }
+    return problems;
+}
+
+/** The one module under `views/` the store graph needs: a pure function (AGENTS.md, "The store graph"). */
+const ALLOWED_VIEW_MODULES = ['views/GameLog/sessions/buildGameLogSessions.js'];
+
+/**
+ * Loaded modules under upstream's `components/` or `views/`. Loading one
+ * means a store reached the view tree, which pulls in hundreds of `.vue`
+ * files the server cannot run; the aliases in `server/aliases.ts` exist to
+ * cut those edges.
+ *
+ * @param upstreamSrc `vrcx/src` as an absolute path
+ */
+export function viewModuleProblems(records: ModuleRecord[], upstreamSrc: string): string[] {
+    const upstream = expectFound(
+        records.flatMap(({ url }) => {
+            if (!url.startsWith('file:')) {
+                return [];
+            }
+            const relative = path.relative(upstreamSrc, fileURLToPath(url)).split(path.sep).join('/');
+            return relative.startsWith('..') || path.isAbsolute(relative) ? [] : [relative];
+        }),
+        'loaded modules under vrcx/src'
+    );
+    const problems = new Set<string>();
+    for (const relative of upstream) {
+        if (/^(components|views)\//.test(relative) && !ALLOWED_VIEW_MODULES.includes(relative)) {
+            problems.add(`loaded vrcx/src/${relative}`);
+        }
+    }
+    return [...problems].sort();
+}
+
+export type LockfileImporter = { dependencies?: Record<string, { specifier: string; version: string }> };
+
+/** A lockfile version without its peer suffix: `3.5.46(typescript@6.0.3)` is `3.5.46`. */
+export function lockedVersion(version: string): string {
+    const at = version.indexOf('(');
+    return at === -1 ? version : version.slice(0, at);
+}
+
+function installedVersion(dir: string): string | undefined {
+    try {
+        return JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8')).version;
+    } catch {
+        return undefined;
+    }
+}
+
+/**
+ * Bare imports from the server's or upstream's own code (outside
+ * `node_modules`) that resolved to a package `server/package.json` does not
+ * declare, or to a version other than the one the lockfile pins for the
+ * server. The image installs only what the server declares, at the
+ * lockfile's versions, so either would differ between a developer's boot
+ * and the image's.
+ *
+ * @param [readVersion] Reads a package directory's version (a seam for tests)
+ */
+export function dependencyProblems(
+    records: ModuleRecord[],
+    serverManifest: { dependencies?: Record<string, string> },
+    serverImporter: LockfileImporter,
+    readVersion: (dir: string) => string | undefined = installedVersion
+): string[] {
+    const imported = new Map<string, { dir: string; from: string }>();
+    for (const { specifier, parentURL, url } of records) {
+        if (!parentURL?.startsWith('file:') || !url.startsWith('file:') || !isBareSpecifier(specifier)) {
+            continue;
+        }
+        const parentFile = fileURLToPath(parentURL);
+        const pkg = packageOf(fileURLToPath(url));
+        // From inside node_modules, or an alias to a shim: not the server's to declare.
+        if (packageOf(parentFile) || !pkg) {
+            continue;
+        }
+        imported.set(pkg.name, { dir: pkg.dir, from: parentFile });
+    }
+    expectFound([...imported.keys()], 'bare imports of packages from the server or upstream');
+
+    const declared = serverManifest.dependencies ?? {};
+    const locked = serverImporter.dependencies ?? {};
+    const problems: string[] = [];
+    for (const [name, { dir, from }] of [...imported].sort(([a], [b]) => a.localeCompare(b))) {
+        if (!(name in declared)) {
+            problems.push(`${name} is imported by ${from} but not declared in server/package.json`);
+            continue;
+        }
+        const pinned = locked[name] ? lockedVersion(locked[name].version) : undefined;
+        const installed = readVersion(dir);
+        if (pinned === undefined) {
+            problems.push(`${name} has no entry for the server in pnpm-lock.yaml`);
+        } else if (installed !== pinned) {
+            problems.push(`${name} ${installed ?? '(unreadable)'} is installed; pnpm-lock.yaml pins ${pinned}`);
+        }
+    }
+    return problems;
+}
