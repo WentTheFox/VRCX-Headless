@@ -82,6 +82,17 @@ describe('installGroupInstanceRelay', () => {
         expect(seen).not.toHaveBeenCalled();
     });
 
+    it("passes a client's RPC policy, and any other argument, through to Execute", async () => {
+        const execute = vi.fn(async (..._args: unknown[]) => ({ Item1: 200, Item2: '{}' }));
+        const webApi = { Execute: execute };
+        installGroupInstanceRelay(webApi as any);
+        const policy = { checkUrl: () => null, substitutePassword: async () => null };
+
+        await (webApi.Execute as any)({ url: 'https://api.vrchat.cloud/api/1/auth/user' }, policy, 'extra');
+
+        expect(execute).toHaveBeenCalledWith({ url: 'https://api.vrchat.cloud/api/1/auth/user' }, policy, 'extra');
+    });
+
     it('is idempotent — wrapping twice does not double-emit', async () => {
         const payload = { instances: [] };
         const webApi = fakeWebApi(async () => ({
