@@ -18,7 +18,7 @@ describe('bootLogProblems', () => {
     const serving = 'Serving on http://127.0.0.1:1234. Press Ctrl-C to stop.';
 
     it('passes a clean boot', () => {
-        expect(bootLogProblems(`Listening on …\n${serving}\n`, 0)).toEqual([]);
+        expect(bootLogProblems(`Listening on …\n${serving}\n`, [])).toEqual([]);
     });
 
     it('fails a missing module, a missing export and an unhandled rejection', () => {
@@ -28,24 +28,34 @@ describe('bootLogProblems', () => {
             'ERROR Unhandled rejection (server continuing) TypeError: x is not a function',
             serving
         ].join('\n');
-        expect(bootLogProblems(logs, 0)).toEqual([
+        expect(bootLogProblems(logs, [])).toEqual([
             expect.stringMatching(/^a missing module/),
             expect.stringMatching(/^a missing export/),
             expect.stringMatching(/^an unhandled rejection/)
         ]);
     });
 
-    it('allows as many refused off-loopback fetches as the harness refused, and no more', () => {
+    it('allows as many refused fetches as there were requests to status.vrchat.com, and no more', () => {
         const refused =
             'ERROR Unhandled rejection (server continuing) fetch failed (Request was cancelled.: UND_ERR_ABORTED Proxy response (403) !== 200 when HTTP Tunneling)';
         const logs = `${refused}\n${refused}\n${serving}`;
-        expect(bootLogProblems(logs, 2)).toEqual([]);
-        expect(bootLogProblems(logs, 1)).toHaveLength(1);
+        const status = 'CONNECT status.vrchat.com:443';
+        expect(bootLogProblems(logs, [status, status])).toEqual([]);
+        expect(bootLogProblems(logs, [status])).toHaveLength(1);
+    });
+
+    it('fails any other request off loopback at boot', () => {
+        const refused =
+            'ERROR Unhandled rejection (server continuing) fetch failed (Request was cancelled.: UND_ERR_ABORTED Proxy response (403) !== 200 when HTTP Tunneling)';
+        expect(bootLogProblems(`${refused}\n${serving}`, ['CONNECT api.vrchat.cloud:443'])).toEqual([
+            'a request off loopback: CONNECT api.vrchat.cloud:443',
+            expect.stringMatching(/^an unhandled rejection/)
+        ]);
     });
 
     it('fails a log without "Serving on", and an empty log', () => {
-        expect(bootLogProblems('Listening on …', 0)).toEqual(['The boot log has no "Serving on" line']);
-        expect(() => bootLogProblems('', 0)).toThrow(/found no lines/);
+        expect(bootLogProblems('Listening on …', [])).toEqual(['The boot log has no "Serving on" line']);
+        expect(() => bootLogProblems('', [])).toThrow(/found no lines/);
     });
 });
 

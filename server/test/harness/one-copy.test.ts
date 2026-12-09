@@ -12,6 +12,7 @@ import {
     isBareSpecifier,
     main,
     packageOf,
+    SHARED_PACKAGES,
     type ModuleRecord
 } from './one-copy.ts';
 
@@ -125,7 +126,7 @@ describe('directPackages', () => {
 
 describe('main', () => {
     it('exits 1 for a record with a second copy of a shared package, 0 for one copy', () => {
-        const names = ['vue', 'pinia', '@vue/runtime-core', 'vue-router', 'vue-i18n', '@tanstack/vue-query'];
+        const names = SHARED_PACKAGES;
         const records = names.map((name) =>
             loaded(path.join(makePackage(path.join(root, 'node_modules', ...name.split('/'))), 'index.js'), name)
         );
@@ -145,9 +146,8 @@ describe('main', () => {
     });
 
     it('reports, without failing, a dependency of a dependency nested twice at one version', () => {
-        const records = ['vue', 'pinia', '@vue/runtime-core', 'vue-router', 'vue-i18n', '@tanstack/vue-query'].map(
-            (name) =>
-                loaded(path.join(makePackage(path.join(root, 'node_modules', ...name.split('/'))), 'index.js'), name)
+        const records = SHARED_PACKAGES.map((name) =>
+            loaded(path.join(makePackage(path.join(root, 'node_modules', ...name.split('/'))), 'index.js'), name)
         );
         for (const parent of ['pinia', 'vue-router']) {
             const nested = makePackage(path.join(root, 'node_modules', parent, 'node_modules', 'devtools'), '8.2.1');

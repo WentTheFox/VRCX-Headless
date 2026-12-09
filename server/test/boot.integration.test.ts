@@ -67,7 +67,7 @@ afterAll(async () => {
 
 describe('serve boots', () => {
     test('with no missing module or export, and no unhandled rejection', () => {
-        expect(bootLogProblems(server.logs(), fake.offLoopback.length)).toEqual([]);
+        expect(bootLogProblems(server.logs(), fake.offLoopback)).toEqual([]);
     });
 
     test('without loading upstream components or views', () => {

@@ -28,7 +28,16 @@ export type ModuleRecord = { specifier: string; parentURL: string | null; url: s
 export const MODULE_RECORDER = './server/test/harness/module-recorder.mts';
 
 /** The packages the server and upstream's stores must share. */
-export const SHARED_PACKAGES = ['vue', 'pinia', '@vue/runtime-core', 'vue-router', 'vue-i18n', '@tanstack/vue-query'];
+export const SHARED_PACKAGES = [
+    'vue',
+    'pinia',
+    '@vue/reactivity',
+    '@vue/runtime-core',
+    '@vue/runtime-dom',
+    'vue-router',
+    'vue-i18n',
+    '@tanstack/vue-query'
+];
 
 /** Reads a record file: one JSON object per line. */
 export function readRecords(file: string): ModuleRecord[] {

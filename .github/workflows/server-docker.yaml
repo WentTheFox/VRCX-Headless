@@ -277,7 +277,9 @@ jobs:
               -e VRCX_MODULE_RECORD=/data/modules.jsonl "$image" serve
           booted=false
           for _ in $(seq 1 60); do
-              if docker logs vrcx-smoke-record 2>&1 | grep -q 'Serving on '; then
+              # Read first: under pipefail, grep -q exiting early would kill docker logs with SIGPIPE.
+              out=$(docker logs vrcx-smoke-record 2>&1 || true)
+              if grep -q 'Serving on ' <<<"$out"; then
                   booted=true
                   break
               fi

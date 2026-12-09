@@ -20,21 +20,25 @@ const BOOT_FAILURES: { what: string; pattern: RegExp }[] = [
 ];
 
 /**
- * A request the harness refused because it left loopback. Upstream's
- * `vrcStatus` store fetches status.vrchat.com at boot without a catch, and
- * the server logs the refusal as an unhandled rejection; with a network it
+ * The one request a boot may make off loopback: upstream's `vrcStatus` store
+ * fetches status.vrchat.com without a catch. The harness refuses it, and the
+ * server logs the refusal as an unhandled rejection; with a network it
  * succeeds.
  */
+const ALLOWED_OFF_LOOPBACK = /\bstatus\.vrchat\.com\b/;
+
+/** The log line of a fetch the harness refused for leaving loopback. */
 const REFUSED_OFF_LOOPBACK = /Unhandled rejection .*fetch failed .*(Proxy response \(403\)|ECONNREFUSED [\d.]+:9\b)/;
 
 /**
  * Lines of a boot's output that show a module failing to load, or an
- * unhandled rejection or exception.
+ * unhandled rejection or exception, and any request off loopback but the
+ * status check.
  *
- * @param refusedOffLoopback How many requests the harness refused for leaving loopback (`fake.offLoopback`): up to that
- *   many unhandled rejections from a refused fetch are the harness's doing, not the server's
+ * @param offLoopback The requests the harness refused for leaving loopback (`fake.offLoopback`). Up to as many
+ *   unhandled rejections from a refused fetch as there were requests to status.vrchat.com are the harness's doing
  */
-export function bootLogProblems(logs: string, refusedOffLoopback: number): string[] {
+export function bootLogProblems(logs: string, offLoopback: readonly string[]): string[] {
     const lines = expectFound(
         logs.split('\n').filter((line) => line.trim() !== ''),
         'lines in the boot log'
@@ -42,7 +46,10 @@ export function bootLogProblems(logs: string, refusedOffLoopback: number): strin
     if (!lines.some((line) => line.includes('Serving on '))) {
         return ['The boot log has no "Serving on" line'];
     }
-    const problems: string[] = [];
+    const problems: string[] = offLoopback
+        .filter((request) => !ALLOWED_OFF_LOOPBACK.test(request))
+        .map((request) => `a request off loopback: ${request}`);
+    const refusedOffLoopback = offLoopback.length - problems.length;
     let refused = 0;
     for (const line of lines) {
         if (REFUSED_OFF_LOOPBACK.test(line) && refused < refusedOffLoopback) {
