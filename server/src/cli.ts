@@ -19,6 +19,7 @@ import { mountHeadlessApp } from './app.ts';
 import { backupDatabaseBeforeStartup, resolveBackupCount } from './db/backup.ts';
 import { applyPendingImport, hasPendingImport, ImportError, IMPORT_EXIT_CODE, stageImportFile } from './db/import.ts';
 import { migrate, openDatabase, readTargetDatabaseVersion } from './db/database.ts';
+import { assertSqliteVersion } from './db/sqlite-version.ts';
 import { buildServerVersion, buildUserAgent, readForkVersion, readVersion } from './globals.ts';
 import { installGroupInstanceRelay } from './group-instance-relay.ts';
 import { setServerTotp } from './http-auth.ts';
@@ -307,6 +308,12 @@ async function main() {
     if (!command || flags.help) {
         console.log(USAGE);
         return 0;
+    }
+
+    // Before anything opens the file, so `serve` refuses before its backup,
+    // the import and the database. `check-update` never opens it.
+    if (command !== 'check-update') {
+        assertSqliteVersion();
     }
 
     const openOptions = {

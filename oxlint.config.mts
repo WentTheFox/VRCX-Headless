@@ -153,6 +153,26 @@ export default defineConfig({
             }
         },
         {
+            // Only server/src/db/ opens a SQLite connection. Tests are exempt:
+            // several build fixture databases with node:sqlite directly.
+            files: ['server/**', 'client-web/**', 'client-desktop/**', 'scripts/**'],
+            excludeFiles: ['server/src/db/**', 'server/test/**'],
+            rules: {
+                'no-restricted-imports': [
+                    'error',
+                    {
+                        paths: [
+                            {
+                                name: 'node:sqlite',
+                                message:
+                                    'Only server/src/db/ opens a SQLite connection; use the database handle or window.SQLite instead.'
+                            }
+                        ]
+                    }
+                ]
+            }
+        },
+        {
             // tests using vitest through node
             files: ['**/__tests__/**', '**/*.spec.*', '**/*.test.*'],
             env: {

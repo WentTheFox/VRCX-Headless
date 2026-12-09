@@ -68,7 +68,7 @@ For host-OS checks use `src/shared/utils/hostOs.js` (`isHostWindows()`/`isHostLi
 
 ### Who owns what
 
-This is headless mode. The Electron client also has a **local mode** (`VRCX_DesktopMode`, `src-electron/desktopMode.js`), the default for a new install, in which it is upstream's desktop app: the machine owns `VRCX.sqlite3` and the VRChat session through the native `SQLite`/`WebApi`. The client picks one at startup (the main process passes `--vrcx-mode=` to the preload, `vrcxDesktopAgent.mode`), and the status bar's "Local" entry switches a local install to headless once, sending its database to the server (`server/src/db-import.ts`). Everything below the table about desktop clients talking to the server describes headless mode.
+This is headless mode. The Electron client also has a **local mode** (`VRCX_DesktopMode`, `src-electron/desktopMode.js`), the default for a new install, in which it is upstream's desktop app: the machine owns `VRCX.sqlite3` and the VRChat session through the native `SQLite`/`WebApi`. The client picks one at startup (the main process passes `--vrcx-mode=` to the preload, `vrcxDesktopAgent.mode`), and the status bar's "Local" entry switches a local install to headless once, sending its database to the server (`server/src/db/import.ts`). Everything below the table about desktop clients talking to the server describes headless mode.
 
 | Concern | Owner | Notes |
 |---|---|---|
@@ -96,6 +96,7 @@ This is headless mode. The Electron client also has a **local mode** (`VRCX_Desk
 | `server/**` | ours | The headless server. Setup: `server/README.md`. |
 | `client-web/**` | ours | Browser-client shims. |
 | `client-desktop/**` | ours | Desktop-agent shims + server-connection gate. Build: `client-desktop/README.md`. |
+| `server/src/db/**` | ours | The only fork code that opens a SQLite connection (`node:sqlite`, enforced by lint outside tests): the `window.SQLite` shim, the time-slicer, `openDatabase`/`migrate`, the start-up backup, the database import and the SQLite version floor. |
 | `server/src/api-keys*.ts`, `public-api*.ts` | ours | Opt-in read-only external API (`VRCX_API_ENABLED`); see [`docs/external-api.md`](docs/external-api.md). |
 | `.github/CODEOWNERS` | ours | Makes the `main` ruleset's code-owner review apply to everyone but the owner. |
 | `AGENTS.md` (`CLAUDE.md` imports it) | ours | This file. |
@@ -135,7 +136,7 @@ Vitest never sees this hook; `server/vite-alias-plugin.ts` applies the same `ser
 
 Vite's `define` (`LINUX`, `WINDOWS`, `VERSION`, `NIGHTLY`) becomes real globals under Node, both platform flags **false**, plus `window` (§3.7).
 
-### 3.3 The SQLite shim (`server/src/shims/sqlite.ts`)
+### 3.3 The SQLite shim (`server/src/db/connection.ts`)
 
 A behavioural port of `Dotnet/SQLite.cs` onto `node:sqlite` (`server/test/sqlite-shim.test.ts`):
 
@@ -147,7 +148,7 @@ A behavioural port of `Dotnet/SQLite.cs` onto `node:sqlite` (`server/test/sqlite
 
 Parameters are coerced (`undefined`→null, `boolean`→0/1, `Date`→`toJSON()`, anything else throws). PRAGMAs mirror `SQLite.cs`: `locking_mode=NORMAL`, `busy_timeout=5000`, `journal_mode=WAL`; plus `synchronous=FULL`, set explicitly although it is the build's default, so an acknowledged write survives a power loss.
 
-`window.SQLite` sits behind a time-slicer (`server/src/shims/sqlite-pacer.ts`), because `node:sqlite` runs synchronously and an upstream loop of un-awaited writes would hold the event loop for seconds. Statements run at once until the current turn has used 50 ms, then queue and run in 50 ms slices. A transaction belongs to the `database` facade call that issued its `BEGIN` (an `AsyncLocalStorage` scope from `scopeDatabaseCalls`, installed in `server/src/db.ts`): its owner's statements run uncut, everyone else's wait until it closes, and an owner silent for 5 s while others wait is rolled back. Server code holding `handle.sqlite` directly stays synchronous. `serve`, `pipeline` and `login` flush the queue (`flushPacedSQLite`) before closing.
+`window.SQLite` sits behind a time-slicer (`server/src/db/sqlite-pacer.ts`), because `node:sqlite` runs synchronously and an upstream loop of un-awaited writes would hold the event loop for seconds. Statements run at once until the current turn has used 50 ms, then queue and run in 50 ms slices. A transaction belongs to the `database` facade call that issued its `BEGIN` (an `AsyncLocalStorage` scope from `scopeDatabaseCalls`, installed in `server/src/db/database.ts`): its owner's statements run uncut, everyone else's wait until it closes, and an owner silent for 5 s while others wait is rolled back. Server code holding `handle.sqlite` directly stays synchronous. `serve`, `pipeline` and `login` flush the queue (`flushPacedSQLite`) before closing.
 
 ### 3.4 Database location (`server/src/paths.ts`)
 
@@ -190,7 +191,7 @@ All in `server/src/globals.ts`:
 
 ### 3.8 Schema version
 
-`server/src/db.ts` **reads the target version out of `src/stores/vrcx.js`** with a regex. If it stops matching, it warns and falls back to 16: treat that warning as a sync task.
+`server/src/db/database.ts` **reads the target version out of `src/stores/vrcx.js`** with a regex. If it stops matching, it warns and falls back to 16: treat that warning as a sync task.
 
 ---
 
@@ -200,7 +201,7 @@ Where the split happens; inspect these on every upstream sync.
 
 | Seam | Upstream file | Server | Web client | Desktop client |
 |---|---|---|---|---|
-| SQL transport | `src/services/sqlite.js` (only `window.SQLite` caller) | `node:sqlite` via `server/src/shims/sqlite.ts` | unused (DB/config are proxied) | unused |
+| SQL transport | `src/services/sqlite.js` (only `window.SQLite` caller) | `node:sqlite` via `server/src/db/connection.ts` | unused (DB/config are proxied) | unused |
 | DB repository | `src/services/database/index.js` (~190 methods) | unmodified; `server/src/feed-dedup.ts` wraps the feed writes, `addFriendLogHistory` and `groupChange` notifications with a near-duplicate check that tells the server's write from each client's (`X-Vrcx-Client`, `server/src/rpc-caller.ts`) | `Proxy` → `rpc('db', …)`, `client-web/shims/database.ts` | same over IPC, `client-desktop/shims/database.ts`, chosen by `database-dispatch.js` (local mode keeps upstream's module) |
 | Config KV | `src/services/config.js` | unmodified | RPC + write-through cache, `client-web/shims/config.ts` | same, `client-desktop/shims/config.ts`, via `config-dispatch.js` |
 | VRChat HTTP | `src/services/webapi.js` (only `window.WebApi` caller) | `fetch` + tough-cookie | proxied via the server's `webapi` RPC target, `Execute` only, `client-web/shims/webapi-target.ts` | same, `client-desktop/shims/webapi-target.ts` |
@@ -273,7 +274,7 @@ These break the split *without* a patch conflict. Check every one. Run them in `
 - [ ] **New or renamed `database.*` methods?** `git diff $OLD -- src/services/database/`. New ones work automatically; **renames break call sites**; new DDL needs a migration run.
 - [ ] **`initUserTables` prefixing changed?** Asserted in `server/test/db.test.ts`.
 - [ ] **`configRepository` signatures changed?** Breaks the client's cached shim (invariant 4).
-- [ ] **`window.SQLite` contract changed?** `git diff $OLD -- Dotnet/SQLite.cs src/services/sqlite.js`; mirror it in `server/src/shims/sqlite.ts`.
+- [ ] **`window.SQLite` contract changed?** `git diff $OLD -- Dotnet/SQLite.cs src/services/sqlite.js`; mirror it in `server/src/db/connection.ts`.
 - [ ] **Vite `define` block changed?** New globals go in `server/src/globals.ts` *and* `server/vitest.config.ts`.
 - [ ] **New imports in the data layer?** `grep -rn "^import" src/services/database/ src/services/config.js src/services/sqlite.js`: anything beyond `../sqlite.js`, `../database` and aliased modules needs a decision.
 - [ ] **New `AppApi` methods used from stores/views?** Need a `client-web/shims/app-api.ts` entry, or the web client throws.
@@ -337,6 +338,8 @@ pnpm run server -- check-update              # is upstream ahead of our last syn
 ```
 
 `login`/`whoami`/`pipeline`/`serve` can only be verified against a real account outside CI (`api.vrchat.cloud` is unreachable from CI).
+
+Every command but `check-update` refuses to start on a Node whose bundled SQLite is older than 3.51.3 (`server/src/db/sqlite-version.ts`).
 
 Environment: `VRCX_DATABASE`, `VRCX_DATA_DIR`, `VRCX_LOG_LEVEL` (`debug|info|warn|error`), `VRCX_DB_BACKUPS` (startup backups to keep, default 5, `0` disables), `VRCHAT_PASSWORD`/`VRCHAT_2FA_CODE` (non-interactive login), `VRCX_SERVER_TOTP_SECRET`.
 
