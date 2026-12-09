@@ -83,6 +83,12 @@ const CHECKS: Check[] = [
         when: (files) => files.some((f) => /^(overlay|patches)\//.test(f) || f === 'vrcx')
     },
     {
+        name: 'fixtures hold no real user data',
+        cmd: 'node',
+        args: ['scripts/check-fixtures.mts'],
+        when: (files) => files.some((f) => f.startsWith('tests/fixtures/') || f === 'scripts/check-fixtures.mts')
+    },
+    {
         name: 'C# format (dotnet format)',
         cmd: 'node',
         args: ['scripts/dotnet-format.mts', '--check'],
