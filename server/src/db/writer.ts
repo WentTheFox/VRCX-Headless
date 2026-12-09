@@ -10,10 +10,16 @@
  * - Every reply says whether a transaction is open afterwards: that is how the main thread learns a transaction opened or
  *   closed, whatever statement did it.
  */
-import { openConnection, runStatement } from './driver.ts';
+import { BUSY_TIMEOUT_MS, openConnection, runStatement } from './driver.ts';
 import { FENCE_MESSAGE, isFenced } from './fence.ts';
 import { StatementCache } from './statement-cache.ts';
-import type { WriterReply, WriterRequest, WriterWorkerData } from './worker-protocol.ts';
+import type { CheckpointRequest, WriterReply, WriterRequest, WriterWorkerData } from './worker-protocol.ts';
+
+/**
+ * The most the write-ahead log keeps on disk after a checkpoint, in bytes.
+ * Without a limit it stays at its largest size since the last restart.
+ */
+export const JOURNAL_SIZE_LIMIT = 64 * 1024 * 1024;
 
 export type Writer = { handle(request: WriterRequest): WriterReply };
 
@@ -37,6 +43,9 @@ export function errorFields(err: unknown): { message: string; code?: string; err
  */
 export function openWriter({ databasePath, readOnly, fence, cacheSize }: WriterWorkerData): Writer {
     const db = openConnection(databasePath, { readOnly });
+    if (!readOnly) {
+        db.exec(`PRAGMA journal_size_limit=${JOURNAL_SIZE_LIMIT}`);
+    }
     const cache = new StatementCache(db, cacheSize);
 
     const inTransaction = () => db.isOpen && db.isTransaction;
@@ -49,6 +58,26 @@ export function openWriter({ databasePath, readOnly, fence, cacheSize }: WriterW
             } catch {
                 // Closing the connection rolls it back as well.
             }
+        }
+    };
+
+    const checkpoint = ({ mode, busyTimeoutMs }: CheckpointRequest): number[] => {
+        // Fixed text: `mode` comes from the main thread, but never as SQL.
+        const sql = mode === 'TRUNCATE' ? 'PRAGMA wal_checkpoint(TRUNCATE)' : 'PRAGMA wal_checkpoint(PASSIVE)';
+        if (busyTimeoutMs === undefined) {
+            return db
+                .prepare(sql)
+                .all()
+                .map((row) => Object.values(row))[0] as number[];
+        }
+        db.exec(`PRAGMA busy_timeout=${Math.max(0, Math.floor(busyTimeoutMs))}`);
+        try {
+            return db
+                .prepare(sql)
+                .all()
+                .map((row) => Object.values(row))[0] as number[];
+        } finally {
+            db.exec(`PRAGMA busy_timeout=${BUSY_TIMEOUT_MS}`);
         }
     };
 
@@ -70,6 +99,9 @@ export function openWriter({ databasePath, readOnly, fence, cacheSize }: WriterW
         if (request.kind === 'exec') {
             db.exec(request.sql);
             return null;
+        }
+        if (request.kind === 'checkpoint') {
+            return checkpoint(request);
         }
         const params = request.args && Object.keys(request.args).length > 0 ? request.args : undefined;
         const statement = cache.prepare(request.sql, params !== undefined);

@@ -18,7 +18,13 @@ import { clearActivityCache, resetActivityCacheIfRulesChanged } from './activity
 import { mountHeadlessApp } from './app.ts';
 import { backupDatabaseBeforeStartup, resolveBackupCount } from './db/backup.ts';
 import { applyPendingImport, hasPendingImport, ImportError, IMPORT_EXIT_CODE, stageImportFile } from './db/import.ts';
-import { migrate, openDatabase, readTargetDatabaseVersion } from './db/database.ts';
+import {
+    migrate,
+    openDatabase,
+    quietShutdownErrors,
+    readTargetDatabaseVersion,
+    shutdownDatabase
+} from './db/database.ts';
 import { assertSqliteVersion } from './db/sqlite-version.ts';
 import { buildServerVersion, buildUserAgent, readForkVersion, readVersion } from './globals.ts';
 import { installGroupInstanceRelay } from './group-instance-relay.ts';
@@ -52,6 +58,7 @@ import { installWebApi } from './webapi-init.ts';
 import { userRequest } from '../../vrcx/src/api';
 
 import { AppDebug } from '../../vrcx/src/services/appConfig.js';
+import { closeWebSocket } from '../../vrcx/src/services/websocket.js';
 
 const USAGE = `vrcx-headless server
 
@@ -628,9 +635,10 @@ async function main() {
         }, 1000);
         const lostLock = await waitForShutdown(lockLoss.lost, writerExit.exited);
         clearInterval(interval);
-        // Writes whatever is still queued, unless the lock is gone: the fence
-        // fails it all at once. The lock goes only after the writer has closed.
-        await handle.close();
+        // Same order as `serve`: producers stop, the database drains and closes, then the lock goes.
+        closeWebSocket();
+        quietShutdownErrors();
+        await shutdownDatabase(handle, { lostLock });
         releaseLock(handle.databasePath);
         console.log(`\nReceived ${wsState.messageCount} events (${wsState.bytesReceived} bytes)`);
         return lostLock ? 1 : 0;
@@ -738,6 +746,9 @@ async function main() {
             close: () => Promise.resolve()
         };
         let stores: Awaited<ReturnType<typeof bootstrapSession>>['stores'] | null = null;
+        // What keeps writing on its own, stopped before the database closes.
+        let stopSupervisor: () => void = () => {};
+        let stoppingRetries: Promise<() => void> = Promise.resolve(() => {});
         // `PUT /api/import` (db/import.ts) stages a database and stops the
         // server so the next start swaps it in.
         let importWasStaged = false;
@@ -816,7 +827,8 @@ async function main() {
                     ...openOptions,
                     create: false,
                     connection: 'worker',
-                    onWriterExit: writerExit.report
+                    onWriterExit: writerExit.report,
+                    checkpoints: true
                 })
             );
             await warnIgnoredUpdateRepo(handle.configRepository);
@@ -836,7 +848,7 @@ async function main() {
             // never armed, and the boot retry loop is skipped when the login
             // itself succeeded, so nothing ever retried. Watching from the start
             // sees the false -> true -> false transitions.
-            superviseSession(stores, handle);
+            stopSupervisor = superviseSession(stores, handle);
 
             const user = await restoreSession(stores).catch(() => null);
             if (user?.id) {
@@ -852,10 +864,11 @@ async function main() {
                 // auto-restarting container) doesn't require a second manual
                 // restart to recover from. No-ops on its own if there was
                 // never a saved session to restore.
-                scheduleSessionRestoreRetries(stores, handle).catch((err) => {
+                stoppingRetries = scheduleSessionRestoreRetries(stores, handle).catch((err) => {
                     log.error('Failed to schedule session-restore retries', {
                         message: err.message
                     });
+                    return () => {};
                 });
             }
 
@@ -931,9 +944,17 @@ async function main() {
         }, 2000);
         await closed;
         clearTimeout(grace);
-        // Writes whatever is still queued, unless the lock is gone: the fence
-        // fails it all at once. The lock goes only after the writer has closed.
-        await handle.close();
+        // Then whatever writes on its own: the pipeline, the session watchers
+        // (the checkpoints stop with the database). Upstream's update loop has
+        // no stop; from here its statements are refused, quietly.
+        closeWebSocket();
+        stopSupervisor();
+        (await stoppingRetries)();
+        quietShutdownErrors();
+        // Writes what is still queued, for at most a few seconds, unless the
+        // lock is gone: the fence fails it all at once. The lock goes only
+        // after the writer has closed or been terminated.
+        await shutdownDatabase(handle, { lostLock });
         releaseLock(handle.databasePath);
         if (importWasStaged && !lostLock) {
             return IMPORT_EXIT_CODE;

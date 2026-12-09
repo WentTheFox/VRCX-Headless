@@ -13,7 +13,7 @@ import { Worker } from 'node:worker_threads';
 
 import { normaliseArgs, type SQLiteArgs, type StatementMethod } from './driver.ts';
 import { fenceFlag } from './fence.ts';
-import type { WriterReady, WriterReply, WriterRequest, WriterWorkerData } from './worker-protocol.ts';
+import type { CheckpointMode, WriterReady, WriterReply, WriterRequest, WriterWorkerData } from './worker-protocol.ts';
 
 /** How long `close` waits for the worker to confirm before terminating it. */
 export const CLOSE_DEADLINE_MS = 2000;
@@ -21,7 +21,8 @@ export const CLOSE_DEADLINE_MS = 2000;
 /** A request as the caller gives it: `args` not yet coerced, no id. */
 export type WriterCall =
     | { kind: 'statement'; method: StatementMethod; sql: string; args?: SQLiteArgs }
-    | { kind: 'exec'; sql: string };
+    | { kind: 'exec'; sql: string }
+    | { kind: 'checkpoint'; mode: CheckpointMode; busyTimeoutMs?: number };
 
 export type WriterClient = {
     /**
@@ -185,6 +186,9 @@ export async function startWriterWorker(databasePath: string, options: WriterOpt
             const id = nextId++;
             if (call.kind === 'exec') {
                 return send({ id, kind: 'exec', sql: call.sql });
+            }
+            if (call.kind === 'checkpoint') {
+                return send({ id, kind: 'checkpoint', mode: call.mode, busyTimeoutMs: call.busyTimeoutMs });
             }
             let args;
             try {

@@ -234,6 +234,8 @@ Cookies and saved credentials use the .NET app's format, so both can read the fi
 
 `serve` and `pipeline` take an exclusive lock (`<database>.lock`, a PID file) when they open the database, so a second one on the same file refuses to start ("already running (pid N)"). `migrate` refuses to run under a live writer unless `--force`. The lock is released on a clean shutdown and cleaned up after a crash. It also works between containers sharing a volume: the holder refreshes it every 10 s, and another container's lock counts as held until it has gone 60 s without a refresh, so after a hard kill (`docker kill`, OOM, power loss) the restarted `serve` waits up to a minute. If a server finds its lock taken over (e.g. the process was suspended for over a minute), it exits non-zero rather than write alongside the new holder. Delete `<database>.lock` by hand only if you're sure nothing uses the database. An upstream desktop build knows nothing of this lock, hence the warning above.
 
+On `docker stop` (or Ctrl-C) the server stops listening, stops the VRChat pipeline, gives queued database writes up to 5 s to finish, closes the database (terminating its worker thread after 2 more seconds) and only then releases the lock. Docker allows 10 s before it kills the process; a write or `VACUUM` still running then is rolled back by SQLite when the database next opens, and the next start may wait up to 60 s for the stale lock.
+
 ## Importing a desktop database
 
 The desktop client's "Local" status-bar entry can move its database here (`PUT /api/import`, signed in with a session token), and `import <file>` does the same from a file. Either way:

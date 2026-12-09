@@ -26,7 +26,12 @@
  *   scopes they may interleave.
  * - **Closed scopes.** A statement that carries a scope whose call has settled is a separate caller: it owns nothing and
  *   no transaction waits for it.
- * - **Shutdown.** After `stopAccepting()`, new statements are refused with a {@link ShutdownError}.
+ * - **Shutdown.** After `stopAccepting()`, new statements are refused with a {@link ShutdownError}, except those of the
+ *   open transaction's owner, so a transaction under way can still finish. `drain()` waits for what is held and in
+ *   flight until a deadline, then fails what is still held and rolls back an open transaction. Once the database is
+ *   fenced nothing waits: what is held fails at once.
+ * - **Maintenance.** `VACUUM`, `optimize` and checkpoints are ordinary statements to the worker, under the same rules:
+ *   they wait for another caller's open transaction like anything else.
  */
 import { clearTimeout, setTimeout } from 'node:timers';
 
@@ -35,7 +40,7 @@ import { normaliseArgs, type BindValue, type SQLiteArgs, type StatementMethod } 
 import { FENCE_MESSAGE, isFenced } from './fence.ts';
 import { GatewayStats, type GatewayFigures } from './gateway-stats.ts';
 import { callScope, currentLane, type Lane, type Scope } from './scopes.ts';
-import type { WriterReply } from './worker-protocol.ts';
+import type { CheckpointMode, WriterReply } from './worker-protocol.ts';
 import { replyError, type WriterCall, type WriterClient } from './writer-client.ts';
 
 /** How long an open transaction's owner may send nothing, while others wait, before it is rolled back. */
@@ -43,6 +48,9 @@ export const TRANSACTION_STALL_MS = 5000;
 
 /** Statements posted to the worker at once. */
 export const MAX_IN_FLIGHT = 4;
+
+/** How long shutdown waits for held and in-flight statements before failing them. */
+export const DRAIN_DEADLINE_MS = 5000;
 
 const BEGIN = /^\s*BEGIN\b/i;
 const ROLLBACK = /^\s*ROLLBACK\s*;?\s*$/i;
@@ -59,9 +67,11 @@ export class ShutdownError extends Error {
 }
 
 type Held = {
-    kind: 'statement' | 'exec';
+    kind: 'statement' | 'exec' | 'checkpoint';
     method?: StatementMethod;
     sql: string;
+    mode?: CheckpointMode;
+    busyTimeoutMs?: number;
     args?: Record<string, BindValue>;
     /** Undefined for a caller with no scope, or one whose scope had closed */
     scope: Scope | undefined;
@@ -109,6 +119,8 @@ export class Gateway {
     /** Set once the writer has closed or died: nothing can be posted again */
     #dead: Error | null = null;
     #idleWaiters: (() => void)[] = [];
+    /** Waiting for nothing held, nothing in flight and no transaction open */
+    #quietWaiters: (() => void)[] = [];
 
     constructor(
         writer: WriterClient,
@@ -141,9 +153,29 @@ export class Gateway {
         return this.#submit('statement', 'ExecuteInsert', sql, args) as Promise<number>;
     }
 
-    /** SQL the server runs for itself (a pragma, a checkpoint), under the same rules as any statement. */
+    /** SQL the server runs for itself (a pragma), under the same rules as any statement. */
     async exec(sql: string): Promise<void> {
         await this.#submit('exec', undefined, sql, undefined);
+    }
+
+    /**
+     * Checkpoints the write-ahead log.
+     *
+     * @param [options] `busyTimeoutMs`: how long to wait for other connections in the way, instead of the usual 5 s
+     * @returns `busy` is true when it could not finish
+     */
+    async checkpoint(
+        mode: CheckpointMode,
+        { busyTimeoutMs }: { busyTimeoutMs?: number } = {}
+    ): Promise<{ busy: boolean; log: number; checkpointed: number }> {
+        const [busy, walFrames, checkpointed] = (await this.#submit(
+            'checkpoint',
+            undefined,
+            `wal_checkpoint(${mode})`,
+            null,
+            { mode, busyTimeoutMs }
+        )) as number[];
+        return { busy: busy !== 0, log: walFrames, checkpointed };
     }
 
     /** Whether a transaction is open, as of the worker's latest reply. */
@@ -151,7 +183,15 @@ export class Gateway {
         return this.#txOpen;
     }
 
-    /** Refuses every statement from now on with a {@link ShutdownError}. Those already held still run. */
+    /** False once `stopAccepting()` has been called. */
+    get accepting() {
+        return this.#accepting;
+    }
+
+    /**
+     * Refuses every new statement from now on with a {@link ShutdownError},
+     * except the open transaction's owner's. Those already held still run.
+     */
     stopAccepting() {
         this.#accepting = false;
     }
@@ -179,29 +219,88 @@ export class Gateway {
     }
 
     /**
-     * Waits for what is held and in flight, then closes the worker. Once the
-     * database is fenced nothing held may run, so it is failed at once.
+     * Waits for what is held and in flight, at most `deadlineMs`. Past it,
+     * what is still held fails with a {@link ShutdownError} and an open
+     * transaction is rolled back; a statement already with the worker cannot
+     * be taken back, so closing the worker deals with it (terminating the
+     * worker still waits for a statement SQLite is running to return). Waits
+     * for an open transaction to close too, since its owner may have more to
+     * send. Once the database is fenced nothing may run, so what is held
+     * fails at once.
+     *
+     * @returns Whether everything finished in time
      */
-    async close(): Promise<void> {
-        this.stopAccepting();
+    async drain({ deadlineMs = DRAIN_DEADLINE_MS }: { deadlineMs?: number } = {}): Promise<boolean> {
         if (isFenced()) {
             this.#failHeld(new Error(FENCE_MESSAGE));
+            return false;
         }
-        await this.idle();
-        this.#clearStallTimer();
-        this.#stats.stop();
-        await this.#writer.close();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const timedOut = new Promise<false>((resolve) => {
+            timer = setTimeout(() => resolve(false), deadlineMs);
+        });
+        // Not just idle: an open transaction's owner may still have statements to send.
+        const finished = await Promise.race([this.#quiet().then(() => true), timedOut]);
+        clearTimeout(timer);
+        if (finished) {
+            return true;
+        }
+        const held = this.#held.length;
+        this.#failHeld(new ShutdownError('The database shut down before this statement could run'));
+        log.warn(`The database did not finish within ${deadlineMs} ms of shutdown`, {
+            failed: held,
+            inFlight: this.#inFlight,
+            transactionOpen: this.#txOpen
+        });
+        if (this.#txOpen && this.#dead === null) {
+            // Posted behind what is in flight: the worker runs it next, before closing.
+            this.#post(
+                {
+                    kind: 'exec',
+                    sql: 'ROLLBACK',
+                    scope: undefined,
+                    lane: 'interactive',
+                    isBegin: false,
+                    heldAt: this.#now(),
+                    resolve: () => {},
+                    reject: () => {}
+                },
+                false
+            );
+        }
+        return false;
     }
 
-    #submit(kind: 'statement' | 'exec', method: StatementMethod | undefined, sql: string, args: SQLiteArgs) {
+    /**
+     * Stops accepting, drains (`drain`), then closes the worker, terminating
+     * it if it does not confirm within `closeDeadlineMs`.
+     */
+    async close({
+        deadlineMs = DRAIN_DEADLINE_MS,
+        closeDeadlineMs
+    }: { deadlineMs?: number; closeDeadlineMs?: number } = {}): Promise<void> {
+        this.stopAccepting();
+        await this.drain({ deadlineMs });
+        this.#clearStallTimer();
+        this.#stats.stop();
+        await this.#writer.close(closeDeadlineMs);
+    }
+
+    #submit(
+        kind: Held['kind'],
+        method: StatementMethod | undefined,
+        sql: string,
+        args: SQLiteArgs,
+        checkpoint: { mode?: CheckpointMode; busyTimeoutMs?: number } = {}
+    ) {
         if (this.#dead !== null) {
             return Promise.reject(this.#dead);
         }
-        if (!this.#accepting) {
-            return Promise.reject(new ShutdownError());
-        }
         const inherited = callScope.getStore();
         const scope = inherited !== undefined && !inherited.closed ? inherited : undefined;
+        if (!this.#accepting && !this.#ownsTransaction(scope)) {
+            return Promise.reject(new ShutdownError());
+        }
         if (scope !== undefined && this.#expired.has(scope)) {
             return ROLLBACK.test(sql) ? Promise.resolve(0) : Promise.reject(new Error(STALLED_MESSAGE));
         }
@@ -218,6 +317,7 @@ export class Gateway {
                 kind,
                 method,
                 sql,
+                ...checkpoint,
                 args: params,
                 scope,
                 lane: currentLane(),
@@ -229,6 +329,14 @@ export class Gateway {
         });
         this.#pump();
         return promise;
+    }
+
+    /** Whether `scope` began the open transaction, or a `BEGIN` still with the worker. */
+    #ownsTransaction(scope: Scope | undefined) {
+        if (scope === undefined) {
+            return false;
+        }
+        return (this.#txOpen && scope === this.#txOwner) || scope === this.#beginInFlight?.scope;
     }
 
     /** Whether `item` belongs to the open transaction's known owner. */
@@ -343,7 +451,9 @@ export class Gateway {
         const call: WriterCall =
             item.kind === 'exec'
                 ? { kind: 'exec', sql: item.sql }
-                : { kind: 'statement', method: item.method, sql: item.sql, args: item.args };
+                : item.kind === 'checkpoint'
+                  ? { kind: 'checkpoint', mode: item.mode, busyTimeoutMs: item.busyTimeoutMs }
+                  : { kind: 'statement', method: item.method, sql: item.sql, args: item.args };
         this.#writer.post(call).then(
             (reply) => this.#onReply(item, reply, postedAt, countsAsOwner),
             (err) => this.#onFailure(item, err, countsAsOwner)
@@ -477,10 +587,28 @@ export class Gateway {
         }
     }
 
+    #quiet(): Promise<void> {
+        if (this.#isQuiet()) {
+            return Promise.resolve();
+        }
+        return new Promise((resolve) => this.#quietWaiters.push(resolve));
+    }
+
+    #isQuiet() {
+        return this.#held.length === 0 && this.#inFlight === 0 && (!this.#txOpen || this.#dead !== null);
+    }
+
     #notifyIfIdle() {
         if (this.#held.length === 0 && this.#inFlight === 0 && this.#idleWaiters.length > 0) {
             const waiters = this.#idleWaiters;
             this.#idleWaiters = [];
+            for (const resolve of waiters) {
+                resolve();
+            }
+        }
+        if (this.#quietWaiters.length > 0 && this.#isQuiet()) {
+            const waiters = this.#quietWaiters;
+            this.#quietWaiters = [];
             for (const resolve of waiters) {
                 resolve();
             }

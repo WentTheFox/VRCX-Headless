@@ -15,7 +15,9 @@ import { repoRoot } from '../globals.ts';
 import { log } from '../log.ts';
 import { resolveDatabasePath } from '../paths.ts';
 import { installSQLiteGlobal, SQLiteShim } from './connection.ts';
-import { Gateway } from './gateway.ts';
+import { setFence } from './fence.ts';
+import { Gateway, ShutdownError } from './gateway.ts';
+import { startCheckpoints } from './maintenance.ts';
 import { scopeDatabaseCalls } from './scopes.ts';
 import { startWriterWorker } from './writer-client.ts';
 
@@ -62,8 +64,12 @@ export type DatabaseHandle = {
     database: Record<string, Function>;
     dbVars: { userId: string; userPrefix: string; maxTableSize: number; searchTableSize: number };
     configRepository: any;
-    /** With a direct connection, closes it at once; with the worker, once what is queued has run */
-    close: () => Promise<void>;
+    /**
+     * With a direct connection, closes it at once. With the worker: stops
+     * accepting statements, waits for those queued (at most `deadlineMs`),
+     * then closes the worker, terminating it if it does not confirm in time.
+     */
+    close: (options?: { deadlineMs?: number; closeDeadlineMs?: number }) => Promise<void>;
 };
 
 /**
@@ -72,6 +78,8 @@ export type DatabaseHandle = {
  *   and installs a gateway to it as `window.SQLite`. `onWriterExit` is called
  *   if that worker dies while the database is open: the process must then
  *   exit, since a writer started again could resume inside a transaction.
+ *   `checkpoints` (worker only) checkpoints the write-ahead log on a timer, for
+ *   a process that keeps the database open (`maintenance.ts`).
  */
 export async function openDatabase(
     options: {
@@ -80,6 +88,7 @@ export async function openDatabase(
         databasePath?: string;
         connection?: 'direct' | 'worker';
         onWriterExit?: (err: Error) => void;
+        checkpoints?: boolean;
     } = {}
 ): Promise<DatabaseHandle> {
     const resolved = resolveDatabasePath();
@@ -97,7 +106,7 @@ export async function openDatabase(
     }
 
     let sqlite: SQLiteShim | null = null;
-    let close: () => Promise<void>;
+    let close: DatabaseHandle['close'];
     if (options.connection === 'worker') {
         const writer = await startWriterWorker(databasePath, { readOnly: options.readOnly === true });
         if (options.onWriterExit) {
@@ -105,7 +114,12 @@ export async function openDatabase(
         }
         const gateway = new Gateway(writer);
         globalThis.SQLite = gateway;
-        close = () => gateway.close();
+        // The first ones run minutes from now, long after the migrations.
+        const checkpoints = options.checkpoints === true ? startCheckpoints(gateway) : null;
+        close = (closeOptions) => {
+            checkpoints?.stop();
+            return gateway.close(closeOptions);
+        };
     } else {
         const shim = new SQLiteShim().open(databasePath, {
             readOnly: options.readOnly === true
@@ -184,4 +198,45 @@ export async function migrate(
     log.info('Database update complete.');
 
     return { fromVersion, toVersion, migrated: true };
+}
+
+/**
+ * Closes a long-running command's database on the way out: what is queued is
+ * written, for at most a few seconds, then the worker closes. The caller
+ * releases the write lock only after this resolves, so no other process can
+ * open the file while this one may still write to it.
+ *
+ * @param [options] `lostLock`: another process holds the lock now, so nothing
+ *   queued may run
+ */
+export async function shutdownDatabase(
+    handle: DatabaseHandle,
+    { lostLock = false }: { lostLock?: boolean } = {}
+): Promise<void> {
+    if (lostLock) {
+        // Normally set already, by whoever noticed the loss.
+        setFence();
+    }
+    await handle.close();
+}
+
+/**
+ * Drops `console.error` calls whose only argument is a {@link ShutdownError}.
+ * Upstream's update loop cannot be stopped; once the database stops accepting
+ * statements, each of its ticks would log that refusal until the process
+ * exits. Any other error still shows.
+ *
+ * @returns Puts the original `console.error` back
+ */
+export function quietShutdownErrors(): () => void {
+    const original = console.error;
+    console.error = (...args: unknown[]) => {
+        if (args.length === 1 && args[0] instanceof ShutdownError) {
+            return;
+        }
+        original(...args);
+    };
+    return () => {
+        console.error = original;
+    };
 }
