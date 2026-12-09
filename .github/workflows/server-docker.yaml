@@ -57,11 +57,76 @@ jobs:
         run: node server/scripts/check-deps.js
       - run: pnpm run test:server
 
+  # The arm64 image, built natively on an arm runner. It is built (not
+  # published) on pull requests, so a broken arm64 build still fails the PR;
+  # on push it is pushed by digest and handed to `build`, which creates the
+  # multi-arch tags.
+  build_arm64:
+    name: Build (arm64)
+    timeout-minutes: 30
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/prepare-vrcx
+      - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
+
+      - id: version
+        run: |
+          echo "server_version=$(tr -d '.' < vrcx/Version).$(cat server/VERSION)" >> "$GITHUB_OUTPUT"
+
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build (arm64)
+        id: build
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        with:
+          context: .
+          file: server/Dockerfile
+          platforms: linux/arm64
+          labels: ${{ steps.meta.outputs.labels }}
+          outputs: ${{ github.event_name == 'pull_request' && 'type=cacheonly' || format('type=image,name={0}/{1},push-by-digest=true,name-canonical=true,push=true', env.REGISTRY, env.IMAGE_NAME) }}
+          build-args: |
+            SERVER_VERSION=${{ steps.version.outputs.server_version }}
+          cache-from: type=gha,scope=arm64
+          cache-to: type=gha,scope=arm64,mode=max
+
+      - name: Hand the digest to the publish job
+        if: github.event_name != 'pull_request'
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          printf '%s' "$DIGEST" > "$RUNNER_TEMP/digests/digest"
+
+      - name: Upload the digest
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: digest-arm64
+          path: ${{ runner.temp }}/digests/digest
+          if-no-files-found: error
+          retention-days: 1
+
   build:
     name: Build and publish
-    # Multi-arch image build+push, normally ~4 min.
+    # amd64 build, smoke tests and push, then the multi-arch tags (arm64 is
+    # built by `build_arm64`), normally ~4 min.
     timeout-minutes: 30
-    needs: test
+    needs: [test, build_arm64]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -72,7 +137,6 @@ jobs:
       # The build context needs vrcx/ with the fork's patches applied.
       - uses: ./.github/actions/prepare-vrcx
 
-      - uses: docker/setup-qemu-action@96fe6ef7f33517b61c61be40b68a1882f3264fb8 # v4.2.0
       - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
 
       # See CLAUDE.md's "Server/Docker versioning": the release
@@ -221,17 +285,47 @@ jobs:
 
       # Pull requests stop here: they have proved the Dockerfile builds
       # and the image runs, without publishing anything.
-      - name: Build and push (multi-arch)
+      #
+      # Each architecture is built on a runner of its own (arm64 in
+      # `build_arm64`) and pushed by digest only; the manifest list that
+      # makes it one multi-arch tag is created below. No emulation: the
+      # arm64 build used to run under QEMU, where `pnpm install` crashed
+      # now and then with "Illegal instruction".
+      - name: Push (amd64, by digest)
+        id: push_amd64
         if: github.event_name != 'pull_request'
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
         with:
           context: .
           file: server/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          platforms: linux/amd64
           labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
           build-args: |
             SERVER_VERSION=${{ steps.version.outputs.server_version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Download the arm64 digest
+        if: github.event_name != 'pull_request'
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: digest-arm64
+          path: ${{ runner.temp }}/digests
+
+      - name: Publish the multi-arch tags
+        if: github.event_name != 'pull_request'
+        env:
+          AMD64_DIGEST: ${{ steps.push_amd64.outputs.digest }}
+          IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+          DIGESTS_DIR: ${{ runner.temp }}/digests
+        run: |
+          set -euo pipefail
+          args=()
+          while read -r tag; do
+              [ -n "$tag" ] && args+=(-t "$tag")
+          done <<< "$TAGS"
+          arm64=$(cat "$DIGESTS_DIR/digest")
+          docker buildx imagetools create "${args[@]}" "$IMAGE@$AMD64_DIGEST" "$IMAGE@$arm64"
+          docker buildx imagetools inspect "$IMAGE:$(echo "$TAGS" | head -n1 | sed 's/.*://')"
