@@ -25,11 +25,11 @@ A conflicting file with no entry should have no fork edit: take upstream's versi
 ## Topics
 
 - [`build-packaging-ci.md`](patch-inventory/build-packaging-ci.md): Build, packaging, CI and dependencies (20 entries)
-- [`upstream-test-fixes.md`](patch-inventory/upstream-test-fixes.md): Upstream test and format fixes (6 entries)
-- [`split-seams.md`](patch-inventory/split-seams.md): Client/server split seams (16 entries)
+- [`upstream-test-fixes.md`](patch-inventory/upstream-test-fixes.md): Upstream test and format fixes (5 entries)
+- [`split-seams.md`](patch-inventory/split-seams.md): Client/server split seams (17 entries)
 - [`branding-and-versioning.md`](patch-inventory/branding-and-versioning.md): Fork branding and version display (4 entries)
-- [`updater.md`](patch-inventory/updater.md): Fork updater and self-update (8 entries)
-- [`windows-native-dotnet.md`](patch-inventory/windows-native-dotnet.md): Windows native support in the Electron client (`Dotnet/**`) (8 entries)
+- [`updater.md`](patch-inventory/updater.md): Fork updater and self-update (10 entries)
+- [`windows-native-dotnet.md`](patch-inventory/windows-native-dotnet.md): Windows native support in the Electron client (`Dotnet/**`) (7 entries)
 - [`startup-and-host-os.md`](patch-inventory/startup-and-host-os.md): Startup, SteamVR launch and host-OS gating (12 entries)
 - [`notifications.md`](patch-inventory/notifications.md): Notifications, tray dots and auto-accept (7 entries)
 - [`friends-and-users.md`](patch-inventory/friends-and-users.md): Friends, friend log, sidebar and user/avatar lookups (8 entries)
@@ -80,15 +80,12 @@ A conflicting file with no entry should have no fork edit: take upstream's versi
 - `Dotnet/VRCX-Cef.csproj`: [build-packaging-ci]
 - `Dotnet/VRCX-Electron.csproj`: [windows-native-dotnet]
 - `electron-builder.config.js`: [build-packaging-ci], [notifications]
-- `eslint.config.mjs`: [build-packaging-ci]
 - `Folders.cs`: [windows-native-dotnet]
 - `GLContextWindows.cs`: [windows-native-dotnet]
-- `InstanceActionBar.vue`: [current-instance]
 - `InstanceCard.test.js`: [current-instance]
 - `instanceCardDrift.test.js`: [current-instance]
 - `NavMenuFolderItem.vue`: [notifications]
 - `navMenuUtils.js`: [notifications]
-- `overlayDispatch.test.js`: [notifications]
 - `OverlayFrameSinkElectron.cs`: [windows-native-dotnet]
 - `oxlint.config.mts`: [build-packaging-ci]
 - `package.json`: [build-packaging-ci], [upstream-test-fixes], [updater]
@@ -120,7 +117,6 @@ A conflicting file with no entry should have no fork edit: take upstream's versi
 - `src/components/dialogs/UserDialog/UserDialogAvatarsTab.vue`: [friends-and-users]
 - `src/components/dialogs/UserDialog/UserDialogInfoTab.vue`: [current-instance], [other-features]
 - `src/components/dialogs/UserDialog/useUserDialogCommands.js`: [friends-and-users]
-- `src/components/InstanceActionBar.vue`: [upstream-test-fixes]
 - `src/components/InstanceCard.vue`: [current-instance]
 - `src/components/InstanceInfo.vue`: [current-instance]
 - `src/components/InstanceUserList.vue`: [current-instance]
@@ -182,9 +178,6 @@ A conflicting file with no entry should have no fork edit: take upstream's versi
 - `src/views/Favorites/FavoritesAvatar.vue`: [split-seams]
 - `src/views/Favorites/FavoritesWorld.vue`: [split-seams]
 - `src/views/FriendLog/FriendLog.vue`: [friends-and-users]
-- `src/views/FriendsLocations/__tests__/FriendsLocations.test.js`: [upstream-test-fixes]
-- `src/views/GameLog/components/GameLogSessionsSegment.vue`: [upstream-test-fixes]
-- `src/views/PlayerList/__tests__/columns.test.js`: [upstream-test-fixes]
 - `src/views/Settings/components/Tabs/AdvancedTab.vue`: [startup-and-host-os]
 - `src/views/Settings/components/Tabs/InterfaceTab.vue`: [notifications], [other-features]
 - `src/views/Settings/components/Tabs/NotificationsTab.vue`: [notifications]
