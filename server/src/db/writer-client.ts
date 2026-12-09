@@ -20,7 +20,7 @@ export const CLOSE_DEADLINE_MS = 2000;
 
 /** A request as the caller gives it: `args` not yet coerced, no id. */
 export type WriterCall =
-    | { kind: 'statement'; method: StatementMethod; sql: string; args?: SQLiteArgs }
+    | { kind: 'statement'; method: StatementMethod; sql: string; args?: SQLiteArgs; inTransactionOnly?: boolean }
     | { kind: 'exec'; sql: string }
     | { kind: 'checkpoint'; mode: CheckpointMode; busyTimeoutMs?: number };
 
@@ -201,7 +201,14 @@ export async function startWriterWorker(databasePath: string, options: WriterOpt
             } catch (err) {
                 return Promise.reject(err);
             }
-            return send({ id, kind: 'statement', method: call.method, sql: call.sql, ...(args ? { args } : {}) });
+            return send({
+                id,
+                kind: 'statement',
+                method: call.method,
+                sql: call.sql,
+                ...(args ? { args } : {}),
+                ...(call.inTransactionOnly === true ? { inTransactionOnly: true } : {})
+            });
         },
 
         close(deadlineMs = CLOSE_DEADLINE_MS) {

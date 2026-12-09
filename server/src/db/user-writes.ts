@@ -9,8 +9,8 @@
  * fails on a facade method that no list here, nor the read prefixes, nor the
  * server-only methods, accounts for.
  *
- * Not used for wrapping yet: the RPC dispatcher logs which calls it would
- * apply to.
+ * The RPC dispatcher runs each of these in one transaction
+ * (`Gateway.runInTransaction`) when the writer worker owns the connection.
  */
 import { FEED_DEDUP_METHODS } from '../feed-dedup.ts';
 

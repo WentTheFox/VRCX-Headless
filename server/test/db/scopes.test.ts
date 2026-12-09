@@ -13,7 +13,6 @@ import {
     Scope,
     scopeDatabaseCalls,
     settled,
-    trackFailedStatement,
     trackStatement
 } from '../../src/db/scopes.ts';
 
@@ -173,7 +172,7 @@ describe('statement tracking', () => {
         let failLater: (err: Error) => void = () => {};
         runInScope(scope, () => {
             void trackStatement(new Promise((_resolve, reject) => (failLater = reject))).catch(() => {});
-            trackFailedStatement(new Error('second'));
+            void trackStatement(Promise.reject(new Error('second'))).catch(() => {});
         });
         await nextTurn();
         expect(scope.statements.size).toBe(1);

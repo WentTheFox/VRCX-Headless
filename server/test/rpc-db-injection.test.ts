@@ -49,7 +49,7 @@ describe('db injection', () => {
                 time: 0
             });
         }
-        // The paced queue runs in order: this read waits for the writes above.
+        // The writes above may not be awaited upstream; a direct connection has run them all by now.
         await handle.database.getFriendLogCurrent();
     });
 

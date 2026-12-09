@@ -1,8 +1,8 @@
 /**
  * The longest single event-loop block of each heavy database operation, run
  * alone against a copy of the large database, in the server's own process
- * setup: upstream's `database` facade over `window.SQLite`, behind whatever
- * stands between them today (the time-slicer).
+ * setup: upstream's `database` facade over `window.SQLite`, the gateway to
+ * the writer worker.
  *
  * This is the figure the database worker is accepted on: under 50 ms per
  * operation (docs/specs/single-owner-sync/09-tests.md, "Measures"). It is a
@@ -56,7 +56,8 @@ const { openDatabase } = await import('../../src/db/database.ts');
 const { backfill: backfillSeenAvatars } = await import('../../src/seen-avatars.ts');
 const { backfillEntityCache } = await import('../../src/entity-cache-backfill.ts');
 
-const handle = await openDatabase({ databasePath });
+const handle = await openDatabase({ databasePath, connection: 'worker' });
+const gateway = handle.sql as import('../../src/db/gateway.ts').Gateway;
 await handle.configRepository.init();
 const { database, dbVars } = handle;
 // Set directly rather than through `initUserTables`, which would start both backfills in the background; each is
@@ -71,18 +72,17 @@ histogram.enable();
 const idle = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * Resolves once the time-slicer's queue is empty and has stayed empty for a turn. Upstream's facade reaches
- * `window.SQLite` a few promise steps after each call, so the queue is read only after a real yield. (Flushing it
- * instead would run it all in one go, which is not what the server does.)
+ * Resolves once nothing is held by the gateway or with the worker, and that has lasted a turn. Upstream's facade
+ * reaches `window.SQLite` a few promise steps after each call, so the gateway is read only after a real yield.
  */
 async function settled() {
-    const sqlite = (globalThis as any).SQLite;
     for (;;) {
         await new Promise((resolve) => setImmediate(resolve));
-        if (sqlite.pending === 0) {
+        const { queueDepth, inFlight } = gateway.stats();
+        if (queueDepth === 0 && inFlight === 0) {
             return;
         }
-        await idle(5);
+        await gateway.idle();
     }
 }
 
@@ -211,7 +211,7 @@ try {
 
 const report: BenchmarkResult = {
     benchmark: 'event-loop-blocks',
-    stage: 'pacer',
+    stage: 'worker',
     thresholds: { longestBlockMs: BLOCK_THRESHOLD_MS },
     ...environment(),
     results

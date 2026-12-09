@@ -168,7 +168,7 @@ try {
     }
     report = {
         benchmark: 'frame-delay',
-        stage: 'pacer',
+        stage: 'worker',
         thresholds: { frameDelayMs: FRAME_DELAY_THRESHOLD_MS },
         ...environment(),
         results

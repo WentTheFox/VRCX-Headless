@@ -7,9 +7,9 @@
  *
  * It runs on a copy of the large database (`VRCX_LARGE_DATABASE`, the
  * workflow's cached file, or one generated first), and checks the server
- * really has that file open. The limit is ten times the 50 ms slice: wide enough for a slow
- * runner, narrow enough to catch the stall the time-slicer prevents (the
- * same burst run unsliced holds the loop for seconds).
+ * really has that file open. The limit is 500 ms: wide enough for a slow
+ * runner, narrow enough to catch statements running on the main thread again
+ * (the same burst run there holds the loop for seconds).
  */
 import { DatabaseSync } from 'node:sqlite';
 

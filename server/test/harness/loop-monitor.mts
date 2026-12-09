@@ -6,7 +6,7 @@
  *   reads the lines written after its workload began (`longestLoopBlock`).
  * - Runs a burst on request: the line `burst <n>` on stdin issues n inserts through `window.SQLite`, the way upstream's
  *   loops do, all in one turn and without awaiting each, then writes `loop-monitor burst-done statements=<n>` once
- *   every one has finished. That is the load the time-slicer in front of `window.SQLite` exists for.
+ *   every one has finished. That is the load that must not hold the main thread's event loop.
  * - Runs one long statement on request: the line `statement <n>` runs a recursive count to n through `window.SQLite`, one
  *   statement that holds SQLite (and, while SQLite runs on the event loop, the server) for as long as n takes, then
  *   writes `loop-monitor statement-done ms=<t>`.

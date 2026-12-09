@@ -33,6 +33,23 @@
  *   fenced nothing waits: what is held fails at once.
  * - **Maintenance.** `VACUUM`, `optimize` and checkpoints are ordinary statements to the worker, under the same rules:
  *   they wait for another caller's open transaction like anything else.
+ *
+ * **One transaction per call** (`runInTransaction`). A client's user write runs in a `BEGIN IMMEDIATE` the gateway
+ * opens for its scope, which then owns it like any transaction (the stall rule included); it commits once every
+ * statement the call issued has settled without error, and rolls back otherwise. Inside it, the scope's own `BEGIN`,
+ * `COMMIT` and `ROLLBACK` become a savepoint (`savepoint.ts`), so upstream's three self-managed transactions commit
+ * with the call's. The rules that keep the caller's error its own:
+ *
+ * - **One savepoint at a time.** A `BEGIN` while the call has a savepoint open fails with SQLite's own "cannot start a
+ *   transaction within a transaction", as it would without the outer transaction. Two of those methods run concurrently
+ *   in one call would otherwise share the savepoint stack, and one's `COMMIT` would release the other's savepoint. The
+ *   savepoint is claimed before the `SAVEPOINT` is sent, so a `BEGIN` issued in the same turn is refused too.
+ * - **Never end the outer transaction for upstream.** A `COMMIT` or `ROLLBACK` with no savepoint open fails with SQLite's
+ *   "no transaction is active" text, and the outer transaction stays open.
+ * - **An error that ends the transaction** (`SQLITE_FULL`, `IOERR`, `NOMEM`, a trigger's `RAISE(ROLLBACK)`): upstream's
+ *   `ROLLBACK` then sends nothing and resolves, so upstream rethrows the real error, not "no such savepoint". The
+ *   call's later statements fail with that error's text, and those already posted are refused by the worker rather than
+ *   run outside any transaction. If `ROLLBACK TO` itself fails, the call reports the error that led to it.
  */
 import { clearTimeout, setTimeout } from 'node:timers';
 
@@ -40,8 +57,16 @@ import { log } from '../log.ts';
 import { normaliseArgs, type BindValue, type SQLiteArgs, type StatementMethod } from './driver.ts';
 import { FENCE_MESSAGE, isFenced } from './fence.ts';
 import { GatewayStats, type GatewayFigures } from './gateway-stats.ts';
-import { callScope, currentLane, trackStatement, type Lane, type Scope } from './scopes.ts';
-import type { CheckpointMode, WriterReply } from './worker-protocol.ts';
+import {
+    NESTED_BEGIN_MESSAGE,
+    rewriteForSavepoint,
+    STRAY_COMMIT_MESSAGE,
+    STRAY_ROLLBACK_MESSAGE,
+    transactionStatement,
+    type TransactionStatement
+} from './savepoint.ts';
+import { callScope, currentLane, runInScope, settled, trackStatement, type Lane, type Scope } from './scopes.ts';
+import { TRANSACTION_ENDED_CODE, type CheckpointMode, type WriterReply } from './worker-protocol.ts';
 import { replyError, type WriterCall, type WriterClient } from './writer-client.ts';
 
 /** How long an open transaction's owner may send nothing, while others wait, before it is rolled back. */
@@ -94,10 +119,47 @@ type Held = {
     scope: Scope | undefined;
     lane: Lane;
     isBegin: boolean;
+    /** A statement of a call in its own transaction: the worker refuses it once that transaction has ended */
+    inTransactionOnly?: boolean;
+    /** The gateway's own `BEGIN`, `COMMIT` or `ROLLBACK` of a call's transaction, never refused */
+    own?: boolean;
     heldAt: number;
     resolve: (value: unknown) => void;
     reject: (err: unknown) => void;
 };
+
+/** The transaction `runInTransaction` opened for a call. */
+type Outer = {
+    /** Upstream's savepoint, while one is open */
+    savepoint: string | null;
+    /** The last error of a statement run while the savepoint was open */
+    savepointError: Error | null;
+    /** The error that ended the transaction under the call */
+    ended: Error | null;
+    /**
+     * `committing` once the gateway sends its `COMMIT`; `failed` once the call
+     * failed, after which the scope's statements are refused until it closes,
+     * since none of them would run inside the transaction
+     */
+    state: 'open' | 'committing' | 'failed';
+    /** Why the call failed */
+    failure: Error | null;
+};
+
+let nextSavepoint = 1;
+
+/** A new error with `err`'s text and driver codes, so each failed statement has an error of its own. */
+function sameError(err: Error): Error {
+    const copy = new Error(err.message) as Error & { code?: unknown; errcode?: unknown };
+    const { code, errcode } = err as Error & { code?: unknown; errcode?: unknown };
+    if (code !== undefined) {
+        copy.code = code;
+    }
+    if (errcode !== undefined) {
+        copy.errcode = errcode;
+    }
+    return copy;
+}
 
 export type GatewayOptions = {
     maxInFlight?: number;
@@ -131,6 +193,8 @@ export class Gateway {
     /** When the worker last answered a statement of the open transaction's owner */
     #ownerActiveAt = 0;
     #expired: WeakSet<Scope> = new WeakSet();
+    /** Calls running in a transaction of their own */
+    #outer: WeakMap<Scope, Outer> = new WeakMap();
     #stallTimer: ReturnType<typeof setTimeout> | null = null;
     #accepting = true;
     /** Set once the writer has closed or died: nothing can be posted again */
@@ -193,6 +257,51 @@ export class Gateway {
             { mode, busyTimeoutMs }
         )) as number[];
         return { busy: busy !== 0, log: walFrames, checkpointed };
+    }
+
+    /**
+     * Runs `fn` in `scope`, inside a `BEGIN IMMEDIATE` the scope owns: committed
+     * once `fn` has resolved and every statement the scope issued has settled
+     * without error, rolled back otherwise. `fn`'s own `BEGIN`, `COMMIT` and
+     * `ROLLBACK` become a savepoint (see the rules above).
+     *
+     * @throws The error `fn` or one of its statements failed with; a failed
+     *   `BEGIN IMMEDIATE` (`database is locked`) before `fn` runs at all
+     */
+    runInTransaction<T>(scope: Scope, fn: () => T | Promise<T>): Promise<T> {
+        return runInScope(scope, async () => {
+            await this.#hold('statement', 'ExecuteNonQuery', 'BEGIN IMMEDIATE', null, {}, true);
+            const outer: Outer = { savepoint: null, savepointError: null, ended: null, state: 'open', failure: null };
+            this.#outer.set(scope, outer);
+            try {
+                const result = await fn();
+                const failed = await settled(scope);
+                if (failed !== null) {
+                    throw failed;
+                }
+                if (outer.ended !== null) {
+                    throw outer.ended;
+                }
+                outer.state = 'committing';
+                await this.#hold('statement', 'ExecuteNonQuery', 'COMMIT', null, {}, true);
+                this.#outer.delete(scope);
+                return result;
+            } catch (err) {
+                // From here the scope's statements are refused: a method still running (one of a
+                // `Promise.all`) would otherwise write outside any transaction.
+                outer.state = 'failed';
+                outer.failure = err instanceof Error ? err : new Error(String(err));
+                // Not after an error that ended it, nor once the stall rule rolled it back.
+                if (outer.ended === null && this.#ownsTransaction(scope)) {
+                    await this.#hold('statement', 'ExecuteNonQuery', 'ROLLBACK', null, {}, true).catch((rollbackErr) =>
+                        log.warn('Could not roll back a failed write', {
+                            message: rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr)
+                        })
+                    );
+                }
+                throw err;
+            }
+        });
     }
 
     /** Whether a transaction is open, as of the worker's latest reply. */
@@ -311,7 +420,77 @@ export class Gateway {
         args: SQLiteArgs,
         checkpoint: { mode?: CheckpointMode; busyTimeoutMs?: number } = {}
     ): Promise<unknown> {
+        if (kind === 'statement') {
+            const outer = this.#outerOf(this.#liveScope());
+            const statement = outer === undefined ? null : transactionStatement(sql);
+            if (statement !== null) {
+                return trackStatement(this.#asSavepoint(outer, statement, method));
+            }
+        }
         return trackStatement(this.#hold(kind, method, sql, args, checkpoint));
+    }
+
+    /** The caller's scope, unless it has closed. */
+    #liveScope(): Scope | undefined {
+        const inherited = callScope.getStore();
+        return inherited !== undefined && !inherited.closed ? inherited : undefined;
+    }
+
+    /** The transaction `runInTransaction` opened for `scope`, while its statements are still the call's. */
+    #outerOf(scope: Scope | undefined): Outer | undefined {
+        const outer = scope === undefined ? undefined : this.#outer.get(scope);
+        return outer?.state === 'open' ? outer : undefined;
+    }
+
+    /** Upstream's `BEGIN`, `COMMIT` or `ROLLBACK` inside a call's own transaction. */
+    async #asSavepoint(outer: Outer, statement: TransactionStatement, method: StatementMethod): Promise<unknown> {
+        const run = (sql: string) => this.#hold('statement', method, sql, null, {});
+        const scope = this.#liveScope();
+        if (outer.ended !== null || (scope !== undefined && this.#expired.has(scope))) {
+            // The transaction is over: upstream's catch rethrows the error that ended it.
+            if (statement === 'rollback') {
+                outer.savepoint = null;
+                return 0;
+            }
+            throw outer.ended === null ? new Error(STALLED_MESSAGE) : sameError(outer.ended);
+        }
+        if (statement === 'begin') {
+            if (outer.savepoint !== null) {
+                throw new Error(NESTED_BEGIN_MESSAGE);
+            }
+            // Claimed before the await, so a BEGIN issued in the same turn is refused.
+            const name = `upstream_${nextSavepoint++}`;
+            outer.savepoint = name;
+            outer.savepointError = null;
+            try {
+                return await run(rewriteForSavepoint('BEGIN', name)[0]);
+            } catch (err) {
+                outer.savepoint = null;
+                throw err;
+            }
+        }
+        const name = outer.savepoint;
+        if (name === null) {
+            throw new Error(statement === 'commit' ? STRAY_COMMIT_MESSAGE : STRAY_ROLLBACK_MESSAGE);
+        }
+        if (statement === 'commit') {
+            // A RELEASE that fails leaves the savepoint open, for upstream's ROLLBACK.
+            const result = await run(rewriteForSavepoint('COMMIT', name)[0]);
+            outer.savepoint = null;
+            return result;
+        }
+        const [rollbackTo, release] = rewriteForSavepoint('ROLLBACK', name);
+        // Before it is sent: a failing ROLLBACK TO would record its own error.
+        const cause = outer.savepointError;
+        try {
+            await run(rollbackTo);
+        } catch (err) {
+            outer.savepoint = null;
+            throw cause ?? err;
+        }
+        const result = await run(release);
+        outer.savepoint = null;
+        return result;
     }
 
     #hold(
@@ -319,18 +498,19 @@ export class Gateway {
         method: StatementMethod | undefined,
         sql: string,
         args: SQLiteArgs,
-        checkpoint: { mode?: CheckpointMode; busyTimeoutMs?: number }
+        checkpoint: { mode?: CheckpointMode; busyTimeoutMs?: number },
+        own = false
     ): Promise<unknown> {
         if (this.#dead !== null) {
             return Promise.reject(this.#dead);
         }
-        const inherited = callScope.getStore();
-        const scope = inherited !== undefined && !inherited.closed ? inherited : undefined;
+        const scope = this.#liveScope();
         if (!this.#accepting && !this.#ownsTransaction(scope)) {
             return Promise.reject(new ShutdownError());
         }
-        if (scope !== undefined && this.#expired.has(scope)) {
-            return ROLLBACK.test(sql) ? Promise.resolve(0) : Promise.reject(new Error(STALLED_MESSAGE));
+        const refusal = this.#refusal(scope, sql, own);
+        if (refusal !== null) {
+            return refusal.error === undefined ? Promise.resolve(0) : Promise.reject(refusal.error);
         }
         let params: Record<string, BindValue> | undefined;
         try {
@@ -350,6 +530,8 @@ export class Gateway {
                 scope,
                 lane: currentLane(),
                 isBegin: scope !== undefined && BEGIN.test(sql),
+                inTransactionOnly: !own && kind === 'statement' && this.#outerOf(scope) !== undefined,
+                own,
                 heldAt: this.#now(),
                 resolve,
                 reject
@@ -357,6 +539,31 @@ export class Gateway {
         });
         this.#pump();
         return promise;
+    }
+
+    /**
+     * Why a statement of `scope` may not run, if it may not: its transaction
+     * was rolled back for stalling, an error ended its call's transaction, or
+     * its call failed. The gateway's own statements of a call's transaction
+     * (`own`) are refused only for a stall: once that rolled the transaction
+     * back, its `COMMIT` must fail with the stall's error, and could otherwise
+     * commit a transaction someone else opened since.
+     * A `ROLLBACK` is then a no-op (`error` undefined), so upstream rethrows
+     * the error that caused it.
+     */
+    #refusal(scope: Scope | undefined, sql: string, own = false): { error?: Error } | null {
+        if (scope === undefined) {
+            return null;
+        }
+        const outer = own ? undefined : this.#outer.get(scope);
+        const cause = outer?.ended ?? (outer?.state === 'failed' ? outer.failure : null);
+        if (!this.#expired.has(scope) && cause === null) {
+            return null;
+        }
+        if (ROLLBACK.test(sql)) {
+            return {};
+        }
+        return { error: cause === null ? new Error(STALLED_MESSAGE) : sameError(cause) };
     }
 
     /** Whether `scope` began the open transaction, or a `BEGIN` still with the worker. */
@@ -400,13 +607,14 @@ export class Gateway {
                 break;
             }
             const item = this.#held[index];
-            if (item.scope !== undefined && this.#expired.has(item.scope)) {
-                // Its transaction was rolled back while it waited.
+            const refusal = this.#refusal(item.scope, item.sql, item.own === true);
+            if (refusal !== null) {
+                // Its transaction was rolled back or ended while it waited.
                 this.#take(index);
-                if (ROLLBACK.test(item.sql)) {
+                if (refusal.error === undefined) {
                     item.resolve(0);
                 } else {
-                    item.reject(new Error(STALLED_MESSAGE));
+                    item.reject(refusal.error);
                 }
                 continue;
             }
@@ -484,7 +692,13 @@ export class Gateway {
                 ? { kind: 'exec', sql: item.sql }
                 : item.kind === 'checkpoint'
                   ? { kind: 'checkpoint', mode: item.mode, busyTimeoutMs: item.busyTimeoutMs }
-                  : { kind: 'statement', method: item.method, sql: item.sql, args: item.args };
+                  : {
+                        kind: 'statement',
+                        method: item.method,
+                        sql: item.sql,
+                        args: item.args,
+                        ...(item.inTransactionOnly === true ? { inTransactionOnly: true } : {})
+                    };
         this.#writer.post(call).then(
             (reply) => this.#onReply(item, reply, postedAt, countsAsOwner),
             (err) => this.#onFailure(item, err, countsAsOwner)
@@ -512,8 +726,19 @@ export class Gateway {
         } else if (item.scope !== undefined && item.scope === this.#txOwner) {
             this.#ownerActiveAt = now;
         }
+        const outer = this.#outerOf(item.scope);
+        if (outer !== undefined && wasOpen && !reply.inTransaction && outer.ended === null) {
+            outer.ended =
+                reply.ok === false ? replyError(reply) : new Error('The transaction ended before the write finished');
+        }
         if (reply.ok === false) {
-            item.reject(replyError(reply));
+            const known = item.scope === undefined ? undefined : this.#outer.get(item.scope);
+            const cause = known?.ended ?? known?.failure ?? null;
+            const err = reply.code === TRANSACTION_ENDED_CODE && cause !== null ? sameError(cause) : replyError(reply);
+            if (outer !== undefined && outer.savepoint !== null) {
+                outer.savepointError = err;
+            }
+            item.reject(err);
         } else {
             item.resolve(reply.result);
         }

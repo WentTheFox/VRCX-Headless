@@ -32,7 +32,9 @@
  * contract, so a client-side RPC proxy only has to handle it once. Every call
  * runs in a database scope of its own. For `db` and `config` the reply waits
  * for every statement the call issued: a failed one, even one the method did
- * not await, makes the reply an error.
+ * not await, makes the reply an error. A client's user write
+ * (`db/user-writes.ts`) runs in one transaction of its own, so it is stored
+ * whole or not at all.
  */
 import { createApiKey, listApiKeys, revokeApiKey, SCOPES } from './api-keys.ts';
 import { getFreshEntity, getStoredEntity } from './entity-cache.ts';
@@ -54,6 +56,7 @@ import { checkDbArguments, limitDbArguments, refuseDbMethod, resolveInitUserTabl
 import { isSavedCredentialsJson, mergeSavedCredentials } from './saved-credentials.ts';
 import { getUpdateInfo } from './update-release.ts';
 import { getStoredUser } from './user-cache.ts';
+import { Gateway } from './db/gateway.ts';
 import { runInScope, Scope, settled } from './db/scopes.ts';
 import { isWrappedUserWrite } from './db/user-writes.ts';
 import { checkForWebBundleUpdate } from './web-bundle.ts';
@@ -252,14 +255,17 @@ export async function dispatchRpc(
             }
         }
     }
-    if (target === 'db' && isWrappedUserWrite(method)) {
-        // Once each user write runs in one transaction, these are the calls it applies to.
-        log.debug('RPC user write', { method });
-    }
     const callArgs = target === 'db' ? limitDbArguments(method, decodedArgs) : decodedArgs;
-    return settle(() => fn.apply(targetObject, callArgs), {
-        waitForStatements: target === 'db' || target === 'config'
-    });
+    const call = () => fn.apply(targetObject, callArgs);
+    const waitForStatements = target === 'db' || target === 'config';
+    if (target === 'db' && isWrappedUserWrite(method) && handle.sql instanceof Gateway) {
+        // Stored together or not at all. Only the writer worker's gateway can
+        // keep other callers out of the transaction; a direct connection
+        // (tests, short commands) runs the call as it is.
+        const gateway = handle.sql;
+        return settle((scope) => gateway.runInTransaction(scope, call), { waitForStatements });
+    }
+    return settle(call, { waitForStatements });
 }
 
 /**
@@ -272,13 +278,13 @@ export async function dispatchRpc(
  * record, a cookie save) that must not change or delay their answer.
  */
 async function settle(
-    run: () => unknown,
+    run: (scope: Scope) => unknown,
     { waitForStatements = false }: { waitForStatements?: boolean } = {}
 ): Promise<{ ok: boolean; result?: any; error?: string }> {
     const scope = new Scope('interactive');
     let reply: { ok: boolean; result?: any; error?: string };
     try {
-        const result = await runInScope(scope, run);
+        const result = await runInScope(scope, () => run(scope));
         reply = { ok: true, result: result === undefined ? null : result };
     } catch (err) {
         reply = { ok: false, error: errorText(err) };

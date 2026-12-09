@@ -15,7 +15,6 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { migrate, openDatabase } from '../src/db/database.ts';
 import { runAsRpcClient } from '../src/rpc-caller.ts';
-import { flushPacedSQLite } from '../src/db/connection.ts';
 
 const TEST_USER_ID = 'usr_12345678-1234-1234-1234-123456789abc';
 
@@ -295,8 +294,6 @@ describe('friend log history write deduplication', () => {
     });
 
     async function friendLogRowCount(userId) {
-        // The write is fire-and-forget upstream, so it can still be queued.
-        await flushPacedSQLite();
         return handle.sqlite.Execute(
             `SELECT COUNT(*) FROM ${handle.dbVars.userPrefix}_friend_log_history WHERE user_id = @user_id`,
             { '@user_id': userId }
@@ -400,9 +397,6 @@ describe('friend log history write deduplication', () => {
 
     describe('groupChange notifications', () => {
         const count = async (message) => {
-            // Notification writes are fire-and-forget upstream, so they can
-            // still be queued when the count is read.
-            await flushPacedSQLite();
             return handle.sqlite.Execute(
                 `SELECT COUNT(*) FROM ${handle.dbVars.userPrefix}_notifications WHERE message = @message`,
                 { '@message': message }
