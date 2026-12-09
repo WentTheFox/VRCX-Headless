@@ -8,11 +8,13 @@
  * reconnect with back-off. Every call into upstream is an action the client
  * passed in, so nothing here imports upstream.
  */
-import { decodeRpcValue, rpcReplacer } from '../protocol/codec.ts';
 import type { ProtocolCloseReasonType } from '../protocol/messages.ts';
 import { CLOSE_CODES, PROTOCOL } from '../protocol/version.ts';
 import type { LinkActions, LinkState } from './actions.ts';
+import { createLinkRpc, type RpcTarget } from './rpc.ts';
 import type { LinkTransport } from './transport.ts';
+
+export type { RpcTarget };
 
 /** Messages that carry a `seq`; the link checks each is the one after the last. */
 const REPLICATED = new Set(['vrc', 'observed', 'row', 'changed', 'notification', 'notice', 'config']);
@@ -23,8 +25,7 @@ export const LINK_TIMINGS = {
     backoffFirstMs: 1_000,
     backoffMaxMs: 10_000,
     /** Each back-off delay is moved by up to this fraction either way, so clients do not reconnect in step. */
-    jitter: 0.2,
-    rpcTimeoutMs: 60_000
+    jitter: 0.2
 };
 
 export type LinkTimers = {
@@ -46,8 +47,6 @@ function parseReason(reason: string): ProtocolCloseReasonType | null {
     }
 }
 
-export type RpcTarget = 'db' | 'config' | 'webapi' | 'update' | 'usercache' | 'entitycache' | 'apikeys';
-
 export type Link = ReturnType<typeof createLink>;
 
 export function createLink({
@@ -57,6 +56,7 @@ export function createLink({
     validate = false,
     timers = defaultTimers,
     random = Math.random,
+    now,
     log = console
 }: {
     transport: LinkTransport;
@@ -66,6 +66,8 @@ export function createLink({
     validate?: boolean;
     timers?: LinkTimers;
     random?: () => number;
+    /** The wall clock the RPC's kept ids are aged by. */
+    now?: () => number;
     log?: Pick<Console, 'error' | 'warn'>;
 }) {
     let state: LinkState = 'connecting';
@@ -82,6 +84,15 @@ export function createLink({
     let reconnectTimer: unknown = null;
     let silenceTimer: unknown = null;
     let parseServerMessage: ((value: unknown) => { success: boolean; error?: unknown }) | null = null;
+    const rpcEngine = createLinkRpc({
+        transport,
+        clientId,
+        toast: (level, text) => actions.toast(level, text),
+        state: () => state,
+        timers,
+        now,
+        log
+    });
 
     function setState(next: LinkState) {
         if (state !== next) {
@@ -262,6 +273,8 @@ export function createLink({
         }
         setState('connected');
         actions.setPipelineConnected(true);
+        // Changes whose outcome was unknown when their retries ran out are settled now the server is back.
+        rpcEngine.onConnected();
         // The first connection needs nothing: the sign-in loads the state.
         if (!hello.resumed && !firstConnection) {
             catchUp();
@@ -377,41 +390,9 @@ export function createLink({
         catchUp();
     }
 
-    async function rpc(target: RpcTarget, method: string, args: unknown[] = []): Promise<any> {
-        if (state === 'versionMismatch') {
-            throw new Error('versionMismatch: this client and the server speak different protocols');
-        }
-        if (state === 'stopped') {
-            throw new Error('The sync link has stopped; reload to reconnect to the VRCX server');
-        }
-        const body = JSON.stringify({ target, method, args }, rpcReplacer);
-        const result = await transport.rpc(
-            body,
-            { 'X-Vrcx-Client': clientId },
-            { timeoutMs: LINK_TIMINGS.rpcTimeoutMs }
-        );
-        if (result.kind === 'refused') {
-            throw new Error(`Could not reach the VRCX server for ${target}.${method}`);
-        }
-        if (result.kind === 'unknown') {
-            throw new Error(`Lost the VRCX server's answer to ${target}.${method}: ${result.error}`);
-        }
-        if (result.status === 401) {
-            throw new Error('Not authenticated with the VRCX server');
-        }
-        if (result.status === 413) {
-            throw new Error(`RPC request too large: ${target}.${method}`);
-        }
-        let reply: { ok?: boolean; result?: unknown; error?: string };
-        try {
-            reply = JSON.parse(result.body);
-        } catch {
-            throw new Error(`RPC ${target}.${method} answered ${result.status} without JSON`);
-        }
-        if (!reply?.ok) {
-            throw new Error(reply?.error ?? 'RPC call failed');
-        }
-        return decodeRpcValue(reply.result);
+    /** One RPC, with a request id and retries (`rpc.ts`). Refused at once once the link has stopped. */
+    function rpc(target: RpcTarget, method: string, args: unknown[] = []): Promise<any> {
+        return rpcEngine.call(target, method, args);
     }
 
     return {

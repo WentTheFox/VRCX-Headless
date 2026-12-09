@@ -1151,7 +1151,9 @@ ipcMain.handle('vrcx-rpc', async (_event, body, headers, options) => {
             forwarded[name] = headers[name];
         }
     }
-    const timeoutMs = typeof options?.timeoutMs === 'number' ? options.timeoutMs : 60_000;
+    // null: database maintenance, which may run for minutes, has no timeout.
+    const timeoutMs =
+        options?.timeoutMs === null ? null : typeof options?.timeoutMs === 'number' ? options.timeoutMs : 60_000;
     try {
         const response = await fetch(`${serverUrl}/api/rpc`, {
             method: 'POST',
@@ -1161,7 +1163,7 @@ ipcMain.handle('vrcx-rpc', async (_event, body, headers, options) => {
                 ...forwarded
             },
             body,
-            signal: AbortSignal.timeout(timeoutMs)
+            ...(timeoutMs === null ? {} : { signal: AbortSignal.timeout(timeoutMs) })
         });
         // A real HTTP response, even a 401, means the server was reachable.
         setServerReachable(true);

@@ -21,3 +21,9 @@ export const APIKEYS_METHODS = ['list', 'create', 'revoke'] as const;
 
 /** Asks the server what became of an earlier request; served once requests are recorded. */
 export const REQUEST_METHODS = ['status'] as const;
+
+/** Prefixes of the `db` methods that only read: the server records none of them, and the link keeps no id for them. */
+export const DB_READ_PREFIXES: readonly string[] = ['get', 'lookup', 'search', 'has'];
+
+/** `db` methods that may run longer than any timeout, so the link sends them with none. */
+export const DB_MAINTENANCE_METHODS: readonly string[] = ['vacuum', 'optimize'];

@@ -136,14 +136,15 @@ function installPage() {
         const call = readRpcCall(await outgoing.clone().text(), headers.get('X-Vrcx-Request'));
         rpcCalls.push(call);
         const response = await nativeFetch(outgoing);
-        if (drops.delete(call.method)) {
-            await response.arrayBuffer().catch(() => {});
-            throw new TypeError('fetch failed: the reply was lost');
-        }
+        // Held first, so a test can stop the server before a reply it drops is reported lost.
         const hold = holds.get(call.method);
         if (hold) {
             hold.held++;
             await hold.gate;
+        }
+        if (drops.delete(call.method)) {
+            await response.arrayBuffer().catch(() => {});
+            throw new TypeError('fetch failed: the reply was lost');
         }
         return response;
     };
@@ -237,8 +238,13 @@ const { stores } = await mountHeadlessApp();
 
 // Coordinators are modules, not stores: the game log's is how the desktop hands LogWatcher's lines to the stores.
 const gameLogCoordinator = await import('../../../../vrcx/src/coordinators/gameLogCoordinator.js');
+// The client's settings repository and database, as the stores call them: a write returns the RPC's promise.
+const { default: configRepository } = await import('../../../../vrcx/src/services/config.js');
+const { database } = await import('../../../../vrcx/src/services/database/index.js');
 const roots: Record<string, unknown> = {
     stores,
+    configRepository,
+    database,
     watchState,
     wsState,
     coordinators: { gameLog: gameLogCoordinator },
@@ -278,7 +284,9 @@ async function answer({ op, args }: ClientRequest): Promise<unknown> {
         if (typeof fn !== 'function') {
             throw new Error(`${path} is not a function`);
         }
-        return fn(...functionArgs);
+        // Called on the object that holds it, as `a.b.c()` would be.
+        const cut = path.lastIndexOf('.');
+        return fn.apply(cut < 0 ? undefined : readPath(path.slice(0, cut)), functionArgs);
     }
     if (op === 'rpcCalls') {
         return rpcCalls;

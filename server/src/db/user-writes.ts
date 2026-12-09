@@ -12,6 +12,7 @@
  * The RPC dispatcher runs each of these in one transaction
  * (`Gateway.runInTransaction`) when the writer worker owns the connection.
  */
+import { DB_READ_PREFIXES } from '../../../shared/protocol/access.ts';
 import { FEED_DEDUP_METHODS } from '../feed-dedup.ts';
 
 /** Writes a client makes on a user's behalf. */
@@ -123,8 +124,8 @@ export const NOT_WRAPPED_EVENT: ReadonlySet<string> = new Set([
     'deleteUserProfile'
 ]);
 
-/** Prefixes of the methods that only read. */
-export const READ_PREFIXES: readonly string[] = ['get', 'lookup', 'search', 'has'];
+/** Prefixes of the methods that only read; shared, so the client's link classes calls the same way. */
+export const READ_PREFIXES: readonly string[] = DB_READ_PREFIXES;
 
 /** Whether a client's call of `method` is a write to run in one transaction of its own. */
 export function isWrappedUserWrite(method: string): boolean {

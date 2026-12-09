@@ -29,6 +29,7 @@ Everything here is on top of upstream VRCX, which keeps working as before. This 
 - **Optional single sign-on** (OpenID Connect, built for passkey-only providers like Pocket ID) that replaces the code login when `VRCX_OIDC_*` is set: a link in the browser, a device login in the desktop app. Details in [`server/README.md`](./server/README.md).
 - **Multiple servers** on the desktop client: a server switcher, a remembered default and a setup screen.
 - **Desktop and server versions kept in step**: a desktop app older than its server updates itself; one newer than its server (after a server rollback, say) says so and sends it nothing until the matching version is installed. The desktop follows the server's events over the same resumable stream as the browser.
+- **Changes you make survive a dropped connection**: they are retried and applied once, and if the server cannot confirm a change you are told, then told again once it is back whether it was saved.
 - **Reuses your existing database.** The server runs upstream's own data layer unchanged, so a desktop VRCX `VRCX.sqlite3` can be moved over (see [`server/README.md`](./server/README.md)).
 
 ### Server features

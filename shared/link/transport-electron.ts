@@ -29,7 +29,11 @@ export type DesktopSyncAgent = {
     syncClose: () => void;
     syncAck: (bytes: number) => void;
     onSyncEvent: (callback: (event: SyncEvent) => void) => void;
-    rpc: (body: string, headers: Record<string, string>, options: { timeoutMs: number }) => Promise<DesktopRpcReply>;
+    rpc: (
+        body: string,
+        headers: Record<string, string>,
+        options: { timeoutMs: number | null }
+    ) => Promise<DesktopRpcReply>;
 };
 
 const MISMATCH_ERROR = 'versionMismatch';
@@ -98,7 +102,7 @@ export function createElectronTransport(agent: DesktopSyncAgent): LinkTransport 
     async function rpc(
         body: string,
         headers: Record<string, string>,
-        options: { timeoutMs: number }
+        options: { timeoutMs: number | null }
     ): Promise<RpcTransportResult> {
         let reply: DesktopRpcReply;
         try {

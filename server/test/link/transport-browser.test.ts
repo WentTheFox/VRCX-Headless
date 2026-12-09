@@ -72,4 +72,25 @@ describe('browser transport', () => {
             error: 'Failed to fetch'
         });
     });
+
+    it('maps a refused connection or failed lookup that fetch names to refused, and sends no timeout when asked', async () => {
+        const refused = Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
+        const lookup = Object.assign(new TypeError('fetch failed'), {
+            cause: { errors: [{ code: 'ETIMEDOUT' }, { code: 'ENOTFOUND' }] }
+        });
+        const reset = Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNRESET' } });
+        const fetchImpl = vi
+            .fn()
+            .mockRejectedValueOnce(refused)
+            .mockRejectedValueOnce(lookup)
+            .mockRejectedValueOnce(reset)
+            .mockResolvedValueOnce(new Response('{}', { status: 200 }));
+        const transport = createBrowserTransport({ origin: '', WebSocketImpl: FakeSocket as any, fetchImpl });
+        expect(await transport.rpc('{}', {}, { timeoutMs: 1000 })).toEqual({ kind: 'refused' });
+        expect(await transport.rpc('{}', {}, { timeoutMs: 1000 })).toEqual({ kind: 'refused' });
+        expect(await transport.rpc('{}', {}, { timeoutMs: 1000 })).toMatchObject({ kind: 'unknown' });
+        await transport.rpc('{}', {}, { timeoutMs: null });
+        expect(fetchImpl.mock.calls[0][1].signal).toBeDefined();
+        expect(fetchImpl.mock.calls[3][1].signal).toBeUndefined();
+    });
 });

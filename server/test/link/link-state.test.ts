@@ -226,7 +226,10 @@ describe('link rpc', () => {
         };
         const result = await link.rpc('db', 'lookup', [new Map([['a', 1]])]);
         expect(result).toEqual(new Set([1]));
-        expect(transport.rpcCalls[0].headers).toEqual({ 'X-Vrcx-Client': 'client-aaaa' });
+        expect(transport.rpcCalls[0].headers).toEqual({
+            'X-Vrcx-Client': 'client-aaaa',
+            'X-Vrcx-Request': expect.stringMatching(/^[0-9a-f-]{36}$/)
+        });
         expect(JSON.parse(transport.rpcCalls[0].body)).toEqual({
             target: 'db',
             method: 'lookup',
@@ -234,15 +237,13 @@ describe('link rpc', () => {
         });
     });
 
-    it('reports a refusal, a lost answer, 401, 413 and an error reply', async () => {
+    it('reports 401, 413, an error reply and a reply that is not JSON at once', async () => {
         const { transport, link } = setUp();
         const cases: [typeof transport.rpcResult, RegExp][] = [
-            [{ kind: 'refused' }, /Could not reach/],
-            [{ kind: 'unknown', error: 'reset' }, /Lost the VRCX server's answer/],
             [{ kind: 'reply', status: 401, body: '' }, /Not authenticated/],
             [{ kind: 'reply', status: 413, body: '' }, /too large/],
             [{ kind: 'reply', status: 200, body: '{"ok":false,"error":"nope"}' }, /nope/],
-            [{ kind: 'reply', status: 502, body: '<html>' }, /without JSON/]
+            [{ kind: 'reply', status: 400, body: '<html>' }, /without JSON/]
         ];
         for (const [result, pattern] of cases) {
             transport.rpcResult = result;

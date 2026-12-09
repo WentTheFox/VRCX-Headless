@@ -123,18 +123,35 @@ describe('Electron transport', () => {
         expect(link.state).toBe('versionMismatch');
     });
 
-    it('maps the main process RPC replies', async () => {
-        const { agent, link } = await started();
-        expect(await link.rpc('config', 'getInt', ['k'])).toBe(7);
-        const [body, headers] = agent.rpc.mock.calls[0] as unknown as [string, Record<string, string>];
-        expect(JSON.parse(body)).toEqual({ target: 'config', method: 'getInt', args: ['k'] });
-        expect(headers).toEqual({ 'X-Vrcx-Client': 'client-aaaa' });
-        agent.rpcReply = { transportError: 'refused', error: 'Connection refused' };
-        await expect(link.rpc('db', 'x')).rejects.toThrow(/Could not reach/);
-        agent.rpcReply = { transportError: 'unknown', error: 'reset' };
-        await expect(link.rpc('db', 'x')).rejects.toThrow(/Lost the VRCX server's answer.*reset/);
-        agent.rpc.mockRejectedValueOnce(new Error('IPC gone'));
-        await expect(link.rpc('db', 'x')).rejects.toThrow(/IPC gone/);
+    it('maps the main process RPC replies, and passes the request id', async () => {
+        vi.useFakeTimers();
+        try {
+            const { agent, link } = await started();
+            expect(await link.rpc('config', 'getInt', ['k'])).toBe(7);
+            const [body, headers] = agent.rpc.mock.calls[0] as unknown as [string, Record<string, string>];
+            expect(JSON.parse(body)).toEqual({ target: 'config', method: 'getInt', args: ['k'] });
+            expect(headers).toEqual({ 'X-Vrcx-Client': 'client-aaaa', 'X-Vrcx-Request': expect.any(String) });
+            // Retried for the whole window, then reported as the last attempt failed.
+            const outcomes: [DesktopRpcReply | Error, RegExp][] = [
+                [{ transportError: 'refused', error: 'Connection refused' }, /Could not reach/],
+                [{ transportError: 'unknown', error: 'reset' }, /Lost the VRCX server's answer.*reset/],
+                [new Error('IPC gone'), /IPC gone/]
+            ];
+            for (const [reply, pattern] of outcomes) {
+                if (reply instanceof Error) {
+                    agent.rpc.mockImplementation(async () => {
+                        throw reply;
+                    });
+                } else {
+                    agent.rpcReply = reply;
+                }
+                const call = link.rpc('db', 'getX').catch((err: Error) => err);
+                await vi.advanceTimersByTimeAsync(61_000);
+                expect(((await call) as Error).message).toMatch(pattern);
+            }
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it('closes through the main process', async () => {
