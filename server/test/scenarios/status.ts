@@ -45,7 +45,7 @@ export const SCENARIOS = {
     S10: expected('device-ingest'),
     // Passes: a client that stops reading is closed with 4001.
     S11: { waitsFor: 'sync-channel', state: 'passing' },
-    S12: expected('sync-channel'),
+    S12: passing('sync-channel'),
     // S13 and S27 pass: statements run in the writer worker, off the server's event loop.
     S13: { ...passing('database-worker'), largeDatabase: true },
     S14: expected('commit-gate'),
@@ -63,7 +63,7 @@ export const SCENARIOS = {
     S25: expected('device-ingest-dry-run'),
     S26: expected('device-ingest-dry-run'),
     S27: { ...passing('database-worker'), largeDatabase: true },
-    S29: expected('sync-channel'),
+    S29: passing('sync-channel'),
     S30: { ...expected('device-ingest'), largeDatabase: true },
     S31: expected('device-ingest'),
     S32: expected('device-ingest'),

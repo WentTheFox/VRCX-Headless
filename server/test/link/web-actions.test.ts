@@ -9,8 +9,14 @@ const upstream = vi.hoisted(() => ({
     wsState: { connected: false },
     handleGroupUserInstances: vi.fn(),
     getUsersGroupInstances: vi.fn(async () => ({ json: { instances: [] } })),
-    refreshNotifications: vi.fn(),
     refreshFriends: vi.fn(async () => {}),
+    runInitFriendsListFlow: vi.fn(async (_t: unknown) => {}),
+    seedFriendOnlineSince: vi.fn(async (_store: unknown) => {}),
+    syncFriendSearchIndex: vi.fn(),
+    tryApplyFriendOrder: vi.fn(async () => {}),
+    getAllUserStats: vi.fn(async () => {}),
+    t: (key: string) => key,
+    friendStore: null as any,
     handleConfigFrame: vi.fn(),
     revalidateConfigCache: vi.fn(async () => []),
     toast: { info: vi.fn(), success: vi.fn(), warning: vi.fn(), error: vi.fn() },
@@ -25,12 +31,24 @@ vi.mock('../../../vrcx/src/coordinators/groupCoordinator.js', () => ({
 vi.mock('../../../vrcx/src/api/index.ts', () => ({
     groupRequest: { getUsersGroupInstances: upstream.getUsersGroupInstances }
 }));
-vi.mock('../../../vrcx/src/stores/notification/index.js', () => ({
-    useNotificationStore: () => ({ refreshNotifications: upstream.refreshNotifications })
+upstream.friendStore = {
+    friends: new Map([
+        ['usr_a', { id: 'usr_a' }],
+        ['usr_b', { id: 'usr_b' }]
+    ]),
+    refreshFriends: upstream.refreshFriends,
+    tryApplyFriendOrder: upstream.tryApplyFriendOrder,
+    getAllUserStats: upstream.getAllUserStats
+};
+vi.mock('../../../vrcx/src/stores/friend.js', () => ({ useFriendStore: () => upstream.friendStore }));
+vi.mock('../../../vrcx/src/coordinators/friendSyncCoordinator.js', () => ({
+    runInitFriendsListFlow: upstream.runInitFriendsListFlow,
+    seedFriendOnlineSince: upstream.seedFriendOnlineSince
 }));
-vi.mock('../../../vrcx/src/stores/friend.js', () => ({
-    useFriendStore: () => ({ refreshFriends: upstream.refreshFriends })
+vi.mock('../../../vrcx/src/coordinators/searchIndexCoordinator.js', () => ({
+    syncFriendSearchIndex: upstream.syncFriendSearchIndex
 }));
+vi.mock('../../../vrcx/src/plugins/i18n.js', () => ({ i18n: { global: { t: upstream.t } } }));
 vi.mock('../../../client-web/shims/config-sync.ts', () => ({
     handleConfigFrame: upstream.handleConfigFrame,
     revalidateConfigCache: upstream.revalidateConfigCache
@@ -38,7 +56,8 @@ vi.mock('../../../client-web/shims/config-sync.ts', () => ({
 vi.mock('vue-sonner', () => ({ toast: upstream.toast }));
 vi.mock('../../../client-web/shims/rpc-client.ts', () => ({ rpcCall: upstream.rpcCall }));
 
-const { buildWebLinkActions, interimCatchUp } = await import('../../../client-web/shims/link-actions.ts');
+const { buildWebLinkActions } = await import('../../../client-web/shims/link-actions.ts');
+const { AppDebug } = await import('../../../vrcx/src/services/appConfig.js');
 const { webApiTarget } = await import('../../../client-web/shims/webapi-target.ts');
 
 function build() {
@@ -103,27 +122,52 @@ describe('web link actions', () => {
     });
 });
 
-describe('interim catch-up', () => {
-    it("refreshes notifications, friends and group instances, as upstream's loop does", async () => {
-        await interimCatchUp();
-        expect(upstream.refreshNotifications).toHaveBeenCalledOnce();
-        expect(upstream.refreshFriends).toHaveBeenCalledOnce();
-        expect(upstream.getUsersGroupInstances).toHaveBeenCalledOnce();
-        expect(upstream.handleGroupUserInstances).toHaveBeenCalledWith({ json: { instances: [] } });
-        expect(upstream.revalidateConfigCache).toHaveBeenCalledOnce();
+describe('resync actions', () => {
+    it("runs upstream's friends-list flow with its logout branch off, and puts the setting back", async () => {
+        const { actions } = build();
+        AppDebug.dontLogMeOut = false;
+        upstream.runInitFriendsListFlow.mockImplementationOnce(async () => {
+            expect(AppDebug.dontLogMeOut).toBe(true);
+            throw new Error('friends request failed');
+        });
+        await expect(actions.runInitFriendsListFlow()).rejects.toThrow('friends request failed');
+        expect(AppDebug.dontLogMeOut).toBe(false);
+        expect(upstream.runInitFriendsListFlow).toHaveBeenCalledWith(upstream.t);
     });
 
-    it('does nothing while signed out, or before the friends list has loaded', async () => {
-        upstream.watchState.isLoggedIn = false;
-        await interimCatchUp();
-        upstream.watchState.isLoggedIn = true;
+    it("runs the flow's later steps for the desktop form, with the online-since seeding", async () => {
+        const { actions } = build();
+        await actions.runFriendsListLaterSteps();
+        expect(upstream.syncFriendSearchIndex.mock.calls).toEqual([[{ id: 'usr_a' }], [{ id: 'usr_b' }]]);
+        expect(upstream.tryApplyFriendOrder).toHaveBeenCalledOnce();
+        expect(upstream.getAllUserStats).toHaveBeenCalledOnce();
+        expect(upstream.seedFriendOnlineSince).toHaveBeenCalledWith(upstream.friendStore);
+    });
+
+    it('a browser never has a game running, and reads "friends loaded" from upstream', async () => {
+        const { actions } = build();
+        expect(await actions.isGameRunning()).toBe(false);
         upstream.watchState.isFriendsLoaded = false;
-        await interimCatchUp();
-        expect(upstream.refreshNotifications).not.toHaveBeenCalled();
-        expect(upstream.refreshFriends).not.toHaveBeenCalled();
-        expect(upstream.getUsersGroupInstances).not.toHaveBeenCalled();
-        // Settings are read again even then: the sign-in does not reload them.
-        expect(upstream.revalidateConfigCache).toHaveBeenCalledTimes(2);
+        expect(actions.isFriendsLoaded()).toBe(false);
+    });
+
+    it('re-reads the settings, and lets a failure fail the resync', async () => {
+        const { actions } = build();
+        await actions.rereadConfig();
+        expect(upstream.revalidateConfigCache).toHaveBeenCalledOnce();
+        upstream.revalidateConfigCache.mockRejectedValueOnce(new Error('offline'));
+        await expect(actions.rereadConfig()).rejects.toThrow('offline');
+    });
+
+    it('loads the group instances, and logs rather than fails when they cannot be had', async () => {
+        const { actions } = build();
+        await actions.loadGroupInstances();
+        expect(upstream.handleGroupUserInstances).toHaveBeenCalledWith({ json: { instances: [] } });
+        upstream.getUsersGroupInstances.mockRejectedValueOnce(new Error('500'));
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        await actions.loadGroupInstances();
+        expect(error).toHaveBeenCalled();
+        error.mockRestore();
     });
 });
 

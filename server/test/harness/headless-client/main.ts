@@ -159,14 +159,16 @@ function installPage() {
     return nativeFetch;
 }
 
+const mainProcessWebSocket = globalThis.WebSocket;
 const mainProcessFetch = installPage();
 
-/** The web client's sync connection, as a test sees it: how often it was greeted, and its link. */
+/** The web client's sync connection, as a test sees it: how often it was greeted and resynced, and its link. */
 const sync = {
     link: null as any,
     hellos: 0,
     refusedResumes: 0,
-    catchUps: 0,
+    /** Resyncs finished: each clears the resync flag once, after its retries. */
+    resyncs: 0,
     blocked: false,
     current: null as WebSocket | null
 };
@@ -208,7 +210,7 @@ function syncControl(command: SyncCommand) {
 }
 
 if (desktop) {
-    installFakeDesktopPreload(origin, session, mainProcessFetch);
+    installFakeDesktopPreload(origin, session, mainProcessFetch, mainProcessWebSocket);
     const { installDesktopGlobals } = await import('../../../../client-desktop/shims/install-globals.ts');
     installDesktopGlobals();
 } else {
@@ -220,9 +222,11 @@ if (desktop) {
         validate: true,
         wrapActions: (actions) => ({
             ...actions,
-            interimCatchUp: () => {
-                sync.catchUps += 1;
-                return actions.interimCatchUp();
+            setResyncing: (resyncing) => {
+                if (!resyncing) {
+                    sync.resyncs += 1;
+                }
+                actions.setResyncing(resyncing);
             }
         })
     });

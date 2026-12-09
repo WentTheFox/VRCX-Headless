@@ -27,8 +27,19 @@ describe('link state', () => {
         transport.hello({ seq: 7 });
         expect(link.state).toBe('connected');
         expect(actions.setPipelineConnected).toHaveBeenLastCalledWith(true);
-        // The first connection catches nothing up: the sign-in loads the state.
-        expect(actions.interimCatchUp).not.toHaveBeenCalled();
+        // A first connection before sign-in resyncs nothing: the sign-in loads the state.
+        await vi.advanceTimersByTimeAsync(0);
+        expect(actions.rereadConfig).not.toHaveBeenCalled();
+    });
+
+    it('resyncs on a first connection when already signed in', async () => {
+        const { transport, link, actions } = setUp();
+        actions.isSignedIn.mockReturnValue(true);
+        await link.start();
+        transport.hello({ seq: 7 });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(actions.rereadConfig).toHaveBeenCalledTimes(1);
+        expect(actions.setResyncing.mock.calls).toEqual([[true], [false]]);
     });
 
     it('resumes with the epoch and the last seq', async () => {
@@ -47,10 +58,10 @@ describe('link state', () => {
             after: '4'
         });
         transport.hello({ seq: 4, resumed: true });
-        expect(actions.interimCatchUp).not.toHaveBeenCalled();
+        expect(actions.rereadConfig).not.toHaveBeenCalled();
     });
 
-    it('catches up once when a later connection cannot resume', async () => {
+    it('resyncs once when a later connection cannot resume', async () => {
         const { transport, link, actions } = setUp();
         await link.start();
         transport.hello();
@@ -58,12 +69,12 @@ describe('link state', () => {
         await vi.advanceTimersByTimeAsync(1_000);
         transport.hello({ epoch: 'epoch-2', seq: 50, resumed: false });
         await vi.advanceTimersByTimeAsync(0);
-        expect(actions.interimCatchUp).toHaveBeenCalledTimes(1);
+        expect(actions.rereadConfig).toHaveBeenCalledTimes(1);
         expect(link.lastSeq).toBe(50);
         expect(link.epoch).toBe('epoch-2');
     });
 
-    it('catches up once when a refused resume and a resync report the same gap', async () => {
+    it('resyncs once when a refused resume and a resync message report the same gap', async () => {
         const { transport, link, actions } = setUp();
         await link.start();
         transport.hello();
@@ -73,19 +84,19 @@ describe('link state', () => {
         await vi.advanceTimersByTimeAsync(0);
         transport.send({ t: 'resync', reason: 'pipeline' });
         await vi.advanceTimersByTimeAsync(0);
-        expect(actions.interimCatchUp).toHaveBeenCalledTimes(1);
-        // Something new arrived: the next gap catches up again.
+        expect(actions.rereadConfig).toHaveBeenCalledTimes(1);
+        // Something new arrived: the next gap resyncs again.
         transport.send({ t: 'vrc', seq: 51, raw: 'x' });
         transport.send({ t: 'resync', reason: 'pipeline' });
         await vi.advanceTimersByTimeAsync(0);
-        expect(actions.interimCatchUp).toHaveBeenCalledTimes(2);
+        expect(actions.rereadConfig).toHaveBeenCalledTimes(2);
     });
 
-    it('never runs two catch-ups at once; a trigger during one runs after it', async () => {
+    it('never runs two resyncs at once; a trigger during one rebuilds again before delivering', async () => {
         let finish: () => void = () => {};
         const transport = new FakeTransport();
         const actions = fakeActions({
-            interimCatchUp: vi.fn(
+            rereadConfig: vi.fn(
                 () =>
                     new Promise<void>((resolve) => {
                         finish = resolve;
@@ -100,19 +111,24 @@ describe('link state', () => {
         transport.send({ t: 'vrc', seq: 1, raw: 'x' });
         transport.send({ t: 'resync', reason: 'pipeline' });
         await vi.advanceTimersByTimeAsync(0);
-        expect(actions.interimCatchUp).toHaveBeenCalledTimes(1);
+        expect(actions.rereadConfig).toHaveBeenCalledTimes(1);
         finish();
         await vi.advanceTimersByTimeAsync(0);
-        expect(actions.interimCatchUp).toHaveBeenCalledTimes(2);
+        expect(actions.rereadConfig).toHaveBeenCalledTimes(2);
+        finish();
+        await vi.advanceTimersByTimeAsync(0);
+        // The frame arrived before the second reload started, which read what it describes.
+        expect(actions.applyVrcFrame).not.toHaveBeenCalled();
+        expect(actions.setResyncing.mock.calls).toEqual([[true], [false]]);
     });
 
-    it('catches up on a resync message', async () => {
+    it('resyncs on a resync message', async () => {
         const { transport, link, actions } = setUp();
         await link.start();
         transport.hello();
         transport.send({ t: 'resync', reason: 'pipeline' });
         await vi.advanceTimersByTimeAsync(0);
-        expect(actions.interimCatchUp).toHaveBeenCalledTimes(1);
+        expect(actions.rereadConfig).toHaveBeenCalledTimes(1);
     });
 
     it('backs off 1 s doubling to 10 s, with jitter, and resets on hello', async () => {

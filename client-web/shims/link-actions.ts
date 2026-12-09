@@ -11,10 +11,11 @@ import { toast } from 'vue-sonner';
 
 import type { LinkActions, LinkState } from '../../shared/link/actions.ts';
 import type { PipelineStandIn } from '../../shared/link/stand-in.ts';
+import { AppDebug } from '../../vrcx/src/services/appConfig.js';
 import { watchState } from '../../vrcx/src/services/watchState.js';
+import { setResyncing } from '../../vrcx/src/shared/utils/resyncState.js';
 import { handleConfigFrame, revalidateConfigCache } from './config-sync.ts';
-
-const signedInWithFriends = () => watchState.isLoggedIn && watchState.isFriendsLoaded;
+import { runLoginLoaders } from './resync-loaders.ts';
 
 /** Loads the user's group instances and applies them, as upstream's polling loop does. */
 export async function loadGroupInstances() {
@@ -26,26 +27,94 @@ export async function loadGroupInstances() {
 }
 
 /**
- * The catch-up a client runs after a gap the channel could not replay:
- * the settings it has cached, read again, then upstream's own refresh after
- * an unexpected pipeline close, plus the group instances, which only the
- * server polls. Only the settings while signed out: the sign-in loads the
- * rest.
+ * Upstream's friends-list flow, as at sign-in, but with its logout branch
+ * off: a resync that fails leaves the user signed in, and "friends loaded"
+ * still false, which is how the resync sees the failure.
  */
-export async function interimCatchUp() {
-    await revalidateConfigCache().catch((err) => console.error('Could not re-read settings:', err));
-    if (!signedInWithFriends()) {
-        return;
+export async function runInitFriendsListFlowSignedIn() {
+    const [{ runInitFriendsListFlow }, { i18n }] = await Promise.all([
+        import('../../vrcx/src/coordinators/friendSyncCoordinator.js'),
+        import('../../vrcx/src/plugins/i18n.js')
+    ]);
+    const previous = AppDebug.dontLogMeOut;
+    AppDebug.dontLogMeOut = true;
+    try {
+        await runInitFriendsListFlow(i18n.global.t);
+    } finally {
+        AppDebug.dontLogMeOut = previous;
     }
-    const [{ useNotificationStore }, { useFriendStore }] = await Promise.all([
-        import('../../vrcx/src/stores/notification/index.js'),
+}
+
+/** What the friends-list flow does once the friends are loaded, for the desktop form, which loads them itself. */
+export async function runFriendsListLaterSteps() {
+    const [{ syncFriendSearchIndex }, { seedFriendOnlineSince }, { useFriendStore }] = await Promise.all([
+        import('../../vrcx/src/coordinators/searchIndexCoordinator.js'),
+        import('../../vrcx/src/coordinators/friendSyncCoordinator.js'),
         import('../../vrcx/src/stores/friend.js')
     ]);
-    useNotificationStore().refreshNotifications();
-    await Promise.all([
-        useFriendStore().refreshFriends(),
-        loadGroupInstances().catch((err) => console.error('Could not load group instances:', err))
-    ]);
+    const friendStore = useFriendStore();
+    for (const ctx of friendStore.friends.values()) {
+        syncFriendSearchIndex(ctx);
+    }
+    await friendStore.tryApplyFriendOrder();
+    await friendStore.getAllUserStats();
+    await seedFriendOnlineSince(friendStore);
+}
+
+/** The resync's actions (`shared/link/resync.ts`). A browser never has a game running. */
+export function buildResyncActions(): Pick<
+    LinkActions,
+    | 'setResyncing'
+    | 'waitForOutbox'
+    | 'rereadConfig'
+    | 'isGameRunning'
+    | 'isFriendsLoaded'
+    | 'reloadCurrentUser'
+    | 'runInitFriendsListFlow'
+    | 'refreshFriends'
+    | 'runFriendsListLaterSteps'
+    | 'runLoginLoaders'
+    | 'loadGroupInstances'
+    | 'reloadTable'
+    | 'initFriendLogHistoryTable'
+    | 'initNotifications'
+> {
+    return {
+        setResyncing,
+        // Devices have no outbox until they write through the server.
+        waitForOutbox: async () => {},
+        rereadConfig: async () => {
+            await revalidateConfigCache();
+        },
+        isGameRunning: async () => false,
+        isFriendsLoaded: () => watchState.isFriendsLoaded,
+        reloadCurrentUser: async () => {
+            const { getCurrentUser } = await import('../../vrcx/src/coordinators/userCoordinator.js');
+            await getCurrentUser();
+        },
+        runInitFriendsListFlow: runInitFriendsListFlowSignedIn,
+        refreshFriends: async () => {
+            const { useFriendStore } = await import('../../vrcx/src/stores/friend.js');
+            await useFriendStore().refreshFriends();
+        },
+        runFriendsListLaterSteps,
+        runLoginLoaders,
+        loadGroupInstances: async () => {
+            await loadGroupInstances().catch((err) => console.error('Could not load group instances:', err));
+        },
+        reloadTable: async (table) => {
+            const { reloadFeedTable, reloadGameLogTable } = await import('./table-reload.ts');
+            await (table === 'feed' ? reloadFeedTable() : reloadGameLogTable());
+        },
+        initFriendLogHistoryTable: async () => {
+            const { useFriendStore } = await import('../../vrcx/src/stores/friend.js');
+            await useFriendStore().initFriendLogHistoryTable();
+        },
+        initNotifications: async () => {
+            const { useNotificationStore } = await import('../../vrcx/src/stores/notification/index.js');
+            await useNotificationStore().initNotifications();
+        }
+    };
 }
 
 export async function setPipelineConnected(connected: boolean) {
@@ -57,14 +126,20 @@ export function buildWebLinkActions({
     standIn,
     onProtocolMismatch,
     onSessionEnded,
-    onStateChange = () => {}
+    onStateChange = () => {},
+    isGameRunning
 }: {
     standIn: PipelineStandIn;
     onProtocolMismatch: LinkActions['onProtocolMismatch'];
     onSessionEnded: () => void;
     onStateChange?: (state: LinkState) => void;
+    /** The desktop's: whether its game is running. */
+    isGameRunning?: () => Promise<boolean>;
 }): LinkActions {
+    const resync = buildResyncActions();
     return {
+        ...resync,
+        ...(isGameRunning ? { isGameRunning } : {}),
         applyVrcFrame: (raw) => standIn.deliver(raw),
         applyConfig: (message) => {
             // Unversioned settings (version 0) apply in the order they arrive.
@@ -98,7 +173,6 @@ export function buildWebLinkActions({
         },
         isSignedIn: () => watchState.isLoggedIn,
         onStateChange,
-        interimCatchUp,
         toast: (level, text) => toast[level](text),
         onProtocolMismatch,
         onSessionEnded

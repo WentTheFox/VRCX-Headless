@@ -35,12 +35,17 @@ const noLines = () => [];
 
 /**
  * @param fetchFromMain The process's own `fetch`, as Electron's main process has it: no page headers
+ * @param NativeWebSocket The process's own `WebSocket`, not the page's, which adds the page's headers
  */
-export function installFakeDesktopPreload(origin: string, token: string, fetchFromMain: typeof fetch) {
+export function installFakeDesktopPreload(
+    origin: string,
+    token: string,
+    fetchFromMain: typeof fetch,
+    NativeWebSocket: typeof WebSocket
+) {
     const listeners: ((event: SyncEvent) => void)[] = [];
     const emit = (event: SyncEvent) => listeners.forEach((listener) => listener(event));
     let socket: WebSocket | null = null;
-    const NativeWebSocket = globalThis.WebSocket;
 
     // What `src-electron/serverConnection.js` does, without the version gate or the backpressure.
     const agent = {

@@ -91,7 +91,8 @@ scenario('S12', 'The server is stopped and started', async () => {
     await waitForSignedIn(client);
     const stream = await client.sync();
     const app = await world.headless(server);
-    await app.waitForState('watchState.isLoggedIn', (value) => value === true, 120_000);
+    // Signed in and loaded: a sign-in whose friends list fails to load signs out again, as upstream's does.
+    await app.waitForState('watchState.isFriendsLoaded', (value) => value === true, 120_000);
 
     const restarted = await world.restart(server);
     // A new epoch: the scripted client is told to resync, and the app's link resyncs on its own.
@@ -256,7 +257,7 @@ scenario('S29', "The server restarts while a desktop's game is running, and a re
     await waitForSignedIn(client);
     await client.sync();
     const desktop = await world.headless(server, 'desktop');
-    await desktop.waitForState('watchState.isLoggedIn', (value) => value === true, 120_000);
+    await desktop.waitForState('watchState.isFriendsLoaded', (value) => value === true, 120_000);
     // A game session with players, as the desktop's LogWatcher hands it to the stores.
     await desktop.setState('stores.game.isGameRunning', true);
     const location = 'wrld_00000000-0000-4000-8000-0000000000d1:29001~region(eu)';
@@ -279,7 +280,9 @@ scenario('S29', "The server restarts while a desktop's game is running, and a re
     const read = async () => ({
         players: await desktop.getState('stores.location.lastLocation.playerList'),
         photonLobby: await desktop.getState('stores.photon.photonLobby'),
-        lastAvatars: await desktop.getState('stores.gameLog.state.lastLocationAvatarList')
+        // Each player's avatar lives in these two maps: upstream leaves a player's `lastAvatar` empty.
+        lastAvatars: await desktop.getState('stores.gameLog.state.lastLocationAvatarList'),
+        photonLobbyAvatars: await desktop.getState('stores.photon.photonLobbyAvatars')
     });
     const before = await read();
     expect([...before.players.values()].map((player: any) => player.displayName)).toEqual(['Player 001', 'Player 002']);
@@ -320,12 +323,15 @@ scenario('S35', 'A client resumes after a gap whose replay exceeds half the send
     expect(again.socket.readyState).toBe(again.socket.OPEN);
 });
 
-test("the app's link resuming over the replay limit catches up once, with no reconnect loop", async () => {
+test("the app's link resuming over the replay limit resyncs once, with no reconnect loop", async () => {
     const { server, fake } = await world.get();
     const app = await world.headless(server);
     await app.waitForState('watchState.isFriendsLoaded', (value) => value === true, 120_000);
     await app.waitForState('sync.hellos', (value) => value >= 1, 60_000);
     await app.waitForState('wsState.connected', (value) => value === true, 60_000);
+    // A first connection made after sign-in resyncs too; count from here.
+    await settle(1_000);
+    const resyncs = await app.getState('sync.resyncs');
 
     // Drop the connection and keep it down while more than a resume may replay is published.
     await app.syncControl('block');
@@ -337,11 +343,11 @@ test("the app's link resuming over the replay limit catches up once, with no rec
     await app.waitForState('sync.hellos', (value) => value === 2, 30_000);
     await app.waitForState('sync.link.state', (value) => value === 'connected', 10_000);
     expect(await app.getState('sync.refusedResumes')).toBe(1);
-    await app.waitForState('sync.catchUps', (value) => value === 1, 10_000);
+    await app.waitForState('sync.resyncs', (value) => value === resyncs + 1, 30_000);
     // No loop: still the one connection a while later, and the pipeline shows connected.
     await settle(3_000);
     expect(await app.getState('sync.hellos')).toBe(2);
-    expect(await app.getState('sync.catchUps')).toBe(1);
+    expect(await app.getState('sync.resyncs')).toBe(resyncs + 1);
     expect(await app.getState('wsState.connected')).toBe(true);
-    expect(app.logs()).not.toMatch(/Catch-up after a sync gap failed|out of sequence/);
+    expect(app.logs()).not.toMatch(/resync failed|out of sequence/);
 });

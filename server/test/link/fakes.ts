@@ -64,7 +64,11 @@ export class FakeTransport {
     }
 }
 
-/** Every action a mock, so a test can read its calls; an override replaces one. */
+/**
+ * Every action a mock, so a test can read its calls; an override replaces one.
+ * The client is not signed in, as before a sign-in: a test of the resync's
+ * rebuild signs it in.
+ */
 export function fakeActions(overrides: Partial<LinkActions> = {}): Record<keyof LinkActions, any> {
     const actions = {
         applyVrcFrame: vi.fn(),
@@ -73,9 +77,22 @@ export function fakeActions(overrides: Partial<LinkActions> = {}): Record<keyof 
         applyNotification: vi.fn(),
         applyNotice: vi.fn(),
         setPipelineConnected: vi.fn(),
-        isSignedIn: vi.fn(() => true),
+        isSignedIn: vi.fn(() => false),
         onStateChange: vi.fn(),
-        interimCatchUp: vi.fn(),
+        setResyncing: vi.fn(),
+        waitForOutbox: vi.fn(async () => {}),
+        rereadConfig: vi.fn(async () => {}),
+        isGameRunning: vi.fn(async () => false),
+        isFriendsLoaded: vi.fn(() => true),
+        reloadCurrentUser: vi.fn(async () => {}),
+        runInitFriendsListFlow: vi.fn(async () => {}),
+        refreshFriends: vi.fn(async () => {}),
+        runFriendsListLaterSteps: vi.fn(async () => {}),
+        runLoginLoaders: vi.fn(async () => {}),
+        loadGroupInstances: vi.fn(async () => {}),
+        reloadTable: vi.fn(async () => {}),
+        initFriendLogHistoryTable: vi.fn(async () => {}),
+        initNotifications: vi.fn(async () => {}),
         toast: vi.fn(),
         onProtocolMismatch: vi.fn(),
         onSessionEnded: vi.fn(),

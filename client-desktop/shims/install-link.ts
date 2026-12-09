@@ -26,7 +26,7 @@ export function installDesktopLink({
     let link: Link | null = null;
     const standIn = createPipelineStandIn({
         NativeWebSocket: globalThis.WebSocket,
-        onHoldOverflow: () => link?.requestCatchUp(),
+        onHoldOverflow: () => link?.requestResync(),
         onOpened: () => void setPipelineConnected(link?.state === 'connected').catch(() => {})
     });
     link = createLink({

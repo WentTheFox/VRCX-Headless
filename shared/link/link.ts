@@ -4,7 +4,7 @@
  * gap itself, and hands each message to the action that applies it. Both
  * clients use it, each with its own transport and actions.
  *
- * The link owns the order of things: connect, resume or catch up, dispatch,
+ * The link owns the order of things: connect, resume or resync, dispatch,
  * reconnect with back-off. Every call into upstream is an action the client
  * passed in, so nothing here imports upstream.
  */
@@ -12,6 +12,7 @@ import { decodeRpcValue, rpcReplacer } from '../protocol/codec.ts';
 import type { ProtocolCloseReasonType } from '../protocol/messages.ts';
 import { CLOSE_CODES, PROTOCOL } from '../protocol/version.ts';
 import type { LinkActions, LinkState } from './actions.ts';
+import { createResync } from './resync.ts';
 import type { LinkTransport } from './transport.ts';
 
 /** Messages that carry a `seq`; the link checks each is the one after the last. */
@@ -75,13 +76,18 @@ export function createLink({
     let attempt = 0;
     /** A gap or silence reconnect has been tried at once; the next waits for the back-off. */
     let immediateRetryUsed = false;
-    let lastCatchUp: { epoch: string | null; seq: number } | null = null;
-    let catchUpRunning = false;
-    let catchUpAgain = false;
     let started = false;
     let reconnectTimer: unknown = null;
     let silenceTimer: unknown = null;
     let parseServerMessage: ((value: unknown) => { success: boolean; error?: unknown }) | null = null;
+    const resync = createResync({
+        actions,
+        deliver: (message) => dispatch(message),
+        position: () => ({ epoch, seq: lastSeq }),
+        timers,
+        random,
+        log
+    });
 
     function setState(next: LinkState) {
         if (state !== next) {
@@ -170,6 +176,7 @@ export function createLink({
         silenceTimer = null;
         reconnectTimer = null;
         transport.close();
+        resync.stop();
         actions.setPipelineConnected(false);
         setState('versionMismatch');
         actions.onProtocolMismatch(reason);
@@ -181,6 +188,7 @@ export function createLink({
         silenceTimer = null;
         reconnectTimer = null;
         transport.close();
+        resync.stop();
         actions.setPipelineConnected(false);
         setState('stopped');
         after?.();
@@ -215,33 +223,6 @@ export function createLink({
         }
     }
 
-    /**
-     * Runs one catch-up at a time, and none when nothing has arrived since the
-     * last: two triggers for the same gap (a refused resume and a resync, say)
-     * catch up once.
-     */
-    function catchUp() {
-        if (catchUpRunning) {
-            catchUpAgain = true;
-            return;
-        }
-        if (lastCatchUp && lastCatchUp.epoch === epoch && lastCatchUp.seq === lastSeq) {
-            return;
-        }
-        lastCatchUp = { epoch, seq: lastSeq };
-        catchUpRunning = true;
-        Promise.resolve()
-            .then(() => actions.interimCatchUp())
-            .catch((err) => log.error('Catch-up after a sync gap failed', err))
-            .finally(() => {
-                catchUpRunning = false;
-                if (catchUpAgain) {
-                    catchUpAgain = false;
-                    catchUp();
-                }
-            });
-    }
-
     function onHello(hello: Record<string, any>) {
         if (hello.protocol !== PROTOCOL) {
             enterVersionMismatch({
@@ -262,9 +243,9 @@ export function createLink({
         }
         setState('connected');
         actions.setPipelineConnected(true);
-        // The first connection needs nothing: the sign-in loads the state.
-        if (!hello.resumed && !firstConnection) {
-            catchUp();
+        // A first connection before sign-in needs nothing: the sign-in loads the state.
+        if (!hello.resumed && (!firstConnection || actions.isSignedIn())) {
+            resync.start();
         }
     }
 
@@ -323,7 +304,7 @@ export function createLink({
                     reconnectForMissed();
                 }
             } else if (message.t === 'resync') {
-                catchUp();
+                resync.start();
             } else if (REPLICATED.has(message.t)) {
                 if (message.seq <= lastSeq) {
                     // Already applied.
@@ -333,7 +314,9 @@ export function createLink({
                 } else {
                     inOrder();
                     lastSeq = message.seq;
-                    dispatch(message);
+                    if (!resync.hold(message, text.length)) {
+                        dispatch(message);
+                    }
                 }
             }
         } finally {
@@ -372,9 +355,9 @@ export function createLink({
         }
     }
 
-    /** Asks for a catch-up from outside the channel, such as when the stand-in had to drop held frames. */
-    function requestCatchUp() {
-        catchUp();
+    /** Asks for a resync from outside the channel, such as when the stand-in had to drop held frames. */
+    function requestResync() {
+        resync.start();
     }
 
     async function rpc(target: RpcTarget, method: string, args: unknown[] = []): Promise<any> {
@@ -417,7 +400,7 @@ export function createLink({
     return {
         start,
         nudge,
-        requestCatchUp,
+        requestResync,
         rpc,
         stop: () => stop(),
         get state() {

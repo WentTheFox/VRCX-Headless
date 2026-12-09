@@ -6,6 +6,7 @@
  * Until the page installs its link, calls go through one of their own.
  */
 import type { Link, RpcTarget } from '../../shared/link/link.ts';
+import { inertLinkActions } from '../../shared/link/actions.ts';
 import { createLink } from '../../shared/link/link.ts';
 import { createBrowserTransport } from '../../shared/link/transport-browser.ts';
 
@@ -25,27 +26,12 @@ export function setRpcLink(next: Link) {
     link = next;
 }
 
-const noop = () => {};
-
 /** A link used only for its RPC, never started: nothing in it is called but the transport. */
 function rpcOnlyLink(): Link {
     return createLink({
         transport: createBrowserTransport(),
         clientId,
-        actions: {
-            applyVrcFrame: noop,
-            applyConfig: noop,
-            applyObserved: noop,
-            applyNotification: noop,
-            applyNotice: noop,
-            setPipelineConnected: noop,
-            isSignedIn: () => false,
-            onStateChange: noop,
-            interimCatchUp: noop,
-            toast: noop,
-            onProtocolMismatch: noop,
-            onSessionEnded: noop
-        }
+        actions: inertLinkActions()
     });
 }
 
