@@ -3,6 +3,13 @@
  * channel whose sink is device ingest, and a small stand-in for upstream's
  * game-log flow that writes through the real `database` facade, so the
  * commit gate, the call scopes and the dead letters are the server's own.
+ *
+ * The stand-in is not upstream's flow: the tests built on it prove when
+ * ingest runs a line, with which instance, and what it does around a
+ * failure, not which rows upstream writes for it. Upstream's own flow under
+ * ingest is covered by the scenarios (`server/test/scenarios/`), by
+ * `youtube-title.test.ts` and `line-memory.test.ts`, and the order of its game
+ * start and stop is pinned by `server/test/contract/game-running-flow.test.ts`.
  */
 import { randomUUID } from 'node:crypto';
 
@@ -130,7 +137,7 @@ export function fakeGame(
  * reset flow itself, as upstream's live path does.
  */
 export function fakeGameLog(
-    { database, configRepository, sql }: { database: Record<string, any>; configRepository: any; sql: any },
+    { database, configRepository }: { database: Record<string, any>; configRepository: any },
     locationStore: LocationStoreLike,
     calls: Calls,
     { running = false }: { running?: boolean } = {}
@@ -261,16 +268,6 @@ export function fakeGameLog(
                     type: 'Event',
                     data: gameLog.event
                 });
-                break;
-            case 'openvr-init':
-                // As upstream does, a config write.
-                await configRepository.setBool('isGameNoVR', false);
-                break;
-            case 'desktop-mode':
-                // Any other write a line could reach, sent without waiting.
-                void sql.ExecuteNonQuery(
-                    `INSERT INTO gamelog_external (created_at, message) VALUES ('${gameLog.dt}', 'x')`
-                );
                 break;
         }
     }
