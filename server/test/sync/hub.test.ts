@@ -19,11 +19,10 @@ afterEach(() => {
 });
 
 describe('sync hub', () => {
-    it('numbers replicated messages one by one across types, and never resync or hb', () => {
+    it('numbers replicated messages one by one across types, and never hb', () => {
         const h = hub();
         expect(h.publish({ t: 'vrc', raw: '{}' })).toBe(1);
         expect(h.publish({ t: 'config', key: 'k', removed: false, version: 0, by: null })).toBe(2);
-        expect(h.publish({ t: 'resync', reason: 'pipeline' })).toBeNull();
         expect(h.publish({ t: 'hb', seq: 2 })).toBeNull();
         expect(h.publish({ t: 'observed', kind: 'groupInstances', items: [], by: null })).toBe(3);
         for (const t of ['row', 'changed', 'notification', 'notice']) {
@@ -53,7 +52,7 @@ describe('sync hub', () => {
         h.connect(socket, { client: 'client-aaaa' });
         expect(socket.frames()[0]).toEqual({
             t: 'hello',
-            protocol: 1,
+            protocol: 2,
             serverVersion: SERVER_VERSION,
             epoch: 'epoch-1',
             seq: 1,
@@ -123,27 +122,6 @@ describe('sync hub', () => {
         expect(first.closedWith?.code).toBe(4004);
         expect(second.closedWith).toBeNull();
         expect(h.stats().sessions).toBe(1);
-    });
-
-    it('sends resync to every live session', () => {
-        const h = hub();
-        const socket = new FakeSocket();
-        h.connect(socket, { client: 'client-aaaa' });
-        h.onResyncNeeded('pipeline');
-        expect(socket.frames().at(-1)).toEqual({ t: 'resync', reason: 'pipeline' });
-    });
-
-    it('makes a client that missed a resync rebuild rather than resume past it', () => {
-        const h = hub();
-        h.publish({ t: 'vrc', raw: '1' });
-        h.publish({ t: 'vrc', raw: '2' });
-        h.onResyncNeeded('pipeline');
-        h.publish({ t: 'vrc', raw: '3' });
-        expect(h.resumePlan('epoch-1', 1)).toEqual({ kind: 'resync' });
-        // Its last message was the one just before the resync: it may not have seen the resync.
-        expect(h.resumePlan('epoch-1', 2)).toEqual({ kind: 'resync' });
-        expect(h.resumePlan('epoch-1', 3).kind).toBe('resume');
-        expect(hub().resumePlan('epoch-1', 0).kind).toBe('resume');
     });
 
     it('closes the sessions a predicate picks, at once', () => {

@@ -6,7 +6,8 @@
  * `webapi` (the server's `globalThis.WebApi`, so clients reach VRChat with the
  * server's cookie jar and never talk to `api.vrchat.cloud` themselves),
  * `update` (the server-driven desktop updater), the user and entity caches,
- * `apikeys` when the external API is enabled, and `request`, which tells a
+ * `apikeys` when the external API is enabled, `tempAutoAccept` (the list
+ * the server answers invite requests from), and `request`, which tells a
  * client that lost a reply what became of its request
  * (`http/rpc-reliability.ts`, which also wraps this dispatcher).
  *
@@ -26,9 +27,10 @@
  * - `config` reads go through one read function and writes through one check (`rpc-access.ts`): server-only keys read as
  *   the caller's default and cannot be written; the schema version and primary-password flag ignore writes; the update
  *   repository refuses them unless the operator allows client choice.
- * - `db` refuses the facade methods only the server runs, clamps row limits, checks the arguments of the methods whose
- *   values reach SQL and runs `initUserTables` only for a user id the server confirms (`server/src/rpc-db-policy.ts`).
- *   The value sites themselves are bound parameters (`patches/security/parameterise-user-queries.patch`).
+ * - `db` accepts only the methods the database manifest lets a client call (`shared/protocol/db-manifest.ts`), applies
+ *   its by-argument rules, clamps row limits, checks the arguments of the methods whose values reach SQL and runs
+ *   `initUserTables` only for a user id the server confirms (`server/src/http/rpc-db-policy.ts`). The value sites
+ *   themselves are bound parameters (`patches/security/parameterise-user-queries.patch`).
  *
  * Every reply is `{ ok, result }` or `{ ok: false, error }`, one error
  * contract, so a client-side RPC proxy only has to handle it once. Every call
@@ -40,9 +42,11 @@
  */
 import { createApiKey, listApiKeys, revokeApiKey, SCOPES } from './api-keys.ts';
 import { getFreshEntity, getStoredEntity } from './entity-cache.ts';
+import { tempAutoAcceptTarget } from './features/temp-auto-accept.ts';
 import { log } from './log.ts';
 import {
     buildExecutePolicy,
+    checkConfigValue,
     checkConfigWrite,
     CONFIG_GETTERS,
     configWriteRefusal,
@@ -54,13 +58,22 @@ import {
     readConfigForClient
 } from './rpc-access.ts';
 import { decodeRpcValue } from '../../shared/protocol/codec.ts';
-import { checkDbArguments, limitDbArguments, refuseDbMethod, resolveInitUserTables } from './rpc-db-policy.ts';
+import { classifyDbCall, dbManifestEntry, emptyDbValue } from '../../shared/protocol/db-manifest.ts';
+import { checkDbArguments, limitDbArguments, refuseDbMethod, resolveInitUserTables } from './http/rpc-db-policy.ts';
 import { isSavedCredentialsJson, mergeSavedCredentials } from './saved-credentials.ts';
 import { getUpdateInfo } from './update-release.ts';
 import { getStoredUser } from './user-cache.ts';
+import {
+    checkBase,
+    isConfigWrite,
+    pendingSettingsApplies,
+    StaleBaseError,
+    type ConfigVersionReader
+} from './db/config-versions.ts';
 import { Gateway } from './db/gateway.ts';
 import { runInScope, Scope, settled } from './db/scopes.ts';
 import { isWrappedUserWrite } from './db/user-writes.ts';
+import { noteFavouritesWrite } from './ingest/favourites-refresh.ts';
 import { checkForWebBundleUpdate } from './web-bundle.ts';
 
 export type DispatchOptions = {
@@ -123,7 +136,9 @@ const targets: Record<string, (handle: import('./db/database.ts').DatabaseHandle
     // What became of an earlier request whose reply the client lost. Only
     // where requests are recorded.
     request: (_handle, options) =>
-        options.requestStatus ? { status: (id, heldFor) => options.requestStatus(id, heldFor) } : null
+        options.requestStatus ? { status: (id, heldFor) => options.requestStatus(id, heldFor) } : null,
+    // The temporary auto-accept list (`features/temp-auto-accept.ts`), once the server has loaded it.
+    tempAutoAccept: () => tempAutoAcceptTarget()
 };
 
 /** How long a client's `initUserTables` waits for VRChat before skipping. */
@@ -162,11 +177,28 @@ async function fetchJarUserId(): Promise<string | null> {
     }
 }
 
+/** A reply: `code` and `current` come with a refused whole-value write (`staleBase`). */
+export type RpcDispatchReply = {
+    ok: boolean;
+    result?: any;
+    error?: string;
+    code?: 'staleBase';
+    current?: { value: unknown; version: number };
+};
+
+/** Versions for a handle opened read-only, which has none: every key reads as version 0. */
+function unversioned(configRepository: Record<string, any>): ConfigVersionReader {
+    return {
+        getVersion: async () => 0,
+        readStored: async (key) => (await configRepository.getString?.(key, null)) ?? null
+    };
+}
+
 export async function dispatchRpc(
     handle: import('./db/database.ts').DatabaseHandle,
     request: { target?: unknown; method?: unknown; args?: unknown },
     options: DispatchOptions = {}
-): Promise<{ ok: boolean; result?: any; error?: string }> {
+): Promise<RpcDispatchReply> {
     const { target, method, args } = request ?? {};
 
     // Own keys only: `target in targets` is also true for every name on
@@ -211,27 +243,62 @@ export async function dispatchRpc(
         if (decision === 'refuse') {
             return { ok: false, error: configWriteRefusal(key) };
         }
+        const versions = handle.configVersions ?? unversioned(targetObject);
         if (decision === 'ignore') {
             noteIgnoredConfigWrite(method, key);
-            return { ok: true, result: null };
+            return settle(async () => ({ version: await versions.getVersion(key) }), { waitForStatements: true });
         }
         if (CONFIG_GETTERS.includes(method)) {
-            return settle(() => readConfigForClient(targetObject, method, key, decodedArgs[1]), {
-                waitForStatements: true
-            });
-        }
-        if (method === 'setString' && isSavedCredentialsKey(key)) {
-            if (!isSavedCredentialsJson(decodedArgs[1])) {
-                // Merging anything else would read as "no saved logins" and delete them all.
-                return { ok: false, error: 'savedCredentials must be a JSON object' };
-            }
+            // The version beside the value, so the client has a base for any write it bases on what it read.
+            // The version is read first: a write landing between the two reads then pairs a newer value
+            // with an older version, whose next whole-value write is refused, never one that overwrites.
             return settle(
                 async () => {
-                    const stored = await targetObject.getString(key, null);
-                    await targetObject.setString(key, mergeSavedCredentials(stored, decodedArgs[1]));
+                    const version = await versions.getVersion(key);
+                    return { value: await readConfigForClient(targetObject, method, key, decodedArgs[1]), version };
                 },
                 { waitForStatements: true }
             );
+        }
+        if (isConfigWrite(method)) {
+            // As sent: decoding builds new objects, on which a `__proto__` key is no longer an own property.
+            const refusal = checkConfigValue(method, key, Array.isArray(args) ? args[1] : undefined);
+            if (refusal) {
+                return { ok: false, error: refusal };
+            }
+            if (method === 'setString' && isSavedCredentialsKey(key) && !isSavedCredentialsJson(decodedArgs[1])) {
+                // Merging anything else would read as "no saved logins" and delete them all.
+                return { ok: false, error: 'savedCredentials must be a JSON object' };
+            }
+            const write = async () => {
+                await checkBase(versions, targetObject, method, decodedArgs, (request as { base?: unknown }).base);
+                if (method === 'setString' && isSavedCredentialsKey(key)) {
+                    const stored = await targetObject.getString(key, null);
+                    await targetObject.setString(key, mergeSavedCredentials(stored, decodedArgs[1]));
+                } else {
+                    await fn.apply(targetObject, decodedArgs);
+                }
+                return { version: await versions.getVersion(key) };
+            };
+            // The reply waits for the server to apply the setting it stored.
+            const applies: Promise<unknown>[] = [];
+            const appliedAfter = async <T>(run: () => Promise<T>): Promise<T> => {
+                const result = await pendingSettingsApplies.run(applies, run);
+                await Promise.all(applies);
+                return result;
+            };
+            if (handle.sql instanceof Gateway) {
+                // The value, its version and the request's record are stored together or not at all.
+                const gateway = handle.sql;
+                const record = options.recordInTransaction;
+                const beforeCommit =
+                    record === undefined ? undefined : (result: unknown) => record({ ok: true, result });
+                return settle((scope) => appliedAfter(() => gateway.runInTransaction(scope, write, { beforeCommit })), {
+                    waitForStatements: true,
+                    committed: true
+                });
+            }
+            return settle(() => appliedAfter(write), { waitForStatements: true });
         }
     }
     if (target === 'webapi' && method === 'Execute') {
@@ -254,7 +321,7 @@ export async function dispatchRpc(
         if (refusal) {
             return { ok: false, error: refusal };
         }
-        if (method === 'initUserTables') {
+        if (dbManifestEntry(method)?.check === 'initUserTables') {
             const decision = await resolveInitUserTables(decodedArgs[0], {
                 getCurrentUserId: () => options.getCurrentUser?.()?.id,
                 fetchJarUserId
@@ -269,10 +336,19 @@ export async function dispatchRpc(
                 return { ok: true, result: null };
             }
         }
+        const decision = classifyDbCall(method, decodedArgs);
+        if (decision === 'refuse') {
+            return { ok: false, error: `database.${method}: a client may not make this call` };
+        }
+        if (decision === 'drop') {
+            // The server derives this row itself; the caller gets what an empty write returns.
+            const empty = emptyDbValue(method);
+            return { ok: true, result: empty === undefined ? null : empty };
+        }
     }
     const callArgs = target === 'db' ? limitDbArguments(method, decodedArgs) : decodedArgs;
     const call = () => fn.apply(targetObject, callArgs);
-    const waitForStatements = target === 'db' || target === 'config';
+    const waitForStatements = target === 'db' || target === 'config' || target === 'tempAutoAccept';
     if (target === 'db' && isWrappedUserWrite(method) && handle.sql instanceof Gateway) {
         // Stored together or not at all. Only the writer worker's gateway can
         // keep other callers out of the transaction; a direct connection
@@ -283,12 +359,24 @@ export async function dispatchRpc(
             record === undefined
                 ? undefined
                 : (result: unknown) => record({ ok: true, result: result === undefined ? null : result });
-        return settle((scope) => gateway.runInTransaction(scope, call, { beforeCommit }), {
-            waitForStatements,
-            committed: true
-        });
+        return afterDbWrite(
+            method,
+            await settle((scope) => gateway.runInTransaction(scope, call, { beforeCommit }), {
+                waitForStatements,
+                committed: true
+            })
+        );
     }
-    return settle(call, { waitForStatements });
+    const reply = await settle(call, { waitForStatements });
+    return target === 'db' ? afterDbWrite(method, reply) : reply;
+}
+
+/** What the server does after a client's database call has stored what it wrote. */
+function afterDbWrite<T extends { ok: boolean }>(method: string, reply: T): T {
+    if (reply.ok) {
+        noteFavouritesWrite(method);
+    }
+    return reply;
 }
 
 /**
@@ -305,14 +393,17 @@ export async function dispatchRpc(
 async function settle(
     run: (scope: Scope) => unknown,
     { waitForStatements = false, committed = false }: { waitForStatements?: boolean; committed?: boolean } = {}
-): Promise<{ ok: boolean; result?: any; error?: string }> {
+): Promise<RpcDispatchReply> {
     const scope = new Scope('interactive');
-    let reply: { ok: boolean; result?: any; error?: string };
+    let reply: RpcDispatchReply;
     try {
         const result = await runInScope(scope, () => run(scope));
         reply = { ok: true, result: result === undefined ? null : result };
     } catch (err) {
-        reply = { ok: false, error: errorText(err) };
+        reply =
+            err instanceof StaleBaseError
+                ? { ok: false, error: errorText(err), code: err.code, current: err.current }
+                : { ok: false, error: errorText(err) };
     } finally {
         // What the call leaves running from here on is not part of it.
         scope.closed = true;

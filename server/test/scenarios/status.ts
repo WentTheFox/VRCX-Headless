@@ -33,13 +33,14 @@ const expected = (waitsFor: ScenarioFeature): ScenarioRow => ({ waitsFor, state:
 const passing = (waitsFor: ScenarioFeature): ScenarioRow => ({ waitsFor, state: 'passing' });
 
 export const SCENARIOS = {
-    S1: expected('commit-gate'),
+    S1: passing('commit-gate'),
     // Passes: the server is the one writer, and the app's resync rebuilds quietly.
     S2: passing('commit-gate'),
-    S3: expected('commit-gate'),
-    S4: expected('commit-gate'),
-    S5: expected('commit-gate'),
-    S6: expected('commit-gate'),
+    S3: passing('commit-gate'),
+    S4: passing('commit-gate'),
+    // Passes: only the server answers an invite request, and every client shows its toast.
+    S5: passing('commit-gate'),
+    S6: passing('commit-gate'),
     S7: expected('device-ingest'),
     S8: expected('device-ingest'),
     S9: expected('device-ingest'),
@@ -49,9 +50,10 @@ export const SCENARIOS = {
     S12: passing('sync-channel'),
     // S13 and S27 pass: statements run in the writer worker, off the server's event loop.
     S13: { ...passing('database-worker'), largeDatabase: true },
-    S14: expected('commit-gate'),
-    S15: expected('commit-gate'),
-    S16: expected('commit-gate'),
+    // Passes: no client sends a non-GET of its own; the pipeline's side effects are the server's.
+    S14: passing('commit-gate'),
+    S15: passing('commit-gate'),
+    S16: passing('commit-gate'),
     S17: expected('device-ingest'),
     S18: expected('device-ingest'),
     // Pass: a repeat gets the stored reply, and the app's link retries with the same request id.
@@ -71,14 +73,14 @@ export const SCENARIOS = {
     S31: expected('device-ingest'),
     S32: expected('device-ingest'),
     S33: expected('device-ingest-dry-run'),
-    S34: expected('commit-gate'),
+    S34: passing('commit-gate'),
     S35: passing('sync-channel'),
     S36: passing('access-control'),
     S37: passing('access-control'),
-    S38: expected('commit-gate'),
-    S39: expected('commit-gate'),
-    S40: expected('commit-gate'),
-    S41: expected('commit-gate'),
+    S38: passing('commit-gate'),
+    S39: passing('commit-gate'),
+    S40: passing('commit-gate'),
+    S41: passing('commit-gate'),
     S42: passing('access-control'),
     S43: passing('access-control'),
     S44: passing('access-control')

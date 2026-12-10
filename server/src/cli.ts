@@ -16,6 +16,16 @@ import path from 'node:path';
 
 import { clearActivityCache, resetActivityCacheIfRulesChanged } from './activity-cache.ts';
 import { mountHeadlessApp } from './app.ts';
+import { attachSettingsStores } from './commit/settings-apply.ts';
+import { useTrayDotSettingsStore } from '../../vrcx/src/stores/settings/trayDot.js';
+import {
+    clampTempAutoAcceptHours,
+    useTempAutoAcceptSettingsStore
+} from '../../vrcx/src/stores/settings/tempAutoAccept.js';
+import { setTempAutoAcceptEnabled, setTempAutoAcceptUserIds } from '../../vrcx/src/shared/utils/tempAutoAccept.js';
+import { setNoticePublisher, watchDialogNotices } from './commit/notices.ts';
+import { createTempAutoAccept, installTempAutoAccept } from './features/temp-auto-accept.ts';
+import { installNotificationRelay } from './sync/notification-relay.ts';
 import { backupDatabaseBeforeStartup, resolveBackupCount } from './db/backup.ts';
 import { applyPendingImport, hasPendingImport, ImportError, IMPORT_EXIT_CODE, stageImportFile } from './db/import.ts';
 import {
@@ -29,7 +39,13 @@ import {
 } from './db/database.ts';
 import { assertSqliteVersion } from './db/sqlite-version.ts';
 import { buildServerVersion, buildUserAgent, readForkVersion, readVersion } from './globals.ts';
-import { installGroupInstanceRelay } from './group-instance-relay.ts';
+import {
+    createFavouritesRefresh,
+    installFavouritesRefresh,
+    loadFavouritesLoaders
+} from './ingest/favourites-refresh.ts';
+import { loadRestApplyFunctions } from './ingest/rest-apply.ts';
+import { installRestObserver } from './ingest/rest-observer.ts';
 import { setServerTotp } from './http-auth.ts';
 import { createHttpServer } from './http-server.ts';
 import { loadOidcConfig } from './oidc.ts';
@@ -68,6 +84,9 @@ import { installWebApi } from './webapi-init.ts';
 import { userRequest } from '../../vrcx/src/api';
 
 import { AppDebug } from '../../vrcx/src/services/appConfig.js';
+import { watchState } from '../../vrcx/src/services/watchState.js';
+import { watch } from 'vue';
+import { storeToRefs } from 'pinia';
 import { closeWebSocket } from '../../vrcx/src/services/websocket.js';
 
 const noop = () => {};
@@ -231,6 +250,54 @@ async function bootstrapSession(
 ): Promise<Awaited<ReturnType<typeof mountHeadlessApp>>> {
     await installWebApi(handle, { userAgent: buildUserAgent(readVersion()) });
     return mountHeadlessApp();
+}
+
+/**
+ * Lets the server apply what clients fetch through it to its own stores, and
+ * reload its favourites when a client changes them.
+ */
+async function installRestObservation(
+    stores: Awaited<ReturnType<typeof mountHeadlessApp>>['stores'],
+    publish: (message: { t: string; [key: string]: unknown }) => void
+) {
+    installRestObserver({
+        publish,
+        currentUserId: () => (watchState.isLoggedIn ? (stores.user.currentUser?.id ?? null) : null),
+        apply: await loadRestApplyFunctions()
+    });
+    installFavouritesRefresh(createFavouritesRefresh(await loadFavouritesLoaders()));
+}
+
+/**
+ * What the server does on the user's behalf, and tells every client about:
+ * the automatic replies to pipeline notifications (clients receive each
+ * notification once the server has handled it), the temporary auto-accept
+ * list those replies read, and the toasts and dialogs that say what it did.
+ */
+async function installAutomaticActions(
+    stores: Awaited<ReturnType<typeof mountHeadlessApp>>['stores'],
+    handle: import('./db/database.ts').DatabaseHandle,
+    publish: (message: { t: string; [key: string]: unknown }) => void
+) {
+    setNoticePublisher(publish);
+    const { inventoryBundleDialog, freeStoreItemDialog } = storeToRefs(stores.notification);
+    watchDialogNotices({ inventoryBundleDialog, freeStoreItemDialog });
+    const settings = useTempAutoAcceptSettingsStore();
+    const list = createTempAutoAccept({
+        config: handle.configRepository,
+        publish,
+        setEnabled: setTempAutoAcceptEnabled,
+        setUserIds: setTempAutoAcceptUserIds,
+        hours: () => clampTempAutoAcceptHours(settings.hours)
+    });
+    await list.load();
+    watch(
+        () => settings.hours,
+        () => list.hoursChanged()
+    );
+    installTempAutoAccept(list);
+    // An automatic reply never reads a list whose time is up, even if its timer is late.
+    installNotificationRelay(stores.notification, publish, () => list.settleNow());
 }
 
 /**
@@ -875,7 +942,8 @@ async function main() {
                     create: false,
                     connection: 'worker',
                     onWriterExit: writerExit.report,
-                    checkpoints: true
+                    checkpoints: true,
+                    publish: syncHub.publish
                 })
             );
             await warnIgnoredUpdateRepo(handle.configRepository);
@@ -885,7 +953,17 @@ async function main() {
             await resetActivityCacheIfRulesChanged(handle);
             const bootstrapped = await bootstrapSession(handle);
             stores = bootstrapped.stores;
-            installGroupInstanceRelay(globalThis.WebApi);
+            await installRestObservation(stores, (message) => syncHub.publish(message));
+            attachSettingsStores(
+                {
+                    ...bootstrapped.stores,
+                    trayDotSettings: useTrayDotSettingsStore(),
+                    tempAutoAcceptSettings: useTempAutoAcceptSettingsStore()
+                },
+                handle.configRepository
+            );
+            // Before the session is restored, so the first pipeline notification already meets them.
+            await installAutomaticActions(stores, handle, (message) => syncHub.publish(message));
 
             // Must be attached *before* restoreSession(): the login can succeed
             // and the app then log itself out while we wait for the pipeline
@@ -895,9 +973,7 @@ async function main() {
             // never armed, and the boot retry loop is skipped when the login
             // itself succeeded, so nothing ever retried. Watching from the start
             // sees the false -> true -> false transitions.
-            stopSupervisor = superviseSession(stores, handle, {
-                onReSignIn: () => syncHub.onResyncNeeded('pipeline')
-            });
+            stopSupervisor = superviseSession(stores, handle);
 
             const user = await restoreSession(stores).catch(() => null);
             if (user?.id) {
@@ -1008,6 +1084,8 @@ async function main() {
         // no stop; from here its statements are refused, quietly.
         closeWebSocket();
         stopSupervisor();
+        installTempAutoAccept(null);
+        setNoticePublisher(null);
         (await stoppingRetries)();
         quietShutdownErrors();
         // Writes what is still queued, for at most a few seconds, unless the

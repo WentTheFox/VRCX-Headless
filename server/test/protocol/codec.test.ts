@@ -46,19 +46,15 @@ function random(seed: number): () => number {
     };
 }
 
-const KEYS = ['a', 'b', 'userId', 'list', 'x y', 'ü', '0'];
+const KEYS = ['userId', 'displayName', 'created_at', 'type', 'location', 'rowId', 'x y', 'ü'];
 
-/**
- * A JSON value with `Map`, `Set` and `undefined`-in-array nodes. Never an
- * `undefined` object property (JSON drops it by design), never `-0` (JSON
- * writes it as `0`), and never the codec's own tag key.
- */
-function arbitrary(next: () => number, depth: number): unknown {
-    const pick = Math.floor(next() * (depth > 0 ? 10 : 5));
-    const leaf = () => arbitrary(next, 0);
-    const children = <T>(make: () => T): T[] => Array.from({ length: Math.floor(next() * 4) }, make);
-    const child = () => arbitrary(next, depth - 1);
-    switch (pick) {
+function pick<T>(next: () => number, list: readonly T[]): T {
+    return list[Math.floor(next() * list.length)];
+}
+
+/** A column value: what a row field or a scalar argument holds. */
+function leaf(next: () => number): unknown {
+    switch (Math.floor(next() * 5)) {
         case 0:
             return null;
         case 1:
@@ -66,29 +62,70 @@ function arbitrary(next: () => number, depth: number): unknown {
         case 2:
             return Math.floor(next() * 2000) - 1000 || 1;
         case 3:
-            return KEYS[Math.floor(next() * KEYS.length)] + String(Math.floor(next() * 10));
-        case 4:
             return Math.round(next() * 1e6) / 100 || 0.5;
-        case 5:
-            return children(() => (next() < 0.25 ? undefined : child()));
-        case 6:
-            return Object.fromEntries(
-                children((): [string, unknown] => [KEYS[Math.floor(next() * KEYS.length)] ?? 'a', child()])
-            );
-        case 7:
-            return new Map(children((): [unknown, unknown] => [next() < 0.5 ? leaf() : child(), child()]));
-        case 8:
-            return new Set(children(leaf));
         default:
-            return [undefined, child()];
+            return (
+                pick(next, ['usr_', 'wrld_', 'avtr_', '2026-12-09T00:00:00.000Z', 'ü ', '']) +
+                String(Math.floor(next() * 10))
+            );
     }
+}
+
+/** A row as the facade takes and returns it: string keys, column values, now and then a list of ids. */
+function row(next: () => number): Record<string, unknown> {
+    const entries = Array.from({ length: 1 + Math.floor(next() * 4) }, (): [string, unknown] => [
+        pick(next, KEYS),
+        next() < 0.15 ? Array.from({ length: Math.floor(next() * 3) }, () => leaf(next)) : leaf(next)
+    ]);
+    return Object.fromEntries(entries);
+}
+
+const ids = (next: () => number) =>
+    Array.from({ length: Math.floor(next() * 4) }, () => `usr_${Math.floor(next() * 100)}`);
+
+/**
+ * One argument or result of a manifest method: a column value, a row, a list
+ * of rows or of ids, the mutual graph's `Map` of id to ids or to a row, or a
+ * `Set` of ids.
+ */
+function manifestValue(next: () => number): unknown {
+    switch (Math.floor(next() * 7)) {
+        case 0:
+            return leaf(next);
+        case 1:
+            return row(next);
+        case 2:
+            return Array.from({ length: Math.floor(next() * 4) }, () => row(next));
+        case 3:
+            return ids(next);
+        case 4:
+            return new Map(ids(next).map((id) => [id, next() < 0.5 ? ids(next) : row(next)]));
+        case 5:
+            return new Set(ids(next));
+        default:
+            // A positional row, as a read returns it.
+            return Array.from({ length: 1 + Math.floor(next() * 4) }, () => leaf(next));
+    }
+}
+
+/**
+ * A call's argument list, with `undefined` for a defaulted argument before
+ * another (`lookupFeedDatabase(filter, vipList, undefined, excluded)`), or a
+ * call's result. Never an `undefined` object property (JSON drops it by
+ * design), never `-0`, and never the codec's own tag key.
+ */
+function arbitrary(next: () => number): unknown {
+    if (next() < 0.2) {
+        return manifestValue(next);
+    }
+    return Array.from({ length: Math.floor(next() * 5) }, () => (next() < 0.25 ? undefined : manifestValue(next)));
 }
 
 describe('codec property', () => {
     const SEEDS = Array.from({ length: 300 }, (_, i) => i + 1);
 
     it.each(SEEDS)('seed %i survives the replacer and the encoder', (seed) => {
-        const value = arbitrary(random(seed), 4);
+        const value = arbitrary(random(seed));
         expect(decodeRpcValue(JSON.parse(JSON.stringify(value, rpcReplacer)))).toStrictEqual(value);
         expect(decodeRpcValue(encodeRpcValue(value))).toStrictEqual(value);
     });
@@ -112,7 +149,7 @@ describe('codec property', () => {
                 Object.values(value).forEach(visit);
             }
         };
-        SEEDS.forEach((seed) => visit(arbitrary(random(seed), 4)));
+        SEEDS.forEach((seed) => visit(arbitrary(random(seed))));
         expect([...seen].toSorted()).toEqual(['Map', 'Set', 'object', 'undefined in array']);
     });
 });

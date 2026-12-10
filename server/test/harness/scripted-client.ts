@@ -15,9 +15,19 @@ import http from 'node:http';
 import { WebSocket } from 'ws';
 
 import { decodeRpcValue, rpcReplacer } from '../../../shared/protocol/codec.ts';
+import { PROTOCOL } from '../../../shared/protocol/version.ts';
 import { generateTotpCode } from '../../src/totp.ts';
 
-export type RpcTarget = 'db' | 'config' | 'webapi' | 'usercache' | 'entitycache' | 'update' | 'apikeys' | 'request';
+export type RpcTarget =
+    | 'db'
+    | 'config'
+    | 'webapi'
+    | 'usercache'
+    | 'entitycache'
+    | 'update'
+    | 'apikeys'
+    | 'request'
+    | 'tempAutoAccept';
 
 /**
  * How a scripted step reports that it needs a feature the server has not
@@ -39,19 +49,14 @@ export const UNSENT_SYNC_TYPES = new Set(['row', 'changed', 'notification', 'not
 
 /**
  * Observations the server does not publish yet, each with how to recognise
- * one: it sends `observed` messages, but only for group instances. A wait for
- * one of these that times out with none of its kind received is a feature not
- * built; take one out when the server starts sending it.
+ * one. A wait for one of these that times out with none of its kind received
+ * is a feature not built. Empty: the server publishes every kind it observes,
+ * and tags its own catch-up.
  */
-export const UNSENT_OBSERVATIONS = new Map<string, (message: SyncMessage) => boolean>([
-    ['user', (message) => message.kind === 'user'],
-    ['groupList', (message) => message.kind === 'groupList'],
-    ['currentUser', (message) => message.kind === 'currentUser'],
-    ['pipeline catch-up', (message) => message.catchUp === true]
-]);
+export const UNSENT_OBSERVATIONS = new Map<string, (message: SyncMessage) => boolean>();
 
 /** The sync channel's protocol number a scripted client asks for. */
-export const SYNC_PROTOCOL = 1;
+export const SYNC_PROTOCOL = PROTOCOL;
 
 /** A message on the sync channel: one JSON object with its type in `t`. */
 export type SyncMessage = { t: string; seq?: number; [field: string]: any };
@@ -118,7 +123,7 @@ export type ScriptedClient = {
         target: RpcTarget,
         method: string,
         args?: unknown[],
-        options?: { dropReply?: boolean; requestId?: string }
+        options?: { dropReply?: boolean; requestId?: string; base?: number }
     ) => Promise<any>;
     /** The server's record of a request id: `request.status`, with how long the caller has held the id. */
     requestStatus: (requestId: string, heldForMs?: number) => Promise<any>;
@@ -259,14 +264,19 @@ export async function connect(
             body: body === undefined ? undefined : JSON.stringify(body)
         });
 
-    const rpc: ScriptedClient['rpc'] = async (target, method, args = [], { dropReply = false, requestId } = {}) => {
+    const rpc: ScriptedClient['rpc'] = async (
+        target,
+        method,
+        args = [],
+        { dropReply = false, requestId, base } = {}
+    ) => {
         const reply = await send(new URL('/api/rpc', origin), 'POST', {
             headers: {
                 ...sameOriginHeaders(origin, cookie),
                 'X-Vrcx-Client': clientId,
                 ...(requestId ? { 'X-Vrcx-Request': requestId } : {})
             },
-            body: JSON.stringify({ target, method, args }, rpcReplacer),
+            body: JSON.stringify({ target, method, args, ...(base === undefined ? {} : { base }) }, rpcReplacer),
             dropReply
         });
         if (reply === null) {
@@ -274,7 +284,11 @@ export async function connect(
         }
         const parsed = JSON.parse(reply.body || '{}');
         if (reply.status !== 200 || !parsed.ok) {
-            throw new Error(`RPC ${target}.${method} failed: ${reply.status} ${parsed.error ?? reply.body}`);
+            const code = parsed.code ? ` (${parsed.code})` : '';
+            throw Object.assign(
+                new Error(`RPC ${target}.${method} failed${code}: ${reply.status} ${parsed.error ?? reply.body}`),
+                { code: parsed.code, current: parsed.current }
+            );
         }
         return decodeRpcValue(parsed.result);
     };
@@ -388,7 +402,7 @@ export async function connect(
             });
             return reply === null ? null : { status: reply.status, body: JSON.parse(reply.body || '{}') };
         },
-        async connectSync({ protocol = 1, client = clientId, epoch, after } = {}) {
+        async connectSync({ protocol = SYNC_PROTOCOL, client = clientId, epoch, after } = {}) {
             const url = new URL('/api/sync', origin);
             url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
             url.searchParams.set('protocol', String(protocol));

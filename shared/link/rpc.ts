@@ -12,12 +12,21 @@
  * before; the toasts make a failure visible where a caller drops its promise.
  */
 import { decodeRpcValue, rpcReplacer } from '../protocol/codec.ts';
-import { CONFIG_GETTERS, DB_MAINTENANCE_METHODS, DB_READ_PREFIXES } from '../protocol/access.ts';
+import { CONFIG_GETTERS, DB_MAINTENANCE_METHODS } from '../protocol/access.ts';
+import { dbManifestEntry } from '../protocol/db-manifest.ts';
 import type { LinkState, ToastLevel } from './actions.ts';
 import { readTwinFor } from './read-twins.ts';
 import type { LinkTransport, RpcTransportResult } from './transport.ts';
 
-export type RpcTarget = 'db' | 'config' | 'webapi' | 'update' | 'usercache' | 'entitycache' | 'apikeys';
+export type RpcTarget =
+    | 'db'
+    | 'config'
+    | 'webapi'
+    | 'update'
+    | 'usercache'
+    | 'entitycache'
+    | 'apikeys'
+    | 'tempAutoAccept';
 
 export const RPC_TIMINGS = {
     attemptTimeoutMs: 30_000,
@@ -43,13 +52,17 @@ export const RPC_TOASTS = {
 
 type Timers = { setTimeout: (fn: () => void, ms: number) => unknown };
 
-/** An `Error`, as upstream callers expect, with the reply code when there was one. */
+/** An `Error`, as upstream callers expect, with the reply code when there was one, and `current` with `staleBase`. */
 export class LinkRpcError extends Error {
     code: string | undefined;
-    constructor(message: string, code?: string) {
+    current?: unknown;
+    constructor(message: string, code?: string, current?: unknown) {
         super(message);
         this.name = 'LinkRpcError';
         this.code = code;
+        if (current !== undefined) {
+            this.current = current;
+        }
     }
 }
 
@@ -57,7 +70,7 @@ export class LinkRpcError extends Error {
 export function isReadCall(target: string, method: string, args: readonly unknown[]): boolean {
     switch (target) {
         case 'db':
-            return DB_READ_PREFIXES.some((prefix) => method.startsWith(prefix));
+            return dbManifestEntry(method)?.class === 'read';
         case 'config':
             return (CONFIG_GETTERS as readonly string[]).includes(method);
         case 'webapi': {
@@ -66,6 +79,8 @@ export function isReadCall(target: string, method: string, args: readonly unknow
         }
         case 'apikeys':
             return method === 'list';
+        case 'tempAutoAccept':
+            return method === 'get';
         default:
             return true;
     }
@@ -78,7 +93,9 @@ type Attempt =
     | { kind: 'bodyUnavailable'; error: string }
     | { kind: 'retry'; mayHaveRun: boolean; error: string };
 
-function parseReply(body: string): { ok?: boolean; result?: unknown; error?: string; code?: string } | null {
+function parseReply(
+    body: string
+): { ok?: boolean; result?: unknown; error?: string; code?: string; current?: unknown } | null {
     try {
         const parsed = JSON.parse(body);
         return parsed && typeof parsed === 'object' ? parsed : null;
@@ -112,7 +129,11 @@ function classify(result: RpcTransportResult, name: string, write: boolean): Att
     if (reply.ok) {
         return { kind: 'value', value: decodeRpcValue(reply.result) };
     }
-    const error = new LinkRpcError(reply.error ?? 'RPC call failed', reply.code);
+    const error = new LinkRpcError(
+        reply.error ?? 'RPC call failed',
+        typeof reply.code === 'string' ? reply.code : undefined,
+        reply.current
+    );
     switch (reply.code) {
         case 'bodyUnavailable':
             return { kind: 'bodyUnavailable', error: error.message };
@@ -164,12 +185,18 @@ export function createLinkRpc({
         }
     }
 
-    async function call(target: string, method: string, args: unknown[] = []): Promise<any> {
+    /** @param extra Fields of the request beside its arguments, such as a setting's `base` version. */
+    async function call(
+        target: string,
+        method: string,
+        args: unknown[] = [],
+        extra: { base?: number } = {}
+    ): Promise<any> {
         refuseIfStopped();
         const name = `${target}.${method}`;
         const id = randomId();
         const write = !isReadCall(target, method, args);
-        const body = JSON.stringify({ target, method, args }, rpcReplacer);
+        const body = JSON.stringify({ target, method, args, ...extra }, rpcReplacer);
         const headers = { 'X-Vrcx-Client': clientId, 'X-Vrcx-Request': id };
         const timeoutMs =
             target === 'db' && DB_MAINTENANCE_METHODS.includes(method) ? null : RPC_TIMINGS.attemptTimeoutMs;
@@ -331,7 +358,8 @@ export function createLinkRpc({
     }
 
     return {
-        call: (target: RpcTarget, method: string, args: unknown[] = []) => call(target, method, args),
+        call: (target: RpcTarget, method: string, args: unknown[] = [], extra: { base?: number } = {}) =>
+            call(target, method, args, extra),
         onConnected,
         /** The ids still of unknown outcome. */
         get keptIds(): string[] {

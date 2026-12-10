@@ -20,7 +20,6 @@ vi.mock('../src/update-release.ts', () => ({
 vi.mock('../src/web-bundle.ts', () => ({ checkForWebBundleUpdate: vi.fn(async () => {}) }));
 
 import { migrate, openDatabase } from '../src/db/database.ts';
-import { installGroupInstanceRelay } from '../src/group-instance-relay.ts';
 import { AUTH_ROUTE_REFUSAL, SAVED_CREDENTIALS_KEY } from '../src/rpc-access.ts';
 import { dispatchRpc } from '../src/rpc.ts';
 import { PASSWORD_PLACEHOLDER } from '../src/saved-credentials.ts';
@@ -35,7 +34,6 @@ const STORED_PASSWORD = 'fixture-pw-stored';
 /** Installs `WebApi` and its wrappers in the order `serve` does (`server/src/cli.ts`). */
 async function installAsServe(handle: Awaited<ReturnType<typeof openDatabase>>) {
     await installWebApi(handle, { userAgent: 'VRCX 2026.07.18' });
-    installGroupInstanceRelay(globalThis.WebApi);
 }
 
 const basic = (username: string, password: string) =>

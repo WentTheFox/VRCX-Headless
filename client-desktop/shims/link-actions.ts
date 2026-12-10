@@ -10,6 +10,9 @@ import type { LinkActions, LinkState } from '../../shared/link/actions.ts';
 import type { PipelineStandIn } from '../../shared/link/stand-in.ts';
 import type { ProtocolCloseReasonType } from '../../shared/protocol/messages.ts';
 import { buildWebLinkActions } from '../../client-web/shims/link-actions.ts';
+import { clientId } from './agent-rpc.ts';
+import { rowRouter } from './database.ts';
+import { serverTempAutoAccept } from './temp-auto-accept.ts';
 
 const MISMATCH_TOAST_ID = 'vrcx-sync-version-mismatch';
 
@@ -52,6 +55,9 @@ export function buildDesktopLinkActions({
     return buildWebLinkActions({
         standIn,
         onStateChange,
+        clientId,
+        rowRouter,
+        tempAutoAccept: serverTempAutoAccept,
         // The resync's desktop form keeps the instance state a running game's log built.
         isGameRunning: async () => {
             const { useGameStore } = await import('../../vrcx/src/stores/game.js');

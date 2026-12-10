@@ -138,6 +138,24 @@ export function queryDatabase(server: ServerUnderTest, sql: string, params: Reco
     }
 }
 
+/**
+ * Writes the avatar's history row as the server does when the user changes
+ * avatar: a client may not call `addAvatarToHistory`, so a scenario that
+ * needs the row writes it itself.
+ */
+export function seedAvatarHistory(server: ServerUnderTest, owner: { account: { id: string } }, avatarId: string) {
+    const db = new DatabaseSync(server.scratch.databasePath);
+    try {
+        db.exec('PRAGMA busy_timeout = 5000');
+        db.prepare(
+            `INSERT INTO ${userTable(owner, 'avatar_history')} (avatar_id, created_at, time) VALUES (?, ?, 0)
+            ON CONFLICT(avatar_id) DO UPDATE SET created_at = excluded.created_at`
+        ).run(avatarId, new Date().toJSON());
+    } finally {
+        db.close();
+    }
+}
+
 export function countRows(server: ServerUnderTest, sql: string, params: Record<string, unknown> = {}): number {
     const [row] = queryDatabase(server, `SELECT COUNT(*) AS n FROM (${sql})`, params);
     return Number(row.n);

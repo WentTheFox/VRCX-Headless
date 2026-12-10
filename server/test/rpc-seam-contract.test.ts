@@ -91,7 +91,9 @@ describe.each([
     ['desktop client', desktopRpcCall]
 ])('RPC seam contract: %s', (_name, rpcCall) => {
     it('arguments and results survive the round trip', async () => {
-        handle.database.__testEcho = async (...args) => args;
+        // A real method's name, standing in: the db target runs only what the database manifest lists.
+        const original = handle.database.getUserMemo;
+        handle.database.getUserMemo = async (...args) => args;
         try {
             const sent = [
                 new Map([['usr_a', ['usr_b']]]),
@@ -101,7 +103,7 @@ describe.each([
                 { nested: new Map([['k', 1]]) },
                 'tail'
             ];
-            const received = await rpcCall('db', '__testEcho', sent);
+            const received = await rpcCall('db', 'getUserMemo', sent);
             expect(received).toHaveLength(sent.length);
             expect(received[0]).toBeInstanceOf(Map);
             expect([...received[0]]).toEqual([['usr_a', ['usr_b']]]);
@@ -112,26 +114,27 @@ describe.each([
             expect(received[4].nested).toBeInstanceOf(Map);
             expect(received[5]).toBe('tail');
         } finally {
-            delete handle.database.__testEcho;
+            handle.database.getUserMemo = original;
         }
     });
 
     // FORK-1: upstream calls lookupFeedDatabase(filter, vipList, undefined,
     // excludedUserIds). As null, the default no longer applies.
     it('an undefined argument still takes the parameter default', async () => {
-        handle.database.__testDefaulted = async (a, limit = 50, c = 'c') => ({
+        const original = handle.database.getUserStats;
+        handle.database.getUserStats = async (a, limit = 50, c = 'c') => ({
             a,
             limit,
             c
         });
         try {
-            expect(await rpcCall('db', '__testDefaulted', ['a', undefined, 'z'])).toEqual({
+            expect(await rpcCall('db', 'getUserStats', ['a', undefined, 'z'])).toEqual({
                 a: 'a',
                 limit: 50,
                 c: 'z'
             });
         } finally {
-            delete handle.database.__testDefaulted;
+            handle.database.getUserStats = original;
         }
     });
 

@@ -13,6 +13,8 @@ import { describe, expect, it } from 'vitest';
 
 import { ClientConfigRepository as DesktopConfigRepository } from '../../client-desktop/shims/config.ts';
 import { ClientConfigRepository as WebConfigRepository } from '../../client-web/shims/config.ts';
+import { DB_CLIENT_METHODS } from '../../shared/protocol/access.ts';
+import { DB_MANIFEST } from '../../shared/protocol/db-manifest.ts';
 import { isMethodAllowed } from '../src/rpc-access.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
@@ -74,8 +76,20 @@ describe('client RPC calls', () => {
         expect(targets.size).toBeGreaterThanOrEqual(6);
         const refused = [...calls].filter((call) => {
             const [target, method] = call.split('.');
-            return !isMethodAllowed(target, method);
+            return !isMethodAllowed(target, method) || (target === 'db' && !DB_CLIENT_METHODS.includes(method));
         });
         expect(refused).toEqual([]);
+    });
+
+    it('name in the database manifest every method upstream calls through the database shim', () => {
+        // The client shims forward any `database.X(...)` to the `db` target, so these are its calls too.
+        const methods = new Set<string>();
+        for (const file of filesUnder('vrcx/src', /\.(js|ts|vue)$/).filter((name) => !/\.(test|spec)\./.test(name))) {
+            for (const [, method] of readFileSync(file, 'utf8').matchAll(/\bdatabase\.(\w+)\(/g)) {
+                methods.add(method);
+            }
+        }
+        expect(methods.size).toBeGreaterThan(100);
+        expect([...methods].filter((method) => !Object.hasOwn(DB_MANIFEST, method))).toEqual([]);
     });
 });

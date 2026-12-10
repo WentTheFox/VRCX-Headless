@@ -103,6 +103,8 @@ export type FakeVRChat = {
     /** Pipeline sockets currently open. */
     sockets: () => number;
     setRoute: (key: string, route: FakeRoute) => void;
+    /** The route the fake answers `key` with now, so a test can put it back. */
+    route: (key: string) => FakeRoute | undefined;
     /** The account's friends as the fake answers them now. */
     friends: FakeFriend[];
     /** Adds a friend to the lists the fake answers; send the `friend-add` frame separately. */
@@ -297,6 +299,8 @@ export async function startFakeVRChat(script: FakeVRChatScript = {}): Promise<Fa
     const friendStatus: FakeReply = { body: { isFriend: true, incomingRequest: false, outgoingRequest: false } };
     for (const friend of friends) {
         routes.set(`GET /users/${friend.id}`, userRoute(friend.id));
+        // The public profile, where upstream reads the bio it compares with the stored one.
+        routes.set(`GET /profile/${friend.id}`, userRoute(friend.id));
         routes.set(`GET /user/${friend.id}/friendStatus`, friendStatus);
     }
     for (const [key, route] of Object.entries(script.routes ?? {})) {
@@ -391,10 +395,14 @@ export async function startFakeVRChat(script: FakeVRChatScript = {}): Promise<Fa
         setRoute(key, route) {
             routes.set(routeKey(key), route);
         },
+        route(key) {
+            return routes.get(routeKey(key));
+        },
         friends,
         addFriend(friend) {
             friends.push(friend);
             routes.set(`GET /users/${friend.id}`, userRoute(friend.id));
+            routes.set(`GET /profile/${friend.id}`, userRoute(friend.id));
             routes.set(`GET /user/${friend.id}/friendStatus`, friendStatus);
         },
         updateFriend(id, fields) {

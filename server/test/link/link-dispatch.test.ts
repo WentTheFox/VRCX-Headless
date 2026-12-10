@@ -31,6 +31,8 @@ describe('link dispatch', () => {
         expect(actions.applyObserved).toHaveBeenCalledWith(observed);
         expect(actions.applyNotification).toHaveBeenCalledWith({ id: 'not_1' });
         expect(actions.applyNotice).toHaveBeenCalledWith(notice);
+        expect(actions.applyChanged).toHaveBeenCalledWith({ t: 'changed', seq: 6, set: 'friendLog', by: null });
+        expect(actions.applyRow).toHaveBeenCalledWith({ t: 'row', seq: 7, set: 'feed.gps', rows: [{}] });
         expect(transport.closes).toHaveLength(0);
     });
 
@@ -41,6 +43,19 @@ describe('link dispatch', () => {
         expect(actions.applyConfig).not.toHaveBeenCalled();
         expect(actions.applyObserved).not.toHaveBeenCalled();
         expect(link.lastSeq).toBe(2);
+    });
+
+    it('adds the client debug state to its own', async () => {
+        const transport = new FakeTransport();
+        const link = createLink({
+            transport,
+            actions: fakeActions(),
+            clientId: 'client-aaaa',
+            debugState: () => ({ unmatchedPushedRows: 3 })
+        });
+        await link.start();
+        transport.hello({ epoch: 'e', seq: 4 });
+        expect(link.debugState()).toEqual({ state: 'connected', epoch: 'e', lastSeq: 4, unmatchedPushedRows: 3 });
     });
 
     it('acknowledges every frame by its length', async () => {

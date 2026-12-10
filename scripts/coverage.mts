@@ -82,6 +82,8 @@ const suites = [
             { folder: 'server/src/db/', lines: 80, branches: 80 },
             // The sync hub: every client's view of the server goes through it.
             { folder: 'server/src/sync/', lines: 80, branches: 80 },
+            // The commit gate: a gap here is a row a client never sees, or one it sees twice.
+            { folder: 'server/src/commit/', lines: 80, branches: 80 },
             // The wire contract: both clients and the server depend on every line of it.
             { folder: 'shared/protocol/', lines: 90, branches: 90 }
         ]

@@ -47,7 +47,7 @@ export class FakeTransport {
     hello(fields: Record<string, unknown> = {}) {
         this.send({
             t: 'hello',
-            protocol: 1,
+            protocol: 2,
             serverVersion: '20261114.10',
             epoch: 'epoch-1',
             seq: 0,
@@ -76,6 +76,8 @@ export function fakeActions(overrides: Partial<LinkActions> = {}): Record<keyof 
         applyObserved: vi.fn(),
         applyNotification: vi.fn(),
         applyNotice: vi.fn(),
+        applyRow: vi.fn(),
+        applyChanged: vi.fn(),
         setPipelineConnected: vi.fn(),
         isSignedIn: vi.fn(() => false),
         onStateChange: vi.fn(),

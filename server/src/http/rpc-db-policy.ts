@@ -1,15 +1,15 @@
 /**
  * What a client may ask of the `db` RPC target (`server/src/rpc.ts`), and the
- * limits its arguments are held to. The target used to accept every method on
- * upstream's `database` facade; most of them are what a client needs, but a
- * few belong to the server alone:
+ * limits its arguments are held to.
  *
- * - `begin`/`commit`: a client could hold the only writer's transaction open across two requests. No `src/**` caller uses
- *   them.
- * - The migrations and one-off table fixes (`tableAlter.js`, `tableFixes.js`): the server runs them itself when it starts
- *   (`src/stores/vrcx.js`'s `updateDatabaseVersion`, or the `migrate` command), before any client connects, so a client
- *   reaching them would be a second, concurrent migrator. They are read from upstream's own modules, so a migration
- *   upstream adds later is covered without a change here.
+ * Methods: the database manifest (`shared/protocol/db-manifest.ts`) is the
+ * allow-list. A name it does not list is refused, as is every `server` entry:
+ * `begin`/`commit` (a client could hold the only writer's transaction open
+ * across two requests), and the migrations and one-off table fixes, which the
+ * server runs itself before any client connects, and every `event` entry,
+ * whose rows the server alone commits. `classifyDbCall` then decides the
+ * by-argument methods call by call, answering a call it drops with the
+ * method's empty value without running it.
  *
  * Sizes: the table and search limits are clamped to the range upstream's own
  * settings dialog allows (`src/shared/constants/settings.js`), so a request
@@ -19,23 +19,28 @@
  * Arguments: SQLite binds values but not identifiers. The values a client can
  * reach are bound by `patches/security/parameterise-user-queries.patch`; the
  * table prefix `initUserTables` builds cannot be, so it runs only for a user id
- * the server confirms (`resolveInitUserTables`). `checkDbArguments` refuses
- * malformed arguments to the methods that patch covers, a second layer that
- * gives a clear error and still holds if a sync drops the patch.
- *
- * Until each database method is classified one by one, these argument checks
- * live here, and every method not refused here stays callable.
+ * the server confirms (`resolveInitUserTables`). The manifest names each
+ * method's check; `checkDbArguments` runs it, refusing malformed arguments, a
+ * second layer that gives a clear error and still holds if a sync drops the
+ * patch. The checks live here rather than in the manifest, which stays plain
+ * data, because the prefix rule needs the server's signed-in user.
  */
-import { tableAlter } from '../../vrcx/src/services/database/tableAlter.js';
-import { tableFixes } from '../../vrcx/src/services/database/tableFixes.js';
+import { DB_CLIENT_METHODS } from '../../../shared/protocol/access.ts';
+import { dbManifestEntry, type DbArgumentCheck } from '../../../shared/protocol/db-manifest.ts';
+import { tableAlter } from '../../../vrcx/src/services/database/tableAlter.js';
+import { tableFixes } from '../../../vrcx/src/services/database/tableFixes.js';
 import {
     SEARCH_LIMIT_MAX,
     SEARCH_LIMIT_MIN,
     TABLE_MAX_SIZE_MAX,
     TABLE_MAX_SIZE_MIN
-} from '../../vrcx/src/shared/constants/settings.js';
+} from '../../../vrcx/src/shared/constants/settings.js';
 
-/** Facade methods only the server itself may run. */
+/**
+ * The facade methods upstream's own modules say only the server runs. Not
+ * enforced from here (the manifest is): the manifest test reads it, so a
+ * migration upstream adds later must be classed `server`.
+ */
 export const SERVER_ONLY_DB_METHODS = new Set([
     'begin',
     'commit',
@@ -68,9 +73,11 @@ function isUserId(value: unknown): boolean {
 }
 
 /**
- * Per-method argument checks, each returning why the call is refused, or null.
+ * The argument checks a manifest entry can name, each returning why the call
+ * is refused, or null. `initUserTables` answers ok without running instead
+ * ({@link resolveInitUserTables}), so a client's sign-in carries on.
  */
-const DB_ARGUMENT_CHECKS: Record<string, (args: unknown[]) => string | null> = {
+const DB_ARGUMENT_CHECKS: Record<Exclude<DbArgumentCheck, 'initUserTables'>, (args: unknown[]) => string | null> = {
     getAllUserStats([userIds, displayNames]) {
         if (!Array.isArray(userIds) || !Array.isArray(displayNames)) {
             return 'userIds and displayNames must be arrays';
@@ -109,10 +116,11 @@ const DB_ARGUMENT_CHECKS: Record<string, (args: unknown[]) => string | null> = {
  * @returns Why the call is refused, or null if its arguments may reach the facade
  */
 export function checkDbArguments(method: string, args: unknown[]): string | null {
-    if (!Object.hasOwn(DB_ARGUMENT_CHECKS, method)) {
+    const check = dbManifestEntry(method)?.check;
+    if (check === undefined || check === 'initUserTables') {
         return null;
     }
-    const refusal = DB_ARGUMENT_CHECKS[method](args);
+    const refusal = DB_ARGUMENT_CHECKS[check](args);
     return refusal ? `database.${method}: ${refusal}` : null;
 }
 
@@ -145,7 +153,14 @@ export async function resolveInitUserTables(
  * @returns Why the call is refused, or null if it may run
  */
 export function refuseDbMethod(method: string): string | null {
-    return SERVER_ONLY_DB_METHODS.has(method) ? `database.${method} is run by the server only` : null;
+    const entry = dbManifestEntry(method);
+    if (!entry) {
+        return `database.${method} is not in the manifest; an old client?`;
+    }
+    if (entry.class === 'event') {
+        return `database.${method} is committed by the server`;
+    }
+    return DB_CLIENT_METHODS.includes(method) ? null : `database.${method} is run by the server only`;
 }
 
 /**

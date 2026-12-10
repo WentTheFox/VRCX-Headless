@@ -15,7 +15,6 @@ import {
     Notification,
     Observed,
     ProtocolCloseReason,
-    Resync,
     Row,
     ServerMessage,
     VrcFrame
@@ -42,7 +41,6 @@ const notification = { t: 'notification', seq: 5, json: { id: 'not_1' } };
 const toast = { t: 'notice', seq: 6, kind: 'toast', level: 'info', text: 'Auto invite sent' };
 const bundles = { t: 'notice', seq: 7, kind: 'inventoryBundles', items: [{ id: 'inv_1', name: 'x' }] };
 const config = { t: 'config', seq: 8, key: 'vrcx_theme', value: 'dark', removed: false, version: 0, by: CLIENT };
-const resync = { t: 'resync', reason: 'pipeline' };
 const heartbeat = { t: 'hb', seq: 0 };
 
 const SAMPLES: [string, { safeParse(value: unknown): { success: boolean } }, unknown, unknown][] = [
@@ -55,7 +53,6 @@ const SAMPLES: [string, { safeParse(value: unknown): { success: boolean } }, unk
     ['Notice (toast)', Notice, toast, { ...toast, text: 'x'.repeat(501) }],
     ['Notice (items)', Notice, bundles, { ...bundles, items: [] }],
     ['Config', Config, config, { ...config, version: -1 }],
-    ['Resync', Resync, resync, { ...resync, reason: 'other' }],
     ['Heartbeat', Heartbeat, heartbeat, { t: 'hb', seq: 1.5 }]
 ];
 
@@ -72,18 +69,7 @@ describe('sync messages', () => {
             types.add(parsed.t);
         }
         expect([...types].toSorted()).toEqual(
-            [
-                'changed',
-                'config',
-                'hb',
-                'hello',
-                'notice',
-                'notification',
-                'observed',
-                'resync',
-                'row',
-                'vrc'
-            ].toSorted()
+            ['changed', 'config', 'hb', 'hello', 'notice', 'notification', 'observed', 'row', 'vrc'].toSorted()
         );
         expect(ServerMessage.safeParse({ t: 'unknown', seq: 1 }).success).toBe(false);
     });

@@ -24,7 +24,6 @@ import { desktopAgent } from './agent.ts';
 import { API_KEYS_PAGE } from './api-keys-page.ts';
 import { createApiKey, listApiKeys, revokeApiKey, SCOPES } from './api-keys.ts';
 import { ImportError, receiveImport } from './db/import.ts';
-import { groupInstanceRelay } from './group-instance-relay.ts';
 import {
     checkTotpCode,
     createSession,
@@ -53,7 +52,7 @@ import {
     startWebLogin
 } from './oidc.ts';
 import { handlePublicApi } from './public-api.ts';
-import { configMessage, normalizeClientId } from './config-sync.ts';
+import { normalizeClientId } from './config-sync.ts';
 import { rpcReplacer } from '../../shared/protocol/codec.ts';
 import { Gateway } from './db/gateway.ts';
 import { collectHealth, EventLoopDelay, healthLogFields } from './http/health.ts';
@@ -553,7 +552,6 @@ export interface HttpServerOptions {
     /** The origin browsers reach this server at; defaults to `VRCX_PUBLIC_ORIGIN`. */
     publicOrigin?: string | null;
     onImportStaged?: () => void;
-    onConfigWrite?: (request: any, originClientId: any) => void;
     ready?: Promise<void>;
     /** The sync hub `/api/sync` connects clients to; without one the route is refused like an unknown path. */
     syncHub?: SyncHub;
@@ -618,26 +616,11 @@ export async function createHttpServer(
             configRepository: handle.configRepository,
             serverVersion: options.serverVersion ?? '0.0'
         });
-    // Tells the other clients about a config write; see config-sync.ts.
     const requestOptions = {
         ...options,
         originContext,
         reliability,
-        health,
-        onConfigWrite: (request, originClientId) => {
-            const hub = options.syncHub;
-            if (hub) {
-                // Every session gets it; the writer drops its own by `by`.
-                configMessage(request, originClientId ?? null, handle.configRepository).then(
-                    (message) => {
-                        if (message !== null) {
-                            hub.publish(message);
-                        }
-                    },
-                    (err) => log.warn('Settings change not published', { message: err.message })
-                );
-            }
-        }
+        health
     };
     // Until `ready` resolves, requests are accepted and held. `serve` starts
     // this listener before it opens the database, so a client connecting
@@ -724,10 +707,6 @@ export async function createHttpServer(
     const wss = new WebSocketServer({ noServer: true });
     // Sync clients only receive; nothing they may send (pongs, a close) comes near this, so a larger frame is an error.
     const syncWss = new WebSocketServer({ noServer: true, maxPayload: SYNC_MAX_PAYLOAD_BYTES });
-    // The server polls group instances (src/stores/updateLoop.js); clients get each result as it lands.
-    groupInstanceRelay.on('update', (payload) => {
-        options.syncHub?.publish({ t: 'observed', kind: 'groupInstances', items: [payload], by: null });
-    });
 
     const dispatchUpgrade = (req, socket, head) => {
         handleUpgrade(req, socket, head).catch((err) => {
@@ -1172,15 +1151,10 @@ async function handleRequest(
         const body = await readJsonBody(req, MAX_RPC_BODY_BYTES);
         const clientId = normalizeClientId(req.headers['x-vrcx-client']);
         const reliability: RpcReliability = options.reliability ?? new RpcReliability(handle);
-        const {
-            httpStatus,
-            body: reply,
-            ran
-        } = await runAsRpcClient(clientId, () => reliability.handle(body, req.headers['x-vrcx-request'], options));
-        // A repeat answered from the record changed nothing to tell anyone about.
-        if (ran && reply.ok) {
-            options.onConfigWrite?.(body, clientId);
-        }
+        // A config write is published once it commits (`db/config-versions.ts`), never by a repeat.
+        const { httpStatus, body: reply } = await runAsRpcClient(clientId, () =>
+            reliability.handle(body, req.headers['x-vrcx-request'], options)
+        );
         sendJson(res, httpStatus, reply);
         return;
     }

@@ -16,7 +16,7 @@ import { PASSWORD_PLACEHOLDER } from '../../src/saved-credentials.ts';
 import { generateTotpCode } from '../../src/totp.ts';
 import { fakeFriend, rawRequest, waitFor, type FakeRequest, type ServerUnderTest } from '../harness/index.ts';
 import { scenario } from './scenario.ts';
-import { scenarioServer, syncWhenReady, waitForSignedIn } from './setup.ts';
+import { scenarioServer, seedAvatarHistory, syncWhenReady, waitForSignedIn } from './setup.ts';
 
 const FRIEND = fakeFriend(1, { state: 'offline', location: 'offline' });
 
@@ -75,12 +75,12 @@ scenario('S36', 'A client reads cookies, a server-only key and the saved logins'
 
     // Server-only keys read as the caller's default, in any letter case, and cannot be written.
     for (const key of ['VRCX_ServerTotpSecret', 'vrcx_serversessionsecret', 'VRCX_ServerApiKeys']) {
-        expect(await reader.rpc('config', 'getString', [key, 'the default'])).toBe('the default');
+        expect((await reader.rpc('config', 'getString', [key, 'the default'])).value).toBe('the default');
         await expect(writer.rpc('config', 'setString', [key, 'x'])).rejects.toThrow(/server-only/);
     }
 
     // The saved login comes back with the placeholder, never the password the server holds.
-    const saved = JSON.parse(await reader.rpc('config', 'getString', ['savedCredentials', '{}']));
+    const saved = JSON.parse((await reader.rpc('config', 'getString', ['savedCredentials', '{}'])).value);
     const entry = saved[fake.account.id];
     expect(entry.loginParams.password).toBe(PASSWORD_PLACEHOLDER);
     expect(JSON.stringify(saved)).not.toContain(fake.account.password);
@@ -88,20 +88,24 @@ scenario('S36', 'A client reads cookies, a server-only key and the saved logins'
     // The relay frame is the other read path: an ordinary key carries what a getter answers, a saved-login write
     // carries no value, and a refused write sends nothing.
     await writer.rpc('config', 'setString', ['VRCX_scenarioRelay', 'relayed value']);
-    await writer.rpc('config', 'setString', ['savedCredentials', JSON.stringify(saved)]);
+    // A change, so the write is published: one that stores what is already stored publishes nothing.
+    await writer.rpc('config', 'setString', [
+        'savedCredentials',
+        JSON.stringify({ ...saved, [fake.account.id]: { ...entry, scenarioMark: `S36-${Date.now()}` } })
+    ]);
     await expect(writer.rpc('config', 'setString', ['VRCX_ServerApiKeys', '[]'])).rejects.toThrow(/server-only/);
     const relayed = await stream.waitForMessage('config', (message) => message.key === 'VRCX_scenarioRelay');
-    expect(relayed.value).toBe(await reader.rpc('config', 'getString', ['VRCX_scenarioRelay', '']));
+    expect(relayed.value).toBe((await reader.rpc('config', 'getString', ['VRCX_scenarioRelay', ''])).value);
     const savedFrame = await stream.waitForMessage('config', (message) => message.key === 'savedCredentials');
     expect(savedFrame).not.toHaveProperty('value');
     expect(stream.messages.some((message) => /^VRCX_Server/i.test(message.key ?? ''))).toBe(false);
     expect(JSON.stringify(stream.messages)).not.toContain(fake.account.password);
     // The merge kept the password the server holds: the placeholder written back did not replace it.
-    const after = JSON.parse(await reader.rpc('config', 'getString', ['savedCredentials', '{}']));
+    const after = JSON.parse((await reader.rpc('config', 'getString', ['savedCredentials', '{}'])).value);
     expect(after[fake.account.id].loginParams.password).toBe(PASSWORD_PLACEHOLDER);
 
     // Every legitimate call still works.
-    expect(await reader.rpc('config', 'getString', ['lastUserLoggedIn', ''])).toBe(fake.account.id);
+    expect((await reader.rpc('config', 'getString', ['lastUserLoggedIn', ''])).value).toBe(fake.account.id);
     expect(await reader.rpc('db', 'getGpsTableSize')).toEqual(expect.any(Number));
     const me = await reader.rpc('webapi', 'Execute', [{ url: `${fake.apiBase}/auth/user`, method: 'GET' }]);
     expect(me.Item1).toBe(200);
@@ -165,7 +169,7 @@ scenario('S37', 'A foreign-origin cookie request, then a revoked session across 
     const restarted = await world.restart(server);
     const fresh = await world.client(restarted);
     await waitForSignedIn(fresh);
-    expect(await fresh.rpc('config', 'getString', ['lastUserLoggedIn', ''])).toEqual(expect.any(String));
+    expect((await fresh.rpc('config', 'getString', ['lastUserLoggedIn', ''])).value).toEqual(expect.any(String));
     expect((await post('/api/rpc', renewedHeaders)).status).toBe(401);
 });
 
@@ -187,11 +191,12 @@ scenario('S42', 'Crafted arguments to the database methods that build SQL', asyn
     // The argument checks refuse malformed values before any SQL is built.
     await expect(client.rpc('db', 'getAllUserStats', [['not a user id'], []])).rejects.toThrow(/user id/);
     await expect(client.rpc('db', 'getAllUserStats', [[], [42]])).rejects.toThrow(/string/);
+    // The friend list is the server's to commit, so a client never reaches its argument check.
     await expect(
         client.rpc('db', 'setFriendLogCurrentArray', [
             [{ userId: FRIEND.id, displayName: 'x', trustLevel: 'User', friendNumber: '1 OR 1=1' }]
         ])
-    ).rejects.toThrow(/integer/);
+    ).rejects.toThrow(/committed by the server/);
     await expect(client.rpc('db', 'getAvatarHistory', ["usr_x' OR '1'='1", 10])).rejects.toThrow(/user id/);
     await expect(
         client.rpc('db', 'deleteGameLogInstance', [{ id: 'x', location: 'x', events: ['1); DROP TABLE configs; --'] }])
@@ -214,7 +219,7 @@ scenario('S42', 'Crafted arguments to the database methods that build SQL', asyn
                 name: `A${n}`
             }
         ]);
-        await client.rpc('db', 'addAvatarToHistory', [id]);
+        seedAvatarHistory(server, fake, id);
     }
     const history = async (limit: unknown) =>
         (await client.rpc('db', 'getAvatarHistory', [fake.account.id, limit])).length;
@@ -224,7 +229,7 @@ scenario('S42', 'Crafted arguments to the database methods that build SQL', asyn
     expect(await history(-5)).toBe(1);
 
     // Nothing was dropped.
-    expect(await client.rpc('config', 'getString', ['lastUserLoggedIn', ''])).toBe(fake.account.id);
+    expect((await client.rpc('config', 'getString', ['lastUserLoggedIn', ''])).value).toBe(fake.account.id);
     expect((await friendLog()).map((row) => row.userId)).toEqual([FRIEND.id]);
 });
 
@@ -270,10 +275,10 @@ scenario('S43', 'Saved logins whose password only the server holds', async () =>
 
     const scripted = await world.client(server);
     await waitForSignedIn(scripted);
-    const lastUserLoggedIn = await scripted.rpc('config', 'getString', ['lastUserLoggedIn', '']);
+    const lastUserLoggedIn = (await scripted.rpc('config', 'getString', ['lastUserLoggedIn', ''])).value;
     expect(lastUserLoggedIn).toBe(fake.account.id);
     // The second account is saved with a typed password, as the login form saves it.
-    const saved = JSON.parse(await scripted.rpc('config', 'getString', ['savedCredentials', '{}']));
+    const saved = JSON.parse((await scripted.rpc('config', 'getString', ['savedCredentials', '{}'])).value);
     saved[second.id] = {
         user: { id: second.id, displayName: 'Second' },
         loginParams: {
@@ -342,12 +347,12 @@ scenario('S43', 'Saved logins whose password only the server holds', async () =>
     ]);
     expect(echoed.Item1).toBe(200);
     expect(fake.requests.at(-1).headers.cookie ?? '').not.toContain('from-the-client');
-    const after = await scripted.rpc('config', 'getString', ['savedCredentials', '{}']);
+    const after = (await scripted.rpc('config', 'getString', ['savedCredentials', '{}'])).value;
     for (const password of [fake.account.password, second.password, third.password]) {
         expect(after).not.toContain(password);
         expect(client.logs()).not.toContain(password);
     }
-    expect(await scripted.rpc('config', 'getString', ['lastUserLoggedIn', ''])).toBe(lastUserLoggedIn);
+    expect((await scripted.rpc('config', 'getString', ['lastUserLoggedIn', ''])).value).toBe(lastUserLoggedIn);
 });
 
 scenario('S44', 'A client writes the update repository', async () => {

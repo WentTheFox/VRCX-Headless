@@ -22,7 +22,7 @@ describe('link state', () => {
     it('connects with the protocol and client id, and no epoch the first time', async () => {
         const { transport, link, actions } = setUp();
         await link.start();
-        expect(Object.fromEntries(transport.lastQuery)).toEqual({ protocol: '1', client: 'client-aaaa' });
+        expect(Object.fromEntries(transport.lastQuery)).toEqual({ protocol: '2', client: 'client-aaaa' });
         expect(actions.onStateChange).toHaveBeenLastCalledWith('connecting');
         transport.hello({ seq: 7 });
         expect(link.state).toBe('connected');
@@ -52,7 +52,7 @@ describe('link state', () => {
         expect(actions.setPipelineConnected).toHaveBeenLastCalledWith(false);
         await vi.advanceTimersByTimeAsync(1_000);
         expect(Object.fromEntries(transport.lastQuery)).toEqual({
-            protocol: '1',
+            protocol: '2',
             client: 'client-aaaa',
             epoch: 'epoch-1',
             after: '4'
@@ -74,7 +74,7 @@ describe('link state', () => {
         expect(link.epoch).toBe('epoch-2');
     });
 
-    it('resyncs once when a refused resume and a resync message report the same gap', async () => {
+    it('resyncs once when a refused resume and a requested resync report the same gap', async () => {
         const { transport, link, actions } = setUp();
         await link.start();
         transport.hello();
@@ -82,12 +82,12 @@ describe('link state', () => {
         await vi.advanceTimersByTimeAsync(1_000);
         transport.hello({ epoch: 'epoch-2', seq: 50, resumed: false });
         await vi.advanceTimersByTimeAsync(0);
-        transport.send({ t: 'resync', reason: 'pipeline' });
+        link.requestResync();
         await vi.advanceTimersByTimeAsync(0);
         expect(actions.rereadConfig).toHaveBeenCalledTimes(1);
         // Something new arrived: the next gap resyncs again.
         transport.send({ t: 'vrc', seq: 51, raw: 'x' });
-        transport.send({ t: 'resync', reason: 'pipeline' });
+        link.requestResync();
         await vi.advanceTimersByTimeAsync(0);
         expect(actions.rereadConfig).toHaveBeenCalledTimes(2);
     });
@@ -106,10 +106,10 @@ describe('link state', () => {
         const link = createLink({ transport, actions, clientId: 'client-aaaa', log: quietLog });
         await link.start();
         transport.hello();
-        transport.send({ t: 'resync', reason: 'pipeline' });
+        link.requestResync();
         await vi.advanceTimersByTimeAsync(0);
         transport.send({ t: 'vrc', seq: 1, raw: 'x' });
-        transport.send({ t: 'resync', reason: 'pipeline' });
+        link.requestResync();
         await vi.advanceTimersByTimeAsync(0);
         expect(actions.rereadConfig).toHaveBeenCalledTimes(1);
         finish();
@@ -120,15 +120,6 @@ describe('link state', () => {
         // The frame arrived before the second reload started, which read what it describes.
         expect(actions.applyVrcFrame).not.toHaveBeenCalled();
         expect(actions.setResyncing.mock.calls).toEqual([[true], [false]]);
-    });
-
-    it('resyncs on a resync message', async () => {
-        const { transport, link, actions } = setUp();
-        await link.start();
-        transport.hello();
-        transport.send({ t: 'resync', reason: 'pipeline' });
-        await vi.advanceTimersByTimeAsync(0);
-        expect(actions.rereadConfig).toHaveBeenCalledTimes(1);
     });
 
     it('backs off 1 s doubling to 10 s, with jitter, and resets on hello', async () => {
@@ -218,7 +209,7 @@ describe('link state', () => {
     it('treats a hello with another protocol as a mismatch', async () => {
         const { transport, link, actions } = setUp();
         await link.start();
-        transport.hello({ protocol: 2 });
+        transport.hello({ protocol: 3 });
         expect(link.state).toBe('versionMismatch');
         expect(actions.onProtocolMismatch).toHaveBeenCalledWith({ client: 'older', serverVersion: '20261114.10' });
     });

@@ -20,6 +20,22 @@ export const STAND_IN_SENTINEL = 'vrcx-sync:';
 
 export const HOLD_LIMITS = { maxAgeMs: 60_000, maxBytes: 16 * 1024 * 1024 };
 
+/**
+ * Points upstream's pipeline address (`AppDebug.websocketDomain`) at the
+ * stand-in for good. A sign-in sets the address from the login's endpoint
+ * (`stores/auth.js`), and without this the client would open a pipeline of
+ * its own beside the link: it would receive and answer notifications itself,
+ * which only the server may do. Writes are ignored.
+ */
+export function pinPipelineAddress(appDebug: { websocketDomain: string }, sentinel = STAND_IN_SENTINEL) {
+    Object.defineProperty(appDebug, 'websocketDomain', {
+        configurable: true,
+        enumerable: true,
+        get: () => sentinel,
+        set: () => {}
+    });
+}
+
 type Held = { raw: string; at: number };
 
 /** A string's length in UTF-8 bytes, without encoding it. */

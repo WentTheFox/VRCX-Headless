@@ -20,6 +20,7 @@
  */
 import { watch } from 'vue';
 
+import { runAsCatchUp } from './ingest/catch-up-scope.ts';
 import { watchState } from '../../vrcx/src/services/watchState.js';
 import { wsState } from '../../vrcx/src/services/websocket.js';
 import { log } from './log.ts';
@@ -363,48 +364,22 @@ export async function scheduleSessionRestoreRetries(
  * @param options Test seams only.
  * @returns Stops watching and any running retry loop
  */
+/** `restore`, run as the server's catch-up (`ingest/catch-up-scope.ts`). */
+export function asCatchUp(restore: typeof restoreSession): typeof restoreSession {
+    return (stores, options) => runAsCatchUp(() => restore(stores, options));
+}
+
+/** A sign-in after the session ended: what it fetches, clients apply with alerts muted. */
+export const restoreAsCatchUp: typeof restoreSession = asCatchUp(restoreSession);
+
 export function superviseSession(
     stores: ReturnType<typeof import('../../vrcx/src/stores/index.js').createGlobalStores>,
     handle: import('./db/database.ts').DatabaseHandle,
-    {
-        scheduleFn = scheduleSessionRestoreRetries,
-        onReSignIn
-    }: {
-        scheduleFn?: typeof scheduleSessionRestoreRetries;
-        /**
-         * Called when the server signs in again after losing its session, once the friends list has loaded; not on the
-         * first sign-in.
-         */
-        onReSignIn?: () => void;
-    } = {}
+    { scheduleFn = scheduleSessionRestoreRetries }: { scheduleFn?: typeof scheduleSessionRestoreRetries } = {}
 ): () => void {
     let lastUserId: string | null = watchState.isLoggedIn ? (stores.user.currentUser?.id ?? null) : null;
-    let signedInBefore = watchState.isLoggedIn;
     let stopRetries: (() => void) | null = null;
-    let stopFriendsWatch: (() => void) | null = null;
     let arming = false;
-
-    // Every client missed what the server missed while it was signed out, so they rebuild once it has the friends list again.
-    const reportReSignIn = () => {
-        stopFriendsWatch?.();
-        stopFriendsWatch = null;
-        if (!onReSignIn) {
-            return;
-        }
-        if (watchState.isFriendsLoaded) {
-            onReSignIn();
-            return;
-        }
-        stopFriendsWatch = watch(
-            () => watchState.isLoggedIn && watchState.isFriendsLoaded,
-            (ready) => {
-                if (!ready) return;
-                stopFriendsWatch?.();
-                stopFriendsWatch = null;
-                onReSignIn();
-            }
-        );
-    };
 
     const stopWatch = watch(
         () => watchState.isLoggedIn,
@@ -413,10 +388,6 @@ export function superviseSession(
                 lastUserId = stores.user.currentUser?.id ?? lastUserId;
                 stopRetries?.();
                 stopRetries = null;
-                if (signedInBefore) {
-                    reportReSignIn();
-                }
-                signedInBefore = true;
                 return;
             }
             if (!lastUserId || stopRetries || arming) {
@@ -426,7 +397,9 @@ export function superviseSession(
             try {
                 log.warn('Logged out of VRChat at runtime; retrying with backoff', { userId: lastUserId });
                 stopRetries = await scheduleFn(stores, handle, {
-                    resumeUserId: lastUserId
+                    resumeUserId: lastUserId,
+                    // Each attempt is the server's catch-up: what its sign-in fetches, clients apply muted.
+                    restoreSessionFn: restoreAsCatchUp
                 });
             } catch (err) {
                 log.error('Failed to schedule session recovery', {
@@ -440,7 +413,6 @@ export function superviseSession(
 
     return () => {
         stopWatch();
-        stopFriendsWatch?.();
         stopRetries?.();
         stopRetries = null;
     };

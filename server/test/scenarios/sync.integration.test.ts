@@ -23,10 +23,16 @@ const FRIEND = fakeFriend(1);
 
 const world = scenarioServer({ fake: { friends: [FRIEND] } });
 
-/** A user write that appends a row each time it runs, named by `note` so a duplicate shows. */
-function userWrite(note: string) {
-    const row = { created_at: new Date().toJSON(), type: 'Unfriend', userId: FRIEND.id, displayName: note };
-    return ['db', 'addFriendLogHistoryArray', [[row]]] as const;
+/**
+ * User writes that append a row each time they run, named by `note` so a duplicate shows: the friend-log array
+ * writer, and the single-row writer, which runs beneath the server's near-duplicate filter and is recorded in two
+ * steps rather than in its own transaction.
+ */
+const USER_WRITES = ['addFriendLogHistoryArray', 'addFriendLogHistory'] as const;
+
+function userWrite(note: string, method: (typeof USER_WRITES)[number]) {
+    const row = { created_at: new Date().toJSON(), type: 'FriendRequest', userId: FRIEND.id, displayName: note };
+    return ['db', method, method === 'addFriendLogHistoryArray' ? [[row]] : [row]] as const;
 }
 
 function writtenRows(server: ServerUnderTest, note: string): number {
@@ -104,24 +110,29 @@ scenario('S19', "A client's write is stored and its reply is dropped", async () 
     const { server } = await world.get();
     const client = await world.client(server);
     await waitForSignedIn(client);
-    const requestId = randomUUID();
-    const [target, method, args] = userWrite('fixture S19');
+    for (const write of USER_WRITES) {
+        const note = `fixture S19 ${write}`;
+        const requestId = randomUUID();
+        const [target, method, args] = userWrite(note, write);
 
-    await client.rpc(target, method, [...args], { requestId, dropReply: true });
-    await waitFor(() => writtenRows(server, 'fixture S19') === 1, 30_000);
-    // The retry gets the stored reply; the write is not run again.
-    const status = await client.requestStatus(requestId);
-    expect(status).toMatchObject({ state: 'done' });
-    await client.rpc(target, method, [...args], { requestId });
-    expect(writtenRows(server, 'fixture S19')).toBe(1);
+        await client.rpc(target, method, [...args], { requestId, dropReply: true });
+        await waitFor(() => writtenRows(server, note) === 1, 30_000);
+        // The retry gets the stored reply; the write is not run again. The row can commit a moment before the
+        // request is recorded done, and until then it is still running.
+        let status = await client.requestStatus(requestId);
+        await waitFor(async () => (status = await client.requestStatus(requestId)).state !== 'running', 10_000);
+        expect(status).toMatchObject({ state: 'done' });
+        await client.rpc(target, method, [...args], { requestId });
+        expect(writtenRows(server, note), write).toBe(1);
+    }
 
     // The app's link retries a write whose reply it lost with the same id, and is answered from the record.
     const app = await world.headless(server);
     await app.waitForState('watchState.isLoggedIn', (value) => value === true, 120_000);
-    const [, , appArgs] = userWrite('fixture S19 app');
-    await app.dropRpcReply(method);
-    await app.callFunction(`database.${method}`, [...appArgs]);
-    const attempts = (await app.rpcCalls()).filter((c) => c.method === method);
+    const [, appMethod, appArgs] = userWrite('fixture S19 app', 'addFriendLogHistoryArray');
+    await app.dropRpcReply(appMethod);
+    await app.callFunction(`database.${appMethod}`, [...appArgs]);
+    const attempts = (await app.rpcCalls()).filter((c) => c.method === appMethod);
     expect(attempts.length).toBeGreaterThan(1);
     expect(new Set(attempts.map((c) => c.requestId)).size).toBe(1);
     expect(writtenRows(server, 'fixture S19 app')).toBe(1);
@@ -131,19 +142,32 @@ scenario('S20', "The server is killed during a client's write", async () => {
     const server = await world.own();
     const client = await world.client(server);
     await waitForSignedIn(client);
-    const requestId = randomUUID();
-    const [target, method, args] = userWrite('fixture S20');
+    const writes = USER_WRITES.map((write) => {
+        const note = `fixture S20 ${write}`;
+        return { write, note, requestId: randomUUID(), call: userWrite(note, write) };
+    });
 
-    // The write commits and its reply is lost; then the server is killed (a restart kills it), not stopped.
-    await client.rpc(target, method, [...args], { requestId, dropReply: true });
-    await waitFor(() => writtenRows(server, 'fixture S20') === 1, 10_000);
+    for (const { requestId, call } of writes) {
+        const [target, method, args] = call;
+        await client.rpc(target, method, [...args], { requestId, dropReply: true });
+    }
     const restarted = await world.restart(server);
     const again = await world.client(restarted);
     await waitForSignedIn(again);
-    // The record survived the kill with the row: the repeat is answered from it, and writes nothing.
-    expect(await again.requestStatus(requestId, 1_000)).toMatchObject({ state: 'done' });
-    await again.rpc(target, method, [...args], { requestId });
-    expect(writtenRows(restarted, 'fixture S20')).toBe(1);
+    for (const { write, note, requestId, call } of writes) {
+        const [target, method, args] = call;
+        // Killed before or after the write committed. Done: the repeat gets the stored reply. Not saved: the id is
+        // refused from now on, and the client writes again under a new one.
+        const status = await again.requestStatus(requestId, 1_000);
+        if (status.state === 'done') {
+            await again.rpc(target, method, [...args], { requestId });
+        } else {
+            expect(status).toMatchObject({ state: 'none' });
+            await expect(again.rpc(target, method, [...args], { requestId })).rejects.toThrow(/declared not saved/);
+            await again.rpc(target, method, [...args], { requestId: randomUUID() });
+        }
+        expect(writtenRows(restarted, note), write).toBe(1);
+    }
 });
 
 scenario('S21', 'The server is killed during a proxied request to VRChat that is not a GET', async () => {
@@ -238,7 +262,8 @@ scenario(
         await waitFor(() => statusAsked(lostReply), 90_000);
         await waitFor(async () => (await toasts(/change was saved/i)).length > 0, 30_000);
         expect(
-            await (await world.client(current)).rpc('config', 'getString', ['VRCX_autoAcceptInviteRequests', ''])
+            (await (await world.client(current)).rpc('config', 'getString', ['VRCX_autoAcceptInviteRequests', '']))
+                .value
         ).toBe('Friends');
         expect(await toasts(/not saved/i)).toHaveLength(1);
 

@@ -6,11 +6,12 @@
  */
 import type { LinkActions } from '../../shared/link/actions.ts';
 import { createLink, type Link } from '../../shared/link/link.ts';
-import { createPipelineStandIn, STAND_IN_SENTINEL } from '../../shared/link/stand-in.ts';
+import { createPipelineStandIn, pinPipelineAddress } from '../../shared/link/stand-in.ts';
 import { createElectronTransport, type DesktopSyncAgent } from '../../shared/link/transport-electron.ts';
 import { AppDebug } from '../../vrcx/src/services/appConfig.js';
 import { loadGroupInstancesOnSignIn, setPipelineConnected } from '../../client-web/shims/link-actions.ts';
 import { clientId, setRpcLink } from './agent-rpc.ts';
+import { rowRouter } from './database.ts';
 import { buildDesktopLinkActions } from './link-actions.ts';
 
 export function installDesktopLink({
@@ -34,12 +35,13 @@ export function installDesktopLink({
         transport: createElectronTransport(agent),
         actions,
         clientId,
-        validate
+        validate,
+        debugState: () => rowRouter.debugState()
     });
     loadGroupInstancesOnSignIn(() => actions.loadGroupInstances());
     setRpcLink(link);
     globalThis.WebSocket = standIn.WebSocket as unknown as typeof WebSocket;
-    AppDebug.websocketDomain = STAND_IN_SENTINEL;
+    pinPipelineAddress(AppDebug);
     globalThis.addEventListener?.('online', () => link.nudge());
     return link;
 }

@@ -16,3 +16,14 @@ export function vrchatApiOrigin(): string | null {
     // An opaque origin reads as the string 'null' and would match another.
     return origin && origin !== 'null' ? origin : null;
 }
+
+/**
+ * The path the API's routes sit under on that origin (`/api/1` by default),
+ * without a trailing slash, so a route such as `users/{id}` can be read off a
+ * fetched URL.
+ */
+export function vrchatApiBasePath(): string {
+    const endpoint = (globalThis as any).$debug?.endpointDomain;
+    const url = URL.parse(typeof endpoint === 'string' && endpoint ? endpoint : DEFAULT_ENDPOINT);
+    return (url?.pathname ?? '').replace(/\/+$/, '');
+}

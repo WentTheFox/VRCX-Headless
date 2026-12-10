@@ -13,9 +13,18 @@ import { callScope, runInScope, Scope } from '../src/db/scopes.ts';
 import { AUTH_ROUTE_REFUSAL, buildExecutePolicy, SCHEME_REFUSAL } from '../src/rpc-access.ts';
 import { NO_SAVED_PASSWORD, PASSWORD_PLACEHOLDER, redactSavedCredentials } from '../src/saved-credentials.ts';
 import { runAsRpcClient } from '../src/rpc-caller.ts';
-import { describeFetchError, onClientSignedIn, WebApiShim } from '../src/shims/webapi.ts';
+import { describeFetchError, onClientSignedIn, SHARED_REQUEST_TIMEOUT_MS, WebApiShim } from '../src/shims/webapi.ts';
 
-const recorders = vi.hoisted(() => ({ users: vi.fn(), entities: vi.fn(), discordIds: vi.fn() }));
+const recorders = vi.hoisted(() => ({
+    users: vi.fn(),
+    entities: vi.fn(),
+    discordIds: vi.fn(),
+    observed: vi.fn()
+}));
+vi.mock('../src/ingest/rest-observer.ts', async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    observeResponse: recorders.observed
+}));
 vi.mock('../src/user-cache.ts', async (importOriginal) => ({
     ...(await importOriginal<object>()),
     recordFromResponse: recorders.users
@@ -458,7 +467,7 @@ describe("WebApiShim and the server's session when a client logs in", () => {
                     .map(([name, value]) => [name, value])
             );
             const session = sessions.get(cookies.get('auth'));
-            if (req.url === '/api/1/auth/twofactorauth/totp/verify') {
+            if (req.url === '/api/1/auth') {
                 if (!session?.pending) {
                     json(401, {});
                     return;
@@ -507,10 +516,7 @@ describe("WebApiShim and the server's session when a client logs in", () => {
     const authUser = (shim: WebApiShim, headers: Record<string, string> = {}, asClient = true) =>
         shim.Execute({ url: `${apiOrigin}/api/1/auth/user`, method: 'GET', headers }, asClient ? policy() : undefined);
     const verifyCode = (shim: WebApiShim, asClient = true) =>
-        shim.Execute(
-            { url: `${apiOrigin}/api/1/auth/twofactorauth/totp/verify`, method: 'POST', body: '{}' },
-            asClient ? policy() : undefined
-        );
+        shim.Execute({ url: `${apiOrigin}/api/1/auth`, method: 'POST', body: '{}' }, asClient ? policy() : undefined);
     /** Who the server's own session is signed in as. */
     const jarUser = async (shim: WebApiShim) => JSON.parse((await authUser(shim, {}, false)).Item2).id;
 
@@ -864,5 +870,200 @@ describe('WebApiShim caches learn from the VRChat API only', () => {
         await createShim().Execute({ url: `${vrchatOrigin}/api/1/users/${USER_ID}`, method: 'GET' }, policy);
         expect(recorders.users).toHaveBeenCalledTimes(1);
         expect(recorders.discordIds).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('WebApiShim shares identical GETs in flight', () => {
+    let slow: import('node:http').Server;
+    let slowOrigin: string;
+    let hits: { method: string; url: string }[];
+    let release: () => void;
+    let gate: Promise<void>;
+
+    beforeAll(async () => {
+        slow = createServer((req, res) => {
+            hits.push({ method: req.method, url: req.url });
+            req.resume();
+            void gate.then(() => {
+                if (req.url === '/redirect-to-auth') {
+                    res.writeHead(302, { Location: '/api/1/auth' });
+                    res.end();
+                    return;
+                }
+                if (req.url === '/hang') {
+                    return;
+                }
+                if (req.url === '/destroy') {
+                    res.destroy();
+                    return;
+                }
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ n: hits.length }));
+            });
+        });
+        await new Promise<void>((resolve) => slow.listen(0, '127.0.0.1', () => resolve()));
+        slowOrigin = `http://127.0.0.1:${(slow.address() as import('node:net').AddressInfo).port}`;
+    });
+
+    afterAll(async () => {
+        await new Promise((resolve) => slow.close(resolve));
+    });
+
+    beforeEach(() => {
+        hits = [];
+        gate = new Promise((resolve) => {
+            release = resolve;
+        });
+    });
+
+    /** Waits until the server has seen `count` requests, so none is still on its way. */
+    async function waitForHits(count: number) {
+        for (let i = 0; i < 200 && hits.length < count; i++) {
+            await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+    }
+
+    it('makes one fetch for two concurrent identical GETs, the server and a client, and answers both', async () => {
+        const shim = createShim();
+        const policy = buildExecutePolicy({}, { endpointDomain: `${slowOrigin}/api/1` });
+        const first = shim.Execute({ url: `${slowOrigin}/shared`, method: 'GET', headers: { 'X-A': '1' } });
+        const second = runAsRpcClient('desk-0001', () =>
+            shim.Execute({ url: `${slowOrigin}/shared`, method: 'GET', headers: { 'x-a': '1' } }, policy)
+        );
+        await waitForHits(1);
+        release();
+        const [a, b] = await Promise.all([first, second]);
+        expect(hits).toHaveLength(1);
+        expect(a).toEqual({ Item1: 200, Item2: '{"n":1}' });
+        expect(b).toEqual(a);
+    });
+
+    it('fetches again once the shared request has settled', async () => {
+        const shim = createShim();
+        release();
+        await shim.Execute({ url: `${slowOrigin}/again`, method: 'GET' });
+        await shim.Execute({ url: `${slowOrigin}/again`, method: 'GET' });
+        expect(hits).toHaveLength(2);
+    });
+
+    it('never shares a POST, or GETs that differ in URL or headers', async () => {
+        const shim = createShim();
+        const calls = [
+            shim.Execute({ url: `${slowOrigin}/post`, method: 'POST', body: '{}' }),
+            shim.Execute({ url: `${slowOrigin}/post`, method: 'POST', body: '{}' }),
+            shim.Execute({ url: `${slowOrigin}/a`, method: 'GET' }),
+            shim.Execute({ url: `${slowOrigin}/b`, method: 'GET' }),
+            shim.Execute({ url: `${slowOrigin}/a`, method: 'GET', headers: { 'X-A': '2' } })
+        ];
+        await waitForHits(5);
+        release();
+        await Promise.all(calls);
+        expect(hits).toHaveLength(5);
+    });
+
+    it('never shares a login', async () => {
+        const shim = createShim();
+        const login = { url: `${slowOrigin}/login`, method: 'GET', headers: { Authorization: 'Basic eDp5' } };
+        const calls = [shim.Execute(login), shim.Execute(login)];
+        await waitForHits(2);
+        release();
+        await Promise.all(calls);
+        expect(hits).toHaveLength(2);
+    });
+
+    it('gives a failure to every caller that shared the request', async () => {
+        const shim = createShim();
+        const calls = [
+            shim.Execute({ url: `${slowOrigin}/destroy`, method: 'GET' }),
+            shim.Execute({ url: `${slowOrigin}/destroy`, method: 'GET' })
+        ];
+        await waitForHits(1);
+        release();
+        const [a, b] = await Promise.all(calls);
+        expect(hits).toHaveLength(1);
+        expect(a.Item1).toBe(-1);
+        expect(b).toEqual(a);
+    });
+
+    it('holds a joining client to its policy on every hop the shared request took', async () => {
+        const shim = createShim();
+        const policy = buildExecutePolicy({}, { endpointDomain: `${slowOrigin}/api/1` });
+        const ownCall = shim.Execute({ url: `${slowOrigin}/redirect-to-auth`, method: 'GET' });
+        const client = runAsRpcClient('desk-0001', () =>
+            shim.Execute({ url: `${slowOrigin}/redirect-to-auth`, method: 'GET' }, policy)
+        );
+        await waitForHits(1);
+        release();
+        expect((await ownCall).Item1).toBe(200);
+        expect(await client).toEqual({ Item1: -1, Item2: AUTH_ROUTE_REFUSAL });
+    });
+
+    it("sends the server's own request when a client's policy stopped the one it joined", async () => {
+        const shim = createShim();
+        const policy = buildExecutePolicy({}, { endpointDomain: `${slowOrigin}/api/1` });
+        const client = runAsRpcClient('desk-0001', () =>
+            shim.Execute({ url: `${slowOrigin}/redirect-to-auth`, method: 'GET' }, policy)
+        );
+        await waitForHits(1);
+        const ownCall = shim.Execute({ url: `${slowOrigin}/redirect-to-auth`, method: 'GET' });
+        release();
+        expect(await client).toEqual({ Item1: -1, Item2: AUTH_ROUTE_REFUSAL });
+        expect((await ownCall).Item1).toBe(200);
+    });
+
+    it('gives up on a shared request that takes too long, for every caller', async () => {
+        const shim = createShim();
+        const timeout = new AbortController();
+        const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(timeout.signal);
+        try {
+            const calls = [
+                shim.Execute({ url: `${slowOrigin}/hang`, method: 'GET' }),
+                shim.Execute({ url: `${slowOrigin}/hang`, method: 'GET' })
+            ];
+            await waitForHits(1);
+            release();
+            expect(timeoutSpy).toHaveBeenCalledWith(SHARED_REQUEST_TIMEOUT_MS);
+            timeout.abort(new DOMException('timed out', 'TimeoutError'));
+            const [a, b] = await Promise.all(calls);
+            expect(a.Item1).toBe(-1);
+            expect(b).toEqual(a);
+        } finally {
+            timeoutSpy.mockRestore();
+        }
+    });
+
+    it("tells the observer when the server's own call joined a client's request", async () => {
+        const saved = globalThis.$debug;
+        globalThis.$debug = { endpointDomain: `${slowOrigin}/api/1` };
+        recorders.observed.mockClear();
+        try {
+            const shim = createShim();
+            const policy = buildExecutePolicy({}, { endpointDomain: `${slowOrigin}/api/1` });
+            const url = `${slowOrigin}/api/1/users/usr_joined`;
+            const client = runAsRpcClient('desk-0001', () => shim.Execute({ url, method: 'GET' }, policy));
+            await waitForHits(1);
+            const ownCall = shim.Execute({ url, method: 'GET' });
+            release();
+            await Promise.all([client, ownCall]);
+            expect(recorders.observed).toHaveBeenCalledTimes(1);
+            expect(recorders.observed.mock.calls[0][4].serverApplies()).toBe(true);
+
+            // Alone, the client's answer is the observer's to apply.
+            gate = Promise.resolve();
+            await runAsRpcClient('desk-0001', () => shim.Execute({ url, method: 'GET' }, policy));
+            expect(recorders.observed.mock.calls[1][4].serverApplies()).toBe(false);
+        } finally {
+            globalThis.$debug = saved;
+        }
+    });
+
+    it("still holds a joining client to its own policy's refusals", async () => {
+        const shim = createShim();
+        const policy = buildExecutePolicy({}, { endpointDomain: `${slowOrigin}/api/1` });
+        const ownCall = shim.Execute({ url: `${slowOrigin}/api/1/auth`, method: 'GET' });
+        const client = await shim.Execute({ url: `${slowOrigin}/api/1/auth`, method: 'GET' }, policy);
+        expect(client.Item1).toBe(-1);
+        release();
+        await ownCall;
     });
 });

@@ -4,7 +4,8 @@
  * call running twice.
  *
  * - A repeat while the first run is still going waits for it, reads too, so a retry never starts a slow query twice.
- * - A user write the gateway wraps stores its record in its own transaction: after a crash both exist or neither does.
+ * - A user write the gateway wraps, and a config write, store their record in their own transaction: after a crash both
+ *   exist or neither does.
  * - Any other write, and a request to VRChat that is not a `GET`, is recorded `pending` before it runs and `done` after.
  *   A repeat that finds `pending` with nothing running means the server stopped in the middle: the outcome is unknown,
  *   and it is not run again.
@@ -24,6 +25,7 @@ import {
     type RequestStatusReplyType,
     type RpcReplyCodeType
 } from '../../../shared/protocol/rpc.ts';
+import { isConfigWrite } from '../db/config-versions.ts';
 import type { DatabaseHandle } from '../db/database.ts';
 import { Gateway } from '../db/gateway.ts';
 import {
@@ -39,7 +41,7 @@ import {
     type RpcRequestRow,
     type StoredReply
 } from '../db/rpc-request.ts';
-import { isWrappedUserWrite, READ_PREFIXES } from '../db/user-writes.ts';
+import { isDbRead, isWrappedUserWrite } from '../db/user-writes.ts';
 import { log } from '../log.ts';
 import { CONFIG_GETTERS, isDoNotStore } from '../rpc-access.ts';
 import { dispatchRpc, type DispatchOptions } from '../rpc.ts';
@@ -51,7 +53,14 @@ export const LARGE_REPLY_KEPT_MS = 60_000;
 export const LARGE_REPLIES_MAX_BYTES = 32 * 1024 * 1024;
 export const PRUNE_INTERVAL_MS = 60 * 60 * 1000;
 
-type Reply = { ok: boolean; result?: any; error?: string; code?: RpcReplyCodeType; status?: number };
+type Reply = {
+    ok: boolean;
+    result?: any;
+    error?: string;
+    code?: RpcReplyCodeType;
+    status?: number;
+    current?: { value: unknown; version: number };
+};
 
 /** What `/api/rpc` sends: the HTTP status, the body, and whether this request ran the call itself. */
 export type RpcHttpReply = { httpStatus: number; body: Reply; ran: boolean };
@@ -69,18 +78,25 @@ export function recordKind(handle: DatabaseHandle, request: Request): RecordKind
     }
     switch (target) {
         case 'db':
-            if (READ_PREFIXES.some((prefix) => method.startsWith(prefix))) {
+            if (isDbRead(method)) {
                 return 'none';
             }
             return isWrappedUserWrite(method) && handle.sql instanceof Gateway ? 'transaction' : 'twoStep';
         case 'config':
-            return CONFIG_GETTERS.includes(method) ? 'none' : 'twoStep';
+            if (CONFIG_GETTERS.includes(method)) {
+                return 'none';
+            }
+            // A write shares its transaction with its version and its record.
+            return isConfigWrite(method) && handle.sql instanceof Gateway ? 'transaction' : 'twoStep';
         case 'webapi': {
             const verb = (args[0] as { method?: unknown } | undefined)?.method;
             return typeof verb === 'string' && verb.toUpperCase() !== 'GET' ? 'twoStep' : 'none';
         }
         case 'apikeys':
             return method === 'list' ? 'none' : 'twoStep';
+        case 'tempAutoAccept':
+            // A repeated switch or list must not undo a change another device made since.
+            return method === 'get' ? 'none' : 'twoStep';
         default:
             return 'none';
     }

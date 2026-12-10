@@ -406,3 +406,168 @@ describe('priority and flow', () => {
         expect(results.after).toMatch(/writer is gone/);
     }, 20_000);
 });
+
+describe('afterCommit', () => {
+    beforeEach(() => open());
+
+    /** Holds the worker's reply to the next `COMMIT` until `release` is called. */
+    function holdCommitReply() {
+        let release: () => void;
+        const held = new Promise<void>((resolve) => (release = resolve));
+        const post = writer.post.bind(writer);
+        writer.post = (call) =>
+            call.kind === 'statement' && call.sql === 'COMMIT'
+                ? post(call).then(async (reply) => {
+                      await held;
+                      return reply;
+                  })
+                : post(call);
+        return () => release();
+    }
+
+    it("runs a call's callbacks in order once the worker has answered its COMMIT", async () => {
+        const release = holdCommitReply();
+        const ran: string[] = [];
+        const outcome = gateway.runInTransaction(new Scope('interactive'), async () => {
+            await insert('a');
+            gateway.afterCommit(() => ran.push(`first, in a transaction: ${String(gateway.inTransaction)}`));
+            gateway.afterCommit(() => ran.push('second'));
+        });
+        expect(await settledSoon(outcome)).toBe(false);
+        expect(ran).toEqual([]);
+        release();
+        await outcome;
+        expect(ran).toEqual(['first, in a transaction: false', 'second']);
+        expect(await values()).toEqual(['a']);
+    });
+
+    it('drops them when the call fails and its transaction rolls back', async () => {
+        const ran: string[] = [];
+        const outcome = gateway.runInTransaction(new Scope('interactive'), async () => {
+            await insert('a');
+            gateway.afterCommit(() => ran.push('rolled back'));
+            throw new Error('the method failed');
+        });
+        await expect(outcome).rejects.toThrow('the method failed');
+        expect(ran).toEqual([]);
+        expect(await values()).toEqual([]);
+    });
+
+    it('drops them when beforeCommit fails', async () => {
+        const ran: string[] = [];
+        const outcome = gateway.runInTransaction(
+            new Scope('interactive'),
+            async () => {
+                await insert('a');
+                gateway.afterCommit(() => ran.push('rolled back'));
+            },
+            {
+                beforeCommit: () => gateway.ExecuteNonQuery('INSERT INTO no_such_table VALUES (1)')
+            }
+        );
+        await expect(outcome).rejects.toThrow('no such table: no_such_table');
+        expect(ran).toEqual([]);
+        expect(await values()).toEqual([]);
+    });
+
+    it('drops them when the COMMIT fails', async () => {
+        await gateway.exec('PRAGMA foreign_keys = ON');
+        await gateway.exec('CREATE TABLE child (parent INTEGER REFERENCES t (id) DEFERRABLE INITIALLY DEFERRED)');
+        const ran: string[] = [];
+        const outcome = gateway.runInTransaction(new Scope('interactive'), async () => {
+            await gateway.ExecuteNonQuery('INSERT INTO child (parent) VALUES (999)');
+            gateway.afterCommit(() => ran.push('not committed'));
+        });
+        await expect(outcome).rejects.toThrow(/FOREIGN KEY constraint failed/);
+        expect(ran).toEqual([]);
+        expect(gateway.inTransaction).toBe(false);
+        expect(await gateway.Execute('SELECT count(*) FROM child')).toEqual([[0]]);
+    });
+
+    it('drops them when the stall rule rolls the transaction back', async () => {
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+            await gateway.close();
+            rmSync(dir, { recursive: true, force: true });
+            dir = mkdtempSync(path.join(tmpdir(), 'vrcx-gateway-'));
+            await open({ stallMs: 150 });
+            const ran: string[] = [];
+            let other: Promise<number>;
+            const outcome = gateway.runInTransaction(new Scope('interactive'), async () => {
+                await insert('owner');
+                gateway.afterCommit(() => ran.push('stalled'));
+                other = asCaller(() => insert('other'));
+                await new Promise((resolve) => setTimeout(resolve, 400));
+            });
+            await expect(outcome).rejects.toThrow(STALLED_MESSAGE);
+            await other;
+            expect(ran).toEqual([]);
+            expect(await values()).toEqual(['other']);
+        } finally {
+            errors.mockRestore();
+        }
+    });
+
+    it("keeps them through a savepoint's ROLLBACK TO, since the call goes on", async () => {
+        const ran: string[] = [];
+        await gateway.runInTransaction(new Scope('interactive'), async () => {
+            await insert('kept');
+            gateway.afterCommit(() => ran.push('committed'));
+            await gateway.ExecuteNonQuery('BEGIN');
+            await insert('undone');
+            await gateway.ExecuteNonQuery('ROLLBACK');
+        });
+        expect(ran).toEqual(['committed']);
+        expect(await values()).toEqual(['kept']);
+    });
+
+    it("outside a transaction, runs once the scope's statements so far have settled", async () => {
+        const ran: string[] = [];
+        let pending: Promise<number>;
+        await asCaller(async () => {
+            // Not awaited, as many upstream methods do.
+            pending = gateway.ExecuteNonQuery('INSERT INTO t (v) VALUES (@v)', { '@v': 'late' });
+            gateway.afterCommit(() => ran.push('settled'));
+            expect(ran).toEqual([]);
+            await pending;
+        });
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(ran).toEqual(['settled']);
+    });
+
+    it('outside a transaction, drops it when one of those statements failed', async () => {
+        const ran: string[] = [];
+        await asCaller(async () => {
+            const failed = gateway.ExecuteNonQuery('INSERT INTO no_such_table VALUES (1)');
+            gateway.afterCommit(() => ran.push('failed'));
+            await failed.catch(() => {});
+        });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(ran).toEqual([]);
+    });
+
+    it('outside a transaction, drops it when one of those statements failed before it was called', async () => {
+        const ran: string[] = [];
+        await asCaller(async () => {
+            await gateway.ExecuteNonQuery('INSERT INTO no_such_table VALUES (1)').catch(() => {});
+            // The failed statement has settled and left the scope's pending set.
+            gateway.afterCommit(() => ran.push('failed earlier'));
+        });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(ran).toEqual([]);
+    });
+
+    it('with no scope at all, runs at once, and a callback that throws is logged, not thrown', async () => {
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+            const ran: string[] = [];
+            gateway.afterCommit(() => {
+                throw new Error('the callback failed');
+            });
+            gateway.afterCommit(() => ran.push('next'));
+            expect(ran).toEqual(['next']);
+        } finally {
+            errors.mockRestore();
+        }
+    });
+});

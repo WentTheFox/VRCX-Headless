@@ -42,6 +42,9 @@ describe('installLink', () => {
         const before = globalThis.WebSocket;
         installLink({ WebSocketImpl: FakeSocket as any });
         expect(AppDebug.websocketDomain).toBe(STAND_IN_SENTINEL);
+        // A sign-in sets the address from its login parameters; the stand-in keeps it.
+        AppDebug.websocketDomain = 'wss://pipeline.example.test';
+        expect(AppDebug.websocketDomain).toBe(STAND_IN_SENTINEL);
         expect(globalThis.WebSocket).not.toBe(before);
         const pipeline: any = new globalThis.WebSocket(`${AppDebug.websocketDomain}/?auth=headless`);
         expect(pipeline).not.toBeInstanceOf(FakeSocket);
@@ -71,7 +74,7 @@ describe('installLink', () => {
             const link = installLink({ WebSocketImpl: FakeSocket as any });
             await link.start();
             expect(FakeSocket.opened).toHaveLength(1);
-            expect(FakeSocket.opened[0]).toMatch(/\/api\/sync\?protocol=1&client=/);
+            expect(FakeSocket.opened[0]).toMatch(/\/api\/sync\?protocol=2&client=/);
             FakeSocket.last.dispatchEvent(Object.assign(new Event('close'), { code: 1006, reason: '' }));
             expect(FakeSocket.opened).toHaveLength(1);
             window.dispatchEvent(new Event('online'));

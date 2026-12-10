@@ -48,15 +48,21 @@ describe.each(['worker', 'direct'] as const)('with a %s connection', (connection
     it.skipIf(connection === 'direct')(
         "replies with the driver's error when a statement the method dropped fails",
         async () => {
-            handle.database.dropsAFailingStatement = function () {
+            // A real method's name, standing in: the db target runs only what the database manifest lists.
+            const original = handle.database.getWorldMemo;
+            handle.database.getWorldMemo = function () {
                 // Not awaited, as many upstream facade methods do.
                 void (async () =>
                     globalThis.SQLite.ExecuteNonQuery('INSERT INTO no_such_table (v) VALUES (1)'))().catch(() => {});
             };
-            expect(await rpc('db', 'dropsAFailingStatement')).toEqual({
-                ok: false,
-                error: 'no such table: no_such_table'
-            });
+            try {
+                expect(await rpc('db', 'getWorldMemo')).toEqual({
+                    ok: false,
+                    error: 'no such table: no_such_table'
+                });
+            } finally {
+                handle.database.getWorldMemo = original;
+            }
         }
     );
 
@@ -114,7 +120,10 @@ describe.each(['worker', 'direct'] as const)('with a %s connection', (connection
             return setString.call(this, key, value);
         });
         try {
-            expect(await rpc('config', 'setString', ['VRCX_settledTest', 'on'])).toEqual({ ok: true, result: null });
+            expect(await rpc('config', 'setString', ['VRCX_settledTest', 'on'])).toEqual({
+                ok: true,
+                result: { version: expect.any(Number) }
+            });
             await vi.waitUntil(() => watcherWrite !== null);
             expect(await watcherWrite).toBe('failed');
             expect(watcherScope?.closed).toBe(true);

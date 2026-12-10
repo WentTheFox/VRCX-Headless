@@ -23,7 +23,7 @@ function random(seed: number): () => number {
 }
 
 const SEEDS = Array.from({ length: 200 }, (_, i) => i + 1);
-const TYPES = ['vrc', 'observed', 'config', 'changed', 'resync'];
+const TYPES = ['vrc', 'observed', 'config', 'changed', 'notification'];
 
 describe('resume property', () => {
     it.each(SEEDS)('seed %i: a resumed client receives exactly the missing seqs', (seed) => {
@@ -54,7 +54,7 @@ describe('resume property', () => {
             }
             now += Math.floor(next() * 50);
             const t = TYPES[Math.floor(next() * TYPES.length)];
-            hub.publish(t === 'resync' ? { t, reason: 'pipeline' } : { t, raw: 'x'.repeat(Math.floor(next() * 80)) });
+            hub.publish({ t, raw: 'x'.repeat(Math.floor(next() * 80)) });
         }
         if (dropAt >= total) {
             received = socket

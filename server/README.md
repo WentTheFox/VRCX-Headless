@@ -102,7 +102,7 @@ pnpm run server -- login
 - `tables`: row counts per table
 - `query "SELECT …"`: read-only query, positional rows
 - `reset-activity-cache [--force]`: wipe the cached Activity/Overlap tables (they rebuild from the game log and feed). Refuses while `serve`/`pipeline` hold the write lock
-- `dedupe-group-changes [--apply] [--force]`: remove duplicate `groupChange` notifications (same group and message within 10 s). Dry run unless `--apply`, which writes a `.pre-dedupe-<timestamp>.bak` first
+- `dedupe-group-changes [--apply] [--force]`: remove duplicate `groupChange` notifications (same group and message within 10 s), for rows stored before the server became their only writer; clients no longer write them. Dry run unless `--apply`, which writes a `.pre-dedupe-<timestamp>.bak` first
 - `check-update [--force] [--json]`: is there a newer upstream VRCX release, and does this fork have a matching one? Exits 1 when a sync is needed and no fork release exists; `--force` bypasses the 6 h cache
 - `update-web-bundle [--force]`: install the newest web client bundle now (`--force` bypasses the 30-minute cache)
 - `login` / `whoami` / `logout`: VRChat session (`logout` keeps saved credentials). `login` runs its database work on a worker thread, as `serve` does, but takes no write lock
@@ -250,6 +250,12 @@ The desktop client's "Local" status-bar entry can move its database here (`PUT /
 3. On that start, before anything opens the database, the current database is backed up to `backups/` (even with `VRCX_DB_BACKUPS=0`), the server's own TOTP secret, session secret and API keys are copied into the incoming file, and the files are swapped. Signed-in clients and API keys keep working; the imported cookies and saved login let the server resume the VRChat session. VRChat may still ask for a new 2FA code from a new IP: use `login`.
 
 The server's data is **replaced**, not merged. `VRCX_IMPORT_MAX_BYTES` caps an upload (default 4 GiB). The server must already have TOTP set up (open its web page once) so the desktop can sign in. A file you copy by hand should be closed cleanly or a `VACUUM INTO` snapshot: a `-wal` next to it is not read.
+
+## Automatic replies
+
+Only the server answers on your behalf: it accepts invite requests and declines friend requests as your auto-accept and auto-decline settings say, and every connected app shows the toast that says so. Apps never answer themselves, so two open apps cannot send an invite twice.
+
+The temporary auto-accept list (Auto Change Status dialog) is kept by the server, in a config key no app can read or write directly. A restart or redeploy keeps it, and it switches itself off the number of hours after it was turned on that the dialog sets (12 by default, 1 to 72).
 
 ## Behind a reverse proxy
 

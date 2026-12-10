@@ -21,7 +21,7 @@ Everything here is on top of upstream VRCX, which keeps working as before. This 
 ### Architecture
 
 - **Headless server** (Node, Docker, multi-arch incl. Raspberry Pi). It owns the VRChat login, the pipeline WebSocket, the polling loop and `VRCX.sqlite3`, and is the only writer of the database. One instance runs 24/7, so nothing is missed while your PC is off.
-- **Browser client** (`PLATFORM=web`): the same Vue UI, served from any device, kept in sync with the server over one event stream that resumes after a short disconnect without reloading. Settings are shared across devices.
+- **Browser client** (`PLATFORM=web`): the same Vue UI, served from any device, kept in sync with the server over one event stream that resumes after a short disconnect without reloading. Settings are shared across devices: a change made on one applies live on the others and on the server, and only a theme, language or font change asks for a reload. Two devices editing the same list (auto-accept groups, feed filters) cannot silently overwrite each other's change. What one device fetches from VRChat (a profile, a group, notifications) reaches the others too, and when the server reconnects to VRChat the changes it catches up on arrive without a burst of alerts. The Feed and Game Log update live in every client, and each event is stored once, by the server.
 - **Quiet catch-up after a server restart or a long disconnect**: a client rebuilds what it shows while staying signed in, without a burst of old notifications or error toasts. A desktop with the game running keeps its current instance and player list.
 - **Electron desktop client** for Linux and Windows. By default it is upstream's desktop app (local database, local VRChat login). Headless mode, where it connects to your server instead, is opt-in. A .NET sidecar provides the machine-local parts either way: game log tailing, VR overlay, Discord Rich Presence, registry access, screenshots and game launch. The CefSharp client is gone.
 - **Opt-in headless mode with a one-time transfer.** In the desktop client's status bar, "Local" offers to move your local database to a server (it replaces what that server has, after a backup there) or to join a server that already has your data. The server keeps its own login secrets and resumes your VRChat session from the imported cookies. Switching back is not built yet.
@@ -62,7 +62,7 @@ Everything here is on top of upstream VRCX, which keeps working as before. This 
 - **Start with SteamVR** option.
 - **Persistent invite notifications** that stay on screen until dismissed while the game is closed.
 - **Customizable tray and in-app notification dot colors** per notification type.
-- **Temporary auto-accept for specific friends** (Auto Change Status dialog): pick friends whose invite requests are accepted automatically, for example in case you fall asleep. It's off by default and survives an app restart or update, but not a system restart.
+- **Temporary auto-accept for specific friends** (Auto Change Status dialog): pick friends whose invite requests are accepted automatically, for example in case you fall asleep. It's off by default. With a VRCX server the server keeps the list and answers the requests, so it keeps working with every app closed, and it switches itself off after the hours you set (12 by default); a list that was on before you upgraded must be turned on again. In a desktop app in local mode it survives an app restart or update, but not a system restart.
 
 ### UI and behaviour changes
 
@@ -74,6 +74,7 @@ Everything here is on top of upstream VRCX, which keeps working as before. This 
 - **Avatar performance breakdown**: a Performance tab in the avatar dialog lists every ranked stat (triangles, texture memory, PhysBones, meshes, …) per platform with its rank and the limit for the next-better rank, and highlights the stats that set the avatar's overall rating.
 - **Built-in changelog**: the Change Log dialog shows this fork's own `CHANGELOG.md` (one section per release, split into changes that need a server redeploy and client-only ones, each entry a merged PR with its author) together with upstream VRCX's release notes for the version the fork is based on, in one list, newest first. When either has a release your account hasn't seen yet, the dialog opens by itself on start with just those, like upstream VRCX's own changelog.
 - **Toast history**: a Toasts tab in the Notification Center keeps every pop-up message the client has shown since it started, so a toast that disappeared before you read it can still be looked up. It is kept in memory only, so a reload or restart clears it.
+- **What the server did for you shows everywhere**: every connected app shows the server's automatic invite, automatic decline, automatic status change and old-print clean-up as a toast, and the new inventory bundles and free store items its checks find in their dialogs. Only the server deletes old prints.
 
 ### Building from source
 

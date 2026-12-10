@@ -10,13 +10,20 @@
 import { watch } from 'vue';
 import { toast } from 'vue-sonner';
 
-import type { LinkActions, LinkState } from '../../shared/link/actions.ts';
+import type { LinkActions, LinkState, ToastLevel } from '../../shared/link/actions.ts';
+import { applyObserved, type ObservedActions, type ObservedAppliers } from '../../shared/link/observed.ts';
+import type { RowRouter } from '../../shared/link/row-router.ts';
 import type { PipelineStandIn } from '../../shared/link/stand-in.ts';
+import type { NoticeType } from '../../shared/protocol/messages.ts';
+import { OLD_PRINT_DELETED_TOAST } from '../../shared/protocol/relayed-toasts.ts';
 import { AppDebug } from '../../vrcx/src/services/appConfig.js';
 import { watchState } from '../../vrcx/src/services/watchState.js';
 import { isResyncing, setResyncing } from '../../vrcx/src/shared/utils/resyncState.js';
 import { handleConfigFrame, revalidateConfigCache } from './config-sync.ts';
+import { withServerWrittenNotifications } from './notification-write-scope.ts';
 import { runLoginLoaders } from './resync-loaders.ts';
+import { clientId as webClientId } from './rpc-client.ts';
+import type { ServerTempAutoAccept } from './temp-auto-accept-core.ts';
 
 /** Loads the user's group instances and applies them, as upstream's polling loop does. */
 export async function loadGroupInstances() {
@@ -81,6 +88,17 @@ export async function runFriendsListLaterSteps() {
     await seedFriendOnlineSince(friendStore);
 }
 
+/**
+ * The resync and the server's tagged catch-up both mute alerts through one
+ * flag; each holds its own reason, so one ending does not unmute the other.
+ */
+const muteReasons = { resync: false, catchUp: false };
+
+function setMute(reason: keyof typeof muteReasons, muted: boolean) {
+    muteReasons[reason] = muted;
+    setResyncing(muteReasons.resync || muteReasons.catchUp);
+}
+
 /** No sign-in in progress: signed out, or signed in with the friends list loaded. */
 const signInSettled = () => !watchState.isLoggedIn || watchState.isFriendsLoaded;
 
@@ -136,7 +154,7 @@ export function buildResyncActions(): Pick<
 > {
     return {
         untilSignInSettled,
-        setResyncing,
+        setResyncing: (resyncing) => setMute('resync', resyncing),
         // Devices have no outbox until they write through the server.
         waitForOutbox: async () => {},
         rereadConfig: async () => {
@@ -178,58 +196,189 @@ export async function setPipelineConnected(connected: boolean) {
     wsState.connected = connected;
 }
 
+let appliers: Promise<ObservedAppliers> | null = null;
+/** The appliers once loaded, so an observed message applies without waiting a turn. */
+let loadedAppliers: ObservedAppliers | null = null;
+/** Set once the appliers have loaded; the rules read the current user only after that. */
+let userStore: { currentUser?: { id?: unknown } } | null = null;
+
+/** Upstream's apply functions, loaded once the app's Pinia exists. */
+function loadObservedAppliers(): Promise<ObservedAppliers> {
+    appliers ??= Promise.all([
+        import('../../vrcx/src/coordinators/userCoordinator.js'),
+        import('../../vrcx/src/coordinators/groupCoordinator.js'),
+        import('../../vrcx/src/stores/notification/index.js'),
+        import('../../vrcx/src/stores/user.js')
+    ]).then(([users, groups, notifications, user]) => {
+        const notificationStore = notifications.useNotificationStore();
+        userStore = user.useUserStore();
+        const fns: ObservedAppliers = {
+            applyUser: users.applyUser,
+            applyCurrentUser: users.applyCurrentUser,
+            applyPublicProfile: users.applyPublicProfile,
+            applyGroup: groups.applyGroup,
+            handleGroupList: groups.handleGroupList,
+            handleNotification: (args) => notificationStore.handleNotification(args),
+            handleNotificationV2: (args) => notificationStore.handleNotificationV2(args),
+            handleGroupUserInstances: groups.handleGroupUserInstances
+        };
+        loadedAppliers = fns;
+        return fns;
+    });
+    appliers.catch(() => {
+        appliers = null;
+    });
+    return appliers;
+}
+
+/** What the link's `observed` rules need from this client (`shared/link/observed.ts`). */
+export function buildObservedActions(clientId: string): ObservedActions {
+    return {
+        clientId,
+        isSignedIn: () => watchState.isLoggedIn,
+        currentUserId: () => {
+            const id = userStore?.currentUser?.id;
+            return typeof id === 'string' ? id : null;
+        },
+        appliers: () => loadedAppliers ?? loadObservedAppliers(),
+        withServerWrittenNotifications,
+        setResyncMute: (muted) => setMute('catchUp', muted)
+    };
+}
+
+/**
+ * A notification the server has handled: shown and stored as upstream's
+ * handler does, but never through `handlePipelineNotification`, whose
+ * automatic replies only the server makes. The server has already written
+ * it, so the handler's writes are not sent again.
+ */
+export async function applyServerNotification(json: unknown) {
+    if (json === null || typeof json !== 'object') {
+        return;
+    }
+    const { useNotificationStore } = await import('../../vrcx/src/stores/notification/index.js');
+    const notificationStore = useNotificationStore();
+    const id = (json as { id?: unknown }).id;
+    withServerWrittenNotifications(() =>
+        notificationStore.handleNotification({ json, params: { notificationId: id } })
+    );
+}
+
+const showToast = (level: ToastLevel, text: string) => toast[level](text);
+
+/** Something the server did on the user's behalf: shown as upstream would have shown it, had it run here. */
+export function applyNotice(message: NoticeType, show: (level: ToastLevel, text: string) => void) {
+    if (message.kind === 'toast') {
+        show(message.level, message.text);
+        if (OLD_PRINT_DELETED_TOAST.test(message.text)) {
+            // The server deleted a print this client may still list.
+            void refreshPrintTable().catch((err) => console.error('Could not refresh the prints:', err));
+        }
+        return;
+    }
+    void mergeDialogItems(message.kind, message.items).catch((err) =>
+        console.error('Could not show what the server found:', err)
+    );
+}
+
+async function refreshPrintTable() {
+    const { useGalleryStore } = await import('../../vrcx/src/stores/gallery.js');
+    await useGalleryStore().refreshPrintTable();
+}
+
+/** Where each dialog notice's items go: the notification store's dialog and its list. */
+const DIALOG_LISTS = {
+    inventoryBundles: { dialog: 'inventoryBundleDialog', list: 'bundles' },
+    freeStoreItems: { dialog: 'freeStoreItemDialog', list: 'listings' }
+} as const;
+
+/**
+ * Shows the items the server's inventory or store check found in this
+ * client's own dialog: those it does not hold already, as upstream adds a
+ * later check's items to an open dialog.
+ */
+export async function mergeDialogItems(kind: keyof typeof DIALOG_LISTS, items: { id: string }[]) {
+    const { useNotificationStore } = await import('../../vrcx/src/stores/notification/index.js');
+    const target = DIALOG_LISTS[kind];
+    const dialog = useNotificationStore()[target.dialog] as { visible: boolean } & Record<string, unknown>;
+    const held: { id?: unknown }[] =
+        dialog.visible && Array.isArray(dialog[target.list]) ? (dialog[target.list] as []) : [];
+    const ids = new Set(held.map((item) => item?.id));
+    const fresh = items.filter((item) => !ids.has(item.id));
+    if (fresh.length === 0) {
+        return;
+    }
+    dialog[target.list] = [...held, ...fresh];
+    dialog.visible = true;
+}
+
 export function buildWebLinkActions({
     standIn,
     onProtocolMismatch,
     onSessionEnded,
     onStateChange = () => {},
-    isGameRunning
+    clientId = webClientId,
+    rowRouter,
+    isGameRunning,
+    tempAutoAccept
 }: {
     standIn: PipelineStandIn;
+    /** The database shim's row router, which shows pushed rows and re-reads changed sets. */
+    rowRouter: Pick<RowRouter, 'applyRow' | 'applyChanged'>;
+    /** The id this client names itself with, so it can ignore what it fetched itself. */
+    clientId?: string;
     onProtocolMismatch: LinkActions['onProtocolMismatch'];
     onSessionEnded: () => void;
     onStateChange?: (state: LinkState) => void;
     /** The desktop's: whether its game is running. */
     isGameRunning?: () => Promise<boolean>;
+    /** The server's temporary auto-accept list as this client mirrors it, reloaded on connect and on `changed`. */
+    tempAutoAccept?: Pick<ServerTempAutoAccept, 'restoreTempAutoAccept'>;
 }): LinkActions {
+    const observed = buildObservedActions(clientId);
     const resync = buildResyncActions();
     return {
         ...resync,
         ...(isGameRunning ? { isGameRunning } : {}),
         applyVrcFrame: (raw) => standIn.deliver(raw),
         applyConfig: (message) => {
-            // Unversioned settings (version 0) apply in the order they arrive.
+            // Applied only when newer than the version this client holds.
             handleConfigFrame({
                 key: message.key,
                 method: message.removed ? 'remove' : 'set',
+                version: message.version,
                 ...('value' in message ? { value: message.value } : {})
             });
         },
         applyObserved: (message) => {
-            // A client that is not signed in loads the same state when it signs in.
-            if (!watchState.isLoggedIn) {
-                return;
+            void applyObserved(message, observed).catch((err) =>
+                console.error('Could not apply observed objects:', err)
+            );
+        },
+        applyRow: (message) => rowRouter.applyRow(message),
+        applyChanged: (message) => {
+            if (message.set !== 'tempAutoAccept') {
+                rowRouter.applyChanged(message);
+            } else if (message.by !== clientId) {
+                void tempAutoAccept?.restoreTempAutoAccept();
             }
-            if (message.kind === 'groupInstances' && message.items.length > 0) {
-                void import('../../vrcx/src/coordinators/groupCoordinator.js')
-                    .then(({ handleGroupUserInstances }) => handleGroupUserInstances({ json: message.items[0] }))
-                    .catch((err) => console.error('Could not apply group instances:', err));
-                return;
-            }
-            console.warn('Sync: no handler for observed kind', message.kind);
         },
-        applyNotification: () => {
-            console.warn('Sync: notification message received, but the server does not send them yet');
+        applyNotification: (json) => {
+            void applyServerNotification(json).catch((err) => console.error('Could not apply a notification:', err));
         },
-        applyNotice: () => {
-            console.warn('Sync: notice message received, but the server does not send them yet');
-        },
+        applyNotice: (message) => applyNotice(message, showToast),
         setPipelineConnected: (connected) => {
             void setPipelineConnected(connected).catch(() => {});
         },
         isSignedIn: () => watchState.isLoggedIn,
-        onStateChange,
-        toast: (level, text) => toast[level](text),
+        onStateChange: (state) => {
+            // A change made while this client was away arrives as no `changed` message.
+            if (state === 'connected') {
+                void tempAutoAccept?.restoreTempAutoAccept();
+            }
+            onStateChange(state);
+        },
+        toast: showToast,
         onProtocolMismatch,
         onSessionEnded
     };

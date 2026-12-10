@@ -48,7 +48,6 @@ function setUp() {
             order.push(`publish ${message.raw}`);
             return 1;
         }),
-        onResyncNeeded: vi.fn(),
         notePipelineFrame: vi.fn()
     };
     const restore = installPipelineTap(hub, target);
@@ -67,13 +66,13 @@ describe('pipeline tap', () => {
         expect(hub.notePipelineFrame).toHaveBeenCalledOnce();
     });
 
-    it('relays a notification frame as it arrived while the server does not handle notifications itself', () => {
+    it('does not relay a notification frame, which the server handles and sends on itself', () => {
         const { target, hub } = setUp();
         const socket = new target.WebSocket('wss://pipeline');
         const raw = JSON.stringify({ type: 'notification', content: '{"id":"not_1"}' });
         socket.fire('message', { data: raw });
-        expect(hub.publish).toHaveBeenCalledWith({ t: 'vrc', raw });
-        expect(hub.publish.mock.calls.some(([message]) => message.t === 'notification')).toBe(false);
+        expect(hub.publish).not.toHaveBeenCalled();
+        expect(hub.notePipelineFrame).toHaveBeenCalledOnce();
     });
 
     it('relays a type the policy does not list, and one that is not JSON', () => {
@@ -82,47 +81,6 @@ describe('pipeline tap', () => {
         socket.fire('message', { data: '{"type":"brand-new-type"}' });
         socket.fire('message', { data: 'not json' });
         expect(hub.publish).toHaveBeenCalledTimes(2);
-    });
-
-    it('asks for a resync when a socket opens after one closed unexpectedly', () => {
-        const { target, hub } = setUp();
-        const first = new target.WebSocket('wss://pipeline');
-        first.fire('open');
-        expect(hub.onResyncNeeded).not.toHaveBeenCalled();
-        first.fire('close', { code: 1006 });
-        const second = new target.WebSocket('wss://pipeline');
-        second.fire('open');
-        expect(hub.onResyncNeeded).toHaveBeenCalledWith('pipeline');
-    });
-
-    it('does not after a clean close', () => {
-        const { target, hub } = setUp();
-        for (const code of [1000, 1001]) {
-            const socket = new target.WebSocket('wss://pipeline');
-            socket.fire('open');
-            socket.fire('close', { code });
-        }
-        new target.WebSocket('wss://pipeline').fire('open');
-        expect(hub.onResyncNeeded).not.toHaveBeenCalled();
-    });
-
-    it('asks for a resync after VRChat ends the pipeline with an empty close frame (1005)', () => {
-        const { target, hub } = setUp();
-        const socket = new target.WebSocket('wss://pipeline');
-        socket.fire('open');
-        socket.fire('close', { code: 1005 });
-        new target.WebSocket('wss://pipeline').fire('open');
-        expect(hub.onResyncNeeded).toHaveBeenCalledTimes(1);
-    });
-
-    it("does not after the server's own close, which also arrives as 1005, so a logout and sign-in rebuild once", () => {
-        const { target, hub } = setUp();
-        const socket = new target.WebSocket('wss://pipeline');
-        socket.fire('open');
-        // Upstream's closeWebSocket() on a logout; the sign-in after it is reported by the session supervisor.
-        socket.close();
-        new target.WebSocket('wss://pipeline').fire('open');
-        expect(hub.onResyncNeeded).not.toHaveBeenCalled();
     });
 
     it('wraps the constructor it found, and restores it', () => {

@@ -8,8 +8,8 @@
  * "write" call the exact same method on this shared object (Node's module
  * cache guarantees one instance) -- the client still runs the real,
  * unmodified `handlePipeline` against relayed pipeline frames, same
- * reasoning as `client-web/shims/database.ts`'s pre-existing
- * `pipelineOnlyWrites` allowlist. That allowlist only covers
+ * reasoning as the client database shim's former `pipelineOnlyWrites`
+ * allowlist (gone now that clients send no event writes at all). It covered
  * `addOnlineOfflineToDatabase`, whose only 2 call sites are both
  * exclusively inside a pipeline-only flow -- but GPS/status/avatar/bio all
  * funnel through `runHandleUserUpdateFlow`, reached via `applyUser` from
@@ -63,6 +63,14 @@
  * stored every event twice once they were more than 10 s apart. Each caller
  * can be matched to a write once, so a real repeat (A to B, back, A to B
  * again) still gets its own row from every caller.
+ *
+ * It sits above the commit gate (`commit/gate.ts`), so a duplicate collapsed
+ * here is never announced to clients.
+ *
+ * Clients no longer send these writes, but the check stays: an answer a client
+ * fetched from VRChat and handed to the server is written on the server under
+ * that client's id, beside the server's own write for the same event, and the
+ * history above is why the two must collapse onto one row.
  */
 
 import { currentCaller } from './rpc-caller.ts';

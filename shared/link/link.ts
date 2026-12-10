@@ -58,7 +58,8 @@ export function createLink({
     timers = defaultTimers,
     random = Math.random,
     now,
-    log = console
+    log = console,
+    debugState = () => ({})
 }: {
     transport: LinkTransport;
     actions: LinkActions;
@@ -70,6 +71,8 @@ export function createLink({
     /** The wall clock the RPC's kept ids are aged by. */
     now?: () => number;
     log?: Pick<Console, 'error' | 'warn'>;
+    /** What the client adds to the link's debug state, such as the row router's counters. */
+    debugState?: () => Record<string, unknown>;
 }) {
     let state: LinkState = 'connecting';
     let epoch: string | null = null;
@@ -279,8 +282,13 @@ export function createLink({
             case 'notice':
                 actions.applyNotice(message as any);
                 break;
+            case 'row':
+                actions.applyRow(message as any);
+                break;
+            case 'changed':
+                actions.applyChanged(message as any);
+                break;
             default:
-                // `row` and `changed` have no action yet: the server does not send them.
                 break;
         }
     }
@@ -316,8 +324,6 @@ export function createLink({
                     log.warn('Sync heartbeat shows missed messages; reconnecting to fetch them');
                     reconnectForMissed();
                 }
-            } else if (message.t === 'resync') {
-                resync.start();
             } else if (REPLICATED.has(message.t)) {
                 if (message.seq <= lastSeq) {
                     // Already applied.
@@ -373,9 +379,14 @@ export function createLink({
         resync.start();
     }
 
-    /** One RPC, with a request id and retries (`rpc.ts`). Refused at once once the link has stopped. */
-    function rpc(target: RpcTarget, method: string, args: unknown[] = []): Promise<any> {
-        return rpcEngine.call(target, method, args);
+    /**
+     * One RPC, with a request id and retries (`rpc.ts`). Refused at once once the link has stopped.
+     *
+     * @param extra Fields of the request beside its arguments: `base`, the version a whole-value setting was read at
+     * @throws An error with the reply's `code`, and `current` with `staleBase`, when the server gave them
+     */
+    function rpc(target: RpcTarget, method: string, args: unknown[] = [], extra: { base?: number } = {}): Promise<any> {
+        return rpcEngine.call(target, method, args, extra);
     }
 
     return {
@@ -392,6 +403,7 @@ export function createLink({
         },
         get epoch() {
             return epoch;
-        }
+        },
+        debugState: () => ({ state, epoch, lastSeq, ...debugState() })
     };
 }
