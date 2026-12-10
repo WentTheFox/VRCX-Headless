@@ -23,12 +23,7 @@ export type FriendsList = {
 /** How long a restored session's rebuild waits for the friends list. */
 export const FRIENDS_WAIT_MS = 60_000;
 
-export function createBootRestore(
-    channel: DeviceChannel,
-    ingest: () => DeviceIngest,
-    friends: FriendsList,
-    { friendsWaitMs = FRIENDS_WAIT_MS }: { friendsWaitMs?: number } = {}
-) {
+export function createBootRestore(channel: DeviceChannel, ingest: () => DeviceIngest, friends: FriendsList) {
     let restored: DeviceEntry | null = null;
     const rebuilt = Promise.withResolvers<void>();
     let stopFriendsWait: (() => void) | null = null;
@@ -61,7 +56,7 @@ export function createBootRestore(
             const device = restored;
             let withFriends = false;
             try {
-                withFriends = signedIn && (await friends.loaded(friendsWaitMs));
+                withFriends = signedIn && (await friends.loaded(FRIENDS_WAIT_MS));
                 await rebuild(device);
             } finally {
                 rebuilt.resolve();

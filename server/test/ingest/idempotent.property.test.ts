@@ -258,7 +258,14 @@ async function startServer(
             ingest = createDeviceIngest({
                 sessions,
                 sql: () => sql,
-                upstream: () => ({ ...fake, locationStore }),
+                upstream: () => ({
+                    ...fake,
+                    locationStore,
+                    gameLogDisabled: () => false,
+                    handleGameLogNotification: () => {},
+                    currentUserId: () => handle.dbVars.userId,
+                    notificationsReady: () => true
+                }),
                 retryDelaysMs: [0, 0, 0, 0, 0]
             });
             return {

@@ -19,7 +19,8 @@ import {
     createDeviceIngest,
     type DeviceIngest,
     type DeviceIngestOptions,
-    type UpstreamGame
+    type UpstreamGame,
+    type UpstreamIngest
 } from '../../src/ingest/device-ingest.ts';
 import type { LocationStoreLike } from '../../src/ingest/replay-context.ts';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -321,7 +322,7 @@ export async function ingestWorld(options: Partial<DeviceIngestOptions> = {}) {
     let ingest: DeviceIngest;
     /** What reached the game-log notification source, from a line or the backfill */
     const notifications: { dt: string; json: string }[] = [];
-    const upstream = () => ({
+    const upstream = (): UpstreamIngest => ({
         ...fake,
         locationStore,
         currentUserId: () => db.handle.dbVars.userId,

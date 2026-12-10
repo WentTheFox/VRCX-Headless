@@ -57,6 +57,7 @@
  * row to clients once it is stored. A desktop's own writes of the same rows are answered empty and never sent.
  */
 import { createHash } from 'node:crypto';
+import { setTimeout } from 'node:timers/promises';
 
 import type { DeviceEventType } from '../../../shared/protocol/device.ts';
 import type { SQLiteContract } from '../db/database.ts';
@@ -126,22 +127,22 @@ export type UpstreamIngest = {
     locationStore: LocationStoreLike;
     game: UpstreamGame;
     /** Upstream's "game log disabled" setting, under which a line changes nothing */
-    gameLogDisabled?: () => boolean;
+    gameLogDisabled: () => boolean;
     /** The fork's game-log notification source: a notification the game received, from a line or the backfill */
-    handleGameLogNotification?: (gameLog: { dt: string; json: string }) => Promise<void> | void;
+    handleGameLogNotification: (gameLog: { dt: string; json: string }) => Promise<void> | void;
     /** The signed-in account, whose API world joins a visit from the log may replace */
-    currentUserId?: () => string;
+    currentUserId: () => string;
     /**
      * Whether the notification source acts on a notification now: it does nothing until the server has signed in to
      * VRChat, so a notification waits, unacknowledged, until then
      */
-    notificationsReady?: () => boolean;
+    notificationsReady: () => boolean;
     /**
      * Saves upstream's in-memory state a line may change besides `lastLocation` (the video now playing, the last
      * media URLs, the notifications it holds): the returned function puts it back when a write of the line failed, so
      * the retry does not take the line's video or notification for one already stored
      */
-    saveMemory?: () => () => void;
+    saveMemory: () => () => void;
 };
 
 /** How a piece of work runs: in an open session's shared state, or in the device's replay context. */
@@ -156,8 +157,6 @@ export type DeviceIngestOptions = {
     holdFrames?: () => void;
     releaseFrames?: () => void;
     retryDelaysMs?: readonly number[];
-    sleep?: (ms: number) => Promise<void>;
-    now?: () => number;
     /** Tells clients the game log changed: an API world join was replaced by the log's */
     gamelogChanged?: () => void;
     /** The tolerance on each side of a log visit an API world join is matched in; `VRCX_API_ROW_TOLERANCE_SECONDS` */
@@ -289,8 +288,6 @@ function advanceCursor(device: DeviceEntry, second: string | null, hash: string,
 export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
     const { sessions } = options;
     const retryDelays = options.retryDelaysMs ?? STORAGE_RETRY_DELAYS_MS;
-    const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-    const now = options.now ?? Date.now;
     const faults = new Map<string, string>();
     let upstream: Promise<UpstreamIngest> | null = null;
     const cleanup = createApiRowCleanup({
@@ -326,19 +323,15 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
         });
         try {
             await runAsServer(() =>
-                addDeadLetter(
-                    options.sql(),
-                    {
-                        deviceId: device.id,
-                        stream: device.stream,
-                        n: event.n,
-                        line: item,
-                        kind,
-                        error: errorText(err),
-                        attempts
-                    },
-                    now()
-                )
+                addDeadLetter(options.sql(), {
+                    deviceId: device.id,
+                    stream: device.stream,
+                    n: event.n,
+                    line: item,
+                    kind,
+                    error: errorText(err),
+                    attempts
+                })
             );
         } catch (insertErr) {
             const stopped = new IngestStopped(insertErr);
@@ -392,7 +385,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
         const inContext = () =>
             runAsServer(() =>
                 runInScope(scope, () => {
-                    restoreMemory = loaded.saveMemory?.() ?? null;
+                    restoreMemory = loaded.saveMemory();
                     return runInIngestContext(context, work);
                 })
             );
@@ -465,7 +458,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
                 message: errorText(outcome.err)
             });
             // oxlint-disable-next-line eslint/no-await-in-loop -- one line at a time, from the context before it
-            await sleep(retryDelays[retry]);
+            await setTimeout(retryDelays[retry]);
             // oxlint-disable-next-line eslint/no-await-in-loop -- one line at a time, from the context before it
             outcome = await runInDevice(device, event, file, loaded, work, mode);
         }
@@ -511,13 +504,13 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
         faults.delete(device.id);
 
         const loaded = await loadUpstream();
-        if (loaded.gameLogDisabled?.()) {
+        if (loaded.gameLogDisabled()) {
             // Upstream returns before the line touches anything. The context stays as the last line processed left
             // it, file and time included, so the play it holds ends where that line was once lines are read again.
             advanceCursor(device, second, hash, event.replay);
             return 'done';
         }
-        if (type === 'notification' && loaded.notificationsReady?.() === false) {
+        if (type === 'notification' && !loaded.notificationsReady()) {
             return 'wait';
         }
 
@@ -572,7 +565,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
                 return;
             }
             if (notifies) {
-                await loaded.handleGameLogNotification?.({ dt, json: args[0] });
+                await loaded.handleGameLogNotification({ dt, json: args[0] });
                 return;
             }
             if (!runs) {
@@ -610,7 +603,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             joined = null;
             await lineWork();
             if (closesVisit) {
-                await cleanup.closeVisit(openVisit, visitEndsAt, loaded.currentUserId?.());
+                await cleanup.closeVisit(openVisit, visitEndsAt, loaded.currentUserId());
             }
         };
         const context = await runWithRetries(device, event, lineFile, loaded, work, { live });
@@ -637,9 +630,6 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
     ) => {
         const [file, dt, , json] = event.item;
         const loaded = await loadUpstream();
-        if (loaded.handleGameLogNotification === undefined) {
-            return;
-        }
         await runWithRetries(
             device,
             event,
@@ -663,7 +653,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             return;
         }
         const loaded = await loadUpstream();
-        if (loaded.gameLogDisabled?.()) {
+        if (loaded.gameLogDisabled()) {
             // Upstream's game-running flow returns at once with the game log disabled, and ends nothing.
             return;
         }
@@ -675,7 +665,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
         const at = event.initial ? (context.lastLineAt ?? event.at) : event.at;
         const ended = await runWithRetries(device, event, context.file ?? null, loaded, async () => {
             await endInstance(loaded, at);
-            await cleanup.closeVisit(context.visit, at, loaded.currentUserId?.());
+            await cleanup.closeVisit(context.visit, at, loaded.currentUserId());
         });
         device.replayContext = {
             ...(ended ?? cleared),
@@ -722,7 +712,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
         const file = context?.file ?? null;
         const lastLineAt = context?.lastLineAt ?? null;
         const loaded = await loadUpstream();
-        if (loaded.gameLogDisabled?.()) {
+        if (loaded.gameLogDisabled()) {
             // Upstream's game-running flow changes nothing with the game log disabled: the lines stay a replay.
             if (decision.rule === 'nothing' && context !== null) {
                 device.replayContext = { ...emptyReplayContext(file), lastLineAt };
@@ -740,7 +730,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
                 // An earlier play's instance must not be ended by this one: cleared, not reset. Its visit ended by
                 // its last line.
                 if (decision.rule === 'nothing' && lastLineAt !== null) {
-                    await cleanup.closeVisit(context?.visit, lastLineAt, loaded.currentUserId?.());
+                    await cleanup.closeVisit(context?.visit, lastLineAt, loaded.currentUserId());
                 }
                 clearLastLocation(locationStore);
                 await loaded.runLastLocationResetFlow(open.at);
@@ -776,7 +766,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
         const loaded = await loadUpstream();
         const { game } = loaded;
         // With the game log disabled upstream's flow changes nothing; a session opened then never ran the game.
-        if (!game.gameStore.isGameRunning || loaded.gameLogDisabled?.()) {
+        if (!game.gameStore.isGameRunning || loaded.gameLogDisabled()) {
             return;
         }
         const context = device.replayContext;
@@ -793,7 +783,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             loaded,
             async () => {
                 await loaded.runLastLocationResetFlow(close.at);
-                await cleanup.closeVisit(context?.visit, close.at, loaded.currentUserId?.());
+                await cleanup.closeVisit(context?.visit, close.at, loaded.currentUserId());
                 // Its own reset finds the instance ended already, and writes nothing.
                 await game.runUpdateIsGameRunningFlow(false, device.steamVRRunning);
                 if (!Number.isFinite(at)) {
@@ -851,7 +841,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             // Detached until the device says hello.
             holder.lastContact = null;
             const loaded = await loadUpstream();
-            if (!loaded.gameLogDisabled?.()) {
+            if (!loaded.gameLogDisabled()) {
                 loaded.game.gameStore.setIsGameRunning(true);
             }
             log.info('Device session restored at start-up', { deviceId: holder.id, name: holder.name });
@@ -867,7 +857,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             let visit: ReplayContext['visit'] = null;
             const rebuilt = await runWithRetries(
                 device,
-                stateWork(device, new Date(now()).toJSON(), true),
+                stateWork(device, new Date().toJSON(), true),
                 file,
                 loaded,
                 async () => {
@@ -916,7 +906,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
                 return handleLog(device, event);
             }
             if (event.kind === 'notification-log') {
-                if ((await loadUpstream()).notificationsReady?.() === false) {
+                if (!(await loadUpstream()).notificationsReady()) {
                     return 'wait';
                 }
                 await handleNotificationLog(device, event);

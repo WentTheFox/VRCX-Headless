@@ -40,7 +40,12 @@ describe('device ingest', () => {
                 },
                 locationStore: { lastLocation: { playerList: new Map() }, setLastLocation() {} },
                 runLastLocationResetFlow: async () => {},
-                game: fakeGame({ setString: async () => {} }, async () => {})
+                game: fakeGame({ setString: async () => {} }, async () => {}),
+                gameLogDisabled: () => false,
+                handleGameLogNotification: () => {},
+                currentUserId: () => '',
+                notificationsReady: () => true,
+                saveMemory: () => () => {}
             })
         });
         const reply = world.send([line(T, 'event', 'x')]).then((result) => {
