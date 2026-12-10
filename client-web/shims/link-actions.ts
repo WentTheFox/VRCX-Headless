@@ -269,7 +269,49 @@ const showToast = (level: ToastLevel, text: string) => toast[level](text);
 export function applyNotice(message: NoticeType, show: (level: ToastLevel, text: string) => void) {
     if (message.kind === 'toast') {
         show(message.level, message.text);
+        if (message.text.startsWith(OLD_PRINT_DELETED)) {
+            // The server deleted a print this client may still list.
+            void refreshPrintTable().catch((err) => console.error('Could not refresh the prints:', err));
+        }
+        return;
     }
+    void mergeDialogItems(message.kind, message.items).catch((err) =>
+        console.error('Could not show what the server found:', err)
+    );
+}
+
+/** The start of upstream's toast for a print the old-print clean-up deleted (`stores/gallery.js`). */
+const OLD_PRINT_DELETED = 'Old print automatically deleted: ';
+
+async function refreshPrintTable() {
+    const { useGalleryStore } = await import('../../vrcx/src/stores/gallery.js');
+    await useGalleryStore().refreshPrintTable();
+}
+
+/** Where each dialog notice's items go: the notification store's dialog and its list. */
+const DIALOG_LISTS = {
+    inventoryBundles: { dialog: 'inventoryBundleDialog', list: 'bundles' },
+    freeStoreItems: { dialog: 'freeStoreItemDialog', list: 'listings' }
+} as const;
+
+/**
+ * Shows the items the server's inventory or store check found in this
+ * client's own dialog: those it does not hold already, as upstream adds a
+ * later check's items to an open dialog.
+ */
+export async function mergeDialogItems(kind: keyof typeof DIALOG_LISTS, items: { id: string }[]) {
+    const { useNotificationStore } = await import('../../vrcx/src/stores/notification/index.js');
+    const target = DIALOG_LISTS[kind];
+    const dialog = useNotificationStore()[target.dialog] as { visible: boolean } & Record<string, unknown>;
+    const held: { id?: unknown }[] =
+        dialog.visible && Array.isArray(dialog[target.list]) ? (dialog[target.list] as []) : [];
+    const ids = new Set(held.map((item) => item?.id));
+    const fresh = items.filter((item) => !ids.has(item.id));
+    if (fresh.length === 0) {
+        return;
+    }
+    dialog[target.list] = [...held, ...fresh];
+    dialog.visible = true;
 }
 
 export function buildWebLinkActions({

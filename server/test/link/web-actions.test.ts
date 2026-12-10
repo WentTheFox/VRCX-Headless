@@ -21,7 +21,10 @@ const upstream = vi.hoisted(() => ({
     revalidateConfigCache: vi.fn(async () => []),
     toast: { info: vi.fn(), success: vi.fn(), warning: vi.fn(), error: vi.fn() },
     rpcCall: vi.fn(),
+    refreshPrintTable: vi.fn(async () => {}),
     notificationStore: {
+        inventoryBundleDialog: { visible: false, bundles: [] as { id: string }[] },
+        freeStoreItemDialog: { visible: false, listings: [] as { id: string }[] },
         handleNotification: vi.fn(),
         handleNotificationV2: vi.fn(),
         handlePipelineNotification: vi.fn()
@@ -56,6 +59,9 @@ upstream.friendStore = {
 vi.mock('../../../vrcx/src/stores/friend.js', () => ({ useFriendStore: () => upstream.friendStore }));
 vi.mock('../../../vrcx/src/stores/notification/index.js', () => ({
     useNotificationStore: () => upstream.notificationStore
+}));
+vi.mock('../../../vrcx/src/stores/gallery.js', () => ({
+    useGalleryStore: () => ({ refreshPrintTable: upstream.refreshPrintTable })
 }));
 vi.mock('../../../vrcx/src/coordinators/friendSyncCoordinator.js', () => ({
     runInitFriendsListFlow: upstream.runInitFriendsListFlow,
@@ -140,6 +146,37 @@ describe('web link actions', () => {
         const { actions } = build();
         actions.applyNotice({ t: 'notice', seq: 1, kind: 'toast', level: 'info', text: 'Auto invite sent to Bob' });
         expect(upstream.toast.info).toHaveBeenCalledWith('Auto invite sent to Bob');
+    });
+
+    it('refreshes the prints when the server deleted an old one', async () => {
+        const { actions } = build();
+        actions.applyNotice({ t: 'notice', seq: 1, kind: 'toast', level: 'info', text: 'Auto invite sent to Bob' });
+        actions.applyNotice({
+            t: 'notice',
+            seq: 2,
+            kind: 'toast',
+            level: 'info',
+            text: 'Old print automatically deleted: prnt_1'
+        });
+        await vi.waitFor(() => expect(upstream.refreshPrintTable).toHaveBeenCalledTimes(1));
+        expect(upstream.toast.info).toHaveBeenCalledWith('Old print automatically deleted: prnt_1');
+    });
+
+    it("adds what the server's checks found to this client's dialogs, once each", async () => {
+        const { actions } = build();
+        const dialog = upstream.notificationStore.inventoryBundleDialog;
+        actions.applyNotice({ t: 'notice', seq: 1, kind: 'inventoryBundles', items: [{ id: 'inv_1' }] });
+        await vi.waitFor(() => expect(dialog.visible).toBe(true));
+        actions.applyNotice({
+            t: 'notice',
+            seq: 2,
+            kind: 'inventoryBundles',
+            items: [{ id: 'inv_1' }, { id: 'inv_2' }]
+        });
+        await vi.waitFor(() => expect(dialog.bundles.map((item) => item.id)).toEqual(['inv_1', 'inv_2']));
+        actions.applyNotice({ t: 'notice', seq: 3, kind: 'freeStoreItems', items: [{ id: 'prod_1' }] });
+        await vi.waitFor(() => expect(upstream.notificationStore.freeStoreItemDialog.visible).toBe(true));
+        expect(upstream.notificationStore.freeStoreItemDialog.listings).toEqual([{ id: 'prod_1' }]);
     });
 
     it("delivers a pipeline frame to upstream's socket", () => {

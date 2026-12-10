@@ -5,7 +5,9 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { isRelayedToast, setNoticePublisher } from '../src/commit/notices.ts';
+import { ref } from 'vue';
+
+import { isRelayedToast, setNoticePublisher, watchDialogNotices } from '../src/commit/notices.ts';
 import { toast } from '../src/shims/toast.ts';
 
 describe('notices', () => {
@@ -39,5 +41,42 @@ describe('notices', () => {
     it('matches only at the start of the text', () => {
         expect(isRelayedToast('Auto invite sent to Bob')).toBe(true);
         expect(isRelayedToast('Error: Auto invite sent to Bob')).toBe(false);
+    });
+});
+
+describe('dialog notices', () => {
+    afterEach(() => setNoticePublisher(null));
+
+    function setUp() {
+        const publish = vi.fn();
+        setNoticePublisher(publish);
+        const inventoryBundleDialog = ref({ visible: false, bundles: [] as { id: string }[] });
+        const freeStoreItemDialog = ref({ visible: false, listings: [] as { id: string }[] });
+        const stop = watchDialogNotices({ inventoryBundleDialog, freeStoreItemDialog });
+        return { publish, inventoryBundleDialog, freeStoreItemDialog, stop };
+    }
+
+    it('publishes the items of a dialog when it opens, and only new items after that', () => {
+        const { publish, inventoryBundleDialog, freeStoreItemDialog, stop } = setUp();
+        inventoryBundleDialog.value.bundles = [{ id: 'inv_1' }];
+        expect(publish).not.toHaveBeenCalled();
+        inventoryBundleDialog.value.visible = true;
+        inventoryBundleDialog.value.bundles.push({ id: 'inv_2' });
+        freeStoreItemDialog.value.listings = [{ id: 'prod_1' }];
+        freeStoreItemDialog.value.visible = true;
+        expect(publish.mock.calls).toEqual([
+            [{ t: 'notice', kind: 'inventoryBundles', items: [{ id: 'inv_1' }] }],
+            [{ t: 'notice', kind: 'inventoryBundles', items: [{ id: 'inv_2' }] }],
+            [{ t: 'notice', kind: 'freeStoreItems', items: [{ id: 'prod_1' }] }]
+        ]);
+        stop();
+    });
+
+    it('does not publish an item twice when a later check finds it again', () => {
+        const { publish, inventoryBundleDialog, stop } = setUp();
+        inventoryBundleDialog.value = { visible: true, bundles: [{ id: 'inv_1' }] };
+        inventoryBundleDialog.value = { visible: true, bundles: [{ id: 'inv_1' }, { id: 'inv_3' }] };
+        expect(publish.mock.calls.map(([message]) => message.items)).toEqual([[{ id: 'inv_1' }], [{ id: 'inv_3' }]]);
+        stop();
     });
 });

@@ -23,7 +23,7 @@ import {
     useTempAutoAcceptSettingsStore
 } from '../../vrcx/src/stores/settings/tempAutoAccept.js';
 import { setTempAutoAcceptEnabled, setTempAutoAcceptUserIds } from '../../vrcx/src/shared/utils/tempAutoAccept.js';
-import { setNoticePublisher } from './commit/notices.ts';
+import { setNoticePublisher, watchDialogNotices } from './commit/notices.ts';
 import { createTempAutoAccept, installTempAutoAccept } from './features/temp-auto-accept.ts';
 import { installNotificationRelay } from './sync/notification-relay.ts';
 import { backupDatabaseBeforeStartup, resolveBackupCount } from './db/backup.ts';
@@ -86,6 +86,7 @@ import { userRequest } from '../../vrcx/src/api';
 import { AppDebug } from '../../vrcx/src/services/appConfig.js';
 import { watchState } from '../../vrcx/src/services/watchState.js';
 import { watch } from 'vue';
+import { storeToRefs } from 'pinia';
 import { closeWebSocket } from '../../vrcx/src/services/websocket.js';
 
 const noop = () => {};
@@ -271,7 +272,7 @@ async function installRestObservation(
  * What the server does on the user's behalf, and tells every client about:
  * the automatic replies to pipeline notifications (clients receive each
  * notification once the server has handled it), the temporary auto-accept
- * list those replies read, and the toasts that say what it did.
+ * list those replies read, and the toasts and dialogs that say what it did.
  */
 async function installAutomaticActions(
     stores: Awaited<ReturnType<typeof mountHeadlessApp>>['stores'],
@@ -280,6 +281,8 @@ async function installAutomaticActions(
 ) {
     setNoticePublisher(publish);
     installNotificationRelay(stores.notification, publish);
+    const { inventoryBundleDialog, freeStoreItemDialog } = storeToRefs(stores.notification);
+    watchDialogNotices({ inventoryBundleDialog, freeStoreItemDialog });
     const settings = useTempAutoAcceptSettingsStore();
     const list = createTempAutoAccept({
         config: handle.configRepository,
