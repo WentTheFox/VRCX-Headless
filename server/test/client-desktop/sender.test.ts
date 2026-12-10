@@ -405,6 +405,67 @@ describe('the device sender', () => {
         expect(summary(server.received('stream-2'))).toEqual(['1:state', '2:state', '3:state:initial']);
     });
 
+    it('discards the lines a failed replay stored, so the next replay does not store them twice', async () => {
+        const server = fakeServer();
+        let attempts = 0;
+        let context: Awaited<ReturnType<typeof setup>>;
+        context = await setup({
+            server,
+            sender: {
+                replay: async () => {
+                    attempts += 1;
+                    await context.sender.append({ ...logLine(1), replay: true });
+                    await context.sender.append({ ...logLine(2), replay: true });
+                    if (attempts === 1) {
+                        throw new Error('log folder unreadable');
+                    }
+                    return { newestAt: '2026-12-10T10:00:02.000Z' };
+                }
+            }
+        });
+        const { sender, outbox } = context;
+        server.fail = 1_000;
+        sender.start();
+        await sender.append(stateAt('2026-12-10T10:00:05.000Z', false));
+        await outbox.dropReplayable('stream-pending');
+        server.fail = 0;
+        sender.reconnect();
+        await vi.waitFor(() => expect(attempts).toBe(2));
+        await vi.waitFor(() => expect(sender.state().lastN).toBe(4));
+        const stream = sender.state().stream;
+        expect(stream).not.toBe('stream-pending');
+        expect(summary(server.received(stream))).toEqual(['1:location', '2:location', '3:state', '4:state:initial']);
+        // Nothing of the failed attempt reached the server.
+        expect(server.received('stream-pending')).toEqual([]);
+    });
+
+    it('discards the lines of a replay the app stopped in the middle of, before replaying again', async () => {
+        const files = memoryFiles();
+        const before = await openOutbox(files);
+        await before.useStream('stream-a');
+        await before.append({ ...logLine(9), n: 1 });
+        await before.dropReplayable('stream-b');
+        // The replay had stored two lines when the app stopped.
+        await before.append({ ...logLine(1), replay: true, n: 1 });
+        await before.append({ ...logLine(2), replay: true, n: 2 });
+
+        const replays: string[] = [];
+        const { server, sender } = await setup({
+            files,
+            sender: {
+                replay: async (cursor) => {
+                    replays.push(cursor);
+                    return { newestAt: null };
+                }
+            }
+        });
+        sender.start();
+        await vi.waitFor(() => expect(server.received('stream-1')).toHaveLength(1));
+        expect(summary(server.received('stream-1'))).toEqual(['1:state:initial']);
+        expect(server.received('stream-b')).toEqual([]);
+        expect(replays).toEqual([CURSOR]);
+    });
+
     it('drops an outbox with nothing kept when the server answers restart', async () => {
         const server = fakeServer();
         server.fail = 1_000;

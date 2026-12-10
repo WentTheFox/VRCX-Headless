@@ -231,7 +231,21 @@ export function createDeviceSender(options: SenderOptions): DeviceSender {
         log(`device ${what} failed`, reply);
     }
 
+    /**
+     * Lines a replay stored before it failed, or before the app stopped,
+     * would be stored again under new numbers by the next replay. Nothing is
+     * sent while a replay runs, so a new stream drops them unsent; the kept
+     * events wait on as before.
+     */
+    async function discardUnfinishedReplay() {
+        if (outbox.replayPending() && outbox.peek(1).length > 0) {
+            log('device replay did not finish: discarding the lines it stored before replaying again');
+            await newStream();
+        }
+    }
+
     async function hello(): Promise<boolean> {
+        await serial(discardUnfinishedReplay);
         const stream = await serial(ensureStream);
         let reply: DeviceReply | null = null;
         try {
@@ -258,6 +272,11 @@ export function createDeviceSender(options: SenderOptions): DeviceSender {
             let newestAt: string | null = null;
             try {
                 ({ newestAt } = await replay(answer.cursor));
+            } catch (err) {
+                replaying = false;
+                await serial(discardUnfinishedReplay);
+                noteFailure({ transportError: 'replay', error: String(err) }, 'replay');
+                return false;
             } finally {
                 replaying = false;
             }

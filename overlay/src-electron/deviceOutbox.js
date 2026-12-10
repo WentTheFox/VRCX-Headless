@@ -25,6 +25,10 @@ const path = require('node:path');
 /** A segment holding more than this is closed and the next one started. */
 const SEGMENT_MAX_BYTES = 4 * 1024 * 1024;
 const FLUSH_DELAY_MS = 500;
+/** The most records, and bytes of them, one append may carry: the renderer sends one record at a time. */
+const APPEND_MAX_RECORDS = 1000;
+const APPEND_MAX_BYTES = 16 * 1024 * 1024;
+const RECORD_TYPES = new Set(['s', 'e', 'c', 'p']);
 const SEGMENT_NAME = /^(\d{8})\.seg$/;
 const SERVER_KEY = /^[a-z0-9.-]{1,80}-[0-9a-f]{16}$/;
 const LINE = /^([0-9a-f]{8}) (.*)$/;
@@ -119,14 +123,55 @@ function vrcxDataPath(platform = process.platform, env = process.env) {
 }
 
 /**
+ * Encodes the records of one append, refusing anything that is not an
+ * outbox record: an object with a known type and a stream id.
+ *
+ * @param {unknown} records
+ * @returns {Buffer}
+ */
+function encodeAppend(records) {
+    if (!Array.isArray(records) || records.length === 0) {
+        throw new Error('Nothing to append');
+    }
+    if (records.length > APPEND_MAX_RECORDS) {
+        throw new Error('Too many records in one append');
+    }
+    for (const record of records) {
+        if (
+            typeof record !== 'object' ||
+            record === null ||
+            Array.isArray(record) ||
+            !RECORD_TYPES.has(record.t) ||
+            typeof record.s !== 'string'
+        ) {
+            throw new Error('Not an outbox record');
+        }
+    }
+    const buffer = Buffer.from(records.map(encodeLine).join(''), 'utf8');
+    if (buffer.length > APPEND_MAX_BYTES) {
+        throw new Error('Append too large');
+    }
+    return buffer;
+}
+
+/**
  * @param {{
  *     root: string;
  *     fs: typeof import('node:fs/promises');
  *     flushDelayMs?: number;
  *     segmentMaxBytes?: number;
+ *     platform?: NodeJS.Platform;
+ *     warn?: (message: string) => void;
  * }} deps
  */
-function createOutboxFiles({ root, fs, flushDelayMs = FLUSH_DELAY_MS, segmentMaxBytes = SEGMENT_MAX_BYTES }) {
+function createOutboxFiles({
+    root,
+    fs,
+    flushDelayMs = FLUSH_DELAY_MS,
+    segmentMaxBytes = SEGMENT_MAX_BYTES,
+    platform = process.platform,
+    warn = (message) => console.warn(message)
+}) {
     /**
      * The segment each server's appends go to in this run.
      *
@@ -157,6 +202,24 @@ function createOutboxFiles({ root, fs, flushDelayMs = FLUSH_DELAY_MS, segmentMax
     function assertKey(key) {
         if (typeof key !== 'string' || !SERVER_KEY.test(key)) {
             throw new Error('Invalid outbox key');
+        }
+    }
+
+    /**
+     * Fsyncs a folder, so a file created or deleted in it is on disk too.
+     * Windows cannot open a folder for that, and NTFS journals the change.
+     *
+     * @param {string} dir
+     */
+    async function syncDir(dir) {
+        if (platform === 'win32') {
+            return;
+        }
+        const handle = await fs.open(dir, 'r');
+        try {
+            await handle.sync();
+        } finally {
+            await handle.close();
         }
     }
 
@@ -217,15 +280,20 @@ function createOutboxFiles({ root, fs, flushDelayMs = FLUSH_DELAY_MS, segmentMax
                 const buffer = await fs.readFile(segmentPath(key, seq));
                 const records = [];
                 let skipped = 0;
-                for (const line of buffer.toString('utf8').split('\n')) {
-                    if (line === '') {
-                        continue;
-                    }
+                const lines = buffer
+                    .toString('utf8')
+                    .split('\n')
+                    .filter((line) => line !== '');
+                for (const [index, line] of lines.entries()) {
                     const decoded = decodeLine(line);
                     if (decoded.ok) {
                         records.push(decoded.record);
-                    } else {
-                        skipped += 1;
+                        continue;
+                    }
+                    skipped += 1;
+                    // A torn last line is what a crash leaves; one before it means the file was damaged.
+                    if (index < lines.length - 1) {
+                        warn(`device outbox ${key} segment ${seq}: line ${index + 1} is damaged and was skipped`);
                     }
                 }
                 segments.push({ seq, bytes: buffer.length, records, skipped });
@@ -247,27 +315,47 @@ function createOutboxFiles({ root, fs, flushDelayMs = FLUSH_DELAY_MS, segmentMax
      */
     function append(key, records, durable) {
         assertKey(key);
-        if (!Array.isArray(records) || records.length === 0) {
-            return Promise.reject(new Error('Nothing to append'));
+        let buffer;
+        try {
+            buffer = encodeAppend(records);
+        } catch (err) {
+            return Promise.reject(err);
         }
-        const text = records.map(encodeLine).join('');
         return queue(key, async () => {
             let state = active.get(key);
             if (!state) {
                 throw new Error('Read the outbox before appending to it');
             }
-            if (state.file && state.bytes > 0 && state.bytes + Buffer.byteLength(text) > segmentMaxBytes) {
+            if (state.file && state.bytes > 0 && state.bytes + buffer.length > segmentMaxBytes) {
                 const next = state.seq + 1;
                 await closeActive(key);
                 state = { seq: next, bytes: 0, file: null, dirty: false, timer: null };
                 active.set(key, state);
             }
             if (!state.file) {
-                await fs.mkdir(folder(key), { recursive: true });
+                // The first folder this created, if any: its parent must record it.
+                const created = await fs.mkdir(folder(key), { recursive: true });
+                if (created !== undefined) {
+                    await syncDir(path.dirname(created));
+                    if (created !== folder(key)) {
+                        await syncDir(root);
+                    }
+                }
                 state.file = await fs.open(segmentPath(key, state.seq), 'a');
+                await syncDir(folder(key));
             }
-            await state.file.write(text);
-            state.bytes += Buffer.byteLength(text);
+            let written = 0;
+            try {
+                ({ bytesWritten: written } = await state.file.write(buffer));
+            } catch (err) {
+                await abandonSegment(key, state);
+                throw err;
+            }
+            if (written !== buffer.length) {
+                await abandonSegment(key, state);
+                throw new Error(`Short write to the device outbox (${written} of ${buffer.length} bytes)`);
+            }
+            state.bytes += buffer.length;
             state.dirty = true;
             if (durable) {
                 await syncActive(state);
@@ -280,6 +368,22 @@ function createOutboxFiles({ root, fs, flushDelayMs = FLUSH_DELAY_MS, segmentMax
             }
             return { seq: state.seq, bytes: state.bytes };
         });
+    }
+
+    /**
+     * Closes a segment a write failed in, so no later line joins the torn
+     * bytes it may end with; the next append starts the following segment.
+     */
+    async function abandonSegment(key, state) {
+        if (state.timer) {
+            clearTimeout(state.timer);
+        }
+        try {
+            await state.file?.close();
+        } catch {
+            // Already failing: the next segment is what matters.
+        }
+        active.set(key, { seq: state.seq + 1, bytes: 0, file: null, dirty: false, timer: null });
     }
 
     /**
@@ -303,6 +407,14 @@ function createOutboxFiles({ root, fs, flushDelayMs = FLUSH_DELAY_MS, segmentMax
                 }
                 await fs.rm(segmentPath(key, seq), { force: true });
             }
+            if (seqs.length > 0) {
+                await syncDir(folder(key)).catch((err) => {
+                    // Gone already when every segment was: nothing left to sync.
+                    if (err?.code !== 'ENOENT') {
+                        throw err;
+                    }
+                });
+            }
         });
     }
 
@@ -322,5 +434,7 @@ module.exports = {
     encodeLine,
     decodeLine,
     SEGMENT_MAX_BYTES,
-    FLUSH_DELAY_MS
+    FLUSH_DELAY_MS,
+    APPEND_MAX_RECORDS,
+    APPEND_MAX_BYTES
 };
