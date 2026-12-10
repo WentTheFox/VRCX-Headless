@@ -164,7 +164,8 @@ export async function recordApiRow(
  * Drops dead letters over 30 days old, and server-stamped row ids no replay
  * can reach any more: a `serverClose` id after 24 hours; an `apiLocation` id
  * after 24 hours once no known device's cursor is older than its row, since
- * that device's replay could still bring the same visit from its log.
+ * that device's replay could still bring the same visit from its log. Also
+ * drops, at any age, a record whose row no longer exists.
  */
 export async function pruneDeviceTables(sql: SQLiteContract, now: number = Date.now()): Promise<void> {
     await sql.ExecuteNonQuery('DELETE FROM device_dead_letter WHERE created_at < @before', {
@@ -179,6 +180,28 @@ export async function pruneDeviceTables(sql: SQLiteContract, now: number = Date.
             '@serverClose': 'serverClose',
             '@apiLocation': 'apiLocation'
         }
+    );
+    await dropOrphanRecords(sql, 'apiLocation', 'gamelog_location');
+    await dropOrphanRecords(sql, 'serverClose', 'gamelog_join_leave');
+}
+
+/**
+ * Drops the records of `kind` whose row is gone (an API world join replaced by
+ * the same visit from a log): they name nothing, and the id may come back on a
+ * row a log wrote, since `gamelog_location` ids are not AUTOINCREMENT.
+ */
+async function dropOrphanRecords(sql: SQLiteContract, kind: ApiRowKind, table: string): Promise<void> {
+    // Before upstream's migrations have run there is no table to match against.
+    const exists = await sql.Execute("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = @table", {
+        '@table': table
+    });
+    if (exists.length === 0) {
+        return;
+    }
+    await sql.ExecuteNonQuery(
+        `DELETE FROM device_api_location WHERE kind = @kind AND NOT EXISTS (SELECT 1 FROM ${table} AS row ` +
+            'WHERE row.id = device_api_location.id AND row.created_at = device_api_location.created_at)',
+        { '@kind': kind }
     );
 }
 

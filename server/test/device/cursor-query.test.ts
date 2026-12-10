@@ -11,7 +11,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { migrate, openDatabase, type DatabaseHandle } from '../../src/db/database.ts';
 import { newestDeviceLogRowAt, unseenDeviceCursor } from '../../src/device/cursor-query.ts';
-import { recordApiRow } from '../../src/device/store.ts';
+import { pruneDeviceTables, recordApiRow } from '../../src/device/store.ts';
 
 const HOUR = 60 * 60 * 1000;
 const NOW = Date.UTC(2026, 5, 10, 12, 0, 0);
@@ -92,9 +92,35 @@ describe('the newest row a device log wrote', () => {
         expect(await newestDeviceLogRowAt(handle.sql)).toBe(iso(NOW - HOUR));
     });
 
+    it('is not hidden by a record whose id came back on a row a log wrote', async () => {
+        // The API row is gone, and the location table, with no AUTOINCREMENT, hands its id out again.
+        await recordApiRow(handle.sql, { id: 1, createdAt: iso(NOW - 3 * HOUR), kind: 'apiLocation' });
+        await insert('gamelog_location', 1, iso(NOW - HOUR));
+        expect(await newestDeviceLogRowAt(handle.sql)).toBe(iso(NOW - HOUR));
+    });
+
     it('gives way to the 24-hour floor when it is older', async () => {
         await insert('gamelog_location', 1, iso(NOW - 30 * HOUR));
         expect(await newestDeviceLogRowAt(handle.sql)).toBe(iso(NOW - 30 * HOUR));
         expect(await unseenDeviceCursor(handle.sql, NOW)).toBe(iso(NOW - 24 * HOUR));
+    });
+});
+
+describe('pruning against the game-log tables', () => {
+    it('drops a record whose row is gone or whose id now names another row, and keeps the others', async () => {
+        await insert('gamelog_location', 1, iso(NOW - HOUR));
+        await recordApiRow(handle.sql, { id: 1, createdAt: iso(NOW - HOUR), kind: 'apiLocation' });
+        await recordApiRow(handle.sql, { id: 2, createdAt: iso(NOW - HOUR), kind: 'apiLocation' });
+        await insert('gamelog_location', 3, iso(NOW - HOUR));
+        await recordApiRow(handle.sql, { id: 3, createdAt: iso(NOW - 2 * HOUR), kind: 'apiLocation' });
+        await insert('gamelog_join_leave', 4, iso(NOW - HOUR));
+        await recordApiRow(handle.sql, { id: 4, createdAt: iso(NOW - HOUR), kind: 'serverClose' });
+        await recordApiRow(handle.sql, { id: 5, createdAt: iso(NOW - HOUR), kind: 'serverClose' });
+        await pruneDeviceTables(handle.sql, NOW);
+        const left = await handle.sql.Execute('SELECT kind, id FROM device_api_location ORDER BY kind, id');
+        expect(left).toEqual([
+            ['apiLocation', 1],
+            ['serverClose', 4]
+        ]);
     });
 });

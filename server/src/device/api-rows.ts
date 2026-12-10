@@ -22,6 +22,12 @@ const LOCATION_WRITER = 'addGamelogLocationToDatabase';
  * The commit gate's `afterWrite`: records the row in the same database scope
  * as the write. A failure is logged, not thrown: the row is stored already,
  * and upstream's flow must not fail for the fork's bookkeeping.
+ *
+ * Not in the row's transaction: upstream's location flow writes outside one,
+ * and opening one around its insert would change how its statements queue.
+ * A crash between the two leaves one API join unrecorded, which costs at most
+ * what the record prevents, for that one visit: an unseen device's replay may
+ * start after its log's join, and the API row is kept beside the log's.
  */
 export function apiRowRecorder(sql: SQLiteContract) {
     return async (method: string, result: unknown): Promise<void> => {

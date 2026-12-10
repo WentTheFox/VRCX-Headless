@@ -3,14 +3,15 @@
  * later of 24 hours ago and the newest game-log row that came from a log.
  *
  * `newestDeviceLogRowAt` follows upstream's `getLastDateGameLogDatabase`
- * (`vrcx/src/services/database/gameLog.js:1137-1167`): from each of the six
+ * (`src/services/database/gameLog.js:1134-1164` at upstream's pin): from each of the six
  * game-log tables, the `created_at` of the row with the highest `id` (not the
  * latest time), then the latest of those. It differs in two ways:
  *
- * - Rows the server stamped with its own clock are skipped (the ids in `device_api_location`). The API path writes a
- *   world join stamped a moment after the game wrote the same join to its log; taken as the newest row, it would put
- *   the cursor after the log's own join line and the burst of players joining with it, and the visit would never be
- *   stored from the log.
+ * - Rows the server stamped with its own clock are skipped (those in `device_api_location`, matched by id and
+ *   `created_at`: `gamelog_location` ids are not AUTOINCREMENT, so a deleted row's id can come back on a row a log
+ *   wrote). The API path writes a world join stamped a moment after the game wrote the same join to its log; taken as
+ *   the newest row, it would put the cursor after the log's own join line and the burst of players joining with it, and
+ *   the visit would never be stored from the log.
  * - Upstream ignores a newest row more than a day old and replays nothing; the server replays the last 24 hours instead.
  */
 import type { SQLiteContract } from '../db/database.ts';
@@ -31,7 +32,10 @@ export async function newestDeviceLogRowAt(sql: SQLiteContract): Promise<string 
     const newest = await Promise.all(
         TABLES.map(async ([table, kind]) => {
             const skip =
-                kind === null ? '' : ' WHERE id NOT IN (SELECT id FROM device_api_location WHERE kind = @kind)';
+                kind === null
+                    ? ''
+                    : ` WHERE NOT EXISTS (SELECT 1 FROM device_api_location AS api WHERE api.kind = @kind ` +
+                      `AND api.id = ${table}.id AND api.created_at = ${table}.created_at)`;
             const rows = await sql.Execute(`SELECT created_at FROM ${table}${skip} ORDER BY id DESC LIMIT 1`, {
                 '@kind': kind
             });
