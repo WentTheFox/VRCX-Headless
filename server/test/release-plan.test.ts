@@ -97,11 +97,9 @@ describe('classifyFile', () => {
             'src/components/StatusBar.vue',
             'src/views/Settings/components/Tabs/SystemTab.vue',
             'src/styles/globals.css',
-            'src/types/globals.d.ts',
             'src/app.js',
             'src-electron/main.js',
             'src-electron/zoom.js',
-            'client-desktop/shims/database.ts',
             'client-web/shims/app-api.ts',
             'Dotnet/AppApi/Electron/AppApiElectron.cs',
             'electron-builder.config.js'
@@ -124,6 +122,45 @@ describe('classifyFile', () => {
             'build-scripts/rename-builds.js'
         ]) {
             expect(classifyFile(file), file).toBe('none');
+        }
+    });
+
+    it('classes wire modules as server changes even under client paths', () => {
+        for (const file of [
+            'shared/protocol/schemas.ts',
+            'shared/link/link.ts',
+            'client-web/shims/rpc-client.ts',
+            'client-desktop/shims/agent-rpc.ts',
+            'client-web/shims/database.ts',
+            'client-desktop/shims/database.ts',
+            'client-desktop/device/outbox.ts',
+            'src-electron/serverConnection.js'
+        ]) {
+            expect(classifyFile(file), file).toBe('server');
+        }
+    });
+
+    it('ignores the fork tooling the image never loads', () => {
+        for (const file of [
+            'scripts/coverage.mts',
+            'scripts/git-hooks.mts',
+            'tsconfig.json',
+            'tsconfig.upstream-contract.json',
+            'knip.json',
+            '.dependency-cruiser.cjs',
+            'server/vitest.config.ts',
+            'server/vitest.integration.config.ts',
+            'server/src/upstream/game-log.d.ts',
+            'src/types/globals.d.ts',
+            '.githooks/pre-push'
+        ]) {
+            expect(classifyFile(file), file).toBe('none');
+        }
+    });
+
+    it("still counts upstream's Vite tsconfigs, which shape the client build", () => {
+        for (const file of ['tsconfig.app.json', 'tsconfig.node.json', 'tsconfig.checkjs.json']) {
+            expect(classifyFile(file), file).not.toBe('none');
         }
     });
 
@@ -225,7 +262,8 @@ describe('changelog entries', () => {
     });
 });
 
-describe('planning against a repository', () => {
+// Each test runs a dozen git commands; a loaded machine takes several seconds over the first.
+describe('planning against a repository', { timeout: 30_000 }, () => {
     it('plans a PATCH when only client code changed', () => {
         const { dir, commit } = makeRepo();
         write(dir, 'src/components/StatusBar.vue', '<template />\n');
@@ -254,6 +292,17 @@ describe('planning against a repository', () => {
         expect(result.version).toBe('20261114.2.0');
         expect(result.bump).toBe('server');
         expect(result.section).toContain('### Requires a server redeploy');
+    });
+
+    it('plans a MINOR for a wire module under a client path', () => {
+        const { dir, commit } = makeRepo();
+        write(dir, 'client-desktop/device/reader.ts', 'export {};\n');
+        commit('Read the game log through the device reader');
+
+        const result = plan(dir);
+
+        expect(result.version).toBe('20261114.2.0');
+        expect(result.bump).toBe('server');
     });
 
     it('releases nothing for tests and docs alone', () => {

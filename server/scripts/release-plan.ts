@@ -84,7 +84,31 @@ const IGNORED_PATTERNS = [
     // which are classified by what they touch.
     /^patches\/series$/,
     /(?:^|\/)(?:__tests__|__mocks__|test|tests)\//,
-    /\.(?:test|spec)\.[cm]?[jt]s$/
+    /\.(?:test|spec)\.[cm]?[jt]s$/,
+    // The fork's root tooling: the image never copies or loads any of it.
+    /^scripts\//, // patch queue, hooks, coverage and format checks
+    /^\.githooks\//, // local pre-commit / pre-push hooks
+    // The fork's typecheck configs. Upstream's tsconfig.app/node/checkjs.json
+    // share these paths after patch expansion and feed Vite's transform, so
+    // they stay unmatched and count as a change.
+    /^tsconfig(?:\.(?!app\.|node\.|checkjs\.)[\w-]+)?\.json$/,
+    /^knip\.(?:json|ts)$/, // unused-code checker config
+    /^\.dependency-cruiser\.[cm]?js$/, // import-boundary checker config
+    /^server\/vitest(?:\.[\w-]+)?\.config\.ts$/, // test runner config
+    /\.d\.ts$/ // declarations: erased, never executed
+];
+
+/**
+ * Wire modules: both ends of the client/server protocol. They count as server
+ * changes even under client paths, because a PATCH would let a client speak a
+ * protocol its server does not.
+ */
+const WIRE_PATTERNS = [
+    /^shared\//, // the sync protocol and the client link
+    /^client-(?:web|desktop)\/shims\/(?:rpc-client|agent-rpc)\.ts$/, // client half of the RPC codec
+    /^client-(?:web|desktop)\/shims\/database\.ts$/, // the client's database gate
+    /^client-desktop\/device\//, // the device's log reader and outbox
+    /^src-electron\/serverConnection\.js$/ // Electron half of the server connection
 ];
 
 /**
@@ -92,7 +116,9 @@ const IGNORED_PATTERNS = [
  * the Electron shell, the .NET sidecar, and the client shims. Everything else
  * (stores, services, shared, api, coordinators, plugins, localization, root
  * manifests) is either imported by the server or too close to call, so it
- * counts as a server change.
+ * counts as a server change. The wire modules above are client code too, but
+ * are checked first: a client and its server must move to a new protocol
+ * together, which only a MINOR guarantees.
  */
 const CLIENT_ONLY_PATTERNS = [
     /^src\/components\//,
@@ -130,6 +156,9 @@ export function classifyFile(file: string): 'major' | 'server' | 'client' | 'non
     }
     if (IGNORED_PATTERNS.some((pattern) => pattern.test(file))) {
         return 'none';
+    }
+    if (WIRE_PATTERNS.some((pattern) => pattern.test(file))) {
+        return 'server';
     }
     if (CLIENT_ONLY_PATTERNS.some((pattern) => pattern.test(file))) {
         return 'client';
@@ -314,10 +343,10 @@ function pullEntry(pull: {
 }
 
 /**
- * @param path E.g. `commits/<hash>/pulls`
+ * @param endpoint E.g. `commits/<hash>/pulls`
  */
-async function githubGet(github: { repo: string; token: string }, path: string): Promise<any> {
-    const response = await fetch(`https://api.github.com/repos/${github.repo}/${path}`, {
+async function githubGet(github: { repo: string; token: string }, endpoint: string): Promise<any> {
+    const response = await fetch(`https://api.github.com/repos/${github.repo}/${endpoint}`, {
         headers: {
             accept: 'application/vnd.github+json',
             authorization: `Bearer ${github.token}`,
@@ -585,12 +614,14 @@ export async function planRelease({
         if (level === 'none') {
             continue;
         }
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one GitHub request at a time, within its rate limit
         let pr = github ? await fetchPullRequest(github, hash) : null;
         if (github && pr === null) {
             // GitHub has no merged PR for this commit. A PR closed before its
             // merge still has one named by the merge commit that landed it.
             const number = mergePullRequestNumber(hash, to);
             if (number !== null) {
+                // oxlint-disable-next-line eslint/no-await-in-loop -- one GitHub request at a time, within its rate limit
                 pr = await fetchPullRequestByNumber(github, number, pullCache);
             }
         }
@@ -765,12 +796,10 @@ export async function main(argv = process.argv.slice(2)) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-    main()
-        .then((code) => {
-            process.exitCode = code;
-        })
-        .catch((err) => {
-            process.stderr.write(`${err.message}\n`);
-            process.exitCode = 1;
-        });
+    try {
+        process.exitCode = await main();
+    } catch (err) {
+        process.stderr.write(`${err.message}\n`);
+        process.exitCode = 1;
+    }
 }

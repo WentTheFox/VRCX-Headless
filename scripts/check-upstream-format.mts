@@ -88,7 +88,7 @@ function changedLines(patch: string, side: 'new' | 'old'): Set<number> {
 }
 
 function ranges(lines: Set<number>): string {
-    const sorted = [...lines].sort((a, b) => a - b);
+    const sorted = [...lines].toSorted((a, b) => a - b);
     const out = [];
     for (let i = 0; i < sorted.length; i++) {
         let j = i;
@@ -168,6 +168,7 @@ try {
     const workers = Array.from({ length: Math.min(8, availableParallelism()) }, async () => {
         while (queue.length) {
             const [status, path] = queue.shift();
+            // oxlint-disable-next-line eslint/no-await-in-loop -- each worker of the pool takes one file at a time
             await check(status, path);
         }
     });

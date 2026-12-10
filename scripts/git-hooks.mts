@@ -68,7 +68,31 @@ const CHECKS: Check[] = [
         cmd: 'pnpm',
         args: ['run', 'typecheck'],
         when: (files) =>
-            files.some((f) => /^(server|client-web|client-desktop|scripts)\/.*\.m?ts$/.test(f) || f === 'tsconfig.json')
+            files.some(
+                (f) =>
+                    /^(server|shared|client-web|client-desktop|scripts)\/.*\.m?ts$/.test(f) ||
+                    f === 'tsconfig.json' ||
+                    f === 'tsconfig.protocol.json'
+            )
+    },
+    {
+        // Upstream's JSDoc types against the facades. The client shims are in
+        // it too, with the server files they import: upstream imports them,
+        // and with upstream typed they are checked against it.
+        name: 'facade check (tsc)',
+        cmd: 'pnpm',
+        args: ['run', 'typecheck:upstream'],
+        when: (files) =>
+            files.some(
+                (f) =>
+                    /^(overlay|patches|server\/src\/upstream|server\/test\/contract|client-web|client-desktop)\//.test(
+                        f
+                    ) ||
+                    f === 'vrcx' ||
+                    f === 'tsconfig.upstream-contract.json' ||
+                    f === 'server/globals.d.ts' ||
+                    f.startsWith('shared/')
+            )
     },
     {
         name: 'fork lines in upstream files (oxfmt)',
@@ -81,6 +105,12 @@ const CHECKS: Check[] = [
         cmd: 'node',
         args: ['scripts/vrcx-patches.mts', 'check'],
         when: (files) => files.some((f) => /^(overlay|patches)\//.test(f) || f === 'vrcx')
+    },
+    {
+        name: 'fixtures hold no real user data',
+        cmd: 'node',
+        args: ['scripts/check-fixtures.mts'],
+        when: (files) => files.some((f) => f.startsWith('tests/fixtures/') || f === 'scripts/check-fixtures.mts')
     },
     {
         name: 'C# format (dotnet format)',
@@ -96,13 +126,36 @@ const PUSH_ONLY = [
         name: 'server tests',
         cmd: 'pnpm',
         args: ['run', 'test:server'],
-        when: (files) => files.some((f) => f.startsWith('server/'))
+        when: (files) => files.some((f) => /^(server|shared)\//.test(f))
     },
     {
         name: 'app tests (~40s)',
         cmd: 'pnpm',
         args: ['test'],
-        when: (files) => files.some((f) => /^(overlay|patches|client-web|client-desktop)\//.test(f) || f === 'vrcx')
+        when: (files) =>
+            files.some((f) => /^(overlay|patches|shared|client-web|client-desktop)\//.test(f) || f === 'vrcx')
+    },
+    {
+        name: 'integration tests (real server, fake VRChat)',
+        cmd: 'pnpm',
+        args: ['run', 'test:integration'],
+        when: (files) =>
+            files.some((f) => /^(server|shared|client-web|client-desktop|overlay|patches)\//.test(f) || f === 'vrcx')
+    },
+    {
+        // Builds the web client first. Needs the browsers once: `pnpm exec playwright install chromium firefox`.
+        name: 'web client in a browser (build, then Chromium and Firefox)',
+        cmd: 'pnpm',
+        args: ['run', 'test:browser'],
+        when: (files) =>
+            files.some(
+                (f) =>
+                    /^(server\/src|server\/test\/browser|server\/test\/harness|shared|client-web|overlay|patches)\//.test(
+                        f
+                    ) ||
+                    f === 'vrcx' ||
+                    f === 'playwright.config.ts'
+            )
     }
 ];
 
