@@ -104,9 +104,14 @@ const DEDUP_CONFIGS: Record<
     },
     addStatusToDatabase: {
         table: 'feed_status',
+        // The descriptions too: a friend who changes only their status text
+        // twice in a row keeps the same status pair, and the second change is
+        // a real row, not a repeat of the first.
         fields: (entry) => ({
             status: entry.status,
-            previous_status: entry.previousStatus
+            status_description: entry.statusDescription,
+            previous_status: entry.previousStatus,
+            previous_status_description: entry.previousStatusDescription
         })
     },
     addBioToDatabase: {

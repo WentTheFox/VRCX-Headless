@@ -8,9 +8,9 @@
  * - Config keys are compared lowercased, as `configRepository` stores them, so a case variant cannot slip past. A
  *   server-only key reads as the caller's default and cannot be written. A read-only key reads as stored (or as its
  *   override) and a write to it is ignored or refused.
- * - Every config value a client reads, over a getter or in a settings-change frame, comes through
- *   {@link readConfigForClient} or the same key rules, so a secret has one place to be kept back. Saved logins are read
- *   redacted and written by merging (`saved-credentials.ts`).
+ * - Every config value a client reads, over a getter, in the settings snapshot or in a settings-change frame, comes
+ *   through {@link readConfigForClient} or the same key rules, so a secret has one place to be kept back. Saved logins
+ *   are read redacted and written by merging (`saved-credentials.ts`).
  */
 import * as access from '../../shared/protocol/access.ts';
 import {
@@ -18,7 +18,7 @@ import {
     type SettingsShape,
     type SettingsValueType
 } from '../../shared/protocol/settings-keys.ts';
-import { storedFormOf } from './config-stored-form.ts';
+import { storedFormOf } from '../../shared/protocol/config-stored-form.ts';
 import { log } from './log.ts';
 import { findStoredLogin, redactSavedCredentials } from './saved-credentials.ts';
 import { isClientUpdateRepoAllowed, REPO_CONFIG_KEY } from './update-release.ts';
@@ -52,11 +52,12 @@ export const CLIENT_TARGET_METHODS: Readonly<Record<string, readonly string[]>> 
 };
 
 /**
- * Calls whose reply must never be written to the request record, because it
- * carries a secret: a new API key, shown once. A repeat of one is told it was
- * done, without the reply.
+ * Calls whose reply must never be written to the request record: a new API
+ * key, shown once, because it carries a secret; the settings snapshot, because
+ * it is large and a client takes it again rather than asking what became of it.
+ * A repeat of one is told it was done, without the reply.
  */
-export const DO_NOT_STORE_METHODS: readonly string[] = ['apikeys.create'];
+export const DO_NOT_STORE_METHODS: readonly string[] = ['apikeys.create', 'config.snapshot'];
 
 /**
  * Whether `url` is one of VRChat's sign-in routes (`auth` and below), whose
@@ -140,58 +141,10 @@ export function isServerOnlyKey(key: unknown): boolean {
     return SERVER_ONLY.has(normalizeConfigKey(key));
 }
 
-export const DATABASE_VERSION_KEY = 'VRCX_databaseVersion';
 export const PRIMARY_PASSWORD_KEY = 'enablePrimaryPassword';
 
-/**
- * Keys a client writes in the ordinary course of upstream's code but must not
- * change: the schema version (written after a client-side migration, which the
- * server refuses) and the primary-password flag (the server cannot prompt for
- * one, so it reads as off). Upstream writes the flag without awaiting it, so
- * an error reply would surface as an unhandled rejection: the write is
- * answered ok and dropped instead.
- */
-const IGNORED_WRITE_KEYS = new Set([DATABASE_VERSION_KEY, PRIMARY_PASSWORD_KEY].map(normalizeConfigKey));
-
-/**
- * Keys only the server writes, matched by lowercased prefix: the friend-log
- * set-up marker, the friend-order marker, the friend-number counter and the
- * saved group list the `groupChange` rows are derived against. A client that
- * signed in first could otherwise mark set-up done that the server never did,
- * or move a baseline; a stale client's own increment of the counter could give
- * two friends the same number.
- * Clients still read them; their writes are answered ok and dropped.
- */
-export const SERVER_WRITTEN_CONFIG_PREFIXES: readonly string[] = [
-    'friendloginit_',
-    'vrcx_laststoretime_',
-    'vrcx_currentusergroups_',
-    'vrcx_friendnumber_'
-];
-
-/**
- * The game state a desktop's session writes, which the server now writes from
- * the desktop's device channel, stamped with the desktop's own times: the
- * last session's length and end, and whether the game ran without VR. The
- * desktop's upstream flow still writes them at its own clock a moment apart;
- * those writes are answered ok and dropped, so the stored values are the
- * server's.
- */
-export const SERVER_WRITTEN_GAME_STATE_KEYS: readonly string[] = [
-    'isGameNoVR',
-    'VRCX_lastGameSessionMs',
-    'VRCX_lastGameOfflineAt'
-];
-
-const SERVER_WRITTEN_GAME_STATE = new Set(SERVER_WRITTEN_GAME_STATE_KEYS.map(normalizeConfigKey));
-
-export function isServerWrittenKey(key: unknown): boolean {
-    const normalized = normalizeConfigKey(key);
-    return (
-        SERVER_WRITTEN_GAME_STATE.has(normalized) ||
-        SERVER_WRITTEN_CONFIG_PREFIXES.some((prefix) => normalized.startsWith(prefix))
-    );
-}
+export const SERVER_WRITTEN_CONFIG_PREFIXES: readonly string[] = access.SERVER_WRITTEN_CONFIG_PREFIXES;
+export const isServerWrittenKey = access.isServerWrittenKey;
 
 export const SAVED_CREDENTIALS_KEY = 'savedCredentials';
 const SAVED_CREDENTIALS = normalizeConfigKey(SAVED_CREDENTIALS_KEY);
@@ -284,7 +237,7 @@ export function checkConfigWrite(method: string, key: unknown): ConfigWriteDecis
         // merges into its copy; any other write could drop the passwords.
         return 'refuse';
     }
-    return IGNORED_WRITE_KEYS.has(normalized) || isServerWrittenKey(key) ? 'ignore' : 'allow';
+    return access.isIgnoredConfigWrite(key) ? 'ignore' : 'allow';
 }
 
 /** Property names a stored JSON value may not hold at any depth: assigned into a store, they could reach a prototype. */

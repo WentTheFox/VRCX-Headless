@@ -1,6 +1,7 @@
 /**
  * What each `configRepository` setter leaves stored. Kept free of imports so
- * the RPC access checks and the config versions can both use it.
+ * the server's access checks and config versions, and the clients' config
+ * cache, all use it.
  */
 
 /** The string each setter stores, as `src/services/config.js` converts it. */
@@ -21,10 +22,14 @@ export function isConfigWrite(method: unknown): boolean {
 }
 
 /**
- * The string a write leaves stored, or null for a `remove`.
+ * The string a write leaves stored, or null for a `remove` (or a name that is not a setter).
  *
  * @param method A setter, or `remove`
  */
 export function storedFormOf(method: string, value: unknown): string | null {
-    return method === 'remove' ? null : STORED_FORM[method](value);
+    const form = STORED_FORM[method];
+    if (method === 'remove' || form === undefined) {
+        return null;
+    }
+    return form(value);
 }

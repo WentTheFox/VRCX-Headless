@@ -12,7 +12,7 @@
  * before; the toasts make a failure visible where a caller drops its promise.
  */
 import { decodeRpcValue, rpcReplacer } from '../protocol/codec.ts';
-import { CONFIG_GETTERS, DB_MAINTENANCE_METHODS } from '../protocol/access.ts';
+import { CONFIG_READS, DB_MAINTENANCE_METHODS } from '../protocol/access.ts';
 import { dbManifestEntry } from '../protocol/db-manifest.ts';
 import type { LinkState, ToastLevel } from './actions.ts';
 import { readTwinFor } from './read-twins.ts';
@@ -72,7 +72,7 @@ export function isReadCall(target: string, method: string, args: readonly unknow
         case 'db':
             return dbManifestEntry(method)?.class === 'read';
         case 'config':
-            return (CONFIG_GETTERS as readonly string[]).includes(method);
+            return CONFIG_READS.includes(method);
         case 'webapi': {
             const verb = (args[0] as { method?: unknown } | undefined)?.method;
             return typeof verb !== 'string' || verb.toUpperCase() === 'GET';

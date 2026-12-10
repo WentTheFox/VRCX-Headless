@@ -3,7 +3,8 @@
  * wrote a setting, the server published it on `/api/sync`, and this module
  * applies it. Shared by the web and desktop clients.
  *
- * Every key refreshes the config cache. A key in the settings table is then
+ * Every key refreshes the config cache (the settings snapshot a client takes
+ * at start and on each resync, `shared/link/config-cache.ts`). A key in the settings table is then
  * applied live to this page's stores (`settings-live.ts`), unless its effect
  * restyles or reloads the page, which a persistent "reload to apply" toast
  * asks for. A key registered with `registerLiveSetting` uses its own handler.
@@ -23,27 +24,32 @@ const TOAST_ID = 'headless-config-changed';
 const TOAST_DEBOUNCE_MS = 400;
 
 const liveSettings: {
-    matches: (key: string) => boolean;
+    key: string;
     apply: (key: string, value: any, removed: boolean) => boolean | void;
 }[] = [];
 let toastTimer = null;
 let pendingReload = false;
 
 /**
- * Lets one setting (or a family) refresh itself when another client changes
- * it, instead of asking for a reload.
+ * Lets one setting refresh itself when another client changes it, instead of
+ * asking for a reload.
  *
- * @param keyOrPattern An exact config key, or a pattern
+ * After a resync the handler is given the key lowercased, and a value from
+ * the snapshot: a stored JSON object or array parsed, anything else the
+ * stored string. A key written with `setString` whose value is JSON therefore
+ * arrives parsed, where its `config` message carries the string.
+ *
+ * @param key A config key, matched without letter case
  * @param apply Return `false` to fall back to the
  *   reload prompt (e.g. the value was unusable)
  * @returns Unregister
  */
 export function registerLiveSetting(
-    keyOrPattern: string | RegExp,
+    key: string,
     apply: (key: string, value: any, removed: boolean) => boolean | void
 ): () => void {
-    const matches = keyOrPattern instanceof RegExp ? (key) => keyOrPattern.test(key) : (key) => key === keyOrPattern;
-    const entry = { matches, apply };
+    // Compared lowercased: a snapshot names keys lowercased, as the server stores them.
+    const entry = { key: key.toLowerCase(), apply };
     liveSettings.push(entry);
     return () => {
         const index = liveSettings.indexOf(entry);
@@ -79,40 +85,48 @@ function promptReload() {
     }, TOAST_DEBOUNCE_MS);
 }
 
-type RemoteApplier = Partial<Pick<ClientConfigRepository, 'applyRemote' | 'clearCache'>>;
+type RemoteApplier = Partial<Pick<ClientConfigRepository, 'applyRemote' | 'refreshSnapshot'>>;
 
 /**
  * After a gap in the sync channel, other clients' setting changes may have
- * been missed: forgets the cached settings, reads each one again, and asks
- * for a reload if any changed, as a relayed change would.
+ * been missed, or the server's database replaced: takes the settings snapshot
+ * again and applies each key whose value changed, as a `config` message
+ * would. Run while the resync holds incoming `config` messages, which are then
+ * delivered under the version rule.
  *
- * @returns The keys whose value changed
+ * @param epoch The sync hub's epoch; on a new one the snapshot replaces what this client holds
+ * @returns The keys whose value changed, lowercased
+ * @throws When the snapshot cannot be taken, so the resync tries again
  */
-export async function revalidateConfigCache(): Promise<string[]> {
-    const repository = configRepository as RemoteApplier & Record<string, any>;
-    const cached = repository.clearCache?.() ?? [];
-    const changed = new Set<string>();
-    await Promise.all(
-        cached.map(async (read) => {
-            try {
-                const now = await repository[read.method](read.key, read.defaultValue);
-                if (JSON.stringify(now) !== JSON.stringify(read.value)) {
-                    changed.add(read.key);
-                }
-            } catch {
-                // Read again when next asked for.
-            }
-        })
-    );
-    if ([...changed].some(isSetting)) {
-        promptReload();
+export async function revalidateConfigCache(epoch: string | null = null): Promise<string[]> {
+    const changes = (await (configRepository as RemoteApplier).refreshSnapshot?.(epoch)) ?? [];
+    for (const change of changes) {
+        applySetting(change.key, change.removed, asMessageValue(change.value));
     }
-    return [...changed];
+    return changes.map((change) => change.key);
+}
+
+/**
+ * A stored string as a `config` message would carry it: a JSON object or
+ * array parsed, as `getObject` reads it, anything else the string itself,
+ * which the settings apply reads as stored. Undefined when only the server
+ * holds the value.
+ */
+function asMessageValue(stored: string | undefined): unknown {
+    if (stored === undefined) {
+        return undefined;
+    }
+    try {
+        const parsed = JSON.parse(stored);
+        return parsed !== null && typeof parsed === 'object' ? parsed : stored;
+    } catch {
+        return stored;
+    }
 }
 
 /** Runs the live settings registered for `key`; false when none handled it and the page needs a reload. */
 function applyLive(key: string, value: unknown, removed: boolean): boolean {
-    const live = liveSettings.filter((entry) => entry.matches(key));
+    const live = liveSettings.filter((entry) => entry.key === key.toLowerCase());
     let handled = live.length > 0;
     for (const entry of live) {
         try {

@@ -71,8 +71,18 @@ function pickLatestRelease(releases) {
 }
 
 /**
+ * Answers in the shape the server's `update` RPC does. `repoLocked`, because a
+ * local install only takes this build's own releases (the download guard
+ * refuses any other repository without an https server behind it), so Settings
+ * shows that repository instead of an input it would ignore.
+ *
  * @param {{ fetch?: typeof fetch }} [options]
- * @returns {Promise<{ serverVersion: string; release: ReturnType<typeof pickLatestRelease> }>}
+ * @returns {Promise<{
+ *     serverVersion: string;
+ *     release: ReturnType<typeof pickLatestRelease>;
+ *     repo: string;
+ *     repoLocked: boolean;
+ * }>}
  */
 async function fetchLocalUpdateInfo({ fetch: fetchImpl = fetch } = {}) {
     // Short timeout: this runs before any window exists, so a hung request would hang startup.
@@ -83,7 +93,33 @@ async function fetchLocalUpdateInfo({ fetch: fetchImpl = fetch } = {}) {
     if (!response.ok) {
         throw new Error(`GitHub answered ${response.status}`);
     }
-    return { serverVersion: 'local', release: pickLatestRelease(await response.json()) };
+    return {
+        serverVersion: 'local',
+        release: pickLatestRelease(await response.json()),
+        repo: UPDATE_REPO,
+        repoLocked: true
+    };
 }
 
-module.exports = { LOCAL_UPDATE_SOURCE_URL, UPDATE_REPO, fetchLocalUpdateInfo, pickLatestRelease };
+/** The renderer's channel for Settings' update check in local mode (`window.vrcxDesktopAgent.getLocalUpdateInfo`). */
+const LOCAL_UPDATE_INFO_CHANNEL = 'vrcx-local-update-info';
+
+/**
+ * Lets Settings' update check reach GitHub in local mode, where there is no
+ * server's `update` RPC to ask.
+ *
+ * @param {{ handle(channel: string, listener: () => Promise<unknown>): void }} ipcMain
+ * @param {{ fetch?: typeof fetch }} [options]
+ */
+function installLocalUpdateInfoHandler(ipcMain, options = {}) {
+    ipcMain.handle(LOCAL_UPDATE_INFO_CHANNEL, () => fetchLocalUpdateInfo(options));
+}
+
+module.exports = {
+    LOCAL_UPDATE_INFO_CHANNEL,
+    LOCAL_UPDATE_SOURCE_URL,
+    UPDATE_REPO,
+    fetchLocalUpdateInfo,
+    installLocalUpdateInfoHandler,
+    pickLatestRelease
+};

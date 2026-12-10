@@ -6,7 +6,7 @@
 import { SharedClientConfigRepository } from './config-repository.ts';
 import { rpcCall } from './rpc-client.ts';
 
-export type { CachedConfigRead } from './config-repository.ts';
+export type { ConfigChange } from './config-repository.ts';
 
 class ClientConfigRepository extends SharedClientConfigRepository {
     constructor() {
