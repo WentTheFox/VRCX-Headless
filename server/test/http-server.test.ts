@@ -684,13 +684,13 @@ describe('/api/rpc — saved logins stay on the server', () => {
     });
 });
 
-describe('the old stream path', () => {
-    it('destroys an upgrade to /api/stream like any unknown path', async () => {
+describe('the old socket paths', () => {
+    it('destroys an upgrade to /api/stream or /api/agent like any unknown path', async () => {
         const ctx = await startServer('old-stream');
         try {
             const { WebSocket } = await import('ws');
             const token = (await post(ctx.origin, '/api/login', { code: generateTotpCode(ctx.secret) })).body.token;
-            for (const route of ['/api/stream', '/api/stream/']) {
+            for (const route of ['/api/stream', '/api/stream/', '/api/agent']) {
                 const socket = new WebSocket(`${ctx.origin.replace('http', 'ws')}${route}`, {
                     headers: { Authorization: `Bearer ${token}` }
                 });

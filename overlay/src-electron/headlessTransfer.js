@@ -12,7 +12,7 @@
  * (`vrcx-mode-oidc-start` / `-poll`, a device login).
  *
  * Neither goes through `serverConnection.js`'s `connectToServer`: that opens
- * the agent channel and loads the app, and this install is still local.
+ * the server session and loads the app, and this install is still local.
  *
  * The window is replaced by `client-desktop/transfer.html` for the duration so
  * nothing writes to the database being copied. Its state lives here, because

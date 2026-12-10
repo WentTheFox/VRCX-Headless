@@ -548,11 +548,9 @@ export function installAssetBundleManagerPolyfill() {
 /**
  * `src/stores/settings/notifications.js` calls `speechSynthesis.getVoices()`
  * at store-setup scope, and `.cancel()`/`.speak()` from its TTS actions.
- * This is CLAUDE.md §3.7's `speechSynthesis` entry ("phase 5: route to a
- * desktop agent") — real TTS output only ever makes sense coming out of a
- * speaker on someone's desktop, so this stays a stub through phase 2b
- * regardless; it exists only so eager store instantiation (step 5) doesn't
- * crash on the empty voice list, not as an attempt at the phase 5 routing.
+ * Real TTS output only makes sense from a speaker on someone's desktop, which
+ * speaks its own alerts, so this is a permanent stub; it exists only so eager
+ * store instantiation doesn't crash on the empty voice list.
  */
 export function installSpeechSynthesisPolyfill() {
     if (globalThis.speechSynthesis !== undefined) {

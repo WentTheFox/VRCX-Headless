@@ -5,11 +5,10 @@
  * (docs/specs/single-owner-sync/05-commit-gate.md).
  *
  * A pushed row and a table lookup's reply travel on different connections,
- * so either can arrive first. While a lookup of a table, or this client's
- * own row-returning write to it, is in flight, the table's pushes are held,
- * and applied one task after the reply, once upstream's loader has assigned
- * the table; a row whose key the reply or the write returned, or that was
- * already applied, is skipped. A key is the table and the `rowId`: every
+ * so either can arrive first. While a lookup of a table is in flight, the
+ * table's pushes are held, and applied one task after the reply, once
+ * upstream's loader has assigned the table; a row whose key the reply
+ * returned, or that was already applied, is skipped. A key is the table and the `rowId`: every
  * table has its own id sequence.
  *
  * Every call into upstream is an injected action, so nothing here imports
@@ -330,24 +329,6 @@ export function createRowRouter({
         }
     }
 
-    /** This client's own write of a row to `set`'s table has been sent; upstream adds what it returns. */
-    function ownWriteStarted(set: RowSetType) {
-        state(ROW_SET_TABLES[set]).holds += 1;
-    }
-
-    /** @param result What the write returned: a row, an array of rows, or nothing */
-    function ownWriteSettled(set: RowSetType, result: unknown) {
-        const table = ROW_SET_TABLES[set];
-        const rows = Array.isArray(result) ? result : [result];
-        for (const row of rows) {
-            const key = (row as { rowId?: unknown } | null | undefined)?.rowId;
-            if (key !== undefined && key !== null) {
-                state(table).applied.add(key);
-            }
-        }
-        release(table);
-    }
-
     /** The shim answered a write of `set` without sending it: the server writes the row and pushes it. */
     function noteDropped(set: RowSetType, entry: unknown) {
         const fields = (entry ?? {}) as { userId?: unknown; bio?: unknown };
@@ -374,8 +355,6 @@ export function createRowRouter({
         applyChanged,
         lookupStarted,
         lookupSettled,
-        ownWriteStarted,
-        ownWriteSettled,
         noteDropped,
         reload,
         debugState

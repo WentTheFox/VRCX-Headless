@@ -68,6 +68,7 @@ import type { RunUpdateIsGameRunningFlow, SetIsGameRunning, SetLastSession } fro
 import type { RunLastLocationResetFlow } from '../upstream/location.d.ts';
 import { createApiRowCleanup } from './api-row-cleanup.ts';
 import { runInIngestContext, type IngestContext } from './context.ts';
+import { deviceTimeMs, noteEventTime } from './event-clock.ts';
 import { liveLocation, replayLocation, type ParsedLine } from './location-rule.ts';
 import {
     clearLastLocation,
@@ -192,11 +193,8 @@ function errorText(err: unknown): string {
 
 /** A log line's time to the second, as an ISO time; LogWatcher's times carry a zone, the fixtures' do not. */
 export function secondOf(dt: unknown): string | null {
-    if (typeof dt !== 'string' || dt === '') {
-        return null;
-    }
-    const ms = Date.parse(/(?:Z|[+-]\d\d:?\d\d)$/.test(dt) ? dt : `${dt}Z`);
-    return Number.isNaN(ms) ? null : new Date(Math.floor(ms / 1000) * 1000).toJSON();
+    const ms = deviceTimeMs(dt);
+    return ms === null ? null : new Date(Math.floor(ms / 1000) * 1000).toJSON();
 }
 
 /** A line's identity within its second: the whole parsed line. */
@@ -393,6 +391,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             try {
                 if (mode.live) {
                     ran = await inReplayTurn(async () => {
+                        noteEventTime(event);
                         restore = saveLastLocation(loaded.locationStore);
                         await inContext();
                         return { context: fromLastLocation(loaded.locationStore.lastLocation, file) };

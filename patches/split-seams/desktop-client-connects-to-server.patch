@@ -16,7 +16,8 @@ The same bridge carries the device channel: the desktop sends its game-log
 events and game state to the server over its bearer session, from an outbox
 whose files the main process keeps under VRCX's data folder, and can release
 the game seat. The renderer can neither send the bearer token itself nor
-write those files.
+write those files. The server never calls native methods on the desktop, so
+the connection code is given no way to reach them.
 
 Electron's main process and preload are single entry files with no alias
 layer.
@@ -24,12 +25,12 @@ layer.
 Patch-Topic: split-seams
 Patch-Name: desktop-client-connects-to-server
 ---
- src-electron/main.js    | 74 ++++++++++++++++++++++++++++++++++++-----
+ src-electron/main.js    | 73 ++++++++++++++++++++++++++++++++++++-----
  src-electron/preload.js | 50 ++++++++++++++++++++++++++++
- 2 files changed, 116 insertions(+), 8 deletions(-)
+ 2 files changed, 115 insertions(+), 8 deletions(-)
 
 diff --git a/src-electron/main.js b/src-electron/main.js
-index 15eb3329b935c5aca3eb2f063d999a771f03dc8b..1841ec1fc4e8d5377c52c850f8bb26e5e60a1e4f 100644
+index 15eb3329b935c5aca3eb2f063d999a771f03dc8b..07afd8475336200386d267193c3d3ed56c35adc5 100644
 --- a/src-electron/main.js
 +++ b/src-electron/main.js
 @@ -145,10 +145,13 @@ function createOverlayWindowShm() {
@@ -37,7 +38,7 @@ index 15eb3329b935c5aca3eb2f063d999a771f03dc8b..1841ec1fc4e8d5377c52c850f8bb26e5
  interopApi.getDotNetObject('VRCXStorage').Load();
  interopApi.getDotNetObject('ProgramElectron').Init();
 -interopApi.getDotNetObject('SQLite').Init();
-+// Phase 5: SQLite and WebApi are no longer initialized here at all. §1's
++// Fork: SQLite and WebApi are no longer initialized here at all. §1's
 +// ownership table says the .NET side stops opening VRCX.sqlite3 and
 +// talking to api.vrchat.cloud directly, entirely — both are server-owned
 +// now, exactly like the web client. VRCXStorage (above) is unaffected: it
@@ -48,7 +49,7 @@ index 15eb3329b935c5aca3eb2f063d999a771f03dc8b..1841ec1fc4e8d5377c52c850f8bb26e5
  interopApi.getDotNetObject('LogWatcher').Init();
  
  interopApi.getDotNetObject('SystemMonitorElectron').Init();
-@@ -156,6 +159,13 @@ interopApi.getDotNetObject('AppApiVrElectron').Init();
+@@ -156,6 +159,12 @@ interopApi.getDotNetObject('AppApiVrElectron').Init();
  
  ipcMain.handle('callDotNetMethod', (_event, className, methodName, args) => {
      return interopApi.callMethod(className, methodName, args);
@@ -57,18 +58,17 @@ index 15eb3329b935c5aca3eb2f063d999a771f03dc8b..1841ec1fc4e8d5377c52c850f8bb26e5
 +    getMainWindow: () => mainWindow,
 +    getVRCXStorage: () => VRCXStorage,
 +    loadRealApp,
-+    restartApp,
-+    callDotNetMethodChecked
++    restartApp
  });
  
  /** @type {Electron.CrossProcessExports.BrowserWindow} */
-@@ -295,6 +305,31 @@ ipcMain.handle('app:setTrayIconNotification', (_event, notify) => {
+@@ -295,6 +304,31 @@ ipcMain.handle('app:setTrayIconNotification', (_event, notify) => {
      setTrayIconNotification(notify);
  });
  
 +/**
 + * Loads the real, unmodified upstream app — same debug/hot-reload branch as
-+ * before phase 5, just factored out so both the initial boot path and a
++ * before the fork, just factored out so both the initial boot path and a
 + * successful `vrcx-connect-server` call (from the setup screen) can reach
 + * it.
 + */
@@ -94,7 +94,7 @@ index 15eb3329b935c5aca3eb2f063d999a771f03dc8b..1841ec1fc4e8d5377c52c850f8bb26e5
  ipcMain.handle('app:flashWindow', () => {
      if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isFocused()) {
          mainWindow.flashFrame(true);
-@@ -353,12 +388,35 @@ function createWindow() {
+@@ -353,12 +387,35 @@ function createWindow() {
      // purely a fork-side concern.
      mainWindow.on('page-title-updated', (titleEvent) => titleEvent.preventDefault());
      applyWindowState();
@@ -105,7 +105,7 @@ index 15eb3329b935c5aca3eb2f063d999a771f03dc8b..1841ec1fc4e8d5377c52c850f8bb26e5
 -        mainWindow.webContents.openDevTools();
 -    }
 +
-+    // Phase 5: gate on an already-connected, still-valid server session
++    // Fork: gate on an already-connected, still-valid server session
 +    // before loading the real app at all — mirrors client-web/bootstrap.js's
 +    // own refreshSession() check. A stored token now survives a `serve`
 +    // restart on its own (server/src/http-auth.js's signed, stateless
@@ -114,7 +114,7 @@ index 15eb3329b935c5aca3eb2f063d999a771f03dc8b..1841ec1fc4e8d5377c52c850f8bb26e5
 +    // the token is genuinely gone (never paired, explicitly logged out, or
 +    // finally aged out past SESSION_TTL_MS with no launch in between).
 +    // completeSession() (called inside refreshServerSession() on success)
-+    // already opens the agent socket, so there's nothing left to do here
++    // already starts the health check, so there's nothing left to do here
 +    // beyond loading the real app.
 +    //
 +    // Reads the *default* entry from the multi-server list, not a flat
