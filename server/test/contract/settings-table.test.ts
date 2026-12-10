@@ -17,6 +17,7 @@ import {
     SETTINGS_KEY_EXCLUSIONS,
     SETTINGS_KEYS,
     SETTINGS_NEEDS_RESTART,
+    SETTINGS_SHAPELESS_JSON,
     type SettingsKeyRow,
     type SettingsStoreName
 } from '../../../shared/protocol/settings-keys.ts';
@@ -175,6 +176,13 @@ describe('the settings table', () => {
         for (const name of Object.keys(APPLY_FUNCTIONS)) {
             expect(INITIALISER_LINES, `the lines ${name} copies`).toHaveProperty(name);
         }
+    });
+
+    it('gives every JSON row a shape, unless upstream normalises whatever it reads', () => {
+        const unshaped = SETTINGS_KEYS.filter(
+            (row) => row.type === 'json' && row.shape === undefined && !SETTINGS_SHAPELESS_JSON.includes(row.key)
+        ).map((row) => row.key);
+        expect(unshaped).toEqual([]);
     });
 
     it('decides for each effect whether the server runs it', () => {

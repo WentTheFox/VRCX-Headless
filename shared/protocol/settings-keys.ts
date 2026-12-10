@@ -63,7 +63,12 @@ export type SettingsKeyRow = {
     resetAtStart?: boolean;
     /** Its effect on a client is a page-wide restyle or reload that cannot be run from outside. */
     clientReload?: boolean;
+    /** What a JSON value must be, where upstream indexes or iterates it without checking. */
+    shape?: SettingsShape;
 };
+
+/** An array, or an object holding each of `keys` as an object. */
+export type SettingsShape = { kind: 'array' } | { kind: 'object'; keys?: readonly string[] };
 
 const TYPES: Record<SettingsGetter, SettingsValueType> = {
     getBool: 'boolean',
@@ -435,6 +440,44 @@ export const SETTINGS_KEYS: readonly SettingsKeyRow[] = [
         }
     )
 ];
+
+const ARRAY: SettingsShape = { kind: 'array' };
+
+/**
+ * The shape of each JSON value upstream uses without checking, by key: a
+ * client writing `{}` where an array belongs would make the server's
+ * `getFriendsSortFunction` throw, and `[]` for the feed filters would make
+ * `playFilteredNoty` throw for every notification. `VRCX_trayDotRules` has
+ * none: `normalizeTrayDotRules` takes anything.
+ */
+const SHAPES: Readonly<Record<string, SettingsShape>> = {
+    VRCX_localFavoriteFriendsGroups: ARRAY,
+    VRCX_autoStateChangeInstanceTypes: ARRAY,
+    VRCX_autoStateChangeGroups: ARRAY,
+    VRCX_autoAcceptInviteGroups: ARRAY,
+    VRCX_autoAcceptInviteStatuses: ARRAY,
+    VRCX_tablePageSizes: ARRAY,
+    VRCX_sidebarSortMethods: ARRAY,
+    VRCX_sidebarFavoriteGroups: ARRAY,
+    VRCX_sidebarFavoriteGroupOrder: ARRAY,
+    VRCX_photonEventTypeOverlayFilter: ARRAY,
+    VRCX_photonEventTypeFilter: ARRAY,
+    VRCX_avatarRemoteDatabaseProviderList: ARRAY,
+    VRCX_chatboxBlacklist: ARRAY,
+    VRCX_trustColor: { kind: 'object' },
+    VRCX_chatboxUserBlacklist: { kind: 'object' },
+    sharedFeedFilters: { kind: 'object', keys: ['noty', 'wrist'] }
+};
+
+for (const entry of SETTINGS_KEYS) {
+    const shape = SHAPES[entry.key];
+    if (shape !== undefined) {
+        entry.shape = shape;
+    }
+}
+
+/** JSON rows with no shape, because upstream normalises whatever it reads. */
+export const SETTINGS_SHAPELESS_JSON: readonly string[] = ['VRCX_trayDotRules'];
 
 /**
  * Stored config keys that are not settings to apply from outside, and why. A

@@ -454,11 +454,16 @@ describe('config versions over RPC', () => {
         ['setBool', 'VRCX_navPanelWidth', true],
         ['setString', 'VRCX_hideNicknames', 'yes'],
         ['setInt', 'VRCX_profileBackgroundOpacity', Number.NaN],
-        ['setString', 'VRCX_sidebarSortMethods', '[not json']
+        ['setString', 'VRCX_sidebarSortMethods', '[not json'],
+        // Valid JSON of the wrong shape: upstream indexes or iterates these without checking.
+        ['setString', 'VRCX_sidebarSortMethods', '{}'],
+        ['setString', 'sharedFeedFilters', '[]'],
+        ['setString', 'sharedFeedFilters', '{"noty":{}}'],
+        ['setString', 'VRCX_chatboxUserBlacklist', 'null']
     ])('refuses %s of %s with a value of the wrong type, storing nothing', async (method, key, value) => {
         const reply = await call(method, [key, value]);
         expect(reply.ok).toBe(false);
-        expect(reply.error).toMatch(/must be an? (integer|boolean|number|json)/);
+        expect(reply.error).toMatch(/must be an? (integer|boolean|number|json|JSON array|JSON object)/);
         expect(await handle.configRepository.getString(key)).toBeNull();
     });
 
@@ -468,8 +473,14 @@ describe('config versions over RPC', () => {
         ['setBool', 'VRCX_hideNicknames', false],
         ['setString', 'VRCX_desktopToast', 'Always'],
         ['setString', 'VRCX_overlayHand', '1'],
-        ['setString', 'VRCX_notASetting', 'anything']
+        ['setString', 'VRCX_notASetting', 'anything'],
+        ['setString', 'VRCX_sidebarSortMethods', '["Sort by Status"]'],
+        ['setString', 'sharedFeedFilters', '{"noty":{},"wrist":{},"alarm":{}}'],
+        ['setString', 'VRCX_chatboxUserBlacklist', ''],
+        ['setString', 'VRCX_trayDotRules', '[]']
     ])('accepts %s of %s with a value its getter reads', async (method, key, value) => {
-        expect((await call(method, [key, value])).ok).toBe(true);
+        // Based on the version it read, as a whole-value key's write must be.
+        const { version } = (await call('getString', [key, null])).result;
+        expect((await call(method, [key, value], version)).ok).toBe(true);
     });
 });

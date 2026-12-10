@@ -13,7 +13,11 @@
  *   redacted and written by merging (`saved-credentials.ts`).
  */
 import * as access from '../../shared/protocol/access.ts';
-import { SETTINGS_KEYS_BY_KEY, type SettingsValueType } from '../../shared/protocol/settings-keys.ts';
+import {
+    SETTINGS_KEYS_BY_KEY,
+    type SettingsShape,
+    type SettingsValueType
+} from '../../shared/protocol/settings-keys.ts';
 import { storedFormOf } from './config-stored-form.ts';
 import { log } from './log.ts';
 import { findStoredLogin, redactSavedCredentials } from './saved-credentials.ts';
@@ -334,10 +338,29 @@ export function checkConfigValue(method: string, key: unknown, value: unknown): 
     }
     const row = SETTINGS_KEYS_BY_KEY.get(normalizeConfigKey(key));
     const stored = row === undefined ? null : storedFormOf(method, value);
-    if (row !== undefined && stored !== null && !storedHasType(stored, row.type)) {
+    if (row === undefined || stored === null) {
+        return null;
+    }
+    if (!storedHasType(stored, row.type)) {
         return `Config value for ${row.key} must be ${row.type === 'integer' ? 'an' : 'a'} ${row.type}`;
     }
+    if (row.shape !== undefined && !(row.type === 'string' && stored === '') && !hasShape(stored, row.shape)) {
+        const keys = row.shape.kind === 'object' && row.shape.keys ? ` with ${row.shape.keys.join(' and ')}` : '';
+        return `Config value for ${row.key} must be a JSON ${row.shape.kind}${keys}`;
+    }
     return null;
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+    typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** Whether a stored JSON string is the array or object (with its keys) upstream uses it as. */
+function hasShape(stored: string, shape: SettingsShape): boolean {
+    const value = parsedJson(stored);
+    if (shape.kind === 'array') {
+        return Array.isArray(value);
+    }
+    return isObject(value) && (shape.keys ?? []).every((key) => isObject(value[key]));
 }
 
 /** The error a client gets for a refused write. */
