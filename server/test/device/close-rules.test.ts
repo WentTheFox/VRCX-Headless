@@ -3,7 +3,7 @@
  * only on evidence of play ending or moving elsewhere, and a world change
  * while the device is cut off closes nothing.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CloseRules, presenceOf, sessionCloseMinutes, type AccountPresence } from '../../src/device/close-rules.ts';
 import { DETACH_AFTER_MS } from '../../src/device/session.ts';
@@ -17,16 +17,22 @@ describe('close rules', () => {
     let now: number;
     let presence: AccountPresence | null;
     let rules: CloseRules;
+    /** How many times the rules have read the account's presence: once at the start of each check. */
+    let presenceRead: number;
 
     beforeEach(async () => {
         now = Date.UTC(2026, 11, 10, 12, 0, 0);
         presence = { offline: false, platform: 'standalonewindows' };
+        presenceRead = 0;
         scratch = await scratchChannel({ now: () => now, sessionMinor: '1.0' });
         rules = new CloseRules({
             registry: scratch.channel.registry,
             sessions: scratch.channel.sessions,
             close: (id, close, stillApplies) => scratch.channel.closeSession(id, close, stillApplies),
-            presence: () => presence,
+            presence: () => {
+                presenceRead++;
+                return presence;
+            },
             now: () => now,
             closeAfterMs: N
         });
@@ -127,13 +133,26 @@ describe('close rules', () => {
         expect(holder()).not.toBeNull();
     });
 
+    // The close waits for the device's turn, and a batch already queued there is contact: by the time the close runs
+    // the rule no longer holds. Passing proves the rules' own re-check at the turn, not a predicate the test supplies.
     it('does not close a session whose device came back before its turn', async () => {
         const device = await playing();
         now += DETACH_AFTER_MS;
         presence = { offline: true, platform: null };
-        const closes = scratch.channel.closeSession(device.deviceId, { why: 'x', at: '' }, () => false);
-        expect(await closes).toBe(false);
+        // Something else holds the device's turn; the device's keep-alive batch waits behind it, its contact unrecorded.
+        const turn = Promise.withResolvers<void>();
+        const held = scratch.channel.inTurn(device.deviceId, () => turn.promise);
+        const keepAlive = scratch.channel.events(batch(device, 2, [], { gameRunning: true }));
+        // The rule holds when checked: the session is detached and the account offline. Its close queues behind both.
+        expect(scratch.channel.sessions.stateOf(scratch.channel.registry.get(device.deviceId))).toBe('detached');
+        const checked = rules.check();
+        await vi.waitFor(() => expect(presenceRead).toBeGreaterThan(0));
+        turn.resolve();
+        await held;
+        expect((await keepAlive).body).toEqual({ acked: 1 });
+        expect(await checked).toEqual([]);
         expect(holder()).toBe(device.deviceId);
+        expect(scratch.channel.sessions.stateOf(scratch.channel.registry.get(device.deviceId))).toBe('running');
     });
 
     it('reads the account’s presence from upstream’s current user', () => {
