@@ -306,7 +306,8 @@ export function createResync({
             if ((message.t === 'vrc' || message.t === 'observed') && message.seq <= reloadSeq) {
                 continue;
             }
-            // Settings are unversioned (version 0) until the server versions them: all are applied, in order.
+            // Delivered whatever their `seq`: the config cache replaces an entry only with one at the same or a newer
+            // version, so a setting the reload already read is not set back.
             deliver(message);
         }
     }

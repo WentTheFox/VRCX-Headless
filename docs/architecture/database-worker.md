@@ -4,7 +4,7 @@ How the server runs SQLite off its event loop, and the rules that keep statement
 
 ## Why a worker
 
-`node:sqlite` is synchronous and Node has no asynchronous API for it, so a statement on the main thread holds the thread that also serves the pipeline, the timers and every client. One slow statement (a large read, a `VACUUM`, a checkpoint) used to delay everything behind it. A `worker_threads` worker is the way to get the SQL off the loop with the driver Node ships.
+`node:sqlite` is synchronous and Node has no asynchronous API for it, so a statement on the main thread holds the thread that also serves the pipeline, the timers and every client. On the main thread, one slow statement (a large read, a `VACUUM`, a checkpoint) would delay everything behind it. A `worker_threads` worker is the way to get the SQL off the loop with the driver Node ships.
 
 The long-running commands (`serve`, `pipeline`) and `login` open the database on the writer worker. Upstream's data layer is unchanged: `src/services/sqlite.js`, the only caller of `window.SQLite`, already awaits every call, so `window.SQLite` can be a gateway whose methods return promises.
 
@@ -16,7 +16,7 @@ fork modules ────────┼─> window.SQLite = Gateway ──(one 
 lock heartbeat worker ──(fence flag, shared memory)──────────────────────────────────^
 ```
 
-Why it came before the channels that rely on it: [0006](../decisions/0006-database-worker-first.md).
+The decision to build it first, before the channels that rely on it: [0006](../decisions/0006-database-worker-first.md).
 
 ## The parts
 
@@ -60,7 +60,7 @@ The write lock is outside the folder: `server/src/lock.ts` and `server/src/lock-
 
 Every command but `check-update` first checks that the SQLite bundled with Node is 3.51.3 or later (`sqlite-version.ts`) and refuses to start otherwise: older releases can corrupt a WAL database when two connections write and checkpoint at once, and a short command beside a running `serve` is always a second connection to the file.
 
-Short commands keep a direct connection because a worker would only add start-up time to a handful of statements. They rely on SQLite's own locking and `busy_timeout=5000`. Note that every writable open, direct or not, installs the commit gate and creates the fork tables `openDatabase` owns (`config_version`, the device tables), so even `info` may issue `CREATE TABLE IF NOT EXISTS`.
+Short commands keep a direct connection because a worker would only add start-up time to a handful of statements. They rely on SQLite's own locking and `busy_timeout=5000`. Note that every writable open, direct or not, installs the commit gate and creates the fork tables `openDatabase` owns (`config_version`, the device tables, `discord_ids`), so even `info` may issue `CREATE TABLE IF NOT EXISTS`. `migrate`, `reset-activity-cache` and `dedupe-group-changes` open the database before they check the lock, so those statements reach a database a running `serve` holds even when the command then refuses.
 
 `login` uses the worker so that it runs upstream's sign-in exactly as `serve` does, but writes beside a running server under SQLite's locking alone. Before closing it calls `settleWrites`, which waits until the gateway has been idle for 100 ms (at most 5 s): upstream saves the credentials after a read it does not await, and closing stops accepting statements at once.
 
@@ -86,7 +86,7 @@ Ownership and settled statements both need to know which statements belong to wh
 
 - **Every method of the `database` facade** gets a scope of its own (`scopeDatabaseCalls`, installed outermost in `openDatabase`, so the fork's wrappers run inside the call). A facade call made inside another shares its scope. `begin` and `commit` run with no scope; upstream never calls them and a client may not.
 - **A scope closes when its call settles.** A statement that still carries a closed scope (from a timer or a promise the call left behind) is a separate caller: it owns nothing and nothing waits for it.
-- **Work that must not count as the caller's** leaves the scope through `runAsSeparateCaller`: the `seen_avatars` and `entity_cache` backfills that `initUserTables` starts, the checkpoints, device-table pruning, cookie saves, and the server's application of a client's REST answer (`server/src/ingest/rest-observer.ts`).
+- **Work that must not count as the caller's** leaves the scope through `runAsSeparateCaller`: the `seen_avatars` and `entity_cache` backfills that `initUserTables` starts, the checkpoints, device-table pruning, cookie saves, the per-response cache records (`public_user_cache`, `entity_cache`, `discord_ids`, from `server/src/shims/webapi.ts`), and the server's application of a client's REST answer (`server/src/ingest/rest-observer.ts`).
 - **Each RPC call** runs in a scope of its own (`settle` in `server/src/rpc.ts`), whatever its target. **Each device line** runs in one too (`runInDevice` in `server/src/ingest/device-ingest.ts`).
 
 A scope tracks the statements issued while it is open that have not settled, and the first to fail in issue order (`Scope.track`, `settled`). A statement leaves the set when it settles, so a long-lived scope (a backfill's batch loop) does not grow.
@@ -124,10 +124,10 @@ Tests: `server/test/db/settled.test.ts`.
 
 A client's write runs in one transaction of its own, so it is stored whole or not at all, together with the rows recorded beside it:
 
-- **Database writes.** `isWrappedUserWrite` (`user-writes.ts`): every method the database manifest (`shared/protocol/db-manifest.ts`) classes `user`, except `vacuum` and `optimize` (SQLite refuses `VACUUM` inside a transaction) and the methods `server/src/feed-dedup.ts` wraps (`FEED_DEDUP_METHODS`: it hands one caller's in-flight write to another, who would be told of a row a rolled-back transaction never stored). The request record (`rpc_request`) joins the transaction through `beforeCommit`.
+- **Database writes.** `isWrappedUserWrite` (`user-writes.ts`): every method the database manifest (`shared/protocol/db-manifest.ts`) classes `user`. `vacuum` and `optimize` are `maintenance`, never wrapped (SQLite refuses `VACUUM` inside a transaction), and none of the methods `server/src/feed-dedup.ts` wraps is `user` (it hands one caller's in-flight write to another, who would be told of a row a rolled-back transaction never stored); `NEVER_WRAPPED` keeps all of these out should one be reclassed. The request record (`rpc_request`) joins the transaction through `beforeCommit`.
 - **Config writes.** A client's config write runs with its `staleBase` check, the new value, the key's raised version (`config_version`) and its request record in one transaction (`server/src/rpc.ts`, `server/src/db/config-versions.ts`). On the worker, a config write from the server's own stores that changes a stored value opens a transaction of its own for the value and version; one that changes nothing opens none.
 
-Writes the gateway does not wrap, and requests to VRChat, are recorded in two steps instead (`pending`, then `done`); a repeat that finds `pending` with nothing running is told the outcome is unknown. [sync-channel.md](sync-channel.md) describes the request record.
+Writes the gateway does not wrap, and requests to VRChat other than `GET`, are recorded in two steps instead (`pending`, then `done`); a repeat that finds `pending` with nothing running is told the outcome is unknown. [sync-channel.md](sync-channel.md) describes the request record.
 
 `Gateway.runInTransaction(scope, fn, { beforeCommit })` opens a `BEGIN IMMEDIATE`, so the write lock is taken at once and `SQLITE_BUSY` can only happen there, before anything has run. It commits once `fn` has resolved and every statement the scope issued has settled without error, and rolls back otherwise. The scope owns the transaction like any other, the stall rule included. Once the call has failed, its scope's later statements are refused, so a method still running in a `Promise.all` cannot write outside any transaction. A direct connection runs these calls as they are: only the gateway can keep other callers out.
 
@@ -141,7 +141,7 @@ Rationale and the test that showed upstream's transactions behave the same as sa
 
 ### After commit
 
-A write's messages to clients must not leave before its transaction commits. `Gateway.afterCommit(fn)`: inside a call's own transaction, `fn` is queued and run, in order, after the reply to its `COMMIT`, and dropped on any rollback (an error, a failed `beforeCommit` or `COMMIT`, the stall rule). A savepoint's `ROLLBACK TO` leaves it queued, since the call goes on. Outside one, `fn` runs once the statements the scope has issued so far have settled, and is dropped if one failed. A callback that throws is logged, never the caller's failure: what it announces is already stored. The commit gate and the config versions publish through it ([commit-gate.md](commit-gate.md)).
+A write's messages to clients must not leave before its transaction commits. `Gateway.afterCommit(fn)`: inside a call's own transaction, `fn` is queued and run, in order, after the reply to its `COMMIT`, and dropped on any rollback (an error, a failed `beforeCommit` or `COMMIT`, the stall rule). A savepoint's `ROLLBACK TO` leaves it queued, since the call goes on. Outside one, `fn` runs once the statements the scope has issued so far have settled, and is dropped if one failed; with no call scope at all it runs at once. A callback that throws is logged, never the caller's failure: what it announces is already stored. The commit gate and the config versions publish through it ([commit-gate.md](commit-gate.md)).
 
 ## The fence and the write lock
 
@@ -161,7 +161,7 @@ Tests: `server/test/lock.test.ts`, `server/test/db/writer-worker.test.ts`, `serv
 
 Every connection opens with `locking_mode=NORMAL`, `busy_timeout=5000`, `journal_mode=WAL` (writable only) and `synchronous=FULL` (`openConnection` in `driver.ts`). `FULL` is the default of the SQLite Node bundles, but it is set explicitly: under WAL, `NORMAL` can lose the last commits in a power loss, and an acknowledged write must survive one (`server/test/sqlite-shim.test.ts` reads it back). The writer adds `journal_size_limit` of 64 MiB, so the log file does not stay at its largest size since the last restart.
 
-SQLite's own `wal_autocheckpoint` (1,000 pages) runs inside the writer after a commit that grows the log past it. For a quiet server, `serve` also checkpoints on timers (`maintenance.ts`):
+SQLite's own `wal_autocheckpoint` (SQLite's default of 1,000 pages; the fork does not set it) runs inside the writer after a commit that grows the log past it. For a quiet server, `serve` also checkpoints on timers (`maintenance.ts`):
 
 | Checkpoint | Every     | Rules                                                                                                                                                      |
 | ---------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -170,7 +170,7 @@ SQLite's own `wal_autocheckpoint` (1,000 pages) runs inside the writer after a c
 
 Both run in the background lane as separate callers, under the gateway's rules, one at a time; they stop when the gateway stops accepting.
 
-There is no `PRAGMA optimize` timer of the fork's: upstream's update loop runs `database.optimize()` daily, and on the server it reaches the worker like any statement. A client's `vacuum` or `optimize` is a `maintenance` method and runs in the worker too, so it no longer freezes the server; neither is ever wrapped in a transaction.
+There is no `PRAGMA optimize` timer of the fork's: upstream's update loop runs `database.optimize()` daily, and on the server it reaches the worker like any statement. A client's `vacuum` or `optimize` is a `maintenance` method and runs in the worker too, so it does not freeze the server; neither is ever wrapped in a transaction.
 
 ## Shutdown
 
@@ -185,13 +185,13 @@ There is no `PRAGMA optimize` timer of the fork's: upstream's update loop runs `
 
 A start-up that fails after the database opened goes through `closeAfterFailedStart`: what is queued is written and the worker closed before the lock is released.
 
-A `SIGKILL` during a long statement (Docker sends one 10 s after `SIGTERM`) is covered by SQLite's own recovery: a `VACUUM` is one transaction and an interrupted checkpoint leaves the log to be replayed. The lock file is left behind and taken over by the stale-lock rules: at once when the pid check can tell the old process is gone, otherwise after 60 s.
+A `SIGKILL` during a long statement (Docker sends one 10 s after `SIGTERM` by default; nothing in the repository changes it) is covered by SQLite's own recovery: a `VACUUM` is one transaction and an interrupted checkpoint leaves the log to be replayed. The lock file is left behind and taken over by the stale-lock rules: at once when the pid check can tell the old process is gone, otherwise after 60 s.
 
 Tests: `server/test/db/shutdown.test.ts`, `server/test/db/worker-mode.test.ts`, `server/test/backfill-shutdown.test.ts`.
 
 ## Fork-owned tables
 
-The server creates these itself, as `WebApi.cs` created `cookies`: upstream's migrations know nothing of them, and an older server ignores them. All are `CREATE TABLE IF NOT EXISTS`, run at every start.
+The server creates these itself, as `WebApi.cs` created `cookies`: upstream's migrations know nothing of them, and an older server ignores them. All are `CREATE TABLE IF NOT EXISTS`, run when their owner first needs them: `config_version`, the device tables and `discord_ids` at every writable open (`openDatabase`); `seen_avatars`, `seen_avatars_meta` and `entity_cache_meta` at sign-in (`initUserTables` and the backfills it starts); `entity_cache` and `public_user_cache` on first use; `rpc_request` and `revoked_session` when `serve` builds its HTTP server; `cookies` when the WebApi shim starts.
 
 | Table                                                 | Created by                                                 | Holds                                                                                                                                                                                                                                                  |
 | ----------------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -211,7 +211,7 @@ A new fork table goes beside these: create it from the module that owns it throu
 
 ## What stays on the main thread
 
-The worker takes the SQL off the main thread, not everything: the structured-clone copy of each reply's rows, upstream's per-row callbacks in `src/services/sqlite.js`, and the RPC codec and JSON encoding of each reply to a client all still run there. A large client read therefore still costs main-thread time in proportion to its rows. The row limits a client can ask for are clamped to what upstream's settings allow (`limitDbArguments` in `server/src/http/rpc-db-policy.ts`), which bounds the worst case. A second, read-only worker that would run whole reads off the thread was considered and is not built.
+The worker takes the SQL off the main thread, not everything: the structured-clone copy of each reply's rows, upstream's per-row callbacks in `src/services/sqlite.js`, and the RPC codec and JSON encoding of each reply to a client all still run there. A large client read therefore still costs main-thread time in proportion to its rows. The row limits a client can ask for are clamped to what upstream's settings allow (`limitDbArguments` in `server/src/http/rpc-db-policy.ts`), which bounds the worst case. There is no second, read-only worker to run whole reads off the thread.
 
 ## Figures
 

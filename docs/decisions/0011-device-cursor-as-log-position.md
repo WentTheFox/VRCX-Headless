@@ -8,7 +8,7 @@ decision-makers: owner
 
 ## Context and Problem Statement
 
-The desktop reader forwards VRChat log lines to the server and, after a restart, an outbox overflow or a `restart` answer, replays the log from the last line the server has ([device channel](../architecture/device-channel.md), "Replay from the cursor"). The spec's cursor is a time plus line hashes, because LogWatcher can only start from a time (`SetDateTill`). That leaves two limits ([device channel](../architecture/device-channel.md)):
+The desktop reader forwards VRChat log lines to the server and, after a restart, an outbox overflow or a `restart` answer, replays the log from the last line the server has ([device channel](../architecture/device-channel.md#reader), "Replay into a new stream"). The spec's cursor is a time plus line hashes, because LogWatcher can only start from a time (`SetDateTill`). That leaves two limits ([device channel](../architecture/device-channel.md)):
 
 - **The repeated hour.** When summer time ends the log's local times repeat for an hour, so a line after the change can sort before the cursor, and two lines can share a second and a hash.
 - **Parse context.** LogWatcher skips the lines before the cursor without parsing them, so a line after it can come out differently: a `location` item takes its world name from the `Entering Room` line before it, and gets none if that line was before the cursor.

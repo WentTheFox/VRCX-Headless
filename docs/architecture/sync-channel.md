@@ -80,7 +80,7 @@ sequenceDiagram
 
 The protocol check runs before the readiness check, so a mismatched client learns it must update even while the server is signing in. The readiness rule keeps a client from connecting before the server has built the friend log and applied the friend order: a client that connected first would run those one-shot initialisers itself. While the server is still opening its database, the upgrade's socket is paused and handled once it is open, as every other request is held (`server/src/http-server.ts`).
 
-A client that signs the server's cookie jar in (a proxied `GET auth/user` that succeeds while the server is signed out) is not left waiting for the restore loop's next try: `onClientSignedIn` in `server/src/shims/webapi.ts` calls `restoreNow` (`server/src/session.ts`), which tries once at once and restarts the loop's delays.
+A client that signs the server's cookie jar in (a proxied `GET auth/user` that succeeds while the server is signed out) is not left waiting for the restore loop's next try: the WebApi shim's `onClientSignedIn` listeners (`server/src/shims/webapi.ts`) run, and `server/src/cli.ts` registers `restoreNow` (`server/src/session.ts`) as one, which tries once at once and restarts the loop's delays.
 
 A connection with the same client id as an open one replaces it: the older is closed with 4004. A client id is a random UUID per page load (`client-web/shims/rpc-client.ts`, `client-desktop/shims/agent-rpc.ts`).
 
@@ -189,13 +189,13 @@ The link makes every RPC (`shared/link/rpc.ts`); the server answers through `ser
 
 ### On the client
 
-| Rule                | Value                                                                                                      |
-| ------------------- | ---------------------------------------------------------------------------------------------------------- |
-| Request id          | a random UUID per call in `X-Vrcx-Request`, kept across its retries; the client id goes in `X-Vrcx-Client` |
-| Timeout per attempt | 30 s; none for the database `maintenance` methods                                                          |
-| Retried on          | a network error, a timeout, a 5xx                                                                          |
-| Retry window        | 60 s from the first attempt; back-off 0.5 s doubling to 5 s                                                |
-| Not retried         | other replies, and every reply `code`                                                                      |
+| Rule                | Value                                                                                                             |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Request id          | a random UUID per call in `X-Vrcx-Request`, kept across its retries; the client id goes in `X-Vrcx-Client`        |
+| Timeout per attempt | 30 s; none for the database `maintenance` methods                                                                 |
+| Retried on          | a network error, a timeout, a 5xx                                                                                 |
+| Retry window        | 60 s from the first attempt; back-off 0.5 s doubling to 5 s                                                       |
+| Not retried         | other replies, and a reply `code` on any reply under 500 (a 5xx with a `code`, `notStarted` included, is retried) |
 
 A call is a write unless `isReadCall` says it only reads, by the same classing the server uses. When the window ends:
 

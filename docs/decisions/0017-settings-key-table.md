@@ -8,9 +8,9 @@ decision-makers: owner
 
 ## Context and Problem Statement
 
-Settings stores cannot be re-read: their initialisers are private. Every setter assigns a ref and then writes one config key, and that write already reaches the server over the `config` RPC. The design of [commit gate](../architecture/commit-gate.md) applies a setting on the server from the config write it has just committed, through a fork-owned table that maps each key to the store fields its initialiser assigns, with the setter's side effect.
+Settings stores cannot be re-read: their initialisers are private. Every setter assigns a ref and then writes one config key, and that write already reaches the server over the `config` RPC. The design of [commit gate](../architecture/commit-gate.md#settings) applies a setting on the server from the config write it has just committed, through a fork-owned table that maps each key to the store fields its initialiser assigns, with the setter's side effect.
 
-Does that table apply settings on the server without side effects: no config write at a client's start-up beyond upstream's own init-time writes, the database and the server's store fields equal under concurrent changes, a key feeding several fields updating all of them, runtime fields never sent, the cache-clear schedule following its key, and every watcher on a settings field decided? This is spike SP2 ([testing](../architecture/testing.md), criteria in [commit gate](../architecture/commit-gate.md)).
+Does that table apply settings on the server without side effects: no config write at a client's start-up beyond upstream's own init-time writes, the database and the server's store fields equal under concurrent changes, a key feeding several fields updating all of them, runtime fields never sent, the cache-clear schedule following its key, and every watcher on a settings field decided? This is spike SP2 (its criteria in the spec's testing plan and commit gate).
 
 ## Considered Options
 

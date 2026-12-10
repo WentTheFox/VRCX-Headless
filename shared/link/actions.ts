@@ -13,7 +13,7 @@ import type {
     RowType
 } from '../protocol/messages.ts';
 
-export type LinkState = 'connecting' | 'connected' | 'reconnecting' | 'resyncing' | 'versionMismatch' | 'stopped';
+export type LinkState = 'connecting' | 'connected' | 'reconnecting' | 'versionMismatch' | 'stopped';
 
 export type ToastLevel = 'info' | 'success' | 'warning' | 'error';
 
