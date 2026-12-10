@@ -125,12 +125,18 @@ export function createDeviceReader(options: ReaderOptions) {
     let starting: Promise<void> | null = null;
     let started = false;
     const { promise: startedSignal, resolve: resolveStarted } = Promise.withResolvers<void>();
-    /** Where LogWatcher was started from, in ms. */
-    let startedFrom = Number.NEGATIVE_INFINITY;
-    /** Started without the server: its first answer may show a gap. */
-    let offlineStart = false;
+    /**
+     * Started without the server: the time before which the server may lack
+     * lines, until a reconcile has stored them. Kept with the cursor, so a
+     * close or a crash before then still reconciles at the next start.
+     */
+    let gapBound: number | null = null;
     /** The first pass's lines, kept for upstream's start-up `Get()`. */
     let startBuffer: string[][] = [];
+    /** The date upstream asked its start-up read from: it already has every line at or before it. */
+    let upstreamSince = Number.NEGATIVE_INFINITY;
+    /** Upstream's start-up drain found nothing because the log could not be started; later first passes go live. */
+    let upstreamGaveUp = false;
     /** Live lines for upstream, as JSON strings. */
     let liveBuffer: string[] = [];
 
@@ -163,7 +169,8 @@ export function createDeviceReader(options: ReaderOptions) {
             }
             const key = JSON.stringify(item);
             const time = lineTime(item[1]);
-            if (covers(mark, time, key)) {
+            // A gap still to reconcile is stored ahead of what is waiting, not after it.
+            if (covers(mark, time, key) || (gapBound !== null && time <= gapBound && isForwardedType(item[2]))) {
                 continue;
             }
             if (advance(mark, time, key)) {
@@ -186,14 +193,28 @@ export function createDeviceReader(options: ReaderOptions) {
         }
     }
 
+    /** A first pass's lines, for upstream: its start-up drain, or the live lines once that drain has been. */
+    function forUpstream(items: string[][]) {
+        if (upstreamGaveUp) {
+            liveBuffer = keepFor(
+                liveBuffer,
+                items.filter((item) => isItem(item) && newerThanUpstream(item)).map((item) => JSON.stringify(item)),
+                LIVE_BUFFER_MAX
+            );
+        } else {
+            startBuffer = keepFor(startBuffer, items, START_BUFFER_MAX);
+        }
+    }
+
+    const newerThanUpstream = (item: string[]) => !(lineTime(item[1]) <= upstreamSince);
+
     /** Starts LogWatcher at a time and reads its first pass. */
     async function startAt(from: number) {
-        startedFrom = from;
         await native.SetDateTill(secondBefore(from));
         await sleep(passWaitMs);
         const items = await drainGet();
         await takeNew(items, true);
-        startBuffer = keepFor(startBuffer, items, START_BUFFER_MAX);
+        forUpstream(items);
     }
 
     function markStarted() {
@@ -201,14 +222,20 @@ export function createDeviceReader(options: ReaderOptions) {
         resolveStarted();
     }
 
-    async function startOnline(cursor: string) {
-        await locked(() => startAt(Date.parse(cursor)));
-        markStarted();
+    /** Upstream's calls must not wait on a start that failed; the next `hello` tries again. */
+    function startFailed(err: unknown) {
+        starting = null;
+        log('device reader: the game log could not be started', err);
+        resolveStarted();
     }
 
     async function startOffline() {
-        offlineStart = true;
         const from = Number.isFinite(mark.at) ? mark.at : now().getTime();
+        const oldest = outbox.oldestLogEvent();
+        const oldestAt = oldest?.kind === 'log' ? lineTime(oldest.item[1]) : Number.POSITIVE_INFINITY;
+        // Stored before anything is read: from here until a reconcile, the server may lack lines before it.
+        gapBound = Math.min(from, oldestAt, gapBound ?? Number.POSITIVE_INFINITY);
+        await saveCursor(true);
         log(`device reader: server not reached, reading the game log from ${new Date(from).toISOString()}`);
         await locked(() => startAt(from));
         markStarted();
@@ -231,8 +258,6 @@ export function createDeviceReader(options: ReaderOptions) {
             }
             if (started) {
                 liveBuffer = keepFor(liveBuffer, [key], LIVE_BUFFER_MAX);
-            } else {
-                startBuffer = keepFor(startBuffer, [item], START_BUFFER_MAX);
             }
         }
     }
@@ -242,13 +267,15 @@ export function createDeviceReader(options: ReaderOptions) {
      * every log file written since, whether or not it was sent before.
      */
     function replayFromCursor(cursor: string): Promise<{ newestAt: string | null }> {
-        return locked(async () => {
-            const from = Date.parse(cursor);
-            if (!started) {
-                startedFrom = from;
-            }
+        const replay = locked(async () => {
             let newest = Number.NEGATIVE_INFINITY;
-            for (const item of await rereadFrom(from)) {
+            const items = await rereadFrom(Date.parse(cursor));
+            if (!started) {
+                // A start: upstream's start-up drain gets the whole first pass, as it would from the native object.
+                startBuffer = [];
+                forUpstream(items);
+            }
+            for (const item of items) {
                 if (!isItem(item)) {
                     continue;
                 }
@@ -262,6 +289,13 @@ export function createDeviceReader(options: ReaderOptions) {
             }
             return { newestAt: Number.isFinite(newest) ? new Date(newest).toISOString() : null };
         });
+        // A replay that starts the log and fails must not leave upstream waiting.
+        return replay.catch((err) => {
+            if (!started) {
+                startFailed(err);
+            }
+            throw err;
+        });
     }
 
     /**
@@ -271,9 +305,10 @@ export function createDeviceReader(options: ReaderOptions) {
      */
     async function reconcile(context: HelloContext) {
         const cursor = Date.parse(context.reply.cursor);
-        const oldest = outbox.oldestLogEvent();
-        const bound = oldest?.kind === 'log' ? lineTime(oldest.item[1]) : startedFrom;
+        // The bound fixed at the offline start, not the outbox's oldest line now, which a stored gap would move.
+        const bound = gapBound;
         if (!(cursor < bound)) {
+            await clearGap();
             return;
         }
         log(`device reader: reading the game log the server lacks, from ${context.reply.cursor}`);
@@ -291,38 +326,60 @@ export function createDeviceReader(options: ReaderOptions) {
                 }
                 const key = JSON.stringify(item);
                 const time = lineTime(item[1]);
-                if (!covers(mark, time, key)) {
+                // Before the bound first: with no stored cursor, every line is newer than the mark.
+                if (time <= bound && isForwardedType(item[2])) {
+                    if (!stored.has(key)) {
+                        missing.push(item);
+                        passOnNewer(item, key, time);
+                    }
+                } else if (!covers(mark, time, key)) {
                     // Newer than anything read before: a live line the first pass kept from the queue.
                     passOnNewer(item, key, time);
                     // oxlint-disable-next-line eslint/no-await-in-loop -- lines are stored in the order they were read
                     await copy(item, true);
-                } else if (isForwardedType(item[2]) && !stored.has(key) && time <= bound) {
-                    missing.push(item);
                 }
             }
             return missing;
         });
+        // Every part of the gap is stored before the bound is forgotten.
         await context.insertAhead(gap.map((item) => ({ kind: 'log', replay: true, item })));
+        await clearGap();
+    }
+
+    async function clearGap() {
+        if (gapBound !== null) {
+            gapBound = null;
+            await saveCursor(true);
+        }
     }
 
     async function afterHello(context: HelloContext) {
-        if (starting === null) {
-            starting = context.replayed ? Promise.resolve() : startOnline(context.reply.cursor);
-            await starting;
-            markStarted();
-            return;
-        }
+        // An offline start still reading finishes first; one that failed has cleared `starting`.
         await starting;
-        if (offlineStart) {
-            offlineStart = false;
+        if (!started) {
             if (!context.replayed) {
-                await reconcile(context);
+                starting = locked(() => startAt(Date.parse(context.reply.cursor)));
+                try {
+                    await starting;
+                } catch (err) {
+                    startFailed(err);
+                    throw err;
+                }
             }
+            markStarted();
+        }
+        if (context.replayed) {
+            // The replay read everything from the server's cursor: no gap is left.
+            await clearGap();
+        } else if (gapBound !== null) {
+            await reconcile(context);
         }
     }
 
     function onHelloFailed() {
-        starting ??= startOffline();
+        if (starting === null && !started) {
+            starting = startOffline().catch(startFailed);
+        }
     }
 
     async function readGameState(): Promise<GameState> {
@@ -332,32 +389,49 @@ export function createDeviceReader(options: ReaderOptions) {
         };
     }
 
-    async function loadMark() {
+    async function loadCursor() {
         try {
             const stored = JSON.parse(String((await storage.Get(CURSORS_KEY)) || '{}'))?.[outbox.key];
-            const at = typeof stored?.at === 'string' ? Date.parse(stored.at) : Number.NaN;
             // An outbox with no stream is new: what it once held is gone, so nothing counts as forwarded.
-            if (!Number.isNaN(at) && Array.isArray(stored.keys) && outbox.stream() !== null) {
+            if (outbox.stream() === null) {
+                return;
+            }
+            const at = typeof stored?.at === 'string' ? Date.parse(stored.at) : Number.NaN;
+            if (!Number.isNaN(at) && Array.isArray(stored.keys)) {
                 mark = { at, keys: new Set(stored.keys.filter((key: unknown) => typeof key === 'string')) };
             }
+            const bound = typeof stored?.gapBound === 'string' ? Date.parse(stored.gapBound) : Number.NaN;
+            gapBound = Number.isNaN(bound) ? null : bound;
         } catch {
             mark = emptyMark();
         }
     }
 
-    async function saveMark() {
-        if (markSaved || !Number.isFinite(mark.at)) {
-            return;
-        }
-        markSaved = true;
+    async function writeCursor() {
         let all: Record<string, unknown> = {};
         try {
             all = JSON.parse(String((await storage.Get(CURSORS_KEY)) || '{}')) ?? {};
         } catch {
             all = {};
         }
-        all[outbox.key] = { at: new Date(mark.at).toISOString(), keys: [...mark.keys] };
+        all[outbox.key] = {
+            at: Number.isFinite(mark.at) ? new Date(mark.at).toISOString() : null,
+            keys: [...mark.keys],
+            ...(gapBound === null ? {} : { gapBound: new Date(gapBound).toISOString() })
+        };
         await storage.Set(CURSORS_KEY, JSON.stringify(all));
+    }
+
+    // Writes one at a time, each reading the others' servers afresh.
+    let saving: Promise<unknown> = Promise.resolve();
+    function saveCursor(force = false): Promise<void> {
+        if (!force && markSaved) {
+            return saving.then(() => undefined);
+        }
+        markSaved = true;
+        const next = saving.then(writeCursor, writeCursor);
+        saving = next.catch(() => undefined);
+        return next;
     }
 
     /** The live queue: every line LogWatcher read after its first pass. */
@@ -396,7 +470,7 @@ export function createDeviceReader(options: ReaderOptions) {
         },
         /** Reads the stored cursor and the game state, so the first `hello` reports it. */
         async prepare() {
-            await loadMark();
+            await loadCursor();
             state = await readGameState();
         },
         // The sender's hooks.
@@ -424,19 +498,35 @@ export function createDeviceReader(options: ReaderOptions) {
             if (started) {
                 await locked(drainLive);
             }
-            await saveMark();
+            await saveCursor();
             return { ...state };
         },
 
         // `window.LogWatcher`, as upstream calls it.
-        /** Upstream's start date is replaced by the server's cursor; this resolves once the log is started. */
-        async SetDateTill(_date: string) {
+        /**
+         * The log starts from the server's cursor, not `date`; upstream's date
+         * only drops the start-up lines it already has. Resolves once the log
+         * is started, or its start has failed.
+         */
+        async SetDateTill(date: string) {
+            const since = lineTime(String(date));
+            if (!Number.isNaN(since)) {
+                upstreamSince = since;
+            }
             await startedSignal;
         },
         async Get(): Promise<string[][]> {
             await startedSignal;
-            if (startBuffer.length > 0) {
-                return startBuffer.splice(0, GET_BATCH);
+            if (!started) {
+                // Nothing read yet: upstream's drain ends, and the first pass reaches it as live lines.
+                upstreamGaveUp = true;
+                return [];
+            }
+            while (startBuffer.length > 0) {
+                const part = startBuffer.splice(0, GET_BATCH).filter(newerThanUpstream);
+                if (part.length > 0) {
+                    return part;
+                }
             }
             return locked(async () => {
                 const items = (await native.Get()) ?? [];

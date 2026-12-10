@@ -90,6 +90,8 @@ export type SenderOptions = {
     waitRetryMs?: number;
     backoffFirstMs?: number;
     backoffMaxMs?: number;
+    /** Events per record of a gap put ahead; smaller in tests. */
+    insertAheadChunk?: number;
     log?: (message: string, detail?: unknown) => void;
 };
 
@@ -134,6 +136,7 @@ export function createDeviceSender(options: SenderOptions): DeviceSender {
     const waitRetryMs = options.waitRetryMs ?? WAIT_RETRY_MS;
     const backoffFirstMs = options.backoffFirstMs ?? BACKOFF_FIRST_MS;
     const backoffMaxMs = options.backoffMaxMs ?? BACKOFF_MAX_MS;
+    const insertAheadChunk = options.insertAheadChunk ?? INSERT_AHEAD_CHUNK;
     const log = options.log ?? (() => undefined);
 
     /** Doubles from the first delay up to the cap; a server's `Retry-After` is followed, within the cap. */
@@ -343,16 +346,17 @@ export function createDeviceSender(options: SenderOptions): DeviceSender {
     }
 
     async function insertAhead(events: UnnumberedEvent[]) {
-        // Chunks follow one another: each goes after the one before and moves the unsent events up again.
-        for (let start = 0; start < events.length; start += INSERT_AHEAD_CHUNK) {
-            const chunk = events.slice(start, start + INSERT_AHEAD_CHUNK);
-            const after = lastN + start;
+        // One gap in several records: the outbox moves nothing until the last one is stored.
+        const gap = crypto.randomUUID();
+        for (let start = 0; start < events.length; start += insertAheadChunk) {
+            const chunk = events.slice(start, start + insertAheadChunk);
             const numbered: OutboxEntry[] = chunk.map((event, i) => ({
-                event: { ...event, n: after + 1 + i },
+                event: { ...event, n: lastN + 1 + start + i },
                 keep: false
             }));
-            // oxlint-disable-next-line eslint/no-await-in-loop -- each chunk is numbered after the last
-            await outbox.insertAhead(after, numbered);
+            const more = start + insertAheadChunk < events.length;
+            // oxlint-disable-next-line eslint/no-await-in-loop -- the parts are stored in order
+            await outbox.insertAhead(lastN, numbered, { gap, more });
         }
     }
 

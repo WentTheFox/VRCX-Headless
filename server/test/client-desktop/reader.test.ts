@@ -137,6 +137,7 @@ async function setup(
         files?: OutboxFiles;
         now?: number;
         caps?: { maxEvents?: number };
+        insertAheadChunk?: number;
     } = {}
 ) {
     const native = createFakeLogWatcher({ items: options.items });
@@ -175,6 +176,7 @@ async function setup(
         waitRetryMs: 20,
         backoffFirstMs: 5,
         backoffMaxMs: 20,
+        insertAheadChunk: options.insertAheadChunk,
         log: (m, d) => process.env.READER_DEBUG && console.log(m, d)
     });
     senders.push(sender);
@@ -435,6 +437,124 @@ describe('the device reader', () => {
             await reader.tick();
             expect(await reader.GetLogLines()).toEqual([]);
         });
+    });
+});
+
+/** Lines of the log the server lacks after an offline start, and the outbox holding its unsent events. */
+const GAP_LOG = [line(10), line(20), line(30)];
+
+/** The logged events of every stream, in the order the server processed them. */
+const logged = (server: ReturnType<typeof fakeServer>) =>
+    summary(server.all()).filter((name) => name !== 'state:initial');
+
+describe('a gap found after an offline start', () => {
+    async function offlineRun(storage: ReturnType<typeof memoryStorage>, files: OutboxFiles, extra = {}) {
+        const run = await setup({ items: GAP_LOG, storage, files, down: true, cursor: at(0), ...extra });
+        await run.reader.started();
+        run.setClock(BASE + 3_700_000);
+        run.game.running = true;
+        await run.reader.tick();
+        await run.sender.stop();
+        return run;
+    }
+
+    it('is still read when the app was closed before the server answered', async () => {
+        const storage = memoryStorage();
+        const files = memoryFiles();
+        await (await openOutbox(files)).useStream('stream-1');
+        await offlineRun(storage, files);
+
+        const next = await setup({ items: GAP_LOG, storage, files, cursor: at(0) });
+        await vi.waitFor(() => expect(logged(next.server)).toEqual(['p10', 'p20', 'p30', 'state:run']));
+        expect(next.server.all().map((event) => event.n)).toEqual([1, 2, 3, 4, 5]);
+        expect(JSON.parse(storage.values.get('VRCX_DeviceReaderCursors'))[KEY].gapBound).toBeUndefined();
+    });
+
+    it('is read whole when the app stopped between its parts', async () => {
+        const storage = memoryStorage();
+        const inner = memoryFiles();
+        await (await openOutbox(inner)).useStream('stream-1');
+        await offlineRun(storage, inner);
+
+        // The process dies once the first part of the gap is on disk.
+        let parts = 0;
+        const dying: OutboxFiles = {
+            ...inner,
+            append: async (key, records, durable) => {
+                if ((records[0] as { t: string }).t === 'g' && ++parts > 1) {
+                    throw new Error('the app stopped');
+                }
+                return inner.append(key, records, durable);
+            }
+        };
+        const crashed = await setup({ items: GAP_LOG, storage, files: dying, cursor: at(0), insertAheadChunk: 2 });
+        await vi.waitFor(() => expect(parts).toBeGreaterThan(1));
+        await crashed.sender.stop();
+        expect(crashed.server.all()).toEqual([]);
+
+        const next = await setup({ items: GAP_LOG, storage, files: inner, cursor: at(0), insertAheadChunk: 2 });
+        await vi.waitFor(() => expect(logged(next.server)).toEqual(['p10', 'p20', 'p30', 'state:run']));
+        expect(next.server.all().map((event) => event.n)).toEqual([1, 2, 3, 4, 5]);
+    });
+
+    it('is read again on the next hello when its reconcile throws', async () => {
+        const storage = memoryStorage();
+        const files = memoryFiles();
+        await (await openOutbox(files)).useStream('stream-1');
+        const run = await setup({ items: GAP_LOG, storage, files, down: true, cursor: at(0) });
+        await run.reader.started();
+        run.game.running = true;
+        await run.reader.tick();
+        const reset = run.native.Reset;
+        let failures = 1;
+        run.native.Reset = async () => {
+            if (failures-- > 0) {
+                throw new Error('LogWatcher is busy');
+            }
+            return reset();
+        };
+        run.server.down = false;
+        await vi.waitFor(() => expect(logged(run.server)).toEqual(['p10', 'p20', 'p30', 'state:run']));
+    });
+
+    it('goes ahead of the stored state events when nothing was forwarded before', async () => {
+        const { reader, game, server } = await setup({ items: GAP_LOG, down: true, cursor: at(0) });
+        await reader.started();
+        game.running = true;
+        await reader.tick();
+        server.down = false;
+        await vi.waitFor(() => expect(logged(server)).toEqual(['p10', 'p20', 'p30', 'state:run']));
+    });
+});
+
+describe('starting the log', () => {
+    it('tries again at the next hello when the start fails, and never leaves upstream waiting', async () => {
+        const { native, reader, server } = await setup({ items: [line(5)], cursor: at(0) });
+        const setDateTill = native.SetDateTill;
+        let failures = 1;
+        native.SetDateTill = async (date) => {
+            if (failures-- > 0) {
+                throw new Error('LogWatcher is not ready');
+            }
+            return setDateTill(date);
+        };
+        // Upstream gets an answer even before a start has worked, and its drain is answered too.
+        await reader.SetDateTill(at(0));
+        const fromGet = await reader.Get();
+        await vi.waitFor(() => expect(summary(server.all())).toEqual(['p5', 'state:initial']));
+        expect(failures).toBeLessThan(0);
+        // Whichever way it reaches upstream, the first pass does so once.
+        const live = await reader.GetLogLines();
+        expect([...fromGet.map((item) => JSON.stringify(item)), ...live]).toEqual([JSON.stringify(line(5))]);
+    });
+
+    it("hands upstream's start-up drain only the lines after its own date", async () => {
+        const { reader, server } = await setup({ items: [line(5), line(10), line(20)], cursor: at(0) });
+        await reader.SetDateTill(at(10));
+        expect(await reader.Get()).toEqual([line(20)]);
+        expect(await reader.Get()).toEqual([]);
+        // The server still gets every line after its own cursor.
+        await vi.waitFor(() => expect(logged(server)).toEqual(['p5', 'p10', 'p20']));
     });
 });
 
