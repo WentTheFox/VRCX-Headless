@@ -102,11 +102,14 @@ export async function processBatch(batch: DeviceBatchType, deps: BatchDeps): Pro
         return { status: 200, body: { acked: device.lastN } };
     }
     let waiting = false;
+    /** Whether the record has changes not saved yet: the contact, or an event that did not finish */
+    let unsaved = true;
     try {
         for (const event of batch.events) {
             if (event.n <= device.lastN) {
                 continue;
             }
+            unsaved = true;
             // oxlint-disable-next-line eslint/no-await-in-loop -- events are processed in number order, one at a time
             if ((await deps.sink.handle(device, event)) === 'wait') {
                 waiting = true;
@@ -115,11 +118,15 @@ export async function processBatch(batch: DeviceBatchType, deps: BatchDeps): Pro
             device.lastN = event.n;
             // oxlint-disable-next-line eslint/no-await-in-loop -- saved before the next event runs
             await deps.registry.save(device);
+            unsaved = false;
         }
     } finally {
         // What was processed stays acknowledged even when a later event failed.
-        device.nextN = Math.max(device.nextN, device.lastN + 1);
-        await deps.registry.save(device);
+        const nextN = Math.max(device.nextN, device.lastN + 1);
+        if (unsaved || nextN !== device.nextN) {
+            device.nextN = nextN;
+            await deps.registry.save(device);
+        }
     }
     return { status: 200, body: waiting ? { acked: device.lastN, wait: true } : { acked: device.lastN } };
 }

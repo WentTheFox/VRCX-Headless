@@ -205,7 +205,7 @@ function errorText(err: unknown): string {
     return err instanceof Error ? err.message : String(err);
 }
 
-/** A log line's time to the second, as an ISO time; LogWatcher's times carry a zone, the fixtures' do not. */
+/** A log line's time to the second, as an ISO time. */
 export function secondOf(dt: unknown): string | null {
     const ms = deviceTimeMs(dt);
     return ms === null ? null : new Date(Math.floor(ms / 1000) * 1000).toJSON();
