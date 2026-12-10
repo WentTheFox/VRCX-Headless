@@ -102,6 +102,30 @@
                 </div>
 
                 <div
+                    v-if="addStep === 'closed' && seat"
+                    class="flex flex-col gap-1 border-t border-border pt-3"
+                    data-testid="headless-seat">
+                    <div class="flex items-center gap-2">
+                        <span class="text-[11px] text-foreground flex-1 min-w-0 truncate">
+                            {{ t('status_bar.headless_seat') }}:
+                            {{ seat.holder ? seat.holder.name || seat.holder.id : t('status_bar.headless_seat_free') }}
+                        </span>
+                        <button
+                            v-if="canReleaseSeat && seat.holder"
+                            type="button"
+                            class="text-[10px] text-muted-foreground hover:text-foreground shrink-0"
+                            :disabled="busy"
+                            @click="releaseSeat">
+                            {{ t('status_bar.headless_release_seat') }}
+                        </button>
+                    </div>
+                    <span v-if="seat.waiting?.length" class="text-[10px] text-muted-foreground">
+                        {{ t('status_bar.headless_seat_waiting', { count: seat.waiting.length }) }}
+                    </span>
+                    <p v-if="seatError" class="text-[11px] text-destructive m-0">{{ seatError }}</p>
+                </div>
+
+                <div
                     v-if="addStep === 'closed' && status.url"
                     class="flex flex-col gap-1.5 border-t border-border pt-3">
                     <span class="text-[11px] font-medium text-foreground">{{ t('status_bar.headless_api_keys') }}</span>
@@ -415,6 +439,12 @@
     const addQrDataUrl = ref('');
     const addError = ref('');
 
+    // Which desktop's game the server follows (`/api/health`). Only a desktop may release it:
+    // the server takes that request from a desktop's session only.
+    const seat = ref(null);
+    const seatError = ref('');
+    const canReleaseSeat = isDesktop && typeof agent?.releaseSeat === 'function';
+
     const caCertImported = ref(false);
     const caCertRestartNeeded = ref(false);
     const caCertBusy = ref(false);
@@ -460,6 +490,34 @@
         status.value = { url, label: hostOf(url), reachable };
     }
 
+    async function refreshSeat() {
+        try {
+            if (!isDesktop) {
+                const response = await fetch('/api/health', { cache: 'no-store', credentials: 'same-origin' });
+                seat.value = response.ok ? ((await response.json())?.result?.seat ?? null) : null;
+            } else if (typeof agent.getServerHealth === 'function') {
+                seat.value = (await agent.getServerHealth())?.seat ?? null;
+            }
+        } catch {
+            seat.value = null;
+        }
+    }
+
+    async function releaseSeat() {
+        const deviceId = seat.value?.holder?.id;
+        if (!deviceId) return;
+        busy.value = true;
+        seatError.value = '';
+        try {
+            await agent.releaseSeat({ deviceId });
+        } catch {
+            seatError.value = t('status_bar.headless_release_seat_failed');
+        } finally {
+            busy.value = false;
+        }
+        await refreshSeat();
+    }
+
     async function refreshServers() {
         if (!isDesktop) {
             servers.value = [
@@ -481,8 +539,10 @@
         pendingRemoveUrl.value = null;
         switchError.value = '';
         logoutError.value = '';
+        seatError.value = '';
         cancelAdd();
         refreshServers();
+        refreshSeat();
         refreshCaCertStatus();
         if (!isDesktop) refreshWebStatus();
     });

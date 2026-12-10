@@ -119,7 +119,20 @@ Options: `--db=PATH`, `--user=ID`, `--create`, `--force`, `--apply`, `--json`, `
 
 Clients receive the server's events on `/api/sync` (a WebSocket, signed in like `/api/rpc`): VRChat's pipeline frames and settings changes, numbered so a client that reconnects within a minute is sent what it missed. `/api/sync` refuses clients with 503 until the server has signed in to VRChat and loaded the friends list.
 
-`GET /api/health`, signed in like `/api/rpc` (cookie or `Authorization: Bearer <token>`), reports event-loop delay over the current minute (p50, p99, max), each sync client (its id, the start of its session id, bytes waiting to be sent, time since its last pong), the replay range and how many resumes were refused for size, the database queue, client requests in flight, whether the server is signed in to VRChat and when its pipeline last sent a frame, operator warnings, and memory use. `serve` logs the same figures once a minute at `info` (`Health`).
+`GET /api/health`, signed in like `/api/rpc` (cookie or `Authorization: Bearer <token>`), reports event-loop delay over the current minute (p50, p99, max), each sync client (its id, the start of its session id, bytes waiting to be sent, time since its last pong), the replay range and how many resumes were refused for size, the database queue, client requests in flight, whether the server is signed in to VRChat and when its pipeline last sent a frame, operator warnings, and memory use. `serve` logs the same figures once a minute at `info` (`Health`). It also lists the desktops (each one's name, platform, last contact, stream, last event processed, log cursor, session, and dead letters per kind with the newest error) and the game seat: which desktop holds it and which wait.
+
+### Device channel
+
+Desktops send their game-log lines and game state to `serve` over four routes, each a `POST` with a JSON body:
+
+| Route                      | Does                                                                                                         |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `/api/device/hello`        | Registers the desktop or its new stream; answers where its log replay starts and how its events are numbered |
+| `/api/device/events`       | A numbered batch of events (at most 1,000), acknowledged up to the last one processed                        |
+| `/api/device/release-seat` | Closes a desktop's game session, freeing the seat                                                            |
+| `/api/device/forget`       | Removes a desktop from the server's list, releasing its seat first                                           |
+
+They take a desktop's session as `Authorization: Bearer <token>` only. A request with the browser's session cookie and no such header gets 403 before its body is read, so a web page can see the desktops and the seat in `/api/health` but cannot register one, release the seat or send events. Until `serve` has restored its stores they answer 503 with `Retry-After: 5`. Limits: 16 desktops per server (a new one beyond that gets 409 until one is forgotten), and 8 places in the queue for the seat; one desktop's requests are processed one at a time.
 
 `serve` serves the web client at `/` (same-origin, no CORS): the updater-installed bundle if there is one, else `build/html-web` (from `pnpm run prod-web`, always present in the image). Without either it is API-only.
 

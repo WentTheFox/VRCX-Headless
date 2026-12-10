@@ -9,6 +9,8 @@ import { clearInterval, setInterval } from 'node:timers';
 
 import { PROTOCOL } from '../../../shared/protocol/version.ts';
 import type { GatewayFigures } from '../db/gateway-stats.ts';
+import type { DeviceHealth, SeatHealth } from '../device/channel.ts';
+import { log } from '../log.ts';
 import { isPrimaryPasswordStored } from '../rpc-access.ts';
 import type { SyncHub } from '../sync/hub.ts';
 import { ignoredUpdateRepo } from '../update-release.ts';
@@ -111,6 +113,8 @@ export type HealthDeps = {
     signedIn?: () => boolean;
     configRepository?: Record<string, any> | null;
     serverVersion: string;
+    /** The desktops and the game seat. */
+    devices?: () => Promise<{ devices: DeviceHealth[]; seat: SeatHealth }>;
     now?: () => number;
 };
 
@@ -136,6 +140,19 @@ async function collectWarnings(configRepository: Record<string, any> | null | un
     return warnings;
 }
 
+/** The device section, or an empty one when it cannot be read: health still answers. */
+async function collectDevices(deps: HealthDeps): Promise<{ devices: DeviceHealth[]; seat: SeatHealth | null }> {
+    if (!deps.devices) {
+        return { devices: [], seat: null };
+    }
+    try {
+        return await deps.devices();
+    } catch (err) {
+        log.warn('Device health not collected', { message: err instanceof Error ? err.message : String(err) });
+        return { devices: [], seat: null };
+    }
+}
+
 export async function collectHealth(deps: HealthDeps) {
     const now = deps.now ?? Date.now;
     const at = now();
@@ -143,6 +160,7 @@ export async function collectHealth(deps: HealthDeps) {
     const epoch = deps.hub?.epoch ?? null;
     const gateway = deps.gateway?.() ?? null;
     const memory = process.memoryUsage();
+    const { devices, seat } = await collectDevices(deps);
     return {
         protocol: PROTOCOL,
         serverVersion: deps.serverVersion,
@@ -179,9 +197,9 @@ export async function collectHealth(deps: HealthDeps) {
             signedIn: deps.signedIn?.() ?? false,
             lastPipelineFrameAgeMs: hub?.lastPipelineFrameAt == null ? null : at - hub.lastPipelineFrameAt
         },
-        // Desktops and the game seat are not tracked yet.
-        devices: [] as unknown[],
-        seat: null as unknown,
+        // A browser sees these; only a desktop can release the seat or forget a device.
+        devices,
+        seat,
         warnings: await collectWarnings(deps.configRepository),
         memory: { rss: memory.rss, heapUsed: memory.heapUsed, heapTotal: memory.heapTotal }
     };

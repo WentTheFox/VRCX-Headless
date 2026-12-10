@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WebSocketServer } from 'ws';
 
 import { encodeRpcValue } from '../../../shared/protocol/codec.ts';
+import { PROTOCOL } from '../../../shared/protocol/version.ts';
 import { generateTotpSecret, verifyTotpCode } from '../../src/totp.ts';
 import { connect } from './scripted-client.ts';
 
@@ -123,7 +124,7 @@ describe('scripted client', () => {
         const sync = await client.connectSync({ epoch: 'e1', after: 4 });
         const upgrade = seen.find((s) => s.method === 'UPGRADE');
         expectBrowserHeaders(upgrade.headers);
-        expect(upgrade.path).toBe('/api/sync?protocol=2&client=client-c1&epoch=e1&after=4');
+        expect(upgrade.path).toBe(`/api/sync?protocol=${PROTOCOL}&client=client-c1&epoch=e1&after=4`);
         for (const ws of wss.clients) {
             ws.send(JSON.stringify({ t: 'vrc', seq: 5, raw: '{}' }));
             ws.send(JSON.stringify({ t: 'hb', seq: 5 }));
@@ -158,7 +159,7 @@ describe('scripted client', () => {
         expect(await sync.waitForMessage('row', (m) => m.seq === 4, 5_000)).toEqual({ t: 'row', seq: 4, rows: [1] });
         const upgrade = seen.find((s) => s.method === 'UPGRADE');
         expectBrowserHeaders(upgrade.headers);
-        expect(upgrade.path).toBe('/api/sync?protocol=2&client=client-c&epoch=e0&after=7');
+        expect(upgrade.path).toBe(`/api/sync?protocol=${PROTOCOL}&client=client-c&epoch=e0&after=7`);
         await client.close();
     });
 

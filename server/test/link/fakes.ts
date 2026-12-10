@@ -7,6 +7,7 @@ import { vi } from 'vitest';
 
 import type { LinkActions } from '../../../shared/link/actions.ts';
 import type { RpcTransportResult, TransportHandlers } from '../../../shared/link/transport.ts';
+import { PROTOCOL } from '../../../shared/protocol/version.ts';
 
 export class FakeTransport {
     opens: URLSearchParams[] = [];
@@ -47,7 +48,7 @@ export class FakeTransport {
     hello(fields: Record<string, unknown> = {}) {
         this.send({
             t: 'hello',
-            protocol: 2,
+            protocol: PROTOCOL,
             serverVersion: '20261114.10',
             epoch: 'epoch-1',
             seq: 0,

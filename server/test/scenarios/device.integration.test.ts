@@ -263,7 +263,12 @@ scenario('S23', "A second device posts a past session while the first device's s
     const first = await startedDevice(server, live, RUNNING);
     const before = gameLogTotals(server);
 
-    const second = createScriptedDevice({ server, lines: past, deviceId: 'fixture-second-device', name: 'Second PC' });
+    const second = createScriptedDevice({
+        server,
+        lines: past,
+        deviceId: '00000000-0000-4000-8000-000000000002',
+        name: 'Second PC'
+    });
     await second.start();
     const replies = await second.flush();
     expect(replies.at(-1)).toMatchObject({ wait: true });
@@ -295,10 +300,10 @@ scenario(
         ];
         // Another device already stored the most recent session.
         const recent = twoDays.filter((line) => Date.parse(`${line[1]}Z`) > now - 2 * 60 * 60 * 1000);
-        await startedDevice(server, recent, { deviceId: 'fixture-first-device' });
+        await startedDevice(server, recent, { deviceId: '00000000-0000-4000-8000-000000000001' });
         const before = gameLogTotals(server);
 
-        await startedDevice(server, twoDays, { deviceId: 'fixture-unseen-device' });
+        await startedDevice(server, twoDays, { deviceId: '00000000-0000-4000-8000-000000000004' });
         await settle(2_000);
         // Lines after max(now − 24 h, the newest stored row): none, since the newest stored row is the latest line.
         const cursor = Math.max(now - 24 * 60 * 60 * 1000, Date.parse(`${recent.at(-1)[1]}Z`));
@@ -346,12 +351,12 @@ scenario('S26', 'A desktop with a backlog for server A switches to server B, the
     const differences = (server: ServerUnderTest) => server.logs().match(/ingest dry-run difference/g)?.length ?? 0;
 
     // A's events wait in A's outbox while the desktop is pointed at B.
-    const onA = createScriptedDevice({ server: serverA, deviceId: 'fixture-switching-device' });
+    const onA = createScriptedDevice({ server: serverA, deviceId: '00000000-0000-4000-8000-000000000003' });
     await onA.start();
     onA.queueLines(lines);
     const remembered = onA.remember();
     expect(remembered.outbox.length).toBeGreaterThan(0);
-    const onB = createScriptedDevice({ server: serverB, deviceId: 'fixture-switching-device' });
+    const onB = createScriptedDevice({ server: serverB, deviceId: '00000000-0000-4000-8000-000000000003' });
     await onB.start();
     await onB.flush();
     // B never sees A's backlog: nothing it was sent, nothing it processed.
