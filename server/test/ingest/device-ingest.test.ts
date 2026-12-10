@@ -7,6 +7,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { trackStatement } from '../../src/db/scopes.ts';
+import { currentIngestContext } from '../../src/ingest/context.ts';
 import { hashLine, secondOf } from '../../src/ingest/device-ingest.ts';
 import { batch, stateEvent } from '../device/fixtures.ts';
 import { fakeGame, FILE, ingestWorld, line, replayed } from './fixtures.ts';
@@ -22,6 +23,31 @@ const T = '2026-12-10T10:00:00.000Z';
 const T1 = '2026-12-10T10:00:01.000Z';
 
 describe('device ingest', () => {
+    it('makes a line’s outside request before its transaction opens, and none inside it', async () => {
+        const seen: string[] = [];
+        world = await ingestWorld({
+            upstream: () => ({
+                parseRawGameLog: (dt, type, args) => ({ dt, type, videoUrl: args[0] }),
+                addGameLogEntry: async (gameLog: { type?: string }) => {
+                    seen.push(`entry ${gameLog.type}, in transaction: ${currentIngestContext()?.inTransaction}`);
+                },
+                prefetch: async (gameLog) => {
+                    seen.push(`ahead ${gameLog.type}, prefetch: ${currentIngestContext()?.prefetch}`);
+                    seen.push(`in transaction: ${currentIngestContext()?.inTransaction === true}`);
+                },
+                locationStore: { lastLocation: { playerList: new Map() }, setLastLocation() {} },
+                runLastLocationResetFlow: async () => {},
+                game: fakeGame({ setString: async () => {} }, async () => {})
+            })
+        });
+        await world.send([line(T, 'video-play', 'https://youtu.be/dQw4w9WgXcQ', 'Player 1')]);
+        expect(seen).toEqual([
+            'ahead video-play, prefetch: true',
+            'in transaction: false',
+            'entry video-play, in transaction: true'
+        ]);
+    });
+
     it('acknowledges a line only once every statement it caused has settled', async () => {
         let settle: () => void;
         const statement = new Promise<void>((resolve) => {

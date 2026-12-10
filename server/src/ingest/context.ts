@@ -6,7 +6,8 @@
  *   recorded so a replay of the same visit from a desktop's log can find and replace it
  *   (`server/src/device/api-rows.ts`).
  * - The request layer (`lookup-budget.ts`): a user lookup a `replay` line causes is skipped, and while the line's
- *   transaction is open it sends nothing outside the VRChat API (`server/src/shims/webapi.ts`).
+ *   transaction is open it sends nothing outside the VRChat API, answering from what it remembered of the requests the
+ *   line made ahead of it (`server/src/shims/webapi.ts`).
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 
@@ -29,6 +30,11 @@ export type IngestContext = {
      * awaited would hold them all for as long as the network took.
      */
     inTransaction?: boolean;
+    /**
+     * Set while the line's outside requests are made ahead of its
+     * transaction: the request layer remembers their answers for it.
+     */
+    prefetch?: boolean;
 };
 
 const storage = new AsyncLocalStorage<IngestContext>();

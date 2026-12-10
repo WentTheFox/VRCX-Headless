@@ -65,6 +65,45 @@ describe('ingest failures', () => {
         expect([lastN, cursorSecond]).toEqual([2, T1]);
     });
 
+    it('writes a line again on the retry after its transaction rolled back', async () => {
+        let failSave = true;
+        let real: any = null;
+        // The line's own statements succeed, and the save of its place in the stream fails once: the commit is lost.
+        const sql = () =>
+            new Proxy(real, {
+                get(target, prop) {
+                    const value = Reflect.get(target, prop, target);
+                    if (prop !== 'ExecuteNonQuery') {
+                        return typeof value === 'function' ? value.bind(target) : value;
+                    }
+                    return (statement: string, args: Record<string, unknown> | null) => {
+                        if (
+                            failSave &&
+                            statement.startsWith('INSERT OR REPLACE INTO device (') &&
+                            args?.['@lastN'] === 2
+                        ) {
+                            failSave = false;
+                            return Promise.reject(new Error('disk I/O error'));
+                        }
+                        return value.call(target, statement, args);
+                    };
+                }
+            });
+        world = await ingestWorld({ sql: () => sql() });
+        real = world.handle.sql;
+        const reply = await world.send([
+            line(T, 'location', 'wrld_a:1', 'World A'),
+            line(T1, 'video-play', 'https://example.invalid/video', 'Player 1')
+        ]);
+        expect(reply.body).toEqual({ acked: 2 });
+        expect(failSave).toBe(false);
+        // Upstream's memory of the video playing was put back with the rollback, so the retry stored its row.
+        expect(await world.handle.sql.Execute('SELECT video_url FROM gamelog_video_play')).toEqual([
+            ['https://example.invalid/video']
+        ]);
+        expect(await deadLetters()).toEqual([]);
+    });
+
     it('tries a line whose write fails five more times, then stores it as a storage dead letter', async () => {
         world = await ingestWorld();
         await world.handle.sql.ExecuteNonQuery('DROP TABLE gamelog_event');

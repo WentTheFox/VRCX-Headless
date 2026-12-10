@@ -12,14 +12,20 @@
  * closes it without waiting, rolling back a transaction it left open. The
  * kill lands on a line either after its statements and before the save of the
  * stream's `lastN` and cursor, which are one transaction with them, or once
- * that transaction has committed. Killed before the commit, nothing of the
- * line was stored and the next server runs it in full; what the killed server
- * did for it in memory died with it, so its flow calls for that line are
- * dropped. Killed after, the line is never run again. Either way no flow call
- * repeats.
+ * that transaction has committed; or, instead of a kill, that save fails once
+ * and the same server rolls the line back and tries it again. Killed before
+ * the commit, nothing of the line was stored and the next server runs it in
+ * full. Killed after, the line is never run again. Rolled back, the retry
+ * finds upstream's memory as it was before the line, so it stores the rows
+ * the attempt lost (a video it took for the one already playing included).
  *
  * Rows alone cannot show a line processed twice: the inserts ignore a row
- * already there. So the flows' calls are compared too.
+ * already there. So the flows' calls are compared too, counting only those of
+ * a line's committed run: the calls of an attempt that did not commit are
+ * dropped. That is what this test shows, and no more: a line's rows, its
+ * place in the stream and its messages to clients commit once, but an effect
+ * that leaves the process before the commit (an alert, a VRChat lookup it
+ * started) happens again when the line is run again (docs/known-limitations.md).
  *
  * The prefixes and restart points come from a seeded generator, so a failure
  * names the seed that reproduces it. `VRCX_PROPERTY_RUNS` (default 20) and
@@ -113,6 +119,9 @@ function recordedStream(random: ReturnType<typeof generator>, sessions: boolean)
             } else if (roll < 8) {
                 present.delete(player);
                 push('player-left', name, id);
+            } else if (roll === 8) {
+                // One URL per line: upstream's memory of the video playing does not survive a restart.
+                push('video-play', `https://example.invalid/video/${play}.${i}`, name);
             } else {
                 push('event', random.below(2) === 0 ? 'Same event' : `Event ${play}.${i}`);
             }
@@ -131,7 +140,7 @@ function recordedStream(random: ReturnType<typeof generator>, sessions: boolean)
 }
 
 /** Where a kill lands on its line: inside the line's transaction, before the commit, or once it has committed. */
-type KillPoint = 'before-commit' | 'after-commit';
+type KillPoint = 'before-commit' | 'after-commit' | 'rollback';
 
 /**
  * The database as one server process opens it. Each process's statements go
@@ -152,8 +161,10 @@ async function openProcessDatabase(dir: string) {
  * process dies there. In a line's transaction, that is after its statements
  * and before its commit. The save fails once the database has closed, so the
  * dead process lets go of the turn every device's lines share in this one.
+ * `kill` returns null for a save that fails without a death, once.
  */
-function killingSave(sql: any, killAt: number, kill: () => Promise<void>) {
+function killingSave(sql: any, killAt: number, kill: () => Promise<void> | null) {
+    let failed = false;
     return new Proxy(sql, {
         get(target, prop) {
             const value = Reflect.get(target, prop, target);
@@ -161,8 +172,13 @@ function killingSave(sql: any, killAt: number, kill: () => Promise<void>) {
                 return typeof value === 'function' ? value.bind(target) : value;
             }
             return (statement: string, args: Record<string, unknown> | null) => {
-                if (statement.startsWith('INSERT OR REPLACE INTO device (') && args?.['@lastN'] === killAt) {
-                    return kill().then(() => {
+                if (statement.startsWith('INSERT OR REPLACE INTO device (') && args?.['@lastN'] === killAt && !failed) {
+                    const died = kill();
+                    if (died === null) {
+                        failed = true;
+                        return Promise.reject(new Error('disk I/O error'));
+                    }
+                    return died.then(() => {
                         throw new Error('The server process died');
                     });
                 }
@@ -189,6 +205,11 @@ async function startServer(
     let died: Promise<void> | null = null;
     /** Closes the database at once, as the process's death would: an open transaction is rolled back. */
     const kill = () => {
+        if (killPoint === 'rollback') {
+            // Rolled back: the attempt's calls are not the line's, which runs again at once.
+            calls.length = callsBefore;
+            return null;
+        }
         if (died === null) {
             if (killPoint === 'before-commit') {
                 // Uncommitted: nothing the line did outlives the process.
@@ -200,7 +221,7 @@ async function startServer(
         return died;
     };
     const killed = Promise.withResolvers<void>();
-    const sql = killAt !== null && killPoint === 'before-commit' ? killingSave(handle.sql, killAt, kill) : handle.sql;
+    const sql = killAt !== null && killPoint !== 'after-commit' ? killingSave(handle.sql, killAt, kill) : handle.sql;
     let ingest: DeviceIngest;
     const channel = createDeviceChannel(() => sql, {
         sink: (sessions) => {
@@ -246,14 +267,15 @@ async function startServer(
 const ROWS: Record<string, string> = {
     gamelog_location: 'created_at, location, world_name, time',
     gamelog_join_leave: 'created_at, type, display_name, location, user_id, time',
-    gamelog_event: 'created_at, data'
+    gamelog_event: 'created_at, data',
+    gamelog_video_play: 'created_at, video_url, location'
 };
 
 /** Every stored game-log row, without ids. */
 async function storedRows(handle: any): Promise<Record<string, unknown[]>> {
     const result: Record<string, unknown[]> = {};
     for (const [table, columns] of Object.entries(ROWS)) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- three small reads, in order
+        // oxlint-disable-next-line eslint/no-await-in-loop -- a few small reads, in order
         result[table] = await handle.sql.Execute(`SELECT ${columns} FROM ${table} ORDER BY ${columns}`);
     }
     return result;
@@ -338,8 +360,11 @@ describe('device ingest processes a resent prefix once', () => {
         const restartAt = random.below(prefix.length + 1);
         // The kill lands on a line after the clean restart, inside a batch where it can.
         const lines = prefix.filter((event) => event.kind === 'log' && event.n > restartAt);
-        const killAt = lines.length === 0 ? null : lines[random.below(lines.length)].n;
-        const killPoint: KillPoint = random.below(2) === 0 ? 'before-commit' : 'after-commit';
+        const killPoint: KillPoint = (['before-commit', 'after-commit', 'rollback'] as const)[random.below(3)];
+        // A rollback lands on a video line where it can: its retry reads upstream's memory of the video playing.
+        const videos = lines.filter((event) => event.kind === 'log' && event.item[2] === 'video-play');
+        const candidates = killPoint === 'rollback' && videos.length > 0 ? videos : lines;
+        const killAt = candidates.length === 0 ? null : candidates[random.below(candidates.length)].n;
         const device = hello({ deviceId: '00000000-0000-4000-8000-0000000000d1' });
         const label = `seed ${seed}, ${sessions ? 'sessions, ' : ''}${prefix.length} events, restart at ${restartAt}, kill ${killPoint} at ${killAt}`;
 
@@ -360,7 +385,7 @@ describe('device ingest processes a resent prefix once', () => {
         await servers[0].stop();
         servers.push(await startProcess(twiceDir, { killAt, killPoint }));
         expect(await servers[1].channel.hello(device)).toMatchObject({ status: 200, body: { lastN: restartAt } });
-        if (killAt !== null) {
+        if (killAt !== null && killPoint !== 'rollback') {
             void send(servers[1].channel, device, prefix).catch(() => {});
             await servers[1].killed;
             servers.push(await startProcess(twiceDir));
@@ -384,7 +409,7 @@ describe('device ingest processes a resent prefix once', () => {
             reference.calls,
             servers.flatMap((server) => server.calls)
         );
-        // No line ran twice, the one the kill interrupted included.
+        // No line's committed run happened twice, the one the kill interrupted included.
         expect(extra, label).toEqual([]);
         expect(
             servers.flatMap((server) => server.flows),

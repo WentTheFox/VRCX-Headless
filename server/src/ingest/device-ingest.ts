@@ -16,10 +16,14 @@
  * are one transaction (`Gateway.runInTransaction`; upstream's own `BEGIN` and
  * `COMMIT` become a savepoint inside it), so a server killed part-way through a
  * line stores none of it and runs it again in full, and one killed after it
- * never runs it again: its notifications and other side effects happen once.
- * Rows and messages to clients wait for the commit. A line awaits no network
- * request inside it: the VRChat lookups a line causes are started without
- * waiting, and any other request is refused while the transaction is open.
+ * never runs it again. Rows and messages to clients wait for the commit; what
+ * leaves the server before it (an alert, a lookup started) can happen again
+ * when the line runs again. A rolled-back line puts upstream's memory it
+ * changed back as it was (`saveMemory`), so a retry stores what the attempt
+ * lost. A line awaits no network request inside its transaction: the VRChat
+ * lookups it causes are started without waiting, and its outside request
+ * (upstream's YouTube title lookup) is made before the transaction opens
+ * (`prefetch`) and answered inside from what the request layer remembered.
  *
  * - **Replayed lines** (`replay: true`, read again from the log after a restart or a new stream) are dropped when older
  *   than the cursor's second, or in that second and already counted there. Live lines are never compared with a time,
@@ -141,6 +145,17 @@ export type UpstreamIngest = {
      * VRChat, so a notification waits, unacknowledged, until then
      */
     notificationsReady?: () => boolean;
+    /**
+     * Saves upstream's in-memory state a line may change besides `lastLocation` (the video now playing, the last
+     * media URLs, the notifications it holds): the returned function puts it back when the line's transaction does
+     * not commit, so a retry finds nothing of the attempt and writes its rows again
+     */
+    saveMemory?: () => () => void;
+    /**
+     * Makes, before a line's transaction opens, the outside request the line will wait on (upstream's YouTube title
+     * lookup), so the request layer answers it inside from what it remembered
+     */
+    prefetch?: (gameLog: ParsedLine) => Promise<void>;
 };
 
 /** How a piece of work runs: in an open session's shared state, or in the device's replay context. */
@@ -470,8 +485,10 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
                 throw threw;
             }
         };
+        let restoreMemory: (() => void) | null = null;
         // The context the work left, read before the transaction commits so the record saved with it holds it.
         const ran = async () => {
+            restoreMemory = loaded.saveMemory?.() ?? null;
             await runInIngestContext(context, guarded);
             return fromLastLocation(loaded.locationStore.lastLocation, file);
         };
@@ -537,6 +554,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             }
             if (outcome.kind !== 'stored') {
                 restore?.();
+                restoreMemory?.();
                 restoreDevice?.();
             }
             return outcome;
@@ -729,6 +747,15 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             }
             advanceCursor(device, second, hash, event.replay);
         };
+        if (runs && loaded.prefetch !== undefined) {
+            // Outside the transaction, so the line waits on no request inside it.
+            await runInIngestContext(
+                { deviceId: device.id, stream: device.stream ?? '', n: event.n, replay: event.replay, prefetch: true },
+                () => loaded.prefetch(parseRawGameLog(dt, type, args) as ParsedLine)
+            ).catch((err) =>
+                log.debug("A device line's request ahead of its transaction failed", { message: errorText(err) })
+            );
+        }
         await runWithRetries(device, event, lineFile, loaded, work, { live }, end);
         return 'done';
     };

@@ -125,6 +125,18 @@ describe('lookups caused by device lines', () => {
                 Item1: -1,
                 Item2: SKIPPED_IN_TRANSACTION
             });
+            // Made ahead of the transaction, the same request inside it is answered from what was remembered.
+            const ahead = { ...line(false), prefetch: true };
+            const remembered = {
+                url: `${origin.replace('127.0.0.1', 'localhost')}/youtube/v3/videos?id=abc`,
+                method: 'GET',
+                headers: {}
+            };
+            const fetched = await runInIngestContext(ahead, () => api.Execute(remembered));
+            expect(fetched.Item1).toBe(200);
+            expect(await runInIngestContext(open, () => api.Execute(remembered))).toEqual(fetched);
+            expect(requests).toEqual(['/youtube/v3/videos?id=abc']);
+            requests = [];
             // The VRChat requests a line makes are started without waiting, and go ahead.
             expect((await runInIngestContext(open, () => api.Execute(get('worlds/wrld_a')))).Item1).toBe(200);
             expect(requests).toEqual(['/api/1/worlds/wrld_a']);

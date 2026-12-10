@@ -177,6 +177,12 @@ export function fakeGameLog(
         });
     }
     const game = fakeGame(configRepository, runLastLocationResetFlow, { running });
+    /** Upstream's in-memory media state, which a retry reads */
+    const memory = { lastVideoUrl: '' };
+    function saveMemory() {
+        const saved = { ...memory };
+        return () => Object.assign(memory, saved);
+    }
     async function addGameLogEntry(gameLog: any, location: string) {
         if (settings.gameLogDisabled) {
             return;
@@ -236,10 +242,24 @@ export function fakeGameLog(
                     time: 0
                 });
                 break;
-            case 'video-play':
-                // As upstream does: a malformed URL throws.
-                decodeURI(gameLog.videoUrl);
+            case 'video-play': {
+                // As upstream does: a malformed URL throws, and the video already playing is not stored again.
+                const videoUrl = decodeURI(gameLog.videoUrl);
+                if (memory.lastVideoUrl === videoUrl) {
+                    break;
+                }
+                memory.lastVideoUrl = videoUrl;
+                await database.addGamelogVideoPlayToDatabase({
+                    created_at: gameLog.dt,
+                    videoUrl,
+                    videoName: '',
+                    videoId: '',
+                    location,
+                    displayName: gameLog.displayName ?? '',
+                    userId: ''
+                });
                 break;
+            }
             case 'event':
                 await database.addGamelogEventToDatabase({
                     created_at: gameLog.dt,
@@ -273,7 +293,7 @@ export function fakeGameLog(
         });
         return gameLog;
     }
-    return { addGameLogEntry, runLastLocationResetFlow, parseRawGameLog, settings, game };
+    return { addGameLogEntry, runLastLocationResetFlow, parseRawGameLog, settings, game, saveMemory, memory };
 }
 
 /** A scratch database behind the writer worker, as `serve` opens it: each statement is tracked by its call's scope. */
