@@ -11,10 +11,6 @@
  *
  * Its input lines are LogWatcher's own output for a fixture (`fixtureLines`,
  * `readLogDump`), so what it sends is what a real reader would forward.
- *
- * Until the server has the device routes, every call fails with a
- * `DeviceRequestError`; the scenarios that need them are expected failures
- * until then.
  */
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';

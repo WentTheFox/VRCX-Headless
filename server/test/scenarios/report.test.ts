@@ -1,15 +1,6 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
-// Every scenario passes now; the report still has to tell an expected failure apart, so S7 is one here.
-vi.mock('./status.ts', async (importOriginal) => {
-    const actual = await importOriginal<typeof import('./status.ts')>();
-    return {
-        ...actual,
-        SCENARIOS: { ...actual.SCENARIOS, S7: { waitsFor: 'device-ingest', state: 'expected-failure' } }
-    };
-});
-
-const { readJUnit, renderReport } = await import('./report.ts');
+import { readJUnit, renderReport } from './report.ts';
 
 const XML = `<?xml version="1.0" encoding="UTF-8" ?>
 <testsuites>
@@ -29,10 +20,10 @@ const XML = `<?xml version="1.0" encoding="UTF-8" ?>
 </testsuites>`;
 
 describe('integration report', () => {
-    it('reads each test case and tells an expected failure from a pass by its scenario row', () => {
+    it('reads each test case with its state', () => {
         expect(readJUnit(XML).map((row) => `${row.name} = ${row.state}`)).toEqual([
             'S13: 2,000 statements = passed',
-            "S7: a desktop's game log = expected failure",
+            "S7: a desktop's game log = passed",
             'S2: offline client = skipped',
             'boot > reaches Serving on = failed',
             'plain = passed'
@@ -41,7 +32,7 @@ describe('integration report', () => {
 
     it('renders a table with counts, scenarios in numeric order', () => {
         const report = renderReport(readJUnit(XML));
-        expect(report).toContain('2 passed, 1 expected failure, 1 skipped, 1 failed');
+        expect(report).toContain('3 passed, 1 skipped, 1 failed');
         expect(report.indexOf('S7:')).toBeLessThan(report.indexOf('S13:'));
     });
 });

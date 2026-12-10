@@ -1,88 +1,74 @@
 /**
- * Every scenario's state, and the feature it waits for. A scenario file
+ * Every scenario, and which need the large database. A scenario file
  * registers its tests through `scenario()` (`scenario.ts`), which reads its
- * row here: a row in `expected-failure` passes only when its body stops at a
- * step whose feature is not built yet, so the suite reports it without
- * failing, and the pull request that completes a feature turns its rows to
- * `passing`. S28 has no row: it is a release-candidate checklist in
+ * row here. S28 has no row: it is a release-candidate checklist in
  * `docs/release.md`, not a test.
  *
  * `largeDatabase` rows need the large-database generator and run nightly
- * only, as do the expected failures.
+ * only.
  */
-/**
- * What makes a scenario pass: the server's access checks, the database
- * worker, the resumable sync channel, the commit gate, and device ingest
- * with the server as the one writer of the game log.
- */
-export type ScenarioFeature = 'access-control' | 'database-worker' | 'sync-channel' | 'commit-gate' | 'device-ingest';
-
 export type ScenarioRow = {
-    waitsFor: ScenarioFeature;
-    state: 'passing' | 'expected-failure';
     largeDatabase?: true;
 };
 
-const passing = (waitsFor: ScenarioFeature): ScenarioRow => ({ waitsFor, state: 'passing' });
-
 export const SCENARIOS = {
-    S1: passing('commit-gate'),
+    S1: {},
     // Passes: the server is the one writer, and the app's resync rebuilds quietly.
-    S2: passing('commit-gate'),
-    S3: passing('commit-gate'),
-    S4: passing('commit-gate'),
+    S2: {},
+    S3: {},
+    S4: {},
     // Passes: only the server answers an invite request, and every client shows its toast.
-    S5: passing('commit-gate'),
-    S6: passing('commit-gate'),
+    S5: {},
+    S6: {},
     // The device-ingest rows pass: the server stores the game-log rows of a desktop's lines, once each, across
     // restarts, outages, resends and replays. A device's open session is the server's game, so the API path writes no
     // world join while it is open, and does again once a close rule ends it.
-    S7: passing('device-ingest'),
-    S8: passing('device-ingest'),
-    S9: passing('device-ingest'),
-    S10: passing('device-ingest'),
+    S7: {},
+    S8: {},
+    S9: {},
+    S10: {},
     // Passes: a client that stops reading is closed with 4001.
-    S11: { waitsFor: 'sync-channel', state: 'passing' },
-    S12: passing('sync-channel'),
+    S11: {},
+    S12: {},
     // S13 and S27 pass: statements run in the writer worker, off the server's event loop.
-    S13: { ...passing('database-worker'), largeDatabase: true },
+    S13: { largeDatabase: true },
     // Passes: no client sends a non-GET of its own; the pipeline's side effects are the server's.
-    S14: passing('commit-gate'),
-    S15: passing('commit-gate'),
-    S16: passing('commit-gate'),
-    S17: passing('device-ingest'),
-    S18: passing('device-ingest'),
+    S14: {},
+    S15: {},
+    S16: {},
+    S17: {},
+    S18: {},
     // Pass: a repeat gets the stored reply, and the app's link retries with the same request id.
-    S19: passing('sync-channel'),
+    S19: {},
     // Pass: a repeat after a restart is answered from the request record.
-    S20: { waitsFor: 'sync-channel', state: 'passing' },
-    S21: { waitsFor: 'sync-channel', state: 'passing' },
+    S20: {},
+    S21: {},
     // Passes: a change the link could not confirm is reported, then settled once the server is back.
-    S22: passing('sync-channel'),
-    S23: passing('device-ingest'),
-    S24: passing('device-ingest'),
+    S22: {},
+    S23: {},
+    S24: {},
     // Passes: the desktop that has VRChat's settings takes the backup; the server never does.
-    S25: passing('device-ingest'),
+    S25: {},
     // Passes: a backlog is processed only by the server it was sent to, which stores its rows.
-    S26: passing('device-ingest'),
-    S27: { ...passing('database-worker'), largeDatabase: true },
-    S29: passing('sync-channel'),
-    S30: { ...passing('device-ingest'), largeDatabase: true },
-    S31: passing('device-ingest'),
-    S32: passing('device-ingest'),
+    S26: {},
+    S27: { largeDatabase: true },
+    S29: {},
+    S30: { largeDatabase: true },
+    S31: {},
+    S32: {},
     // Passes: the line that throws is stored as a dead letter and acknowledged, and ingest goes on to store the next.
-    S33: passing('device-ingest'),
-    S34: passing('commit-gate'),
-    S35: passing('sync-channel'),
-    S36: passing('access-control'),
-    S37: passing('access-control'),
-    S38: passing('commit-gate'),
-    S39: passing('commit-gate'),
-    S40: passing('commit-gate'),
-    S41: passing('commit-gate'),
-    S42: passing('access-control'),
-    S43: passing('access-control'),
-    S44: passing('access-control')
+    S33: {},
+    S34: {},
+    S35: {},
+    S36: {},
+    S37: {},
+    S38: {},
+    S39: {},
+    S40: {},
+    S41: {},
+    S42: {},
+    S43: {},
+    S44: {}
 } satisfies Record<string, ScenarioRow>;
 
 export type ScenarioId = keyof typeof SCENARIOS;
