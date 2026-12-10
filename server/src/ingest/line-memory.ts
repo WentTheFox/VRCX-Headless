@@ -53,23 +53,23 @@ export function createLineMemory(
 }
 
 /**
- * Removes the notifications an attempt added, by identity: one the pipeline
- * delivered again meanwhile replaced the attempt's object, and stays.
+ * Removes the notifications an attempt added, and their unseen marks. One
+ * the pipeline delivered again meanwhile is the same object (upstream
+ * updates the one it holds), so it goes too: that delivery stored nothing,
+ * having found the notification known, and the retry adds and stores it.
  */
 function takeBack(notificationStore: Record<string, any>, attempt: Notification[]): void {
     const table: Notification[] | undefined = notificationStore.notificationTable?.data;
+    const unseen: string[] = notificationStore.unseenNotifications ?? [];
     for (const ref of attempt) {
         const at = table?.indexOf(ref) ?? -1;
         if (at === -1) {
             continue;
         }
         table.splice(at, 1);
-        if (!table.some((row) => row.id === ref.id)) {
-            const unseen: string[] = notificationStore.unseenNotifications ?? [];
-            const seenAt = unseen.indexOf(ref.id);
-            if (seenAt !== -1) {
-                unseen.splice(seenAt, 1);
-            }
+        const unseenAt = unseen.indexOf(ref.id);
+        if (unseenAt !== -1) {
+            unseen.splice(unseenAt, 1);
         }
     }
 }
