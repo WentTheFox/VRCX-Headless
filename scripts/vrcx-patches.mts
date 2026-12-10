@@ -531,17 +531,26 @@ function exportCommand() {
     const toOverlay = [];
     const toVrcx = [];
     const conflicts = [];
+    let recordChanged = false;
     for (const f of overlayFiles()) {
         if (!existsSync(join(sub, f))) {
             console.warn(`vrcx/${f} is missing; overlay/${f} is unchanged (delete it there to remove it).`);
             continue;
         }
         const change = overlayChange(f, record);
-        if (change === 'both') {
+        if (change === 'same') {
+            // Matching copies (say, a conflict resolved by hand) are the new
+            // baseline, or the next edit to either side would look like both.
+            const hash = fileHash(join(sub, f));
+            if (record[f] !== hash) {
+                record[f] = hash;
+                recordChanged = true;
+            }
+        } else if (change === 'both') {
             conflicts.push(f);
         } else if (change === 'overlay') {
             toVrcx.push(f);
-        } else if (change !== 'same') {
+        } else {
             toOverlay.push(f);
         }
     }
@@ -560,7 +569,7 @@ function exportCommand() {
         record[f] = fileHash(join(sub, f));
         console.log(`vrcx/${f} updated from overlay/`);
     }
-    if (toOverlay.length || toVrcx.length) {
+    if (recordChanged || toOverlay.length || toVrcx.length) {
         writeOverlayRecord(record);
     }
     const tmp = mkdtempSync(join(tmpdir(), 'vrcx-export-'));

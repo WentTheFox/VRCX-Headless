@@ -129,4 +129,26 @@ describe('vrcx-patches export and overlay edits', () => {
         expect(applied.code).toBe(1);
         expect(applied.out).toContain('were both edited');
     });
+
+    it('takes a conflict resolved by hand as the new baseline for the next edit', () => {
+        write('overlay/src/fork.js', 'export const fork = 2;\n');
+        write('vrcx/src/fork.js', 'export const fork = 3;\n');
+        commitPatch();
+        expect(queue('export').code).toBe(1);
+
+        // Resolved: both sides now hold the same text.
+        write('overlay/src/fork.js', 'export const fork = 3;\n');
+        const resolved = queue('export');
+        expect(resolved.code, resolved.out).toBe(0);
+
+        write('overlay/src/fork.js', 'export const fork = 4;\n');
+        const next = queue('export');
+        expect(next.code, next.out).toBe(0);
+        expect(read('vrcx/src/fork.js')).toBe('export const fork = 4;\n');
+
+        write('vrcx/src/fork.js', 'export const fork = 5;\n');
+        const back = queue('export');
+        expect(back.code, back.out).toBe(0);
+        expect(read('overlay/src/fork.js')).toBe('export const fork = 5;\n');
+    });
 });
