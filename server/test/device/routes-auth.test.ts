@@ -83,6 +83,18 @@ describe('device routes and sessions', () => {
         });
     }
 
+    // A server made without the device channel must not take a desktop's lines and store none of them.
+    it('answers 404 on every device route of a server given no device channel', async () => {
+        const bare = await signedInServer({ deviceChannel: undefined });
+        try {
+            for (const route of Object.keys(BODIES)) {
+                expect((await bare.post(`/api/device/${route}`, BODIES[route])).status).toBe(404);
+            }
+        } finally {
+            await bare.close();
+        }
+    });
+
     it('answers 400 for a body that is not JSON or does not match its schema', async () => {
         const auth = { Authorization: `Bearer ${server.token}`, 'Content-Type': 'application/json' };
         const notJson = await fetch(`${server.origin}/api/device/hello`, { method: 'POST', headers: auth, body: '{' });

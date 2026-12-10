@@ -14,7 +14,7 @@ import type { SQLiteContract } from '../db/database.ts';
 import { DeviceRegistry, type DeviceEntry } from './registry.ts';
 import { Seat } from './seat.ts';
 import { Sessions, type SessionClose, type SessionState } from './session.ts';
-import { createStateSink, type EventSink } from './sink.ts';
+import type { EventSink } from './sink.ts';
 import { processBatch, StreamQueue, type BatchResult } from './stream-queue.ts';
 
 export type DeadLetterSummary = { count: number; newestError: string | null; newestAt: number | null };
@@ -48,8 +48,8 @@ export type DeviceChannelOptions = {
     now?: () => number;
     /** The server's MAJOR.MINOR, stored with an open session. */
     sessionMinor?: string | null;
-    /** Replaces the sink that records game state only. */
-    sink?: (sessions: Sessions) => EventSink;
+    /** Where the device's events go, once the stream has put them in order. */
+    sink: (sessions: Sessions) => EventSink;
 };
 
 export type DeviceChannel = ReturnType<typeof createDeviceChannel>;
@@ -73,13 +73,13 @@ async function deadLetterSummary(sql: SQLiteContract): Promise<Map<string, Recor
 /**
  * @param sql The database, read when first needed
  */
-export function createDeviceChannel(sql: () => SQLiteContract, options: DeviceChannelOptions = {}) {
+export function createDeviceChannel(sql: () => SQLiteContract, options: DeviceChannelOptions) {
     const now = options.now ?? Date.now;
     const sessionMinor = options.sessionMinor ?? null;
     const registry = new DeviceRegistry(sql, { now, sessionMinor });
     const seat = new Seat(registry, { now, sessionMinor });
     const sessions = new Sessions(seat, { now });
-    const sink = options.sink?.(sessions) ?? createStateSink(sessions);
+    const sink = options.sink(sessions);
     const queue = new StreamQueue();
     let holds = 0;
 
@@ -200,7 +200,7 @@ export function createDeviceChannel(sql: () => SQLiteContract, options: DeviceCh
                     gameRunning: device.gameRunning,
                     steamVRRunning: device.steamVRRunning,
                     deadLetters: deadLetters.get(device.id) ?? {},
-                    fault: sink.faultOf?.(device.id) ?? null
+                    fault: sink.faultOf(device.id)
                 })),
                 seat: {
                     holder: holder === null ? null : { id: holder.id, name: holder.name },

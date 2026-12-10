@@ -5,10 +5,17 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { createDeviceChannel } from '../../src/device/channel.ts';
 import { WAIT_PLACE_TIMEOUT_MS, WAIT_QUEUE_PLACES } from '../../src/device/seat.ts';
-import { createStateSink } from '../../src/device/sink.ts';
-import { batch, hello, logEvent, scratchChannel, signedInServer, stateEvent } from './fixtures.ts';
+import {
+    batch,
+    createStateSink,
+    hello,
+    logEvent,
+    scratchChannel,
+    signedInServer,
+    stateChannel,
+    stateEvent
+} from './fixtures.ts';
 
 describe('the seat', () => {
     let scratch: Awaited<ReturnType<typeof scratchChannel>>;
@@ -34,7 +41,7 @@ describe('the seat', () => {
         const first = await play();
         expect(scratch.channel.seat.holder()?.id).toBe(first.deviceId);
         expect((await scratch.channel.hello(first)).body).toMatchObject({ seat: true });
-        const restarted = createDeviceChannel(() => scratch.handle.sql, { sessionMinor: '20261210.3' });
+        const restarted = stateChannel(() => scratch.handle.sql, { sessionMinor: '20261210.3' });
         await restarted.registry.load();
         expect(restarted.seat.holder()).toMatchObject({ id: first.deviceId, sessionMinor: '20261210.3' });
     });
@@ -119,6 +126,7 @@ describe('two devices admitted together while the seat is free', () => {
             sink: (sessions) => {
                 const state = createStateSink(sessions);
                 return {
+                    ...state,
                     async handle(device, event) {
                         if (held) {
                             arrived += 1;

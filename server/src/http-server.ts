@@ -53,7 +53,7 @@ import { handlePublicApi } from './public-api.ts';
 import { normalizeClientId } from './config-sync.ts';
 import { rpcReplacer } from '../../shared/protocol/codec.ts';
 import { Gateway } from './db/gateway.ts';
-import { createDeviceChannel, type DeviceChannel } from './device/channel.ts';
+import type { DeviceChannel } from './device/channel.ts';
 import { handleDeviceRoute, isDeviceRoute } from './device/routes.ts';
 import { collectHealth, EventLoopDelay, healthLogFields } from './http/health.ts';
 import { RpcReliability } from './http/rpc-reliability.ts';
@@ -561,7 +561,7 @@ export interface HttpServerOptions {
     serverVersion?: string;
     /** Whether the server is signed in to VRChat, for `/api/health`. */
     signedIn?: () => boolean;
-    /** The desktops' channel (`/api/device/*`); made over this database when not given. */
+    /** The desktops' channel (`/api/device/*`); without it the device routes answer 404. */
     deviceChannel?: DeviceChannel;
     oidc?: any;
     [key: string]: any;
@@ -608,8 +608,7 @@ export async function createHttpServer(
     const reliability = new RpcReliability(handle);
     const eventLoop = new EventLoopDelay();
     eventLoop.start();
-    const deviceChannel =
-        options.deviceChannel ?? createDeviceChannel(() => handle.sql, { sessionMinor: options.serverVersion ?? null });
+    const deviceChannel = options.deviceChannel ?? null;
     const health = () =>
         collectHealth({
             loop: eventLoop,
@@ -619,7 +618,7 @@ export async function createHttpServer(
             signedIn: options.signedIn,
             configRepository: handle.configRepository,
             serverVersion: options.serverVersion ?? '0.0',
-            devices: () => deviceChannel.health()
+            devices: deviceChannel === null ? undefined : () => deviceChannel.health()
         });
     const requestOptions = {
         ...options,
@@ -689,7 +688,7 @@ export async function createHttpServer(
         // A desktop's events are not processed before the stores are restored, nor before the instance of a session
         // left open is rebuilt; it retries, as for any failure.
         if (
-            (gateState !== 'ready' || shuttingDown || deviceChannel.held()) &&
+            (gateState !== 'ready' || shuttingDown || deviceChannel?.held()) &&
             isDeviceRoute(new URL(req.url ?? '/', 'http://localhost').pathname)
         ) {
             sendJson(res, 503, { ok: false, error: 'The server is starting or stopping' }, { 'Retry-After': '5' });

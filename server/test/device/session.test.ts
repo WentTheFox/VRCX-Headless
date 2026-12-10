@@ -6,9 +6,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { DeviceEventType } from '../../../shared/protocol/device.ts';
-import { createDeviceChannel } from '../../src/device/channel.ts';
 import { DETACH_AFTER_MS } from '../../src/device/session.ts';
-import { batch, hello, logEvent, scratchChannel, stateEvent } from './fixtures.ts';
+import { batch, hello, logEvent, scratchChannel, stateChannel, stateEvent } from './fixtures.ts';
 
 const MINOR = '20261210.3';
 
@@ -126,7 +125,7 @@ describe('device session', () => {
         it('restores a session stored by the same server version', async () => {
             const device = await connect();
             await scratch.channel.events(batch(device, 1, [stateEvent(1, true)]));
-            const restarted = createDeviceChannel(() => scratch.handle.sql, { sessionMinor: MINOR });
+            const restarted = stateChannel(() => scratch.handle.sql, { sessionMinor: MINOR });
             await restarted.registry.load();
             expect(restarted.seat.holder()?.id).toBe(device.deviceId);
         });
@@ -134,7 +133,7 @@ describe('device session', () => {
         it('ignores a session stored by another server version', async () => {
             const device = await connect();
             await scratch.channel.events(batch(device, 1, [stateEvent(1, true)]));
-            const restarted = createDeviceChannel(() => scratch.handle.sql, { sessionMinor: '20261210.4' });
+            const restarted = stateChannel(() => scratch.handle.sql, { sessionMinor: '20261210.4' });
             await restarted.registry.load();
             expect(restarted.seat.holder()).toBeNull();
             expect(restarted.registry.get(device.deviceId)).toMatchObject({ sessionOpen: false });

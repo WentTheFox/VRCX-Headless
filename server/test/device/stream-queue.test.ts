@@ -51,7 +51,9 @@ describe('a batch against the stream', () => {
             await gate;
             seen.push(event.n);
             return 'done';
-        }
+        },
+        keepAlive: async () => {},
+        faultOf: () => null
     };
 
     beforeEach(async () => {
@@ -136,7 +138,9 @@ describe('a batch against the stream', () => {
                         throw new Error('line failed');
                     }
                     return 'done';
-                }
+                },
+                keepAlive: async () => {},
+                faultOf: () => null
             })
         });
         try {

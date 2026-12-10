@@ -4,10 +4,9 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { createDeviceChannel } from '../../src/device/channel.ts';
 import { MAX_DEVICES } from '../../src/device/registry.ts';
 import { getDevice, putDevice, recordApiRow } from '../../src/device/store.ts';
-import { batch, hello, logEvent, scratchChannel } from './fixtures.ts';
+import { batch, hello, logEvent, scratchChannel, stateChannel } from './fixtures.ts';
 
 const NOW = Date.UTC(2026, 11, 10, 12, 0, 0);
 const DAY = 24 * 60 * 60 * 1000;
@@ -48,10 +47,10 @@ describe('device registry', () => {
 
         const stored = await getDevice(scratch.handle.sql, device.deviceId);
         await putDevice(scratch.handle.sql, { ...stored, lastN: 9, nextN: 4 });
-        const reloaded = createDeviceChannel(() => scratch.handle.sql, { now: () => NOW });
+        const reloaded = stateChannel(() => scratch.handle.sql, { now: () => NOW });
         expect((await reloaded.hello(device)).body).toMatchObject({ lastN: 9, nextN: 10 });
         await putDevice(scratch.handle.sql, { ...stored, lastN: 9, nextN: 40 });
-        const again = createDeviceChannel(() => scratch.handle.sql, { now: () => NOW });
+        const again = stateChannel(() => scratch.handle.sql, { now: () => NOW });
         expect((await again.hello(device)).body).toMatchObject({ lastN: 9, nextN: 40 });
     });
 
@@ -113,7 +112,7 @@ describe('device registry', () => {
         const device = hello();
         await scratch.channel.hello(device);
         await scratch.channel.events(batch(device, 1, [logEvent(1)]));
-        const restarted = createDeviceChannel(() => scratch.handle.sql, { now: () => NOW });
+        const restarted = stateChannel(() => scratch.handle.sql, { now: () => NOW });
         expect((await restarted.events(batch(device, 2, [logEvent(2)]))).body).toEqual({ acked: 2 });
     });
 });
