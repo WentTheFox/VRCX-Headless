@@ -115,7 +115,7 @@ describe('database shim', () => {
     });
 
     it('answers a game-log write empty, so upstream adds the row the server pushes rather than its own', async () => {
-        const { database, router, rpcCall } = setup(() => ({ rowId: 7 }));
+        const { database, rpcCall } = setup(() => ({ rowId: 7 }));
         expect(await database.addGamelogLocationToDatabase({ location: 'wrld_x:1' })).toBeUndefined();
         expect(await database.addGamelogEventToDatabase({ data: 'x' })).toBeUndefined();
         expect(rpcCall).not.toHaveBeenCalled();

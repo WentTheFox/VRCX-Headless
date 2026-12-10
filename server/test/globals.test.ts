@@ -16,7 +16,6 @@ import { log } from '../src/log.ts';
 import {
     CONNECT_ATTEMPT_TIMEOUT_MS,
     installAppApiPolyfill,
-    installAssetBundleManagerPolyfill,
     installConnectAttemptTimeout,
     installDiscordPolyfill,
     installHistoryPolyfill,
