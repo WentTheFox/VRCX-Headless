@@ -372,17 +372,24 @@ scenario('S23', "A second device posts a past session while the first device's s
     expect(replies.at(-1)).toMatchObject({ wait: true });
     expect(gameLogTotals(server)).toEqual(before);
 
-    // The first session ends; the second device's rows are stored once.
-    first.queueLines(
-        movedTo(fixtureLines(SHORT_SESSION)).filter((line) => line[2] === 'player-left' || line[2] === 'vrc-quit')
+    // The first session goes on and ends. Its player list is the one it had: each leave line of a player still there
+    // writes a row, and the close a "left" row for each of the rest, exactly as without the waiting device.
+    const later = movedTo(fixtureLines(SHORT_SESSION)).filter(
+        (line) => line[2] === 'player-left' || line[2] === 'vrc-quit'
     );
+    first.queueLines(later);
     first.queueState({ gameRunning: false });
     await first.flush();
-    await second.flush();
-    await second.flush();
-    await settle(2_000);
-    const after = added(gameLogTotals(server), before);
-    expect(after.gamelog_location).toBe(expectedRows(past).gamelog_location);
+    const firstAdded = added(expectedRows([...live, ...later], { closeAtEnd: true }), expectedRows(live));
+    expect(firstAdded.gamelog_join_leave).toBeGreaterThan(0);
+    expect(added(gameLogTotals(server), before)).toEqual(firstAdded);
+
+    // The second device's rows are stored once, in one more request.
+    const handedOver = await second.flush();
+    expect(handedOver.at(-1)).toMatchObject({ acked: second.lastN });
+    const pastRows = expectedRows(past, { closeAtEnd: true });
+    const both = Object.fromEntries(Object.entries(firstAdded).map(([table, n]) => [table, n + pastRows[table]]));
+    expect(added(gameLogTotals(server), before)).toEqual(both);
 });
 
 scenario(
@@ -391,27 +398,28 @@ scenario(
     async () => {
         const server = await world.own();
         const now = Date.now();
-        const twoDays = [
-            ...movedTo(fixtureLines(SESSION), now - 40 * 60 * 60 * 1000),
-            ...movedTo(fixtureLines(SHORT_SESSION).slice(0, -1), now - 6 * 60 * 60 * 1000),
-            ...movedTo(fixtureLines('output_log_2026-02-17_21-03-40'), now - 60_000)
-        ];
-        // Another device already stored the most recent session.
-        const recent = twoDays.filter((line) => Date.parse(line[1]) > now - 2 * 60 * 60 * 1000);
+        const old = movedTo(fixtureLines(SESSION), now - 40 * 60 * 60 * 1000);
+        const middle = movedTo(fixtureLines(SHORT_SESSION).slice(0, -1), now - 6 * 60 * 60 * 1000);
+        const newest = movedTo(fixtureLines('output_log_2026-02-17_21-03-40'), now - 60_000);
+        const twoDays = [...old, ...middle, ...newest];
+        // Another device already stored the session of six hours ago.
         const empty = gameLogTotals(server);
-        await startedDevice(server, recent, { deviceId: '00000000-0000-4000-8000-000000000001' });
+        await startedDevice(server, middle, { deviceId: '00000000-0000-4000-8000-000000000001' });
         const before = gameLogTotals(server);
-        // Without this the check below holds on an empty database, whatever the cursor.
-        expect(Object.values(added(before, empty)).some((count) => count > 0)).toBe(true);
+        expect(added(before, empty)).toEqual(expectedRows(middle, { closeAtEnd: true }));
 
+        // Lines after max(now − 24 h, the newest stored row) are stored, once: the newest session, and nothing of the
+        // two older ones.
         await startedDevice(server, twoDays, { deviceId: '00000000-0000-4000-8000-000000000004' });
-        await settle(2_000);
-        // Lines after max(now − 24 h, the newest stored row): none, since the newest stored row is the latest line.
-        const cursor = Math.max(now - 24 * 60 * 60 * 1000, Date.parse(recent.at(-1)[1]));
-        const expected = expectedRows(
-            twoDays.filter((line) => Date.parse(line[1]) > cursor),
-            { closeAtEnd: true }
+        const expected = expectedRows(newest, { closeAtEnd: true });
+        expect(expected.gamelog_location).toBeGreaterThan(0);
+        await waitFor(
+            () =>
+                countRows(server, 'SELECT 1 FROM gamelog_location') >=
+                before.gamelog_location + expected.gamelog_location,
+            30_000
         );
+        await settle(2_000);
         expect(added(gameLogTotals(server), before)).toEqual(expected);
     }
 );
@@ -503,16 +511,20 @@ scenario('S33', 'A device sends a video line with a malformed URL', async () => 
     const device = createScriptedDevice({ server });
     await device.start();
     const at = format(Date.now() - 1_000);
+    // A file name no other line has, so the log check below finds ingest's own line, not any line logged that second.
+    const file = 'output_log_fixture_s33_malformed.txt';
     const [malformed, after] = device.queueRawLines([
-        ['', at, 'video-play', 'https://example.invalid/%E0%A4%A', 'Player 001'],
-        ['', at, 'event', 'After the malformed line (fixture S33)']
+        [file, at, 'video-play', 'https://example.invalid/%E0%A4%A', 'Player 001'],
+        [file, at, 'event', 'After the malformed line (fixture S33)']
     ]);
     const replies = await device.flush();
     // Both acknowledged: the line that threw is not retried, and ingest went on to the next.
     expect(replies.at(-1)).toMatchObject({ acked: device.lastN });
     expect(device.lastN).toBeGreaterThanOrEqual(after.n);
-    // The line is logged with its time and counted in health, and the next line's row is stored.
-    expect(server.logs()).toContain(at);
+    // The line is logged with its file and time and counted in health, and the next line's row is stored.
+    const logs = server.logs();
+    expect(logs).toContain(`file: '${file}'`);
+    expect(logs).toContain(`at: '${at}'`);
     expect(countRows(server, `SELECT 1 FROM gamelog_event WHERE data = 'After the malformed line (fixture S33)'`)).toBe(
         1
     );
@@ -612,11 +624,34 @@ scenario(
         const replies = await again.flush();
         expect(replies.at(-1)).toMatchObject({ acked: again.lastN });
         expect(await deviceHealth(client, again.deviceId)).toMatchObject({ session: 'running', holdsSeat: true });
-        // While it was closed, and since it reopened, no world join of the API path's own.
-        expect(countRows(server, `SELECT 1 FROM gamelog_location`)).toBe(apiRowsBefore);
         // The close ended each player's stay once; their leave lines after it, in the reopened session, add none.
         for (const line of left) {
             expect(leftRows(server, line[3])).toHaveLength(1);
         }
+
+        // The reopened session is the server's game: VRChat reporting the account in an instance writes no world join
+        // of the API path's own, though a closed session would.
+        const location = lines.find((line) => line[2] === 'location')[3];
+        fake.pushFrame({
+            type: 'user-location',
+            content: { userId: fake.account.id, location, travelingToLocation: '' }
+        });
+        // A player joining and leaving now is stored. The close ended the instance, so until the next location line
+        // the session has none, as upstream's has none after a game start.
+        const file = lines.at(-1)[0];
+        const newcomer = ['Fixture S32 Newcomer', 'usr_00000000-0000-4000-d000-000000000032'];
+        again.queueLines([
+            [file, format(Date.now()), 'player-joined', ...newcomer],
+            [file, format(Date.now() + 1_000), 'player-left', ...newcomer]
+        ]);
+        await again.flush();
+        await waitFor(() => leftRows(server, newcomer[0]).length === 1, 30_000);
+        await settle(2_000);
+        expect(countRows(server, `SELECT 1 FROM gamelog_location`)).toBe(apiRowsBefore);
+        expect(
+            queryRows(server, `SELECT type FROM gamelog_join_leave WHERE display_name = ? ORDER BY id`, [
+                newcomer[0]
+            ]).map((row) => row.type)
+        ).toEqual(['OnPlayerJoined', 'OnPlayerLeft']);
     }
 );
