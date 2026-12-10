@@ -8,16 +8,21 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { openDatabase } from '../src/db.ts';
+import { openDatabase } from '../src/db/database.ts';
 import {
     checkTotpCode,
     createSession,
     destroySession,
     hasServerTotp,
+    onSessionReplaced,
+    onSessionRevoked,
+    readSessionClaims,
     readSessionCookie,
     readSessionToken,
+    refreshSession,
+    REFRESH_REPLAY_WINDOW_MS,
     setServerTotp,
     validateSession
 } from '../src/http-auth.ts';
@@ -36,8 +41,8 @@ describe('session tokens', () => {
         await handle.configRepository.init();
     });
 
-    afterAll(() => {
-        handle?.close();
+    afterAll(async () => {
+        await handle?.close();
         rmSync(dir, { recursive: true, force: true });
     });
 
@@ -65,7 +70,7 @@ describe('session tokens', () => {
             const token = await createSession(otherHandle);
             expect(await validateSession(handle, token)).toBe(false);
         } finally {
-            otherHandle.close();
+            await otherHandle.close();
             rmSync(otherDir, { recursive: true, force: true });
         }
     });
@@ -80,16 +85,199 @@ describe('session tokens', () => {
             });
             await firstHandle.configRepository.init();
             const token = await createSession(firstHandle);
-            firstHandle.close();
+            await firstHandle.close();
 
             const secondHandle = await openDatabase({ databasePath });
             await secondHandle.configRepository.init();
             expect(await validateSession(secondHandle, token)).toBe(true);
-            secondHandle.close();
+            await secondHandle.close();
         } finally {
             rmSync(restartDir, { recursive: true, force: true });
         }
     });
+});
+
+describe('revoked sessions', () => {
+    it('stay refused after a restart, and expired ones are pruned', async () => {
+        const restartDir = mkdtempSync(path.join(tmpdir(), 'vrcx-headless-http-auth-revoked-'));
+        const databasePath = path.join(restartDir, 'VRCX.sqlite3');
+        try {
+            const firstHandle = await openDatabase({ databasePath, create: true });
+            await firstHandle.configRepository.init();
+            const revoked = await createSession(firstHandle);
+            const kept = await createSession(firstHandle);
+            await destroySession(firstHandle, revoked);
+            firstHandle.sqlite.ExecuteNonQuery("INSERT INTO revoked_session (jti, exp) VALUES ('long-expired', 1)");
+            await firstHandle.close();
+
+            // A new process: fresh modules, so nothing is remembered in memory.
+            vi.resetModules();
+            const db = await import('../src/db/database.ts');
+            const auth = await import('../src/http-auth.ts');
+            const secondHandle = await db.openDatabase({ databasePath });
+            await secondHandle.configRepository.init();
+            try {
+                expect(await auth.validateSession(secondHandle, revoked)).toBe(true);
+                await auth.loadRevokedSessions(secondHandle);
+                expect(await auth.validateSession(secondHandle, revoked)).toBe(false);
+                expect(await auth.validateSession(secondHandle, kept)).toBe(true);
+                expect(await auth.readSessionClaims(secondHandle, revoked)).toBeNull();
+                expect(secondHandle.sqlite.Execute('SELECT jti FROM revoked_session')).toHaveLength(1);
+            } finally {
+                await secondHandle.close();
+            }
+        } finally {
+            rmSync(restartDir, { recursive: true, force: true });
+        }
+    }, 60000);
+
+    it('tell listeners whether a session ended or was replaced', async () => {
+        const listenDir = mkdtempSync(path.join(tmpdir(), 'vrcx-headless-http-auth-listeners-'));
+        const listenHandle = await openDatabase({ databasePath: path.join(listenDir, 'VRCX.sqlite3'), create: true });
+        await listenHandle.configRepository.init();
+        const ended: string[] = [];
+        const replaced: [string, string][] = [];
+        const stopEnded = onSessionRevoked((jti) => ended.push(jti));
+        const stopReplaced = onSessionReplaced((oldJti, next) => replaced.push([oldJti, next.jti]));
+        try {
+            const first = await createSession(listenHandle);
+            const second = await createSession(listenHandle);
+            const firstJti = (await readSessionClaims(listenHandle, first)).jti;
+            const secondClaims = await readSessionClaims(listenHandle, second);
+
+            const refreshed = await refreshSession(listenHandle, first);
+            const refreshedJti = (await readSessionClaims(listenHandle, refreshed)).jti;
+            expect(replaced).toEqual([[firstJti, refreshedJti]]);
+            expect(ended).toEqual([]);
+
+            await destroySession(listenHandle, second);
+            expect(ended).toEqual([secondClaims.jti]);
+
+            // A second logout of the same token does nothing.
+            await destroySession(listenHandle, second);
+            expect(ended).toEqual([secondClaims.jti]);
+        } finally {
+            stopEnded();
+            stopReplaced();
+            await listenHandle.close();
+            rmSync(listenDir, { recursive: true, force: true });
+        }
+    });
+});
+
+describe('refreshing a session', () => {
+    let dir: string;
+    let handle: Awaited<ReturnType<typeof openDatabase>>;
+
+    beforeAll(async () => {
+        dir = mkdtempSync(path.join(tmpdir(), 'vrcx-headless-http-auth-refresh-'));
+        handle = await openDatabase({ databasePath: path.join(dir, 'VRCX.sqlite3'), create: true });
+        await handle.configRepository.init();
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    afterAll(async () => {
+        await handle?.close();
+        rmSync(dir, { recursive: true, force: true });
+    });
+
+    it('revokes the old token and returns a live new one', async () => {
+        const old = await createSession(handle);
+        const next = await refreshSession(handle, old);
+        expect(next).not.toBe(old);
+        expect(await validateSession(handle, next)).toBe(true);
+        expect(await validateSession(handle, old)).toBe(false);
+    });
+
+    it('refuses an unknown or ended token', async () => {
+        expect(await refreshSession(handle, undefined)).toBeNull();
+        expect(await refreshSession(handle, 'not-a-real-token')).toBeNull();
+        const ended = await createSession(handle);
+        await destroySession(handle, ended);
+        expect(await refreshSession(handle, ended)).toBeNull();
+    });
+
+    it('gives two refreshes of the same token at once the same new token', async () => {
+        const old = await createSession(handle);
+        const [first, second] = await Promise.all([refreshSession(handle, old), refreshSession(handle, old)]);
+        expect(first).toBeTruthy();
+        expect(second).toBe(first);
+        expect(await validateSession(handle, first)).toBe(true);
+    });
+
+    it('gives a repeat refresh the same new token only within the window', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        const old = await createSession(handle);
+        const next = await refreshSession(handle, old);
+
+        vi.setSystemTime(Date.now() + REFRESH_REPLAY_WINDOW_MS - 1000);
+        expect(await refreshSession(handle, old)).toBe(next);
+
+        vi.setSystemTime(Date.now() + 2000);
+        expect(await refreshSession(handle, old)).toBeNull();
+        expect(await validateSession(handle, next)).toBe(true);
+    });
+
+    it('refuses a repeat refresh once the new token has logged out', async () => {
+        const old = await createSession(handle);
+        const next = await refreshSession(handle, old);
+        await destroySession(handle, next);
+        expect(await refreshSession(handle, old)).toBeNull();
+    });
+
+    it('follows a repeat refresh through a later refresh of the new token', async () => {
+        const old = await createSession(handle);
+        const next = await refreshSession(handle, old);
+        const latest = await refreshSession(handle, next);
+        expect(await refreshSession(handle, old)).toBe(latest);
+    });
+
+    it('leaves no live session when a logout comes before a refresh of the same token', async () => {
+        const old = await createSession(handle);
+        await destroySession(handle, old);
+        expect(await refreshSession(handle, old)).toBeNull();
+    });
+
+    it('leaves no live session when a refresh comes before a logout of the same token', async () => {
+        const ended: string[] = [];
+        const stop = onSessionRevoked((jti) => ended.push(jti));
+        try {
+            const old = await createSession(handle);
+            const next = await refreshSession(handle, old);
+            await destroySession(handle, old);
+            expect(await validateSession(handle, next)).toBe(false);
+            expect(ended).toEqual([jtiOf(next)]);
+            expect(await refreshSession(handle, old)).toBeNull();
+        } finally {
+            stop();
+        }
+    });
+
+    it.each([
+        ['logout first', true],
+        ['refresh first', false]
+    ])('leaves no live session when a logout and a refresh race (%s)', async (_name, logoutFirst) => {
+        const old = await createSession(handle);
+        const logout = () => destroySession(handle, old).then(() => null);
+        const refresh = () => refreshSession(handle, old);
+        const results = await Promise.all(logoutFirst ? [logout(), refresh()] : [refresh(), logout()]);
+        // A refresh that wins the race issues one token, which must not survive the logout.
+        const issued = results.filter((token) => typeof token === 'string');
+        expect(issued).toHaveLength(logoutFirst ? 0 : 1);
+        for (const token of issued) {
+            expect(await validateSession(handle, token)).toBe(false);
+        }
+        expect(await validateSession(handle, old)).toBe(false);
+        expect(await refreshSession(handle, old)).toBeNull();
+    });
+
+    /** The `jti` of a token, whether or not it is still live. */
+    function jtiOf(token: string): string {
+        return JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8')).jti;
+    }
 });
 
 describe('readSessionCookie', () => {
@@ -156,8 +344,8 @@ describe('TOTP secret source precedence', () => {
         await handle.configRepository.init();
     });
 
-    afterAll(() => {
-        handle?.close();
+    afterAll(async () => {
+        await handle?.close();
         rmSync(dir, { recursive: true, force: true });
     });
 

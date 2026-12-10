@@ -4,19 +4,23 @@
  * (the archive comes off the network, so every escape/oddity case matters),
  * and which directory a request resolves to once a bundle has been installed.
  */
+import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { resolveWebClientFile } from '../src/http-server.ts';
 import {
+    checkForWebBundleUpdate,
     extractTarGz,
     getWebClientRoots,
     parseForkTag,
     parseSha256Digest,
+    readServedWebBundle,
     selectWebBundleAsset,
     shouldApplyWebBundle
 } from '../src/web-bundle.ts';
@@ -142,12 +146,21 @@ describe('parseForkTag / shouldApplyWebBundle', () => {
     test('installs only a newer PATCH under the server\u2019s own MINOR', () => {
         const server = '20261114.10.0';
         expect(shouldApplyWebBundle({ tag: 'v20261114.10.1' }, null, server)).toBe(true);
-        // Nothing installed yet: the server's own release seeds the data dir,
-        // which is also how a fresh volume starts out.
-        expect(shouldApplyWebBundle({ tag: 'v20261114.10.0' }, null, server)).toBe(true);
         expect(shouldApplyWebBundle({ tag: 'v20261114.11.1' }, null, server)).toBe(false);
         expect(shouldApplyWebBundle({ tag: 'v20261115.10.1' }, null, server)).toBe(false);
         expect(shouldApplyWebBundle({ tag: 'v20261114.9.9' }, null, server)).toBe(false);
+    });
+
+    // The image already serves the bundle built with the server. A server built from unreleased code keeps the
+    // last release's version, and that release's bundle speaks an older wire: served in its place, it read every
+    // setting as the server's `{value, version}` reply ("[object Object]" in Settings, a JSON.parse failure at
+    // start). Passing proves a release no newer than the server is never installed.
+    test("never installs the server's own release or an older one over the image's bundle", () => {
+        const server = '20261114.10.2';
+        expect(shouldApplyWebBundle({ tag: 'v20261114.10.2' }, null, server)).toBe(false);
+        expect(shouldApplyWebBundle({ tag: 'v20261114.10.1' }, null, server)).toBe(false);
+        expect(shouldApplyWebBundle({ tag: 'v20261114.10.2' }, { tag: 'v20261114.9.4' }, server)).toBe(false);
+        expect(shouldApplyWebBundle({ tag: 'v20261114.10.3' }, null, server)).toBe(true);
     });
 
     test('never downgrades an installed bundle', () => {
@@ -156,8 +169,8 @@ describe('parseForkTag / shouldApplyWebBundle', () => {
         expect(shouldApplyWebBundle({ tag: 'v20261114.10.1' }, { tag: 'v20261114.10.2' }, server)).toBe(false);
         expect(shouldApplyWebBundle({ tag: 'v20261114.10.3' }, { tag: 'v20261114.10.2' }, server)).toBe(true);
         // A bundle from before a MINOR redeploy is replaced even if its
-        // PATCH number is higher (10.9 -> 11.0 is a real server change).
-        expect(shouldApplyWebBundle({ tag: 'v20261114.11.0' }, { tag: 'v20261114.10.9' }, '20261114.11.0')).toBe(true);
+        // PATCH number is higher (10.9 -> 11.x is a real server change).
+        expect(shouldApplyWebBundle({ tag: 'v20261114.11.1' }, { tag: 'v20261114.10.9' }, '20261114.11.0')).toBe(true);
     });
 });
 
@@ -310,26 +323,106 @@ describe('resolveWebClientFile', () => {
 });
 
 describe('getWebClientRoots', () => {
-    test('prefers an installed bundle over the image\u2019s build', () => {
+    const SERVER = '20261114.10.0';
+
+    /** An installed bundle in a fresh data directory, with `state` as its state file (none when null). */
+    function install(state: string | null, { withPrevious = false } = {}) {
         const dataDir = tempDir();
         process.env.VRCX_DATA_DIR = dataDir;
-        const current = path.join(dataDir, 'web-client', 'current');
+        const root = path.join(dataDir, 'web-client');
+        const current = path.join(root, 'current');
+        const previous = path.join(root, 'previous');
         mkdirSync(current, { recursive: true });
         writeFileSync(path.join(current, 'index.html'), 'installed');
+        if (withPrevious) {
+            mkdirSync(previous, { recursive: true });
+        }
+        if (state !== null) {
+            writeFileSync(path.join(root, 'current.json'), state);
+        }
+        return { root, current, previous };
+    }
 
-        expect(getWebClientRoots()[0]).toBe(current);
+    const stateFor = (tag: string) => JSON.stringify({ tag, digest: 'sha256:x', asset: 'a', installedAt: 'now' });
+
+    test("serves current, then previous, then the image, for a bundle of the server's MINOR", () => {
+        const { current, previous } = install(stateFor('v20261114.10.3'), { withPrevious: true });
+
+        const roots = getWebClientRoots(SERVER);
+        expect(roots.slice(0, 2)).toEqual([current, previous]);
+        expect(roots.slice(2).every((dir) => !dir.startsWith(path.dirname(current)))).toBe(true);
     });
 
     test('keeps previous as a chunk fallback even without an index.html', () => {
-        const dataDir = tempDir();
-        process.env.VRCX_DATA_DIR = dataDir;
-        const current = path.join(dataDir, 'web-client', 'current');
-        const previous = path.join(dataDir, 'web-client', 'previous');
-        mkdirSync(current, { recursive: true });
-        mkdirSync(previous, { recursive: true });
-        writeFileSync(path.join(current, 'index.html'), 'installed');
+        const { current, previous } = install(stateFor('v20261114.10.1'), { withPrevious: true });
 
-        const roots = getWebClientRoots();
-        expect(roots.slice(0, 2)).toEqual([current, previous]);
+        expect(getWebClientRoots(SERVER).slice(0, 2)).toEqual([current, previous]);
+    });
+
+    // Same reason as the install rule above: the image's bundle is the one built with this server, so a bundle
+    // installed at its version or an older PATCH (left by an earlier release on the data volume) must not shadow it.
+    test.each([
+        ["the server's own version", stateFor('v20261114.10.0')],
+        ['another MINOR', stateFor('v20261114.9.4')],
+        ['another upstream base', stateFor('v20261001.10.4')],
+        ['a tag that is not a release', stateFor('main')],
+        ['an unreadable state', '{not json'],
+        ['no state', null]
+    ])('serves only the image for an installed bundle with %s', (_name, state) => {
+        const { root } = install(state, { withPrevious: true });
+
+        expect(getWebClientRoots(SERVER).filter((dir) => dir.startsWith(root))).toEqual([]);
+    });
+
+    test('reports the installed bundle as served only while it is', () => {
+        const { root } = install(stateFor('v20261114.9.4'));
+        expect(readServedWebBundle(SERVER)).toBeNull();
+
+        writeFileSync(path.join(root, 'current.json'), stateFor('v20261114.10.2'));
+        expect(readServedWebBundle(SERVER)).toMatchObject({ tag: 'v20261114.10.2' });
+    });
+
+    test('serves current again once a bundle of the right MINOR is installed', () => {
+        const { root, current } = install(stateFor('v20261114.9.4'));
+        expect(getWebClientRoots(SERVER)).not.toContain(current);
+
+        // As installWebBundle leaves it: a new current/ and its state file.
+        writeFileSync(path.join(root, 'current.json'), stateFor('v20261114.10.2'));
+        expect(getWebClientRoots(SERVER)[0]).toBe(current);
+    });
+});
+
+describe('checkForWebBundleUpdate repository', () => {
+    afterEach(() => {
+        vi.restoreAllMocks();
+        vi.doUnmock('../../vrcx/src/services/config.js');
+    });
+
+    test('a repository a client stored is not where bundles come from', async () => {
+        process.env.VRCX_DATA_DIR = tempDir();
+        vi.doMock('../../vrcx/src/services/config.js', () => ({
+            default: { getString: async () => 'attacker/repo' }
+        }));
+        const urls: string[] = [];
+        vi.spyOn(https, 'get').mockImplementation(((url, _options, callback) => {
+            urls.push(String(url));
+            const res: any = new EventEmitter();
+            res.statusCode = 200;
+            res.headers = {};
+            res.resume = () => {};
+            callback(res);
+            res.emit('data', '[]');
+            res.emit('end');
+            return new EventEmitter();
+        }) as any);
+
+        const result = await checkForWebBundleUpdate({ force: true, manual: true });
+
+        expect(result).toMatchObject({ updated: false, reason: 'no-release' });
+        expect(urls.length).toBeGreaterThan(0);
+        for (const url of urls) {
+            expect(url).toContain('/repos/WentTheFox/VRCX-Headless/');
+            expect(url).not.toContain('attacker');
+        }
     });
 });

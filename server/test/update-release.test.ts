@@ -27,7 +27,8 @@ vi.mock('../src/globals.ts', () => ({
 
 import https from 'node:https';
 
-import { getUpdateInfo, parseRepoSlug, resolveRepo } from '../src/update-release.ts';
+import { log } from '../src/log.ts';
+import { getUpdateInfo, parseRepoSlug, resolveRepo, warnIgnoredUpdateRepo } from '../src/update-release.ts';
 
 /**
  * @param responses Keyed by request path
@@ -51,6 +52,7 @@ function mockGithubResponses(responses: Record<string, any>) {
 beforeEach(() => {
     vi.clearAllMocks();
     delete process.env.VRCX_UPDATE_REPO;
+    delete process.env.VRCX_ALLOW_CLIENT_UPDATE_REPO;
     configGet.mockResolvedValue('');
 });
 
@@ -182,9 +184,27 @@ describe('repo selection', () => {
         expect(parseRepoSlug('nope')).toBeNull();
     });
 
-    it('uses the shared config value when no env var is set', async () => {
+    it('ignores a stored repository unless the operator allows clients to choose', async () => {
+        configGet.mockResolvedValue('me/my-fork');
+        expect(await resolveRepo()).toEqual({ repo: 'WentTheFox/VRCX-Headless', locked: true });
+        expect(configGet).not.toHaveBeenCalled();
+        mockGithubResponses({ '/repos/WentTheFox/VRCX-Headless/releases': [] });
+        const info = await getUpdateInfo({ force: true });
+        expect(info).toMatchObject({ repo: 'WentTheFox/VRCX-Headless', repoLocked: true });
+        for (const [url] of (https.get as any).mock.calls) {
+            expect(new URL(url).pathname).toMatch(/^\/repos\/WentTheFox\/VRCX-Headless\//);
+        }
+    });
+
+    it('uses the stored repository, unlocked, with VRCX_ALLOW_CLIENT_UPDATE_REPO=1', async () => {
+        process.env.VRCX_ALLOW_CLIENT_UPDATE_REPO = '1';
         configGet.mockResolvedValue('me/my-fork');
         expect(await resolveRepo()).toEqual({ repo: 'me/my-fork', locked: false });
+    });
+
+    it('falls back to this fork, unlocked, when clients may choose but none has', async () => {
+        process.env.VRCX_ALLOW_CLIENT_UPDATE_REPO = '1';
+        expect(await resolveRepo()).toEqual({ repo: 'WentTheFox/VRCX-Headless', locked: false });
     });
 
     it('lets VRCX_UPDATE_REPO override the config value and lock it', async () => {
@@ -199,11 +219,35 @@ describe('repo selection', () => {
     it('errors on an invalid VRCX_UPDATE_REPO instead of falling back', async () => {
         process.env.VRCX_UPDATE_REPO = 'not a repo';
         await expect(resolveRepo()).rejects.toThrow(/VRCX_UPDATE_REPO/);
-        await expect(getUpdateInfo({ force: true })).rejects.toThrow();
+        await expect(getUpdateInfo({ force: true })).rejects.toThrow(/VRCX_UPDATE_REPO/);
     });
 
     it('errors on an invalid saved repo instead of falling back', async () => {
+        process.env.VRCX_ALLOW_CLIENT_UPDATE_REPO = '1';
         configGet.mockResolvedValue('garbage');
         await expect(resolveRepo()).rejects.toThrow(/Saved update repository/);
+    });
+});
+
+describe('warnIgnoredUpdateRepo', () => {
+    it('warns once, naming the stored value, when nothing allows it', async () => {
+        const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+        await warnIgnoredUpdateRepo({ getString: async () => 'me/my-fork' });
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn.mock.calls[0][1]).toMatchObject({
+            stored: 'me/my-fork',
+            adopt: 'set VRCX_UPDATE_REPO=me/my-fork'
+        });
+        expect(JSON.stringify(warn.mock.calls[0][1])).toContain('VRCX_ALLOW_CLIENT_UPDATE_REPO=1');
+        warn.mockRestore();
+    });
+
+    it('stays quiet with nothing stored, or when clients may choose', async () => {
+        const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+        await warnIgnoredUpdateRepo({ getString: async () => '' });
+        process.env.VRCX_ALLOW_CLIENT_UPDATE_REPO = '1';
+        await warnIgnoredUpdateRepo({ getString: async () => 'me/my-fork' });
+        expect(warn).not.toHaveBeenCalled();
+        warn.mockRestore();
     });
 });
