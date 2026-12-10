@@ -1231,8 +1231,8 @@ ipcMain.handle('vrcx-outbox-read', async () => {
     const key = serverKey(serverUrl);
     return { key, ...(await getOutboxFiles().read(key)) };
 });
-ipcMain.handle('vrcx-outbox-append', (_event, key, records, durable) =>
-    getOutboxFiles().append(activeOutboxKey(key), records, durable === true)
+ipcMain.handle('vrcx-outbox-append', (_event, key, record, durable) =>
+    getOutboxFiles().append(activeOutboxKey(key), record, durable === true)
 );
 ipcMain.handle('vrcx-outbox-trim', (_event, key, seqs) => getOutboxFiles().trim(activeOutboxKey(key), seqs));
 

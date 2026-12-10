@@ -26,8 +26,7 @@
  * database or VRChat's API.
  */
 import { installUnhandledRejectionReporting } from '../../vrcx/src/shared/utils/unhandledRejectionReporting.js';
-import type { DesktopDeviceAgent } from '../device/bridge.ts';
-import { currentDeviceChannel, installDeviceReader } from '../device/reader.ts';
+import { currentDeviceChannel, installDeviceReader, type DesktopDeviceAgent } from '../device/reader.ts';
 import { isLocalDesktopMode } from './mode.ts';
 import { entityCacheTarget } from './entity-cache-target.ts';
 import { installDesktopLink } from './install-link.ts';

@@ -28,6 +28,7 @@
 import type { DeviceEventType } from '../../shared/protocol/device.ts';
 
 export const OUTBOX_MAX_EVENTS = 100_000;
+
 export const OUTBOX_MAX_BYTES = 50 * 1024 * 1024;
 
 export type DeviceEvent = DeviceEventType;
@@ -56,7 +57,12 @@ type OutboxRecord = StreamRecord | EventRecord | CarryRecord | PlacedRecord | Ga
 export type OutboxFiles = {
     /** Reads the current server's outbox; later appends go to a new segment. */
     read(): Promise<{ key: string; segments: { seq: number; bytes: number; records: unknown[]; skipped: number }[] }>;
-    append(key: string, records: unknown[], durable: boolean): Promise<{ seq: number; bytes: number }>;
+    /**
+     * Appends one record; a durable one is on disk when this resolves, or
+     * `synced` is false when it reached the file but its fsync failed. A
+     * rejection means the record did not reach the file.
+     */
+    append(key: string, record: unknown, durable: boolean): Promise<{ seq: number; bytes: number; synced?: false }>;
     trim(key: string, seqs: number[]): Promise<void>;
 };
 
@@ -72,7 +78,8 @@ export type Outbox = {
     /**
      * Stores a numbered event of the current stream. Kept events are on disk
      * when this resolves; others within about half a second. A replayable
-     * event is refused with `full` when the caps are reached.
+     * event is refused with `full` when the caps are reached, except while
+     * the log is replayed into a new stream.
      */
     append(event: DeviceEvent, options?: { keep?: boolean }): Promise<AppendResult>;
     /** Up to `maxEvents` unacknowledged events, oldest first. */
@@ -133,6 +140,14 @@ export async function openOutbox(
     let carry: CarriedEntry[] = [];
     let replay = false;
     let highest = 0;
+    /**
+     * The highest number of the last replay, its carried events included.
+     * Until the server has acknowledged that far, the replayed backlog does
+     * not count towards the caps: a log larger than them would otherwise
+     * fill the outbox at the first live line, start a new stream and replay
+     * again, for ever.
+     */
+    let backlogEnd = 0;
     let acked = 0;
     const segments = new Map<number, Segment>();
 
@@ -202,6 +217,9 @@ export async function openOutbox(
                 other.maxN += shift;
             }
         }
+        if (backlogEnd > after) {
+            backlogEnd += shift;
+        }
         highest = highest > after ? highest + shift : Math.max(highest, after + shift);
         const into = segment(seq);
         into.maxN = Math.max(into.maxN, highest);
@@ -227,6 +245,7 @@ export async function openOutbox(
                 carry = record.carry.map((entry) => ({ event: entry.event, keep: entry.keep }));
                 replay = record.replay;
                 highest = 0;
+                backlogEnd = 0;
                 forgetEarlierEvents();
                 segment(seq).holdsCarry = carry.length > 0 || replay;
                 break;
@@ -246,6 +265,7 @@ export async function openOutbox(
                 for (const placed of record.events) {
                     addEvent(seq, placed.e, placed.k === true);
                 }
+                backlogEnd = highest;
                 break;
             case 'g':
                 if (record.more === true) {
@@ -274,14 +294,10 @@ export async function openOutbox(
         return run;
     }
 
-    async function write(records: OutboxRecord[], durable: boolean) {
-        const { seq, bytes } = await files.append(key, records, durable);
-        const into = segment(seq);
-        into.bytes = bytes;
-        for (const record of records) {
-            apply(seq, record);
-        }
-        return seq;
+    async function write(record: OutboxRecord, durable: boolean) {
+        const { seq, bytes } = await files.append(key, record, durable);
+        segment(seq).bytes = bytes;
+        apply(seq, record);
     }
 
     function totalBytes() {
@@ -312,6 +328,21 @@ export async function openOutbox(
         }
     }
 
+    /**
+     * Whether a replayable event would pass the caps. While the last replay's
+     * backlog is unacknowledged, only the events after it count, and the
+     * byte cap waits: growth is then bounded by what the log held plus the
+     * event cap.
+     */
+    function overCaps(): boolean {
+        const backlog = entries.findIndex((entry) => entry.event.n > backlogEnd);
+        const inBacklog = backlog === -1 ? entries.length : backlog;
+        if (inBacklog > 0) {
+            return entries.length - inBacklog + carry.length >= maxEvents;
+        }
+        return entries.length + carry.length >= maxEvents || totalBytes() >= maxBytes;
+    }
+
     async function startStream(next: string, kept: CarriedEntry[], replayNeeded: boolean) {
         const record: StreamRecord = {
             t: 's',
@@ -319,7 +350,7 @@ export async function openOutbox(
             carry: kept.map((entry) => ({ event: entry.event, keep: entry.keep })),
             replay: replayNeeded
         };
-        await write([record], true);
+        await write(record, true);
         acked = 0;
         await trimDead();
     }
@@ -341,10 +372,12 @@ export async function openOutbox(
                 }
                 const keep = options.keep === true;
                 const kept = isKept({ event, keep });
-                if (!kept && (entries.length + carry.length >= maxEvents || totalBytes() >= maxBytes)) {
+                // A replay into a new stream is never refused: the server is reachable then, and a refused line
+                // would start the replay over, for ever if the log since the cursor is larger than the caps.
+                if (!kept && !replay && overCaps()) {
                     return 'full';
                 }
-                await write([{ t: 'e', s: stream, e: event, ...keepFlag(keep) }], kept);
+                await write({ t: 'e', s: stream, e: event, ...keepFlag(keep) }, kept);
                 return 'stored';
             }),
         peek: (limit) => entries.slice(0, Math.max(0, limit)).map((entry) => entry.event),
@@ -373,7 +406,7 @@ export async function openOutbox(
                 if (stream === null) {
                     throw new Error('The outbox has no stream yet');
                 }
-                await write([{ t: 'c', s: stream, e: event, ...keepFlag(options.keep === true) }], true);
+                await write({ t: 'c', s: stream, e: event, ...keepFlag(options.keep === true) }, true);
             }),
         replayPending: () => replay,
         carried: () => carry.slice(),
@@ -383,13 +416,7 @@ export async function openOutbox(
                     throw new Error('The outbox has no stream yet');
                 }
                 await write(
-                    [
-                        {
-                            t: 'p',
-                            s: stream,
-                            events: events.map((entry) => ({ e: entry.event, ...keepFlag(entry.keep) }))
-                        }
-                    ],
+                    { t: 'p', s: stream, events: events.map((entry) => ({ e: entry.event, ...keepFlag(entry.keep) })) },
                     true
                 );
             }),
@@ -402,16 +429,14 @@ export async function openOutbox(
                     return;
                 }
                 await write(
-                    [
-                        {
-                            t: 'g',
-                            s: stream,
-                            after,
-                            events: events.map((entry) => ({ e: entry.event, ...keepFlag(entry.keep) })),
-                            ...(options.gap === undefined ? {} : { gap: options.gap }),
-                            ...(options.more === true ? { more: true as const } : {})
-                        }
-                    ],
+                    {
+                        t: 'g',
+                        s: stream,
+                        after,
+                        events: events.map((entry) => ({ e: entry.event, ...keepFlag(entry.keep) })),
+                        ...(options.gap === undefined ? {} : { gap: options.gap }),
+                        ...(options.more === true ? { more: true as const } : {})
+                    },
                     true
                 );
             }),
