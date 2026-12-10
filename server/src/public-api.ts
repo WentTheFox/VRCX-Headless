@@ -2,7 +2,9 @@
  * The read-only, API-key-authenticated surface under `/api/v1/*`, for
  * external consumers (a stream overlay, a Discord bot, a personal site…).
  * Everything here reads the server's local cache — the SQLite database and
- * the already-logged-in VRChat user — and never calls VRChat itself, so a
+ * the already-logged-in VRChat user. The one exception is a user the cache
+ * lacks or holds stale: `resolveUser` fetches it once, shares the request
+ * between concurrent callers and remembers a failure for a while, so a
  * misbehaving consumer can't burn the account's rate limit.
  *
  * Deliberately a hand-written allowlist of endpoints, not a window onto
