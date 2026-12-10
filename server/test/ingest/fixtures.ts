@@ -39,8 +39,6 @@ export type FakeGame = UpstreamGame & {
     gameStore: UpstreamGame['gameStore'] & { lastSession: { durationMs: number; offlineAt: number } | null };
     user: Record<string, any>;
     flowCalls: { running: boolean; steamVR: boolean }[];
-    /** The time each stop counted for the current avatar, as upstream's `addAvatarWearTime` counts it */
-    wearTimes: number[];
     friends: Set<string>;
     names: Map<string, string>;
     lookedUp: string[];
@@ -51,9 +49,9 @@ export type FakeGame = UpstreamGame & {
  * A stand-in for upstream's game state: the game store, the current user's
  * session times, and `runUpdateIsGameRunningFlow` as upstream runs it. On a
  * change it sets the flag, marks the user's session started or stopped at the
- * server's clock (and on a stop stores the session's length to that clock,
- * and counts the avatar's wear time to it, as `addAvatarWearTime` does), then
- * runs the reset flow with no time.
+ * server's clock (on a stop, after storing the session's length to that
+ * clock), then runs the reset flow with no time. The order is upstream's,
+ * pinned by `server/test/contract/game-running-flow.test.ts`.
  */
 export function fakeGame(
     configRepository: { setString(key: string, value: string): Promise<void> },
@@ -76,7 +74,6 @@ export function fakeGame(
         gameStore,
         user,
         flowCalls: [],
-        wearTimes: [],
         friends: new Set(),
         names: new Map(),
         lookedUp: [],
@@ -96,9 +93,6 @@ export function fakeGame(
                     user.$offline_for = null;
                     user.$previousAvatarSwapTime = now;
                 } else {
-                    if (user.$previousAvatarSwapTime && user.currentAvatar) {
-                        game.wearTimes.push(Date.now() - user.$previousAvatarSwapTime);
-                    }
                     if (user.$online_for > 0) {
                         gameStore.setLastSession(now - user.$online_for, now);
                         await configRepository.setString('VRCX_lastGameSessionMs', String(now - user.$online_for));

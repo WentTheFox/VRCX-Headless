@@ -791,19 +791,12 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
         const onlineFor = game.currentUser()?.$online_for;
         const startedAt =
             typeof onlineFor === 'number' && onlineFor > 0 ? onlineFor : Date.parse(device.sessionStartedAt ?? '');
-        const swappedAt = game.currentUser()?.$previousAvatarSwapTime;
         await runWithRetries(
             device,
             stateWork(device, close.at, false),
             file,
             loaded,
             async () => {
-                // Upstream counts the current avatar's wear time to `Date.now()` (`addAvatarWearTime`): moved by the
-                // close's lateness, so a stop processed after an outage counts to the close's time, not the server's.
-                const wearer = game.currentUser();
-                if (wearer && typeof swappedAt === 'number' && swappedAt > 0 && Number.isFinite(at)) {
-                    wearer.$previousAvatarSwapTime = swappedAt + (Date.now() - at);
-                }
                 await loaded.runLastLocationResetFlow(close.at);
                 await cleanup.closeVisit(context?.visit, close.at, loaded.currentUserId?.());
                 // Its own reset finds the instance ended already, and writes nothing.
