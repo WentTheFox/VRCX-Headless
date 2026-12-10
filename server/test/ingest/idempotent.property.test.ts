@@ -39,8 +39,8 @@
  * `VRCX_PROPERTY_RUNS` (default 40) seeds from `VRCX_PROPERTY_SEED`, and 10
  * more drawn fresh from the clock, named in the test so a failure can be
  * rerun. A separate test checks that the fixed seeds reach the cases this
- * header names, every interruption point on a game started or stopped
- * included.
+ * header names, every interruption point on a game started and on a game
+ * stopped included (a failed write but on a start, which writes nothing).
  */
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -57,7 +57,7 @@ import { batch, hello } from '../device/fixtures.ts';
 import { fakeGameLog, fakeLocationStore, type Calls } from './fixtures.ts';
 
 const RUNS = Math.max(1, Number(process.env.VRCX_PROPERTY_RUNS) || 40);
-const FIRST_SEED = Number(process.env.VRCX_PROPERTY_SEED) || 0x1f5;
+const FIRST_SEED = Number(process.env.VRCX_PROPERTY_SEED) || 194;
 /** Seeds no earlier run has tried, so the property is checked beyond the fixed ones */
 const FRESH = 10;
 const FRESH_SEED = Date.now() % 0x7fffffff;
@@ -545,7 +545,9 @@ describe('device ingest processes a resent prefix once', () => {
             if (killed === null) {
                 continue;
             }
-            reached.add(`${killPoint}, ${killed.kind}`);
+            reached.add(
+                `${killPoint}, ${killed.kind === 'state' ? `game ${killed.gameRunning ? 'started' : 'stopped'}` : killed.kind}`
+            );
             reached.add(`${killPoint}, ${sessions ? 'sessions' : 'no sessions'}`);
             if (killed.kind === 'log') {
                 reached.add(`${killPoint}, file ${FILES.indexOf(killed.item[0])}`);
@@ -553,12 +555,15 @@ describe('device ingest processes a resent prefix once', () => {
         }
         const wanted = KILL_POINTS.flatMap((point) => [
             `${point}, log`,
-            `${point}, state`,
+            `${point}, game started`,
+            `${point}, game stopped`,
             `${point}, sessions`,
             `${point}, no sessions`,
             `${point}, file 0`,
             `${point}, file 1`
-        ]);
+        ])
+            // A game start writes nothing a failed write could land on.
+            .filter((item) => item !== 'write-fails, game started');
         expect(wanted.filter((item) => !reached.has(item))).toEqual([]);
     });
 });
