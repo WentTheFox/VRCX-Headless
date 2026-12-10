@@ -36,6 +36,7 @@ const MAX_INLINE_VALUE_BYTES = 64 * 1024;
 export const PUBLISHED_SERVER_KEYS: readonly string[] = [
     'isGameNoVR',
     'VRCX_lastGameSessionMs',
+    'VRCX_lastGameOfflineAt',
     'VRCX_friendNumber_*',
     'VRCX_lastStoreTime_*',
     'VRCX_failedFreeListingIds_*',

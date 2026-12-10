@@ -91,7 +91,7 @@ export class Sessions {
             }
             // Two devices can both be admitted while the seat is free; the one that loses waits, and its
             // game-running event is kept so it takes the seat once the other's session ends.
-            if (!(await this.seat.open(device))) {
+            if (!(await this.seat.open(device, event.at))) {
                 return { result: 'wait', opened: false, closed: false };
             }
             log.info('Device game session started', { deviceId: device.id, at: event.at, initial: event.initial });

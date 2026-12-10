@@ -8,12 +8,14 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { createDeviceChannel } from '../../src/device/channel.ts';
+import { createBootRestore, type FriendsList } from '../../src/ingest/boot-restore.ts';
 import { createDeviceIngest, type DeviceIngest } from '../../src/ingest/device-ingest.ts';
 import { ingestWorld } from '../ingest/fixtures.ts';
 import { hello, signedInServer, stateEvent } from './fixtures.ts';
 
 const T = '2026-12-10T10:00:00.000Z';
 const T1 = '2026-12-10T10:00:01.000Z';
+const T9 = '2026-12-10T10:00:09.000Z';
 
 let world: Awaited<ReturnType<typeof ingestWorld>> | null = null;
 
@@ -29,22 +31,56 @@ const state = (gameRunning: boolean, at: string) => {
 
 /** The channel a restarted server builds over the same database, with the same upstream. */
 function restarted(sessionMinor: string | null = null) {
-    let ingest: DeviceIngest;
+    let ingest: DeviceIngest = null;
     const channel = createDeviceChannel(() => world.handle.sql, {
         sessionMinor,
         sink: (sessions) => {
-            ingest = createDeviceIngest({ sessions, sql: () => world.handle.sql, upstream: world.upstream });
+            ingest = createDeviceIngest({
+                sessions,
+                sql: () => world.handle.sql,
+                upstream: world.upstream,
+                dryRun: false
+            });
             return ingest;
         }
     });
-    return { channel, ingest };
+    return { channel, ingest, sink: () => ingest };
 }
 
 /** The server process restarting: upstream's stores start again with the game not running. */
 function newProcess() {
     world.game.gameStore.setIsGameRunning(false);
+    world.game.gameStore.lastSession = null;
+    delete world.game.user.$online_for;
+    delete world.game.user.$previousAvatarSwapTime;
     world.game.flowCalls.length = 0;
 }
+
+/** A friends list the test loads by hand. */
+function friendsList(loadedAtStart: boolean): FriendsList & { load(): void } {
+    let loaded = loadedAtStart;
+    const waiting: (() => void)[] = [];
+    return {
+        loaded: async () => loaded,
+        onLoaded(onLoaded) {
+            if (loaded) {
+                onLoaded();
+            } else {
+                waiting.push(onLoaded);
+            }
+            return () => waiting.splice(0);
+        },
+        load() {
+            loaded = true;
+            for (const onLoaded of waiting.splice(0)) {
+                onLoaded();
+            }
+        }
+    };
+}
+
+/** Lets the rebuild a callback started finish. */
+const settled = () => new Promise((resolve) => setTimeout(resolve, 50));
 
 describe('a session left open across a restart', () => {
     it('sets the game-running flag before sign-in, without the flow, and is detached', async () => {
@@ -100,6 +136,84 @@ describe('a session left open across a restart', () => {
         await channel.inTurn(device.id, () => ingest.rebuildSession(device));
         expect(world.locationStore.lastLocation.location).toBe('wrld_a:1');
         expect([...world.locationStore.lastLocation.playerList.keys()]).toEqual(['usr_1']);
+        expect(world.game.loadedCount).toBe(1);
+    });
+});
+
+describe('the length of a session left open across a restart', () => {
+    it('is measured from the session’s start once rebuilt after sign-in', async () => {
+        world = await ingestWorld();
+        await world.send([state(true, T)]);
+        newProcess();
+        const { channel, ingest } = restarted();
+        const device = await ingest.restoreAtBoot(channel.registry);
+        await channel.inTurn(device.id, () => ingest.rebuildSession(device));
+        expect(world.game.user).toMatchObject({ $online_for: Date.parse(T), $previousAvatarSwapTime: Date.parse(T) });
+        await channel.sessions.close(device, { why: 'game stopped', at: T9, seen: 'device' });
+        expect(world.game.gameStore.lastSession).toEqual({ durationMs: 9_000, offlineAt: Date.parse(T9) });
+        expect(await world.handle.configRepository.getString('VRCX_lastGameSessionMs')).toBe('9000');
+    });
+
+    it('is measured from the stored start when it closes before any sign-in', async () => {
+        world = await ingestWorld();
+        await world.send([state(true, T)]);
+        newProcess();
+        const { channel, ingest } = restarted();
+        const device = await ingest.restoreAtBoot(channel.registry);
+        await channel.sessions.close(device, { why: 'game stopped', at: T9, seen: 'device' });
+        expect(world.game.gameStore.lastSession).toEqual({ durationMs: 9_000, offlineAt: Date.parse(T9) });
+    });
+});
+
+describe('a restored session rebuilt before the friends list loaded', () => {
+    const inInstance = async () => {
+        world = await ingestWorld();
+        await world.send([
+            state(true, T),
+            { kind: 'log' as const, replay: false, item: ['output_log.txt', T, 'location', 'wrld_a:1', 'World A'] },
+            { kind: 'log' as const, replay: false, item: ['output_log.txt', T1, 'player-joined', 'Friend', 'usr_f'] }
+        ]);
+        newProcess();
+        world.game.friends.clear();
+    };
+
+    it('is rebuilt again once the list loads, with its friends', async () => {
+        await inInstance();
+        const { channel, sink } = restarted();
+        const friends = friendsList(false);
+        const boot = createBootRestore(channel, sink, friends);
+        await boot.restoreAtBoot();
+        await boot.rebuildAfterSignIn(false);
+        expect(world.locationStore.lastLocation.friendList.size).toBe(0);
+        world.game.friends.add('usr_f');
+        friends.load();
+        await settled();
+        expect([...world.locationStore.lastLocation.friendList.keys()]).toEqual(['usr_f']);
+        expect(world.game.loadedCount).toBe(2);
+    });
+
+    it('is not rebuilt again once its session has closed', async () => {
+        await inInstance();
+        const { channel, sink } = restarted();
+        const friends = friendsList(false);
+        const boot = createBootRestore(channel, sink, friends);
+        await boot.restoreAtBoot();
+        await boot.rebuildAfterSignIn(false);
+        await channel.sessions.close(channel.seat.holder(), { why: 'game stopped', at: T9, seen: 'device' });
+        friends.load();
+        await settled();
+        expect(world.game.loadedCount).toBe(1);
+    });
+
+    it('is rebuilt once when the list had loaded', async () => {
+        await inInstance();
+        world.game.friends.add('usr_f');
+        const { channel, sink } = restarted();
+        const boot = createBootRestore(channel, sink, friendsList(true));
+        await boot.restoreAtBoot();
+        await boot.rebuildAfterSignIn(true);
+        await settled();
+        expect([...world.locationStore.lastLocation.friendList.keys()]).toEqual(['usr_f']);
         expect(world.game.loadedCount).toBe(1);
     });
 });

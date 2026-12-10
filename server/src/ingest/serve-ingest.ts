@@ -2,7 +2,7 @@
  * Device ingest as `serve` runs it: the device channel with the ingest sink,
  * the dry run's comparator, the lookup budget, the pipeline frame hold, the
  * rules that close a session its device cannot close itself, and a session
- * left open across a restart. While the desktop is still the writer of
+ * left open across a restart (`boot-restore.ts`). While the desktop is still the writer of
  * game-log rows, ingest is a dry run.
  */
 import { watch } from 'vue';
@@ -10,15 +10,12 @@ import { watch } from 'vue';
 import type { SQLiteContract } from '../db/database.ts';
 import { createDeviceChannel, type DeviceChannel } from '../device/channel.ts';
 import { CloseRules, presenceOf } from '../device/close-rules.ts';
-import type { DeviceEntry } from '../device/registry.ts';
 import { holdIncomingFrames, releaseIncomingFrames } from '../globals.ts';
 import { log } from '../log.ts';
+import { createBootRestore } from './boot-restore.ts';
 import { createDeviceIngest, type DeviceIngest, type UpstreamIngest } from './device-ingest.ts';
 import { DryRunComparator, setDryRunComparator } from './dry-run.ts';
 import { guardIngestLookups, installLookupBudget, LookupBudget } from './lookup-budget.ts';
-
-/** How long a restored session's rebuild waits for the friends list, which marks who in the instance is a friend. */
-const FRIENDS_WAIT_MS = 60_000;
 
 /**
  * Upstream's game-log entry points and its location and game stores, loaded
@@ -115,28 +112,50 @@ function quietly(request: () => unknown): void {
         .catch(() => {});
 }
 
-/** Resolves once upstream reports the friends list loaded, or after `timeoutMs`. */
-async function friendsLoaded(timeoutMs: number): Promise<void> {
-    const { watchState } = await import('../../../vrcx/src/services/watchState.js');
-    if (watchState.isFriendsLoaded) {
-        return;
-    }
-    await new Promise<void>((resolve) => {
-        const done = () => {
-            clearTimeout(timer);
-            stop();
-            resolve();
-        };
-        const timer = setTimeout(done, timeoutMs);
-        timer.unref?.();
-        const stop = watch(
+/**
+ * Calls `onLoaded` once, when upstream reports the friends list loaded: at
+ * once if it is. @returns A function that stops waiting
+ */
+function onFriendsLoaded(onLoaded: () => void): () => void {
+    let stopped = false;
+    let stop: (() => void) | null = null;
+    void import('../../../vrcx/src/services/watchState.js').then(({ watchState }) => {
+        if (stopped) {
+            return;
+        }
+        stop = watch(
             () => watchState.isFriendsLoaded,
             (loaded) => {
                 if (loaded) {
-                    done();
+                    stop?.();
+                    stopped = true;
+                    onLoaded();
                 }
-            }
+            },
+            { immediate: true }
         );
+        if (stopped) {
+            stop();
+        }
+    });
+    return () => {
+        stopped = true;
+        stop?.();
+    };
+}
+
+/** Resolves once upstream reports the friends list loaded, or after `timeoutMs`. @returns Whether it loaded */
+function friendsLoaded(timeoutMs: number): Promise<boolean> {
+    return new Promise((resolve) => {
+        const timer = setTimeout(() => {
+            stop();
+            resolve(false);
+        }, timeoutMs);
+        timer.unref?.();
+        const stop = onFriendsLoaded(() => {
+            clearTimeout(timer);
+            resolve(true);
+        });
     });
 }
 
@@ -208,41 +227,14 @@ export function startDeviceIngest(
         }
     });
     const closeRules = startCloseRules(channel);
-    // A session left open across a restart, until its instance is rebuilt.
-    let restored: DeviceEntry | null = null;
-    const rebuilt = Promise.withResolvers<void>();
+    const boot = createBootRestore(channel, () => ingest, { loaded: friendsLoaded, onLoaded: onFriendsLoaded });
     return {
         channel,
         watchAccount: (store) => closeRules.watchAccount(store),
-        async restoreAtBoot() {
-            restored = await ingest.restoreAtBoot(channel.registry);
-            if (restored === null) {
-                rebuilt.resolve();
-                return;
-            }
-            // No line is processed before the instance it belongs to is back.
-            channel.holdUntil(rebuilt.promise);
-        },
-        async rebuildAfterSignIn(signedIn) {
-            if (restored === null) {
-                return;
-            }
-            const device = restored;
-            try {
-                if (signedIn) {
-                    await friendsLoaded(FRIENDS_WAIT_MS);
-                }
-                await channel.inTurn(device.id, () => ingest.rebuildSession(device));
-            } catch (err) {
-                log.warn('Could not rebuild the instance of a device session left open', {
-                    deviceId: device.id,
-                    message: err instanceof Error ? err.message : String(err)
-                });
-            } finally {
-                rebuilt.resolve();
-            }
-        },
+        restoreAtBoot: () => boot.restoreAtBoot(),
+        rebuildAfterSignIn: (signedIn) => boot.rebuildAfterSignIn(signedIn),
         stop() {
+            boot.stop();
             closeRules.stop();
             comparator.stop();
         }

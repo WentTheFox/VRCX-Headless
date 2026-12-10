@@ -49,6 +49,8 @@ export type DeviceRecord = {
     sessionOpen: boolean;
     /** The server MINOR that last wrote `sessionOpen` */
     sessionMinor: string | null;
+    /** When the newest session's game started, by the device's clock: kept after it closes, which measures it */
+    sessionStartedAt: string | null;
 };
 
 /** `threw`: upstream code threw on it; `storage`: its writes kept failing; `overflow`: its second was full. */
@@ -77,7 +79,7 @@ export const PRUNE_INTERVAL_MS = 60 * 60 * 1000;
 
 const COLUMNS =
     'id, name, platform, last_contact, stream, last_n, next_n, cursor_second, cursor_positions, ' +
-    'replay_context, session_open, session_minor, cursor_hashes';
+    'replay_context, session_open, session_minor, cursor_hashes, session_started_at';
 
 /** A stored JSON column, or null when it is empty or unreadable. */
 function parseJson(text: unknown): any {
@@ -105,7 +107,8 @@ function toRecord(row: any[]): DeviceRecord {
         replayContext: parseJson(row[9]),
         sessionOpen: row[10] === 1,
         sessionMinor: row[11] ?? null,
-        cursorHashes: parseJson(row[12])
+        cursorHashes: parseJson(row[12]),
+        sessionStartedAt: row[13] ?? null
     };
 }
 
@@ -123,7 +126,8 @@ export async function listDevices(sql: SQLiteContract): Promise<DeviceRecord[]> 
 export async function putDevice(sql: SQLiteContract, device: DeviceRecord): Promise<void> {
     await sql.ExecuteNonQuery(
         `INSERT OR REPLACE INTO device (${COLUMNS}) VALUES (@id, @name, @platform, @lastContact, @stream, ` +
-            '@lastN, @nextN, @cursorSecond, @cursorPositions, @replayContext, @sessionOpen, @sessionMinor, @cursorHashes)',
+            '@lastN, @nextN, @cursorSecond, @cursorPositions, @replayContext, @sessionOpen, @sessionMinor, @cursorHashes, ' +
+            '@sessionStartedAt)',
         {
             '@id': device.id,
             '@name': device.name,
@@ -137,7 +141,8 @@ export async function putDevice(sql: SQLiteContract, device: DeviceRecord): Prom
             '@replayContext': device.replayContext === null ? null : JSON.stringify(device.replayContext),
             '@sessionOpen': device.sessionOpen ? 1 : 0,
             '@sessionMinor': device.sessionMinor,
-            '@cursorHashes': device.cursorHashes === null ? null : JSON.stringify(device.cursorHashes)
+            '@cursorHashes': device.cursorHashes === null ? null : JSON.stringify(device.cursorHashes),
+            '@sessionStartedAt': device.sessionStartedAt
         }
     );
 }

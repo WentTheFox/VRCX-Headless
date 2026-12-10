@@ -144,7 +144,10 @@ export type DeviceIngest = EventSink & {
      * until its device says hello. @returns The device whose session it is
      */
     restoreAtBoot(registry: DeviceRegistry): Promise<DeviceEntry | null>;
-    /** Rebuilds a restored session's instance from the stored rows, once the friends list has loaded. */
+    /**
+     * Rebuilds a restored session's instance from the stored rows, once the
+     * friends list has loaded, and dates the game's start to the session's.
+     */
     rebuildSession(device: DeviceEntry): Promise<void>;
     /** Why a device's events are refused, or null. */
     faultOf(deviceId: string): string | null;
@@ -687,8 +690,10 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
         const file = context?.file ?? null;
         const at = Date.parse(close.at);
         const seen = close.seen ?? 'unwatched';
-        // Read before the flow, which clears it.
-        const startedAt = game.currentUser()?.$online_for;
+        // Read before the flow, which clears it. A session restored without a signed-in user has only its stored start.
+        const onlineFor = game.currentUser()?.$online_for;
+        const startedAt =
+            typeof onlineFor === 'number' && onlineFor > 0 ? onlineFor : Date.parse(device.sessionStartedAt ?? '');
         await runWithRetries(
             device,
             stateWork(device, close.at, false),
@@ -701,7 +706,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
                 if (!Number.isFinite(at)) {
                     return;
                 }
-                if (typeof startedAt === 'number' && startedAt > 0) {
+                if (Number.isFinite(startedAt) && startedAt > 0) {
                     game.gameStore.setLastSession(at - startedAt, at);
                     await game.storeLastSession(at - startedAt, at);
                 }
@@ -777,6 +782,13 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
                 async () => {
                     clearLastLocation(loaded.locationStore);
                     await installRebuilt(device, loaded, file);
+                    // The game started when the session did, not when the server came back.
+                    const startedAt = Date.parse(device.sessionStartedAt ?? '');
+                    const user = loaded.game.currentUser();
+                    if (user && Number.isFinite(startedAt)) {
+                        user.$online_for = startedAt;
+                        user.$previousAvatarSwapTime = startedAt;
+                    }
                 },
                 { live: true }
             );

@@ -109,6 +109,7 @@ export class DeviceRegistry {
                     storedBy: record.sessionMinor
                 });
                 record.sessionOpen = false;
+                record.sessionStartedAt = null;
             }
             this.#devices.set(record.id, entryOf(record));
         }
@@ -158,7 +159,8 @@ export class DeviceRegistry {
                 cursorHashes: null,
                 replayContext: null,
                 sessionOpen: false,
-                sessionMinor: null
+                sessionMinor: null,
+                sessionStartedAt: null
             });
             this.#devices.set(device.id, device);
         }

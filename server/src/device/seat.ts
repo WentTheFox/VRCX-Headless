@@ -81,8 +81,10 @@ export class Seat {
      * Opens a device's session, if the seat is free; the session is stored so it
      * survives a restart. A device that finds another holding the seat gets a
      * place in the queue, as one refused at admission does.
+     *
+     * @param startedAt When the game started, by the device's clock; the server's time when not given
      */
-    async open(device: DeviceEntry): Promise<boolean> {
+    async open(device: DeviceEntry, startedAt?: string): Promise<boolean> {
         const holder = this.holder();
         if (holder !== null) {
             if (holder.id !== device.id) {
@@ -92,6 +94,7 @@ export class Seat {
         }
         device.sessionOpen = true;
         device.sessionMinor = this.#sessionMinor;
+        device.sessionStartedAt = startedAt ?? new Date(this.#now()).toJSON();
         device.sessionChangedAt = this.#now();
         this.#leaveQueue(device.id);
         await this.#registry.save(device);

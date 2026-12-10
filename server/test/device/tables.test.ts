@@ -52,6 +52,7 @@ function device(overrides: Partial<DeviceRecord> = {}): DeviceRecord {
         replayContext: { location: 'wrld_a:1', file: 'output_log_2026-06-10_10-00-00.txt', players: ['A', 'B'] },
         sessionOpen: true,
         sessionMinor: '2026.06.10.3',
+        sessionStartedAt: iso(NOW - 2 * HOUR),
         ...overrides
     };
 }
@@ -85,6 +86,19 @@ describe('the device tables', () => {
         expect(tables).toEqual(['device', 'device_api_location', 'device_dead_letter']);
         expect(await getDevice(handle.sql, 'dev-a')).not.toBeNull();
     });
+
+    it('gain the session start column on a table made before it', async () => {
+        await handle.sql.ExecuteNonQuery('DROP TABLE device');
+        await handle.sql.ExecuteNonQuery(
+            'CREATE TABLE `device` (`id` TEXT PRIMARY KEY, `name` TEXT, `platform` TEXT, `last_contact` INTEGER, ' +
+                '`stream` TEXT, `last_n` INTEGER NOT NULL DEFAULT 0, `next_n` INTEGER NOT NULL DEFAULT 1, ' +
+                '`cursor_second` TEXT, `cursor_positions` TEXT, `replay_context` TEXT, ' +
+                '`session_open` INTEGER NOT NULL DEFAULT 0, `session_minor` TEXT, `cursor_hashes` TEXT)'
+        );
+        await ensureDeviceTables(handle.sql);
+        await putDevice(handle.sql, device());
+        expect(await getDevice(handle.sql, 'dev-a')).toEqual(device());
+    });
 });
 
 describe('a device row', () => {
@@ -107,7 +121,8 @@ describe('a device row', () => {
             cursorHashes: null,
             replayContext: null,
             sessionOpen: false,
-            sessionMinor: null
+            sessionMinor: null,
+            sessionStartedAt: null
         });
         await putDevice(handle.sql, fresh);
         expect(await getDevice(handle.sql, 'dev-a')).toEqual(fresh);

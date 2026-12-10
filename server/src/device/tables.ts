@@ -8,7 +8,8 @@
  *   `cursor_hashes`, the lines already processed in that second, by hash (a JSON object of hash to count).
  *   `cursor_second` stays whatever the cursor becomes: the pruning of `device_api_location` compares rows against it.
  *   `cursor_positions` is reserved for a byte position per log file, the cursor decision record 0011 proposes; nothing
- *   reads or writes it until that record is adopted.
+ *   reads or writes it until that record is adopted. `session_started_at` is when the newest session's game started, by
+ *   the device's clock, so a session restored after a restart still has its length; added to an older table at start.
  * - `device_dead_letter`: a line the server could not process, kept 30 days so an operator can see what was lost and why.
  * - `device_api_location`: game-log rows the server stamped with its own clock rather than a log's. `apiLocation` is a
  *   world join the API path wrote (a `gamelog_location` id); `serverClose` is a "left" row of a session the server
@@ -20,7 +21,8 @@ const CREATE_DEVICE =
     'CREATE TABLE IF NOT EXISTS `device` (`id` TEXT PRIMARY KEY, `name` TEXT, `platform` TEXT, ' +
     '`last_contact` INTEGER, `stream` TEXT, `last_n` INTEGER NOT NULL DEFAULT 0, ' +
     '`next_n` INTEGER NOT NULL DEFAULT 1, `cursor_second` TEXT, `cursor_positions` TEXT, ' +
-    '`replay_context` TEXT, `session_open` INTEGER NOT NULL DEFAULT 0, `session_minor` TEXT, `cursor_hashes` TEXT)';
+    '`replay_context` TEXT, `session_open` INTEGER NOT NULL DEFAULT 0, `session_minor` TEXT, `cursor_hashes` TEXT, ' +
+    '`session_started_at` TEXT)';
 
 const CREATE_DEAD_LETTER =
     'CREATE TABLE IF NOT EXISTS `device_dead_letter` (`id` INTEGER PRIMARY KEY AUTOINCREMENT, ' +
@@ -34,6 +36,10 @@ const CREATE_API_LOCATION =
 /** Creates the three tables if they are missing; safe to run at every start. */
 export async function ensureDeviceTables(sql: SQLiteContract): Promise<void> {
     await sql.ExecuteNonQuery(CREATE_DEVICE);
+    const columns = await sql.Execute('PRAGMA table_info(`device`)');
+    if (!columns.some((column) => column[1] === 'session_started_at')) {
+        await sql.ExecuteNonQuery('ALTER TABLE `device` ADD COLUMN `session_started_at` TEXT');
+    }
     await sql.ExecuteNonQuery(CREATE_DEAD_LETTER);
     await sql.ExecuteNonQuery(CREATE_API_LOCATION);
 }
