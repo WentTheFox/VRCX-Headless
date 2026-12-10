@@ -9,21 +9,14 @@ import { applyObserved, type ObservedActions } from '../../../shared/link/observ
 const ME = 'usr_00000000-0000-4000-8000-00000000000a';
 
 function setUp({ signedIn = true } = {}) {
-    let scopeDepth = 0;
-    const writesInScope: string[] = [];
     const fns = {
         applyUser: vi.fn(),
         applyCurrentUser: vi.fn(),
         applyPublicProfile: vi.fn(),
         applyGroup: vi.fn(),
         handleGroupList: vi.fn(),
-        // Stands for upstream's two writes, made before it returns.
-        handleNotification: vi.fn(() => {
-            writesInScope.push(scopeDepth > 0 ? 'suppressed' : 'sent');
-        }),
-        handleNotificationV2: vi.fn(() => {
-            writesInScope.push(scopeDepth > 0 ? 'suppressed' : 'sent');
-        }),
+        handleNotification: vi.fn(),
+        handleNotificationV2: vi.fn(),
         handleGroupUserInstances: vi.fn(async () => {})
     };
     const actions = {
@@ -31,17 +24,9 @@ function setUp({ signedIn = true } = {}) {
         isSignedIn: vi.fn(() => signedIn),
         currentUserId: () => ME,
         appliers: async () => fns,
-        withServerWrittenNotifications: <T>(fn: () => T): T => {
-            scopeDepth += 1;
-            try {
-                return fn();
-            } finally {
-                scopeDepth -= 1;
-            }
-        },
         setResyncMute: vi.fn()
     } satisfies ObservedActions;
-    return { fns, actions, writesInScope };
+    return { fns, actions };
 }
 
 const message = (fields: Record<string, unknown>) => ({ by: null, items: [], kind: 'user', ...fields }) as any;
@@ -63,22 +48,22 @@ describe('applyObserved', () => {
         expect(fns.applyCurrentUser).toHaveBeenCalledWith({ id: ME });
     });
 
-    it('suppresses notification writes only inside the scope', async () => {
-        const { fns, actions, writesInScope } = setUp();
+    it('hands notifications to upstream, a hidden friend request as an ignored one', async () => {
+        const { fns, actions } = setUp();
         await applyObserved(message({ kind: 'notification', items: [{ id: 'not_1' }] }), actions);
         await applyObserved(
             message({ kind: 'hiddenFriendRequest', items: [{ id: 'frq_1', type: 'friendRequest' }] }),
             actions
         );
         await applyObserved(message({ kind: 'notificationV2', items: [{ id: 'not_2' }] }), actions);
-        expect(writesInScope).toEqual(['suppressed', 'suppressed', 'suppressed']);
         expect(fns.handleNotification.mock.calls).toEqual([
             [{ json: { id: 'not_1' }, params: { notificationId: 'not_1' } }],
             [{ json: { id: 'frq_1', type: 'ignoredFriendRequest' }, params: { notificationId: 'frq_1' } }]
         ]);
-        // Outside an observed apply, the same handler's writes go out.
-        fns.handleNotification();
-        expect(writesInScope.at(-1)).toBe('sent');
+        expect(fns.handleNotificationV2).toHaveBeenCalledWith({
+            json: { id: 'not_2' },
+            params: { notificationId: 'not_2' }
+        });
     });
 
     it('applies each kind with its function', async () => {

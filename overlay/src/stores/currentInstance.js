@@ -1,12 +1,13 @@
 // Fork-owned (no upstream counterpart). The "Current Instance" snapshot: who is
 // in the logged-in user's instance, kept after the game closes.
 //
-// Upstream's `locationStore.lastLocation` is the live truth, but it lives only
-// in the desktop client's memory and `runLastLocationResetFlow` wipes it when
-// the game closes. So the desktop client mirrors it into one shared config key
-// (`VRCX_currentInstanceSnapshot`). The server persists it and relays the write
-// to every other client (`server/src/config-sync.ts`), which is how a web
-// client sees the live list and how the last instance survives going offline.
+// Upstream's `locationStore.lastLocation` is the live truth, but
+// `runLastLocationResetFlow` wipes it when the game closes. So the publisher
+// mirrors it into one shared config key (`VRCX_currentInstanceSnapshot`). With
+// a headless server, the server's own instance of this store is the only
+// publisher: it runs the desktop's game-log lines, so the list is right with
+// the desktop closed, and every client applies the key as it changes. A local
+// desktop publishes to its own settings.
 //
 // Event-driven, no polling: a Vue `watch` on the live state publishes (debounced),
 // and the config relay pushes remote changes in.
@@ -89,6 +90,12 @@ export const useCurrentInstanceStore = defineStore('CurrentInstance', () => {
     /** The last snapshot this client wrote, so going offline can re-mark it. */
     let lastPublished = null;
     let publishTimer = null;
+    // Whether this store writes the snapshot key. A client of a headless server
+    // does not: the server publishes, and a second writer would race it.
+    let publisher = true;
+    // The time leave and update times are stamped with: the server's is the
+    // time of the game-log line it is running, not when it ran it.
+    let clock = () => Date.now();
 
     // Only a client that is itself in a real instance has live data to share.
     // Web clients and a desktop client with the game closed never qualify, so
@@ -128,7 +135,7 @@ export const useCurrentInstanceStore = defineStore('CurrentInstance', () => {
             resetLeaverTracking();
             knownLocation = location;
         }
-        const now = Date.now();
+        const now = clock();
         for (const [userId, player] of knownPlayers) {
             if (!playerList.has(userId)) {
                 leavers.set(userId, { ...player, leftTime: now });
@@ -153,7 +160,7 @@ export const useCurrentInstanceStore = defineStore('CurrentInstance', () => {
             worldName: name || '',
             players: [...[...playerList.values()].map(toSnapshotPlayer), ...leavers.values()],
             gameRunning: true,
-            updatedAt: Date.now()
+            updatedAt: clock()
         };
     }
 
@@ -161,6 +168,9 @@ export const useCurrentInstanceStore = defineStore('CurrentInstance', () => {
     function publish(next) {
         lastPublished = next;
         snapshot.value = next;
+        if (!publisher) {
+            return;
+        }
         clearTimeout(publishTimer);
         publishTimer = setTimeout(() => {
             configRepository.setObject(CURRENT_INSTANCE_KEY, lastPublished).catch((err) => {
@@ -200,7 +210,7 @@ export const useCurrentInstanceStore = defineStore('CurrentInstance', () => {
                 knownPlayers.clear();
                 knownLocation = '';
                 if (lastPublished) {
-                    publish({ ...lastPublished, gameRunning: false, updatedAt: Date.now() });
+                    publish({ ...lastPublished, gameRunning: false, updatedAt: clock() });
                 }
             }
         }
@@ -211,6 +221,23 @@ export const useCurrentInstanceStore = defineStore('CurrentInstance', () => {
             return;
         }
         snapshot.value = normalizeSnapshot(await configRepository.getObject(CURRENT_INSTANCE_KEY, null));
+        // A publisher started after a restart still marks the stored instance offline when its game closes.
+        if (publisher && !isLive.value && lastPublished === null) {
+            lastPublished = snapshot.value;
+        }
+    }
+
+    /** @param {boolean} enabled Whether this store writes the snapshot key */
+    function setPublisher(enabled) {
+        publisher = enabled;
+        if (!enabled) {
+            clearTimeout(publishTimer);
+        }
+    }
+
+    /** @param {() => number} now What leave and update times are stamped with */
+    function setClock(now) {
+        clock = now;
     }
 
     /**
@@ -226,5 +253,5 @@ export const useCurrentInstanceStore = defineStore('CurrentInstance', () => {
         snapshot.value = normalizeSnapshot(value);
     }
 
-    return { snapshot, isLive, load, applyRemote };
+    return { snapshot, isLive, load, applyRemote, setPublisher, setClock };
 });

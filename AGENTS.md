@@ -28,8 +28,8 @@ Upstream declines UI PRs (`.github/CONTRIBUTING.md`), so **everything we diverge
                     │  • updateLoop daemon + bg coordinators    │
                     │  • HTTP RPC + sync hub (/api/sync), auth  │
                     └──────────────────────────────────────────┘
-                        ▲  client channel        ▲  agent channel (logs up, commands down)
-                        │  (RPC + state stream)  │  + device channel (events up, acknowledged)
+                        ▲  client channel        ▲  device channel
+                        │  (RPC + state stream)  │  (events up, acknowledged)
         ┌───────────────┴──────────┐   ┌─────────┴───────────────────────┐
         │ Browser client           │   │ Desktop client (Electron)       │
         │ PLATFORM=web             │   │ PLATFORM=linux                  │
@@ -46,7 +46,7 @@ Native capabilities by OS (Electron client):
 
 | Capability | Linux | Windows |
 |---|---|---|
-| Server connection, RPC, agent channel, TLS/CA trust | tested | tested |
+| Server connection, RPC, TLS/CA trust | tested | tested |
 | `StartGame`/`StartGameFromPath` | tested (Steam-on-Linux paths) | tested (registry keys, `GameHandler.cs`) |
 | `Folders.cs` path setup | tested | tested |
 | VRChat photos folder default (`GetVRChatPhotosLocation`) | tested (Wine prefix) | implemented, untested: `<My Pictures>\VRChat` via `VrcDefaultPaths.cs` |
@@ -80,7 +80,7 @@ This is headless mode. The Electron client also has a **local mode** (`VRCX_Desk
 | Settings (`configRepository`) | **server** | Shared across devices; the server's own keys are hidden from clients (`server/src/rpc-access.ts`) |
 | Served web client bundle | **server**, installed at runtime | `server/src/web-bundle.ts` pulls a newer PATCH's bundle from release assets and serves only a bundle of the server's own MINOR; the image's `build/html-web` is the fallback (§9) |
 | Rendering, dialogs, search, dashboards | **client** | |
-| Game log, VR overlay, registry, screenshots, game launch | **desktop client** | Run on the desktop; the server's native stand-ins give fixed answers (§3.7) |
+| Game log, VR overlay, registry, screenshots, game launch | **desktop client** | Game-log lines and game state over the device channel; outputs stay on the device. The server's native stand-ins give fixed answers (§3.7) |
 | Discord RPC, automatic VRChat settings backup | **desktop client** | Driven by the desktop itself (`client-desktop/shims/update-loop.ts`); the backup is stored in the shared settings |
 | `VRCXStorage` (`VRCX.json`) | **desktop client** | Machine-local (window geometry etc.) |
 | Device channel (`/api/device/*`), bearer-only | **desktop client** | Game-log lines and game state, numbered and acknowledged; the server keeps the registry and the game seat (`server/src/device/`). A browser's cookie is refused. Unsent events wait in an outbox of files under VRCX's data folder, one folder per server (`client-desktop/device/`, `src-electron/deviceOutbox.js`) |
@@ -197,7 +197,7 @@ All in `server/src/globals.ts`:
 | `CloseEvent` | `websocket.js` reconnect | polyfill |
 | `navigator.onLine` | auto-login sees "offline" forever | `true` |
 | `speechSynthesis` | notification TTS | permanent stub (§9) |
-| `AppApi`, `LogWatcher`, `Discord`, `AssetBundleManager` | bare globals across `src/**` | `Proxy`: fixed answers from `server/src/native-answers.ts`; nothing is forwarded, even to an attached desktop; `GetVersion()` returns `VERSION` |
+| `AppApi`, `LogWatcher`, `Discord`, `AssetBundleManager` | bare globals across `src/**` | `Proxy`: answer table only (`server/src/native-answers.ts`); `GetVersion()` returns `VERSION` |
 | `VRCXStorage` | desktop-owned, but read by several stores | in-memory `Map` stub |
 | `document` | a few stores; `@vue/runtime-dom` feature-checks `createElement` | minimal polyfill |
 | `history` | vue-router reads `history.state` once the `document` polyfill makes it think it's in a browser | polyfill (`mountHeadlessApp()` uses memory history) |
@@ -226,7 +226,7 @@ Where the split happens; inspect these on every upstream sync.
 | Native globals | `src/plugins/interopApi.js` | n/a | `WEB` branch calls `installWebGlobals()` (`client-web/shims/install-globals.ts`) | Electron branch calls `installDesktopGlobals()` (`client-desktop/shims/install-globals.ts`): in headless mode RPC `WebApi`, no `SQLite`, the sync link; `LogWatcher` becomes the device reader (`client-desktop/device/reader.ts`), which hands upstream the same lines and copies them to the device outbox; in local mode nothing, upstream's lines stand; `AppApi` etc. stay native |
 | Game-log lines | `src/coordinators/gameLogCoordinator.js` (`addGameLogEntry`) | `server/src/ingest/device-ingest.ts` stores their rows through the commit gate, which pushes each one as a `row`; the game-log writers are `event` in the manifest | n/a | the device reader sends them over the device channel; its game-log writes resolve empty, but the crash-relaunch row, which only it can compute, is sent as a synthetic `event` line (`client-desktop/device/forward-line.ts`) |
 | Temporary auto-accept list | `src/shared/utils/tempAutoAccept.js` (fork overlay module) | its refs, driven by `server/src/features/temp-auto-accept.ts`, which keeps the list in the server-only key `VRCXHeadless_TempAutoAccept`, ends it after the `VRCXHeadless_tempAutoAcceptHours` setting and serves the `tempAutoAccept` RPC target; `handlePipelineNotification` reads it, and its replies run only here (`server/src/sync/notification-relay.ts` sends clients each handled notification) | `client-web/shims/temp-auto-accept.ts`, reloaded on connect and on `changed: tempAutoAccept` | headless mode the same over IPC, via `temp-auto-accept-dispatch.ts`; local mode keeps the overlay module and its main-process list |
-| Native capabilities → server | `Dotnet/AppApi/**`, `LogWatcher.cs`, `Discord.cs`, `AssetBundleManager.cs` | `Proxy` polyfills with fixed answers, nothing forwarded (§3.7) | n/a | `server/src/agent.ts` ↔ `/api/agent` WS, whose connection only bounds the activity clock |
+| Device events → server | `Dotnet/LogWatcher.cs`, `src/coordinators/gameLogCoordinator.js` | `server/src/ingest/` runs the lines and game state as the server's game; the Current Instance snapshot (`src/stores/currentInstance.js`) is published here only, stamped with the lines' times; native calls get fixed answers (§3.7) | n/a | `client-desktop/device/` ↔ `/api/device/*` ↔ `server/src/ingest/` |
 
 ### Alias map (`server/aliases.ts`)
 
@@ -248,7 +248,7 @@ The test harness's headless client runs the client's store graph under Node with
 | `src/shared/utils/base/ui.js` | `server/src/shims/base-ui.ts` | Theme/CSS DOM mutation; colour helpers reimplemented |
 | `vue-sonner` *(package)* | `server/src/shims/toast.ts` | Toasts → log lines |
 | `noty` *(package)* | `server/src/shims/noty.ts` | Touches `document` at load |
-| `src/shared/utils/clock.js` *(fork file)* | `server/src/shims/clock.ts` | "Now" for an open self activity session is bounded by desktop-agent connectivity server-side, or a 24/7 server would count as always online |
+| `src/shared/utils/clock.js` *(fork file)* | `server/src/shims/clock.ts` | "Now" for an open self activity session is bounded by the device registry server-side (now while the seat holder is in touch, else the last contact), or a 24/7 server would count as always online |
 
 ### The store graph
 
@@ -363,7 +363,7 @@ pnpm run server -- dedupe-group-changes [--apply]  # duplicate groupChange notif
 pnpm run server -- login                     # VRChat login, prompts for 2FA
 pnpm run server -- whoami                    # check the stored session
 pnpm run server -- pipeline                  # stream VRChat events
-pnpm run server -- serve                     # HTTP/WS server for clients + agent
+pnpm run server -- serve                     # HTTP/WS server for clients and devices
 pnpm run server -- setup-totp                # (re)issue the serve auth secret
 pnpm run server -- check-update              # is upstream ahead of our last sync?
 ```
@@ -382,7 +382,7 @@ Environment: `VRCX_DATABASE`, `VRCX_DATA_DIR`, `VRCX_LOG_LEVEL` (`debug|info|war
 
 ## 8. Status
 
-Complete and in use: server, web client, desktop client as native agent, TOTP auth, multi-server switcher, cross-platform desktop releases. Build history lives in git, not here. §9 lists deliberate scope cuts.
+Complete and in use: server, web client, desktop client over the device channel, TOTP auth, multi-server switcher, cross-platform desktop releases. Build history lives in git, not here. §9 lists deliberate scope cuts.
 
 ---
 

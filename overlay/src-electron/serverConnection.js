@@ -1,8 +1,8 @@
 'use strict';
 /**
  * Fork: the desktop client's connection to the headless server (phase 5):
- * the server list, TOTP pairing, the agent channel, the relayed sync
- * channel, the health check and the `vrcx-rpc` relay, with their IPC
+ * the server list, TOTP pairing, the relayed sync channel, the health
+ * check and the `vrcx-rpc` relay, with their IPC
  * handlers. Moved out of `main.js` unchanged (AGENTS.md §2, invariant 7);
  * `main.js` requires it where the code used to be, and passes in the few
  * things it owns through `install()`.
@@ -25,12 +25,11 @@ const { createOutboxFiles, serverKey, vrcxDataPath } = require('./deviceOutbox')
  *     loadRealApp: () => void;
  *     loadServerSetup: () => void;
  *     restartApp: () => void;
- *     callDotNetMethodChecked: (className: unknown, methodName: unknown, args: unknown[]) => unknown;
  * }}
  */
 let host;
 
-// #region | Phase 5: headless server connection (agent channel + RPC relay)
+// #region | Phase 5: headless server connection (sync channel + RPC relay)
 //
 // "Always external" (decided with the user): this process never spawns or
 // embeds a server itself, it always connects to a `serve` instance running
@@ -57,10 +56,6 @@ let serverToken = null;
  * @type {{ url: string; token: string; label: string; isDefault: boolean }[]}
  */
 let servers = [];
-/** @type {import('ws').WebSocket | null} */
-let agentSocket = null;
-/** @type {NodeJS.Timeout | null} */
-let agentReconnectTimer = null;
 /**
  * The sync channel's socket (`/api/sync`), held here because only this
  * process has the server token; the renderer's link (`shared/link`)
@@ -195,15 +190,6 @@ async function fetchJson(url, options) {
 }
 
 /**
- * Opens the agent WebSocket to the currently configured server, answering
- * every forwarded `(className, methodName, args)` call with the *same*
- * `interopApi.callMethod` the renderer's own direct native calls already
- * use (`callDotNetMethod` above) — the agent channel is the server reaching
- * into this same capability, not a separate implementation of it.
- * Reconnects after 5s on close, mirroring `src/services/websocket.js`'s own
- * pipeline-reconnect interval, for as long as a server URL/token is set.
- */
-/**
  * Pushes `vrcx-server-status-changed` to the renderer only when
  * `serverReachable` actually flips, not on every check — the "Headless"
  * status-bar indicator (`src/components/HeadlessServerStatus.vue`) listens
@@ -268,67 +254,6 @@ function stopServerHealthCheck() {
         clearInterval(serverHealthCheckTimer);
         serverHealthCheckTimer = null;
     }
-}
-
-function connectAgentSocket() {
-    if (agentReconnectTimer) {
-        clearTimeout(agentReconnectTimer);
-        agentReconnectTimer = null;
-    }
-    if (agentSocket) {
-        agentSocket.removeAllListeners();
-        try {
-            agentSocket.close();
-        } catch {
-            // already closed/closing
-        }
-        agentSocket = null;
-    }
-    if (!serverUrl || !serverToken) {
-        return;
-    }
-    const wsUrl = `${serverUrl.replace(/^http/, 'ws')}/api/agent`;
-    const ws = new WsClient(wsUrl, {
-        headers: { Authorization: `Bearer ${serverToken}` }
-    });
-    ws.on('open', () => console.log('Connected to server agent channel'));
-    ws.on('message', async (data) => {
-        /** @type {{ requestId?: unknown; className?: unknown; methodName?: unknown; args?: unknown }} */
-        let message;
-        try {
-            message = JSON.parse(data.toString());
-        } catch {
-            return;
-        }
-        const { requestId, className, methodName, args } = message;
-        if (typeof requestId !== 'string') {
-            return;
-        }
-        try {
-            const result = await host.callDotNetMethodChecked(className, methodName, Array.isArray(args) ? args : []);
-            ws.send(JSON.stringify({ requestId, ok: true, result }));
-        } catch (err) {
-            ws.send(
-                JSON.stringify({
-                    requestId,
-                    ok: false,
-                    error: err?.message ?? String(err)
-                })
-            );
-        }
-    });
-    ws.on('close', () => {
-        if (agentSocket === ws) {
-            agentSocket = null;
-        }
-        if (serverUrl && serverToken) {
-            agentReconnectTimer = setTimeout(connectAgentSocket, 5000);
-        }
-    });
-    ws.on('error', (err) => {
-        console.error('Agent channel error:', err.message);
-    });
-    agentSocket = ws;
 }
 
 /**
@@ -822,8 +747,8 @@ function setDefaultServer(url) {
 
 /**
  * Shared by `connectToServer` and `confirmTotpSetup` — both end with "we
- * have a fresh session token for this server, remember it and open the
- * agent channel." Also the write path for `servers` (§ above) — every
+ * have a fresh session token for this server, remember it and start the
+ * health check." Also the write path for `servers` (§ above) — every
  * successful login/refresh keeps that list's copy of this server's token
  * in sync, not just the active `serverUrl`/`serverToken` cache.
  *
@@ -834,13 +759,12 @@ function completeSession(normalizedUrl, token) {
     serverUrl = normalizedUrl;
     serverToken = token;
     upsertServer(normalizedUrl, token);
-    connectAgentSocket();
     startServerHealthCheck();
 }
 
 /**
  * Drops the active connection without touching `servers`: this device no
- * longer holds a session for it, so the agent and sync sockets close and
+ * longer holds a session for it, so the sync socket closes and
  * the health check stops. The entry itself (URL, label, default flag) is
  * left for `logoutServer` to persist.
  */
@@ -849,7 +773,6 @@ function disconnectActiveServer() {
     serverToken = null;
     serverReachable = true;
     stopServerHealthCheck();
-    connectAgentSocket();
     closeSyncSocket();
 }
 

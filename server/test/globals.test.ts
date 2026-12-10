@@ -1,7 +1,6 @@
 /**
  * `server/src/globals.ts`'s `AppApi`/`LogWatcher`/`Discord`/
- * `AssetBundleManager` stand-ins answer from the native answer table, and
- * never forward to a desktop agent, attached or not.
+ * `AssetBundleManager` stand-ins answer from the native answer table.
  */
 import { readFileSync } from 'node:fs';
 import net from 'node:net';
@@ -11,7 +10,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { WebSocketServer } from 'ws';
 
-import { desktopAgent } from '../src/agent.ts';
 import { ShutdownError } from '../src/db/gateway.ts';
 import { callScope, currentLane } from '../src/db/scopes.ts';
 import { log } from '../src/log.ts';
@@ -47,24 +45,6 @@ describe('native stand-in globals', () => {
         await expect(globalThis.AppApi.VrcClosedGracefully()).resolves.toBe(true);
         await expect(globalThis.AppApi.IsGameRunning()).resolves.toBe(false);
         await expect(globalThis.Discord.SetActive(true)).resolves.toBeUndefined();
-    });
-
-    it('forwards nothing to an attached desktop agent', async () => {
-        vi.spyOn(desktopAgent, 'isConnected').mockReturnValue(true);
-        const call = vi.spyOn(desktopAgent, 'call').mockResolvedValue(false);
-        installAppApiPolyfill();
-        installLogWatcherPolyfill();
-        installDiscordPolyfill();
-        installAssetBundleManagerPolyfill();
-
-        await expect(globalThis.AppApi.VrcClosedGracefully()).resolves.toBe(true);
-        await expect(globalThis.LogWatcher.GetLogLines()).resolves.toEqual([]);
-        await globalThis.Discord.SetActive(true);
-        await globalThis.Discord.SetAssets('', '', '', '', '', '', '', 0, 0, '', '', 0, 0, false, '');
-        await globalThis.AssetBundleManager.GetCacheSize();
-        desktopAgent.emit('attach');
-
-        expect(call).not.toHaveBeenCalled();
     });
 
     it('rejects a method missing from the answer table under the tests', async () => {

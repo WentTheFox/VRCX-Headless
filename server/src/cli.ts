@@ -963,6 +963,7 @@ async function main() {
             await installRestObservation(stores, (message) => syncHub.publish(message));
             // The close rules read the account's presence from here on.
             deviceIngest.watchAccount(stores.user);
+            await deviceIngest.publishCurrentInstance();
             // Before the session is restored: a device session left open makes the game running again, so a world
             // change the pipeline reports during start-up writes no world join of the server's own.
             await deviceIngest.restoreAtBoot();
