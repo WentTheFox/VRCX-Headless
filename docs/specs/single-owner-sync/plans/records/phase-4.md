@@ -8,7 +8,7 @@ The record of phase 4's acceptance (P4-13). Written on 10 December 2026 on `feat
 
 | Item                                                                                                        | State                                                           |
 | ----------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| Release A dry run: sessions, checklist coverage, differences, lookups                                       | Owner check: the dry run's notes are not in the repository (§2) |
+| Release A dry run: sessions, checklist coverage, differences                                                | Owner check: the dry run's notes are not in the repository (§2) |
 | Release B automated acceptance (S7 to S10, S17, S18, S23, S24, S30 to S32, S33, idempotent-ingest property) | Run on this branch (§3)                                         |
 | 40-player instance: at most one upstream request per unknown player                                         | Measured with the fake (§4)                                     |
 | Release B manual checks of 09 §7                                                                            | Owner check (§5)                                                |
@@ -16,11 +16,11 @@ The record of phase 4's acceptance (P4-13). Written on 10 December 2026 on `feat
 
 ## 2. Release A dry run
 
-To be filled in from the owner's dry-run notes: the sessions played (dates, length, how many lines each), which checklist items each covered, every difference the comparator reported with its explanation (a `serverOnly` line from a desktop write that failed while the server was down is today's G1 loss, risk 3), and the lookup counts from `/api/health` (`replayed`, `budget`, `missing`, `made`) for R12.
+To be filled in from the owner's dry-run notes: the sessions played (dates, length, how many lines each), which checklist items each covered, and every difference the comparator reported with its explanation (a `serverOnly` line from a desktop write that failed while the server was down is today's G1 loss, risk 3). The server keeps no lookup counts, so R12's lookups are not read from the dry run: §4 measures them against the fake VRChat.
 
-| Session | Date | Lines | Checklist items covered | Differences | Explained by | Lookups (replayed / budget / missing / made) |
-| ------- | ---- | ----- | ----------------------- | ----------- | ------------ | -------------------------------------------- |
-|         |      |       |                         |             |              |                                              |
+| Session | Date | Lines | Checklist items covered | Differences | Explained by |
+| ------- | ---- | ----- | ----------------------- | ----------- | ------------ |
+|         |      |       |                         |             |              |
 
 ## 3. Release B automated acceptance
 
