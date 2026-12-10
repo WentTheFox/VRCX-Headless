@@ -1,6 +1,6 @@
 ---
-status: proposed
-date: 2026-12-09
+status: rejected
+date: 2026-12-10
 decision-makers: owner
 ---
 
@@ -22,7 +22,9 @@ Can the cursor be a position in a log file instead? It passes if the .NET change
 
 ## Decision Outcome
 
-Provisionally the position, because it passed every check that could run here. Owner to confirm against recorded logs (below) and to accept the patch.
+Rejected: the cursor stays a time plus line hashes. Decided in person by the owner on 10 December 2026. The two limits a position would remove, the repeated hour when summer time ends and a missing world name when a replay starts between an "Entering Room" line and its location line, are rare and stay listed in [`docs/known-limitations.md`](../known-limitations.md); the patch only added conflict surface with upstream, and the reader never used it. The patch, `overlay/Dotnet/LogWatcher.Positions.cs`, `overlay/Dotnet/LogLineReader.cs` and their tests were removed.
+
+What was proposed, and not taken: provisionally the position, because it passed every check that could run here. Owner to confirm against recorded logs (below) and to accept the patch.
 
 The cursor the device reader builds is, per device:
 

@@ -74,7 +74,7 @@ A `log` event keeps its file name: VRChat writes one file per launch, so a new f
 - **Replay into a new stream.** After an overflow or a `restart`, the sender asks the reader to replay from the server's cursor: `SetDateTill(cursor − 1 s)`, `Reset()`, a two-second wait for the watcher thread's pass, then `Get()` drained. The first pass after `Reset()` fills only `Get()`'s list, so replayed lines newer than anything upstream has seen are passed to upstream too.
 - `Reset()` and `Get()` would race LogWatcher's own thread, which runs `Update()` without a lock; `patches/split-seams/logwatcher-update-lock.patch` makes both take one lock. Test: `tests/dotnet/VRCX.Tests/LogWatcherTests.cs`.
 
-The cursor is a time plus the hashes of the lines already processed in that second. `patches/split-seams/logwatcher-line-positions.patch` and `overlay/Dotnet/LogWatcher.Positions.cs` add a byte-position replay (`SetPosition`, `GetWithPositions`) that would remove the repeated-hour and parse-context limits ([decision 0011](../decisions/0011-device-cursor-as-log-position.md)), but the reader does not call them: it uses `SetDateTill` and `Get()`.
+The cursor is a time plus the hashes of the lines already processed in that second. The reader replays with upstream's `SetDateTill` and `Get()`. A cursor of byte positions in the log file was considered and rejected ([decision 0011](../decisions/0011-device-cursor-as-log-position.md)): the two limits it would remove, the repeated hour and the parse context, are rare and listed in [`docs/known-limitations.md`](../known-limitations.md), and it needed an upstream patch.
 
 ### Outbox files
 
