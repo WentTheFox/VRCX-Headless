@@ -264,6 +264,12 @@ The desktop client's "Local" status-bar entry can move its database here (`PUT /
 
 The server's data is **replaced**, not merged. `VRCX_IMPORT_MAX_BYTES` caps an upload (default 4 GiB). The server must already have TOTP set up (open its web page once) so the desktop can sign in. A file you copy by hand should be closed cleanly or a `VACUUM INTO` snapshot: a `-wal` next to it is not read.
 
+## Automatic replies
+
+Only the server answers on your behalf: it accepts invite requests and declines friend requests as your auto-accept and auto-decline settings say, and every connected app shows the toast that says so. Apps never answer themselves, so two open apps cannot send an invite twice.
+
+The temporary auto-accept list (Auto Change Status dialog) is kept by the server, in a config key no app can read or write directly. A restart or redeploy keeps it, and it switches itself off the number of hours after it was turned on that the dialog sets (12 by default, 1 to 72).
+
 ## Behind a reverse proxy
 
 A browser's state-changing requests (RPC, API keys, session refresh, logout, the event stream) must come from the server's own pages (see "Security notes"). Browsers say so themselves with `Sec-Fetch-Site: same-origin`, which the server takes as final, but they send that header only to an HTTPS origin or to `localhost`. So a proxy that serves HTTPS needs no setting, whether it keeps `Host` or rewrites it, and neither does `pnpm run dev-web`'s Vite proxy on `localhost`.

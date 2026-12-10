@@ -94,6 +94,9 @@ export function recordKind(handle: DatabaseHandle, request: Request): RecordKind
         }
         case 'apikeys':
             return method === 'list' ? 'none' : 'twoStep';
+        case 'tempAutoAccept':
+            // A repeated switch or list must not undo a change another device made since.
+            return method === 'get' ? 'none' : 'twoStep';
         default:
             return 'none';
     }

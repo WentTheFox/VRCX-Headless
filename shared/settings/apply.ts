@@ -97,7 +97,10 @@ function resolveLastDarkTheme(helpers: SettingsHelpers, value: unknown, fallback
     return helpers.themeConfig[normalized]?.isDark === true ? normalized : fallback;
 }
 
-/** A default the table names by its upstream constant. */
+/** {@link namedDefault}'s answer for a row whose default is a literal, not a named constant. */
+const NOT_NAMED = Symbol('not named');
+
+/** A default the table names by its upstream constant, built; {@link NOT_NAMED} for a literal one. */
 function namedDefault(row: SettingsKeyRow, helpers: SettingsHelpers): unknown {
     switch (row.parse.default) {
         case 'DEFAULT_TABLE_PAGE_SIZES':
@@ -123,7 +126,7 @@ function namedDefault(row: SettingsKeyRow, helpers: SettingsHelpers): unknown {
         case 'VRCX_avatarRemoteDatabaseProviderList':
             return [...DEFAULT_AVATAR_PROVIDERS];
         default:
-            return row.parse.default;
+            return NOT_NAMED;
     }
 }
 
@@ -133,10 +136,15 @@ function namedDefault(row: SettingsKeyRow, helpers: SettingsHelpers): unknown {
  */
 export function parseStored(row: SettingsKeyRow, stored: string | null, helpers: SettingsHelpers): unknown {
     const missing = stored === null || stored === 'undefined';
+    const named = namedDefault(row, helpers);
     if (row.parse.json) {
-        return missing ? namedDefault(row, helpers) : JSON.parse(stored);
+        if (!missing) {
+            return JSON.parse(stored);
+        }
+        // A literal default is the JSON text the initialiser parses (`'[]'` is a list); a named one is built already.
+        return named === NOT_NAMED ? JSON.parse(row.parse.default as string) : named;
     }
-    const fallback = namedDefault(row, helpers);
+    const fallback = named === NOT_NAMED ? row.parse.default : named;
     if (missing) {
         return fallback;
     }
@@ -177,7 +185,10 @@ const RULES: Record<string, Rule> = {
     vrcx_overlayhand: (value) => String(value),
     vrcx_searchlimit: (value, _raw, { helpers }) =>
         Math.min(helpers.searchLimitMax, Math.max(helpers.searchLimitMin, value)),
-    vrcx_traydotrules: (_value, raw, { helpers }) => helpers.normalizeTrayDotRules(raw)
+    vrcx_traydotrules: (_value, raw, { helpers }) => helpers.normalizeTrayDotRules(raw),
+    // As the store's clampTempAutoAcceptHours: anything that is not a number reads as the default.
+    vrcxheadless_tempautoaccepthours: (value) =>
+        Number.isNaN(parseInt(String(value), 10)) ? 12 : clampInt(value, 1, 72)
 };
 
 type FieldSet = (store: Record<string, any>, value: any) => void;
@@ -384,6 +395,14 @@ export const INITIALISER_LINES: Record<string, { file: string; lines: readonly s
     trayDotRules: {
         file: 'stores/settings/trayDot.js',
         lines: ["rules.value = normalizeTrayDotRules(await configRepository.getString('VRCX_trayDotRules', null));"]
+    },
+    tempAutoAcceptHours: {
+        file: 'stores/settings/tempAutoAccept.js',
+        lines: [
+            "hours.value = clampTempAutoAcceptHours(await configRepository.getInt('VRCXHeadless_tempAutoAcceptHours', 12));",
+            'export const TEMP_AUTO_ACCEPT_HOURS_MIN = 1;',
+            'export const TEMP_AUTO_ACCEPT_HOURS_MAX = 72;'
+        ]
     },
     searchLimit: {
         file: 'stores/vrcx.js',

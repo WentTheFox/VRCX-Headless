@@ -15,7 +15,8 @@ const TARGETS: [string, readonly string[], string][] = [
     ['usercache', access.USERCACHE_METHODS, 'USERCACHE_METHODS'],
     ['entitycache', access.ENTITYCACHE_METHODS, 'ENTITYCACHE_METHODS'],
     ['apikeys', access.APIKEYS_METHODS, 'APIKEYS_METHODS'],
-    ['request', access.REQUEST_METHODS, 'REQUEST_METHODS']
+    ['request', access.REQUEST_METHODS, 'REQUEST_METHODS'],
+    ['tempAutoAccept', access.TEMP_AUTO_ACCEPT_METHODS, 'TEMP_AUTO_ACCEPT_METHODS']
 ];
 
 const SERVER_LISTS: Record<string, readonly string[]> = {
@@ -25,7 +26,8 @@ const SERVER_LISTS: Record<string, readonly string[]> = {
     USERCACHE_METHODS: serverAccess.USERCACHE_METHODS,
     ENTITYCACHE_METHODS: serverAccess.ENTITYCACHE_METHODS,
     APIKEYS_METHODS: serverAccess.APIKEYS_METHODS,
-    REQUEST_METHODS: serverAccess.REQUEST_METHODS
+    REQUEST_METHODS: serverAccess.REQUEST_METHODS,
+    TEMP_AUTO_ACCEPT_METHODS: serverAccess.TEMP_AUTO_ACCEPT_METHODS
 };
 
 describe('the server enforces the shared lists', () => {

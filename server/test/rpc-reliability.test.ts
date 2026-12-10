@@ -247,6 +247,51 @@ describe('a write outside one transaction', () => {
     });
 });
 
+describe('the temporary auto-accept list', () => {
+    /** A list held by the dispatcher, as the server's own is. */
+    function withList() {
+        const list = { enabled: false, userIds: [] as string[] };
+        const runs: string[] = [];
+        const dispatch = (async (_handle, request) => {
+            const { method, args } = request as { method: string; args: unknown[] };
+            runs.push(method);
+            if (method === 'setEnabled') {
+                list.enabled = args[0] as boolean;
+            } else if (method === 'setUserIds') {
+                list.userIds = args[0] as string[];
+            }
+            return { ok: true, result: { ...list } };
+        }) as typeof dispatchRpc;
+        const instance = new RpcReliability(handle, { dispatch, now: () => clock });
+        return { list, runs, instance };
+    }
+    const call = (method: string, args: unknown[]) => ({ target: 'tempAutoAccept', method, args });
+
+    it('answers a repeated switch from its record, so it cannot undo a newer one', async () => {
+        const { list, runs, instance } = withList();
+        const on = newId();
+        expect((await send(instance, call('setEnabled', [true]), on)).body.result).toMatchObject({ enabled: true });
+        // Another device turns it off; then the first device, which lost its reply, sends its request again.
+        await send(instance, call('setEnabled', [false]), newId());
+        expect((await send(instance, call('setEnabled', [true]), on)).body.result).toMatchObject({ enabled: true });
+        expect(list.enabled).toBe(false);
+        expect(runs).toEqual(['setEnabled', 'setEnabled']);
+    });
+
+    it('answers a repeated list from its record, and does not record a read', async () => {
+        const { list, runs, instance } = withList();
+        const first = newId();
+        await send(instance, call('setUserIds', [['usr_a']]), first);
+        await send(instance, call('setUserIds', [['usr_b']]), newId());
+        await send(instance, call('setUserIds', [['usr_a']]), first);
+        expect(list.userIds).toEqual(['usr_b']);
+        const read = newId();
+        await send(instance, call('get', []), read);
+        expect(await lookup(gateway, read)).toBeNull();
+        expect(runs).toEqual(['setUserIds', 'setUserIds', 'get']);
+    });
+});
+
 describe('a repeat while the first run is going', () => {
     it('waits for that run and gets its reply, for a write', async () => {
         const blocked = blockedMethod('addFriendLogHistory', 'first');

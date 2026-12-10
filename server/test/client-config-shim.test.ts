@@ -127,6 +127,40 @@ describe.each([
         expect(config.versionOf('k')).toBe(4);
     });
 
+    it('returns the newer value when a read reply arrives older than a change applied meanwhile', async () => {
+        const config = new Repository();
+        let answer: (reply: unknown) => void;
+        rpcCall.mockImplementation((_target, method) =>
+            method === 'getString' ? new Promise((resolve) => (answer = resolve)) : Promise.resolve({ version: 3 })
+        );
+        const read = config.getString('VRCX_autoAcceptInviteGroups', '[]');
+        await Promise.resolve();
+        expect(config.applyRemote('VRCX_autoAcceptInviteGroups', false, true, '["theirs"]', 2)).toBe(true);
+        answer({ value: '["old"]', version: 1 });
+        expect(await read).toBe('["theirs"]');
+        expect(await config.getString('VRCX_autoAcceptInviteGroups', '[]')).toBe('["theirs"]');
+        await config.setString('VRCX_autoAcceptInviteGroups', '["theirs","mine"]');
+        expect(rpcCall).toHaveBeenLastCalledWith(
+            'config',
+            'setString',
+            ['VRCX_autoAcceptInviteGroups', '["theirs","mine"]'],
+            { base: 2 }
+        );
+    });
+
+    it('reads again when a reply is older than a removal applied meanwhile', async () => {
+        const config = new Repository();
+        let answerFirst: (reply: unknown) => void;
+        rpcCall.mockImplementationOnce(() => new Promise((resolve) => (answerFirst = resolve)));
+        rpcCall.mockImplementation(async () => ({ value: '[]', version: 2 }));
+        const read = config.getString('VRCX_autoStateChangeGroups', '[]');
+        await Promise.resolve();
+        config.applyRemote('VRCX_autoStateChangeGroups', true, false, undefined, 2);
+        answerFirst({ value: '["old"]', version: 1 });
+        expect(await read).toBe('[]');
+        expect(rpcCall).toHaveBeenCalledTimes(2);
+    });
+
     it("takes the server's value when a whole-value write was stale, and does not fail the setter", async () => {
         const config = new Repository();
         const handler = vi.fn();

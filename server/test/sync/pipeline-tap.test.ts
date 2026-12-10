@@ -66,13 +66,13 @@ describe('pipeline tap', () => {
         expect(hub.notePipelineFrame).toHaveBeenCalledOnce();
     });
 
-    it('relays a notification frame as it arrived while the server does not handle notifications itself', () => {
+    it('does not relay a notification frame, which the server handles and sends on itself', () => {
         const { target, hub } = setUp();
         const socket = new target.WebSocket('wss://pipeline');
         const raw = JSON.stringify({ type: 'notification', content: '{"id":"not_1"}' });
         socket.fire('message', { data: raw });
-        expect(hub.publish).toHaveBeenCalledWith({ t: 'vrc', raw });
-        expect(hub.publish.mock.calls.some(([message]) => message.t === 'notification')).toBe(false);
+        expect(hub.publish).not.toHaveBeenCalled();
+        expect(hub.notePipelineFrame).toHaveBeenCalledOnce();
     });
 
     it('relays a type the policy does not list, and one that is not JSON', () => {

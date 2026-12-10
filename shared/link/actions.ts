@@ -32,9 +32,9 @@ export type LinkActions = {
     applyRow: (message: RowType) => void;
     /** A set to re-read; the row router ignores one this client caused. */
     applyChanged: (message: ChangedType) => void;
-    /** A notification the server has handled; not sent until the server handles notifications itself. */
+    /** A pipeline notification the server has handled, automatic replies included; shown, never answered. */
     applyNotification: (json: unknown) => void;
-    /** Something the server did on the user's behalf; not sent until the server does such things. */
+    /** Something the server did on the user's behalf, shown as it would have been had it happened here. */
     applyNotice: (message: NoticeType) => void;
     /** Upstream's "pipeline connected" flag follows the link, since the stand-in never closes. */
     setPipelineConnected: (connected: boolean) => void;

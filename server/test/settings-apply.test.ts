@@ -38,6 +38,7 @@ function fakeStores() {
         discordPresenceSettings: { discordActive: false, saveDiscordOption: vi.fn() } as Record<string, any>,
         wristOverlaySettings: {} as Record<string, any>,
         trayDotSettings: {} as Record<string, any>,
+        tempAutoAcceptSettings: { hours: 12 } as Record<string, any>,
         vrcx: { clearVRCXCacheFrequency: 172800, maxTableSize: 500, searchLimit: 50000 } as Record<string, any>,
         vrcxUpdater: { autoUpdateVRCX: 'Off', noUpdater: true } as Record<string, any>,
         photon: {
@@ -92,6 +93,28 @@ describe('applySetting', () => {
         expect(stores.appearanceSettings.hideNicknames).toBe(false);
     });
 
+    it.each([
+        ['VRCX_autoAcceptInviteGroups', 'autoAcceptInviteGroups'],
+        ['VRCX_autoStateChangeGroups', 'autoStateChangeGroups']
+    ])('gives a removed JSON list %s an empty list, not the text of one', async (key, field) => {
+        await apply(key, '["grp_1"]');
+        expect(stores.generalSettings[field]).toEqual(['grp_1']);
+        await apply(key, null);
+        expect(stores.generalSettings[field]).toEqual([]);
+    });
+
+    it('gives a removed JSON setting with a named default its built value', async () => {
+        await apply('VRCX_tablePageSizes', '[10]');
+        await apply('VRCX_tablePageSizes', null);
+        expect(stores.appearanceSettings.tablePageSizes).toEqual([10, 15, 20, 25, 50, 100]);
+        await apply('VRCX_sidebarSortMethods', null);
+        expect(stores.appearanceSettings.sidebarSortMethods).toEqual([
+            'Sort Private to Bottom',
+            'Sort by Time in Instance',
+            'Sort by Last Active'
+        ]);
+    });
+
     it("runs the initialiser's rule", async () => {
         await apply('VRCX_navPanelWidth', '9000');
         expect(stores.appearanceSettings.navWidth).toBe(480);
@@ -99,6 +122,16 @@ describe('applySetting', () => {
         expect(stores.notificationsSettings.notificationTimeout).toBe(4500);
         await apply('VRCX_searchLimit', '5');
         expect(stores.vrcx.searchLimit).toBe(UPSTREAM_SETTINGS_HELPERS.searchLimitMin);
+        // The temporary auto-accept list's hours: 1 to 72, 12 when unset.
+        await apply('VRCXHeadless_tempAutoAcceptHours', '500');
+        expect(stores.tempAutoAcceptSettings.hours).toBe(72);
+        await apply('VRCXHeadless_tempAutoAcceptHours', '0');
+        expect(stores.tempAutoAcceptSettings.hours).toBe(1);
+        await apply('VRCXHeadless_tempAutoAcceptHours', null);
+        expect(stores.tempAutoAcceptSettings.hours).toBe(12);
+        await apply('VRCXHeadless_tempAutoAcceptHours', '6');
+        await apply('VRCXHeadless_tempAutoAcceptHours', 'soon');
+        expect(stores.tempAutoAcceptSettings.hours).toBe(12);
     });
 
     it('sets every field of a field set: VRCX_sidebarSortMethods sets four refs', async () => {

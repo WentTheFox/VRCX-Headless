@@ -18,7 +18,16 @@ import { decodeRpcValue, rpcReplacer } from '../../../shared/protocol/codec.ts';
 import { PROTOCOL } from '../../../shared/protocol/version.ts';
 import { generateTotpCode } from '../../src/totp.ts';
 
-export type RpcTarget = 'db' | 'config' | 'webapi' | 'usercache' | 'entitycache' | 'update' | 'apikeys' | 'request';
+export type RpcTarget =
+    | 'db'
+    | 'config'
+    | 'webapi'
+    | 'usercache'
+    | 'entitycache'
+    | 'update'
+    | 'apikeys'
+    | 'request'
+    | 'tempAutoAccept';
 
 /**
  * How a scripted step reports that it needs a feature the server has not
