@@ -1,151 +1,46 @@
 /**
- * The desktop's device sender (`client-desktop/device/sender.ts`) against an
- * in-memory server that follows the device channel's rules: unknown stream
- * or gap answers `restart`, an overlap skips what it has, `wait` while
- * another device holds the seat.
+ * The desktop's device sender (`client-desktop/device/sender.ts`) against the
+ * in-memory server of `doubles.ts`, under fake timers, so each wait the
+ * sender makes (the keep-alive, the retry while told to wait, the back-off
+ * and `Retry-After`) is measured, not only its order.
  */
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { DeviceBatchType } from '../../../shared/protocol/device.ts';
-import { loadIdentity, type IdentityStorage } from '../../../client-desktop/device/identity.ts';
-import { openOutbox, type DeviceEvent, type Outbox, type OutboxFiles } from '../../../client-desktop/device/outbox.ts';
+import { loadIdentity } from '../../../client-desktop/device/identity.ts';
+import { openOutbox, type DeviceEvent } from '../../../client-desktop/device/outbox.ts';
 import {
+    BACKOFF_FIRST_MS,
+    KEEP_ALIVE_MS,
+    WAIT_RETRY_MS,
     createDeviceSender,
-    type DeviceReply,
     type DeviceSender,
-    type HelloBody,
     type SenderOptions
 } from '../../../client-desktop/device/sender.ts';
-import { deviceTransportFrom, outboxFilesFrom } from '../../../client-desktop/device/bridge.ts';
+import {
+    DEVICE,
+    KEY,
+    advanceTo,
+    eventually,
+    fakeServer,
+    memoryFiles,
+    memoryStorage,
+    type FakeServer
+} from './doubles.ts';
 
-const DEVICE = '0f8e6c0a-3a4b-4c5d-8e9f-0a1b2c3d4e5f';
 const CURSOR = '2026-12-10T09:00:00.000Z';
-
-/** Segment files in memory, as the main process keeps them on disk. */
-function memoryFiles(): OutboxFiles & { segments: Map<number, unknown[]> } {
-    const segments = new Map<number, unknown[]>();
-    let active = 1;
-    return {
-        segments,
-        async read() {
-            active = Math.max(0, ...segments.keys()) + 1;
-            return {
-                key: 'server-0000000000000000',
-                segments: [...segments.entries()].map(([seq, records]) => ({
-                    seq,
-                    bytes: JSON.stringify(records).length,
-                    records: structuredClone(records),
-                    skipped: 0
-                }))
-            };
-        },
-        async append(_key, records) {
-            const into = segments.get(active) ?? [];
-            into.push(...structuredClone(records));
-            segments.set(active, into);
-            return { seq: active, bytes: JSON.stringify(into).length };
-        },
-        async trim(_key, seqs) {
-            for (const seq of seqs) {
-                segments.delete(seq);
-            }
-        }
-    };
-}
-
-function memoryStorage(): IdentityStorage & { values: Map<string, string> } {
-    const values = new Map<string, string>();
-    return {
-        values,
-        Get: async (key) => values.get(key) ?? '',
-        Set: async (key, value) => void values.set(key, value)
-    };
-}
-
-type Stream = { lastN: number; received: DeviceEvent[] };
-
-/** The server side of the channel, by its rules, recording every request. */
-function fakeServer() {
-    const streams = new Map<string, Stream>();
-    const requests: { route: 'hello' | 'events'; body: any }[] = [];
-    const server = {
-        streams,
-        requests,
-        seat: true,
-        /** Batches to answer with `wait: true`. */
-        wait: 0,
-        /** Requests to fail as if the network were down. */
-        fail: 0,
-        unavailable: 0,
-        /** Hellos to answer with a body that is not a hello reply. */
-        malformed: 0,
-        restartNext: false,
-        /** Indexes of the requests that failed. */
-        failedAt: [] as number[],
-        onEvents: (_body: DeviceBatchType) => undefined as void,
-        stream(id: string) {
-            return streams.get(id);
-        },
-        received(id: string) {
-            return streams.get(id)?.received ?? [];
-        },
-        helloCount: () => requests.filter((request) => request.route === 'hello').length,
-        async hello(body: HelloBody): Promise<DeviceReply> {
-            requests.push({ route: 'hello', body });
-            if (server.fail > 0) {
-                server.fail -= 1;
-                server.failedAt.push(requests.length - 1);
-                return { transportError: 'refused', error: 'down' };
-            }
-            if (server.malformed > 0) {
-                server.malformed -= 1;
-                return { httpStatus: 200, body: { seat: 'yes' } };
-            }
-            if (server.unavailable > 0) {
-                server.unavailable -= 1;
-                return { httpStatus: 503, body: { ok: false }, retryAfter: null };
-            }
-            const known = streams.get(body.stream) ?? { lastN: 0, received: [] };
-            streams.set(body.stream, known);
-            return {
-                httpStatus: 200,
-                body: { seat: server.seat, cursor: CURSOR, lastN: known.lastN, nextN: known.lastN + 1 }
-            };
-        },
-        async events(body: DeviceBatchType): Promise<DeviceReply> {
-            requests.push({ route: 'events', body });
-            server.onEvents(body);
-            if (server.fail > 0) {
-                server.fail -= 1;
-                server.failedAt.push(requests.length - 1);
-                throw new Error('network down');
-            }
-            const known = streams.get(body.stream);
-            if (server.restartNext || !known || body.first > known.lastN + 1) {
-                server.restartNext = false;
-                return { httpStatus: 200, body: { restart: true } };
-            }
-            if (server.wait > 0) {
-                server.wait -= 1;
-                return { httpStatus: 200, body: { acked: known.lastN, wait: true } };
-            }
-            for (const event of body.events) {
-                if (event.n > known.lastN) {
-                    known.received.push(event);
-                    known.lastN = event.n;
-                }
-            }
-            return { httpStatus: 200, body: { acked: known.lastN } };
-        }
-    };
-    return server;
-}
+/** The reader's replay when nothing is in the log since the cursor. */
+const replayNothing = async () => ({ newestAt: null });
 
 let senders: DeviceSender[] = [];
+
+beforeEach(() => {
+    vi.useFakeTimers();
+});
 
 afterEach(async () => {
     await Promise.all(senders.map((sender) => sender.stop()));
     senders = [];
+    vi.useRealTimers();
 });
 
 let game = { gameRunning: false, steamVRRunning: false };
@@ -154,17 +49,14 @@ async function setup(
     options: {
         files?: ReturnType<typeof memoryFiles>;
         storage?: ReturnType<typeof memoryStorage>;
-        server?: ReturnType<typeof fakeServer>;
+        server?: FakeServer;
         caps?: { maxEvents?: number };
         sender?: Partial<SenderOptions>;
     } = {}
 ) {
     const files = options.files ?? memoryFiles();
     const storage = options.storage ?? memoryStorage();
-    if (!storage.values.has('VRCX_DeviceId')) {
-        storage.values.set('VRCX_DeviceId', DEVICE);
-    }
-    const server = options.server ?? fakeServer();
+    const server = options.server ?? fakeServer(CURSOR);
     const outbox = await openOutbox(files, options.caps);
     const identity = await loadIdentity(storage, outbox.key);
     let streamCount = 0;
@@ -173,11 +65,8 @@ async function setup(
         outbox,
         identity,
         gameState: () => game,
+        replay: replayNothing,
         newStreamId: () => `stream-${++streamCount}`,
-        keepAliveMs: 20,
-        waitRetryMs: 20,
-        backoffFirstMs: 5,
-        backoffMaxMs: 20,
         ...options.sender
     });
     senders.push(sender);
@@ -187,7 +76,7 @@ async function setup(
 const logLine = (second: number, type = 'location') => ({
     kind: 'log' as const,
     replay: false,
-    item: ['output_log.txt', `2026-12-10T10:00:${String(second).padStart(2, '0')}.000Z`, type]
+    item: ['output_log.txt', `2026-12-10T10:00:${String(second % 60).padStart(2, '0')}.000Z`, type]
 });
 const stateAt = (at: string, gameRunning: boolean) => ({
     kind: 'state' as const,
@@ -202,79 +91,96 @@ const summary = (events: DeviceEvent[]) =>
         event.kind === 'state' ? `${event.n}:state${event.initial ? ':initial' : ''}` : `${event.n}:${event.item[2]}`
     );
 
+/** An outbox holding events `from` to `to` of `stream`, unsent, as a run the server could not reach left it. */
+async function storedUnsent(stream: string, from: number, to: number) {
+    const files = memoryFiles();
+    const storage = memoryStorage();
+    storage.values.set('VRCX_DeviceStreams', JSON.stringify({ [KEY]: stream }));
+    const before = await openOutbox(files);
+    await before.useStream(stream);
+    for (let n = from; n <= to; n++) {
+        await before.append({ ...logLine(n), n });
+    }
+    return { files, storage };
+}
+
 describe('the device sender', () => {
+    // The channel's opening: hello first, then the initial state event and what the reader appends, in order,
+    // with the stream id kept per server.
     it('says hello on start, then sends an initial state event and what is appended, in order', async () => {
         game = { gameRunning: true, steamVRRunning: false };
         const { server, sender, outbox, storage } = await setup();
         sender.start();
-        await vi.waitFor(() => expect(server.received('stream-1')).toHaveLength(1));
+        await eventually(() => expect(server.received('stream-1')).toHaveLength(1));
         await sender.append(logLine(1));
         await sender.append(logLine(2, 'player-joined'));
-        await vi.waitFor(() => expect(server.received('stream-1')).toHaveLength(3));
-        expect(server.requests[0]).toEqual({
+        await eventually(() => expect(server.received('stream-1')).toHaveLength(3));
+        expect(server.requests[0]).toMatchObject({
             route: 'hello',
             body: { deviceId: DEVICE, stream: 'stream-1', gameRunning: true, steamVRRunning: false }
         });
         expect(summary(server.received('stream-1'))).toEqual(['1:state:initial', '2:location', '3:player-joined']);
-        await vi.waitFor(() => expect(outbox.peek(10)).toEqual([]));
-        expect(JSON.parse(storage.values.get('VRCX_DeviceStreams'))).toEqual({ 'server-0000000000000000': 'stream-1' });
-        expect(sender.state()).toMatchObject({
-            stream: 'stream-1',
-            lastN: 3,
-            seat: true,
-            cursor: CURSOR,
-            waiting: false
-        });
+        await eventually(() => expect(outbox.peek(10)).toEqual([]));
+        expect(JSON.parse(storage.values.get('VRCX_DeviceStreams'))).toEqual({ [KEY]: 'stream-1' });
+        expect(sender.state()).toMatchObject({ stream: 'stream-1', lastN: 3, seat: true, cursor: CURSOR });
+        game = { gameRunning: false, steamVRRunning: false };
     });
 
+    // Numbers the server has taken are never reused: events left unsent keep theirs, and new ones follow them.
     it('numbers new events after the unsent ones the outbox holds, renumbering none', async () => {
-        const files = memoryFiles();
-        const storage = memoryStorage();
-        const server = fakeServer();
-        // A run that stored 101 to 300 while the server, which has processed up to 100, was down.
+        const { files, storage } = await storedUnsent('stream-a', 101, 300);
+        const server = fakeServer(CURSOR);
         server.streams.set('stream-a', { lastN: 100, received: [] });
-        storage.values.set('VRCX_DeviceStreams', JSON.stringify({ 'server-0000000000000000': 'stream-a' }));
-        const before = await openOutbox(files);
-        await before.useStream('stream-a');
-        for (let n = 101; n <= 300; n++) {
-            await before.append({ ...logLine(n % 60), n });
-        }
-
         const { sender } = await setup({ files, storage, server });
         sender.start();
-        await vi.waitFor(() => expect(sender.state().lastN).toBe(301));
+        await eventually(() => expect(sender.state().lastN).toBe(301));
         await sender.append(logLine(5));
-        await vi.waitFor(() => expect(server.stream('stream-a').lastN).toBe(302));
+        await eventually(() => expect(server.stream('stream-a').lastN).toBe(302));
         const received = server.received('stream-a');
         expect(numbers(received)).toEqual(Array.from({ length: 202 }, (_, i) => 101 + i));
         expect(summary(received).slice(-2)).toEqual(['301:state:initial', '302:location']);
-        // At most 500 a batch, numbered on from lastN + 1.
-        const batches = server.requests.filter((request) => request.route === 'events' && request.body.events.length);
-        expect(batches.map((request) => request.body.first)).toContain(101);
-        expect(Math.max(...batches.map((request) => request.body.events.length))).toBeLessThanOrEqual(500);
     });
 
+    // A backlog goes in batches of 500 from lastN + 1. The fake server refuses a batch larger than the protocol
+    // allows, as the real one does, so a larger batch size would never get through.
+    it('sends a backlog in batches of 500', async () => {
+        const { files, storage } = await storedUnsent('stream-a', 1, 1_200);
+        const server = fakeServer(CURSOR);
+        server.streams.set('stream-a', { lastN: 0, received: [] });
+        const { sender } = await setup({ files, storage, server });
+        sender.start();
+        await eventually(() => expect(server.stream('stream-a').lastN).toBe(1_201));
+        const batches = server.batches().filter((batch) => batch.events.length > 0);
+        expect(batches.map((batch) => [batch.first, batch.events.length])).toEqual([
+            [1, 500],
+            [501, 500],
+            [1_001, 201]
+        ]);
+    });
+
+    // An outbox lost while the stream id was kept: the server's nextN keeps numbers unique.
     it('takes the server’s nextN when the outbox was lost but the stream kept', async () => {
         const storage = memoryStorage();
-        const server = fakeServer();
+        const server = fakeServer(CURSOR);
         server.streams.set('stream-a', { lastN: 40, received: [] });
-        storage.values.set('VRCX_DeviceStreams', JSON.stringify({ 'server-0000000000000000': 'stream-a' }));
+        storage.values.set('VRCX_DeviceStreams', JSON.stringify({ [KEY]: 'stream-a' }));
         const { sender } = await setup({ storage, server });
         sender.start();
-        await vi.waitFor(() => expect(server.stream('stream-a').lastN).toBe(41));
+        await eventually(() => expect(server.stream('stream-a').lastN).toBe(41));
         expect(summary(server.received('stream-a'))).toEqual(['41:state:initial']);
     });
 
+    // The rule that every retry begins with hello, so the server's lastN decides what is sent again.
     it('says hello again before retrying a failed request, on reconnect, and after the server was unavailable', async () => {
         const { server, sender } = await setup();
         server.unavailable = 1;
         sender.start();
-        await vi.waitFor(() => expect(server.received('stream-1')).toHaveLength(1));
+        await eventually(() => expect(server.received('stream-1')).toHaveLength(1));
         expect(server.helloCount()).toBe(2);
 
         server.fail = 1;
         await sender.append(logLine(1));
-        await vi.waitFor(() => expect(server.received('stream-1')).toHaveLength(3));
+        await eventually(() => expect(server.received('stream-1')).toHaveLength(3));
         // The failed batch is followed by a hello, and its initial event goes after the batch.
         const failed = server.failedAt.at(-1);
         expect(server.requests[failed].route).toBe('events');
@@ -283,59 +189,129 @@ describe('the device sender', () => {
         expect(summary(server.received('stream-1'))).toEqual(['1:state:initial', '2:location', '3:state:initial']);
 
         sender.reconnect();
-        await vi.waitFor(() => expect(server.helloCount()).toBe(4));
-        await vi.waitFor(() => expect(server.received('stream-1')).toHaveLength(4));
+        await eventually(() => expect(server.helloCount()).toBe(4));
+        await eventually(() => expect(server.received('stream-1')).toHaveLength(4));
     });
 
-    it('sends a keep-alive only while the outbox is empty', async () => {
-        const server = fakeServer();
-        let outbox: Outbox;
-        const nonEmptyKeepAlives: number[] = [];
-        server.onEvents = (body) => {
+    // S18's case for the shipped sender: the server stored a batch and its reply was lost. The sender must learn
+    // from the next hello what was stored, and send nothing twice.
+    it('sends nothing twice when a batch was stored and its reply lost', async () => {
+        const { server, sender } = await setup();
+        sender.start();
+        await eventually(() => expect(server.received('stream-1')).toHaveLength(1));
+        server.dropReply = 1;
+        await sender.append(logLine(1));
+        await sender.append(logLine(2));
+        await eventually(() => expect(server.received('stream-1')).toHaveLength(4));
+        expect(server.failedAt).toHaveLength(1);
+        expect(summary(server.received('stream-1'))).toEqual([
+            '1:state:initial',
+            '2:location',
+            '3:location',
+            '4:state:initial'
+        ]);
+        // After the lost reply, nothing the server had stored was offered again.
+        const lost = server.failedAt[0];
+        const storedUpTo = Math.max(...numbers(server.requests[lost].body.events));
+        const later = server.requests.slice(lost + 1).filter((r) => r.route === 'events');
+        expect(later.flatMap((r) => numbers(r.body.events)).filter((n) => n <= storedUpTo)).toEqual([]);
+    });
+
+    // An idle device tells the server it has caught up with an empty batch every 15 s, and only while it has
+    // nothing to send.
+    it('sends a keep-alive every 15 s, only while the outbox is empty', async () => {
+        const { server, sender, outbox } = await setup();
+        const keepAlivesWithEvents: number[] = [];
+        const events = server.events.bind(server);
+        server.events = async (body) => {
             if (body.events.length === 0 && outbox.peek(1).length > 0) {
-                nonEmptyKeepAlives.push(body.first);
+                keepAlivesWithEvents.push(body.first);
             }
+            return events(body);
         };
-        const context = await setup({ server });
-        outbox = context.outbox;
-        context.sender.start();
-        await vi.waitFor(() =>
-            expect(
-                server.requests.filter((r) => r.route === 'events' && r.body.events.length === 0).length
-            ).toBeGreaterThan(1)
-        );
+        sender.start();
+        await eventually(() => expect(server.received('stream-1')).toHaveLength(1));
+        const idleFrom = server.requests.at(-1).at;
+        const keepAlives = () => server.requests.filter((r) => r.route === 'events' && r.body.events.length === 0);
+        await advanceTo(idleFrom + KEEP_ALIVE_MS - 1);
+        expect(keepAlives()).toHaveLength(0);
+        await advanceTo(idleFrom + KEEP_ALIVE_MS);
+        expect(keepAlives().map((r) => r.at - idleFrom)).toEqual([KEEP_ALIVE_MS]);
+        expect(keepAlives()[0].body.first).toBe(2);
+        await advanceTo(idleFrom + 2 * KEEP_ALIVE_MS);
+        expect(keepAlives()).toHaveLength(2);
+
         for (let second = 0; second < 5; second++) {
-            await context.sender.append(logLine(second));
+            await sender.append(logLine(second));
         }
-        await vi.waitFor(() => expect(server.received('stream-1')).toHaveLength(6));
-        const keepAlive = server.requests.find((r) => r.route === 'events' && r.body.events.length === 0);
-        expect(keepAlive.body.first).toBe(2);
-        expect(nonEmptyKeepAlives).toEqual([]);
+        await eventually(() => expect(server.received('stream-1')).toHaveLength(6));
+        expect(keepAlivesWithEvents).toEqual([]);
     });
 
-    it('retries a batch while told to wait, and says hello at once when the game state changes', async () => {
-        const { server, sender } = await setup({ sender: { waitRetryMs: 60_000 } });
+    // A device told to wait asks again every 30 s, and says hello at once when its game state changes.
+    it('retries a batch every 30 s while told to wait, and says hello at once when the game state changes', async () => {
+        const { server, sender } = await setup();
         server.wait = 1_000;
         sender.start();
-        await vi.waitFor(() => expect(sender.state().waiting).toBe(true));
+        await eventually(() => expect(sender.state().waiting).toBe(true));
+        const first = server.batches().length;
+        const toldAt = server.requests.at(-1).at;
+        await advanceTo(toldAt + WAIT_RETRY_MS - 1);
+        expect(server.batches()).toHaveLength(first);
+        await advanceTo(toldAt + WAIT_RETRY_MS);
+        expect(server.batches()).toHaveLength(first + 1);
+        expect(server.requests.at(-1).at - toldAt).toBe(WAIT_RETRY_MS);
         expect(server.helloCount()).toBe(1);
+
         game = { gameRunning: true, steamVRRunning: true };
         sender.gameStateChanged();
-        await vi.waitFor(() => expect(server.helloCount()).toBe(2));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(server.helloCount()).toBe(2);
         expect(server.requests.findLast((r) => r.route === 'hello').body).toMatchObject({
             gameRunning: true,
             steamVRRunning: true
         });
         server.wait = 0;
         sender.gameStateChanged();
-        // One initial event for each of the three hellos.
-        await vi.waitFor(() => expect(server.received('stream-1').length).toBe(3));
+        await vi.advanceTimersByTimeAsync(0);
+        // One initial event for each of the three hellos, the last at once.
+        expect(server.received('stream-1').length).toBe(3);
         expect(sender.state().waiting).toBe(false);
         game = { gameRunning: false, steamVRRunning: false };
     });
 
+    // After a failure the sender waits 1 s, then twice as long each time; a server's Retry-After, sent while it
+    // starts, is followed instead.
+    it('backs off by doubling after failures, and follows Retry-After', async () => {
+        const server = fakeServer(CURSOR);
+        server.fail = 3;
+        const { sender } = await setup({ server });
+        sender.start();
+        await eventually(() => expect(server.received('stream-1')).toHaveLength(1));
+        const hellos = server.requests.filter((r) => r.route === 'hello').map((r) => r.at);
+        expect(hellos.slice(1).map((at, i) => at - hellos[i])).toEqual([
+            BACKOFF_FIRST_MS,
+            2 * BACKOFF_FIRST_MS,
+            4 * BACKOFF_FIRST_MS
+        ]);
+
+        server.unavailable = 1;
+        server.retryAfter = 7;
+        sender.reconnect();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(server.helloCount()).toBe(5);
+        const refusedAt = server.requests.at(-1).at;
+        await advanceTo(refusedAt + 6_999);
+        expect(server.helloCount()).toBe(5);
+        await advanceTo(refusedAt + 7_000);
+        expect(server.helloCount()).toBe(6);
+        expect(server.requests.findLast((r) => r.route === 'hello').at - refusedAt).toBe(7_000);
+    });
+
+    // On restart the events the log cannot give again (state events, crash lines) go into the new stream after the
+    // replay; a state event inside the replayed span is dropped, as the replay closes that play itself.
     it('on restart carries the state events and crash lines into a new stream, after the replay', async () => {
-        const server = fakeServer();
+        const server = fakeServer(CURSOR);
         const replayed: string[] = [];
         let context: Awaited<ReturnType<typeof setup>>;
         context = await setup({
@@ -365,7 +341,7 @@ describe('the device sender', () => {
         server.restartNext = true;
         server.streams.set('stream-1', { lastN: 0, received: [] });
         sender.reconnect();
-        await vi.waitFor(() => expect(server.received('stream-2').length).toBe(5));
+        await eventually(() => expect(server.received('stream-2').length).toBe(5));
         expect(replayed).toEqual([CURSOR]);
         expect(summary(server.received('stream-2'))).toEqual([
             '1:location',
@@ -382,8 +358,9 @@ describe('the device sender', () => {
         expect(context.identity.stream()).toBe('stream-2');
     });
 
+    // A full outbox starts a new stream that keeps only what the log cannot give again.
     it('starts a new stream when the outbox is full, keeping only what the log cannot give again', async () => {
-        const server = fakeServer();
+        const server = fakeServer(CURSOR);
         server.fail = 1_000;
         const { sender, outbox } = await setup({ server, caps: { maxEvents: 3 } });
         sender.start();
@@ -401,12 +378,13 @@ describe('the device sender', () => {
 
         server.fail = 0;
         sender.reconnect();
-        await vi.waitFor(() => expect(server.received('stream-2').length).toBe(3));
+        await eventually(() => expect(server.received('stream-2').length).toBe(3));
         expect(summary(server.received('stream-2'))).toEqual(['1:state', '2:state', '3:state:initial']);
     });
 
+    // A failed replay's lines would be stored twice by the next one, so they are dropped unsent.
     it('discards the lines a failed replay stored, so the next replay does not store them twice', async () => {
-        const server = fakeServer();
+        const server = fakeServer(CURSOR);
         let attempts = 0;
         let context: Awaited<ReturnType<typeof setup>>;
         context = await setup({
@@ -430,8 +408,8 @@ describe('the device sender', () => {
         await outbox.dropReplayable('stream-pending');
         server.fail = 0;
         sender.reconnect();
-        await vi.waitFor(() => expect(attempts).toBe(2));
-        await vi.waitFor(() => expect(sender.state().lastN).toBe(4));
+        await eventually(() => expect(attempts).toBe(2));
+        await eventually(() => expect(sender.state().lastN).toBe(4));
         const stream = sender.state().stream;
         expect(stream).not.toBe('stream-pending');
         expect(summary(server.received(stream))).toEqual(['1:location', '2:location', '3:state', '4:state:initial']);
@@ -439,6 +417,7 @@ describe('the device sender', () => {
         expect(server.received('stream-pending')).toEqual([]);
     });
 
+    // The same for a replay the app stopped in the middle of.
     it('discards the lines of a replay the app stopped in the middle of, before replaying again', async () => {
         const files = memoryFiles();
         const before = await openOutbox(files);
@@ -460,14 +439,15 @@ describe('the device sender', () => {
             }
         });
         sender.start();
-        await vi.waitFor(() => expect(server.received('stream-1')).toHaveLength(1));
+        await eventually(() => expect(server.received('stream-1')).toHaveLength(1));
         expect(summary(server.received('stream-1'))).toEqual(['1:state:initial']);
         expect(server.received('stream-b')).toEqual([]);
         expect(replays).toEqual([CURSOR]);
     });
 
+    // Nothing kept means nothing carried: the new stream starts with its own initial event only.
     it('drops an outbox with nothing kept when the server answers restart', async () => {
-        const server = fakeServer();
+        const server = fakeServer(CURSOR);
         server.fail = 1_000;
         const { sender, outbox } = await setup({ server });
         sender.start();
@@ -478,48 +458,28 @@ describe('the device sender', () => {
         server.streams.set('stream-1', { lastN: 0, received: [] });
         // The hello's own initial event is not carried either: the new stream gets its own.
         sender.reconnect();
-        await vi.waitFor(() => expect(server.received('stream-2').length).toBe(1));
+        await eventually(() => expect(server.received('stream-2').length).toBe(1));
         expect(summary(server.received('stream-2'))).toEqual(['1:state:initial']);
         expect(outbox.carried()).toEqual([]);
     });
 
+    // A reply that does not parse is a failure like any other, retried after a hello.
     it('treats a malformed reply as a failure and tries again', async () => {
-        const server = fakeServer();
+        const server = fakeServer(CURSOR);
         server.malformed = 2;
         const { sender } = await setup({ server });
         sender.start();
-        await vi.waitFor(() => expect(server.received('stream-1')).toHaveLength(1));
+        await eventually(() => expect(server.received('stream-1')).toHaveLength(1));
         expect(server.helloCount()).toBe(3);
         expect(sender.state().failures).toBe(0);
     });
-
-    it('reaches the main process through the preload bridge', async () => {
-        const agent = {
-            outboxRead: vi.fn(async () => ({ key: 'k', segments: [] })),
-            outboxAppend: vi.fn(async () => ({ seq: 1, bytes: 10 })),
-            outboxTrim: vi.fn(async () => undefined),
-            deviceHello: vi.fn(async () => ({ transportError: 'refused' })),
-            deviceEvents: vi.fn(async () => ({ transportError: 'refused' }))
-        };
-        const files = outboxFilesFrom(agent);
-        await files.read();
-        await files.append('k', [{}], true);
-        await files.trim('k', [1]);
-        const transport = deviceTransportFrom(agent);
-        const hello = { deviceId: DEVICE, stream: 's', gameRunning: false, steamVRRunning: false };
-        await transport.hello(hello);
-        const batch = { ...hello, first: 1, events: [] };
-        await transport.events(batch);
-        expect(agent.outboxAppend).toHaveBeenCalledWith('k', [{}], true);
-        expect(agent.outboxTrim).toHaveBeenCalledWith('k', [1]);
-        expect(agent.deviceHello).toHaveBeenCalledWith(hello);
-        expect(agent.deviceEvents).toHaveBeenCalledWith(batch);
-    });
 });
 
+// One device id per installation, one stream id per server, both kept in VRCX.json.
 describe('the device identity', () => {
     it('makes a device id once, and keeps one stream per server', async () => {
         const storage = memoryStorage();
+        storage.values.delete('VRCX_DeviceId');
         storage.values.set('VRCX_DeviceStreams', 'not json');
         const first = await loadIdentity(storage, 'server-a', () => DEVICE);
         expect(first.deviceId).toBe(DEVICE);

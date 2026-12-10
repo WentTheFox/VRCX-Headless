@@ -103,6 +103,17 @@ describe('installDesktopGlobals', () => {
         expect(mocks.installUnhandledRejectionReporting).toHaveBeenCalled();
     });
 
+    // A preload from before the device channel has no outbox calls: the game log must then stay with the native
+    // LogWatcher, as it was, rather than go to a reader that cannot store it.
+    it('keeps the native LogWatcher when the preload has no device channel', () => {
+        const nativeLogWatcher = { native: 'LogWatcher' };
+        window.LogWatcher = nativeLogWatcher;
+        mocks.installDeviceReader.mockClear();
+        installDesktopGlobals();
+        expect(window.LogWatcher).toBe(nativeLogWatcher);
+        expect(mocks.installDeviceReader).not.toHaveBeenCalled();
+    });
+
     it('installs the device reader over the native LogWatcher, and says hello again when the link reconnects', async () => {
         const nativeLogWatcher = { native: 'LogWatcher' };
         window.LogWatcher = nativeLogWatcher;

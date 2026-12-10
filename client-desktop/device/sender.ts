@@ -27,8 +27,8 @@ import type { Outbox, OutboxEntry, UnnumberedEvent } from './outbox.ts';
 export const SENDER_BATCH_MAX = 500;
 export const KEEP_ALIVE_MS = 15_000;
 export const WAIT_RETRY_MS = 30_000;
-const BACKOFF_FIRST_MS = 1_000;
-const BACKOFF_MAX_MS = 30_000;
+export const BACKOFF_FIRST_MS = 1_000;
+export const BACKOFF_MAX_MS = 30_000;
 
 /** The main process relays each request (`vrcx-device-*`) and answers this. */
 export type DeviceReply =
@@ -65,33 +65,20 @@ export type HelloContext = {
 };
 
 /** The most events one record of lines put ahead carries, well inside the main process's limit for one append. */
-const INSERT_AHEAD_CHUNK = 1000;
-
-export type Timers = {
-    setTimeout(callback: () => void, ms: number): unknown;
-    clearTimeout(handle: unknown): void;
-};
+export const INSERT_AHEAD_CHUNK = 1000;
 
 export type SenderOptions = {
     transport: DeviceTransport;
     outbox: Outbox;
     identity: DeviceIdentity;
     gameState: () => GameState;
-    replay?: ReplayFromCursor;
+    replay: ReplayFromCursor;
     onHello?: (reply: DeviceHelloReplyType) => void;
     /** A `hello` was refused or not answered. */
     onHelloFailed?: () => void;
     /** Runs after each successful `hello` and any replay, before the `initial` event. */
     afterHello?: (context: HelloContext) => Promise<void>;
     newStreamId?: () => string;
-    now?: () => Date;
-    timers?: Timers;
-    keepAliveMs?: number;
-    waitRetryMs?: number;
-    backoffFirstMs?: number;
-    backoffMaxMs?: number;
-    /** Events per record of a gap put ahead; smaller in tests. */
-    insertAheadChunk?: number;
     log?: (message: string, detail?: unknown) => void;
 };
 
@@ -117,35 +104,22 @@ export type DeviceSender = {
     state(): SenderState;
 };
 
-const defaultTimers: Timers = {
-    setTimeout: (callback, ms) => setTimeout(callback, ms),
-    clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>)
-};
-
 const noop = () => undefined;
 
 const isKept = (event: { kind: string }, keep: boolean) => event.kind === 'state' || keep;
 
-export function createDeviceSender(options: SenderOptions): DeviceSender {
-    const { transport, outbox, identity, gameState } = options;
-    const replay: ReplayFromCursor = options.replay ?? (async () => ({ newestAt: null }));
-    const newStreamId = options.newStreamId ?? (() => crypto.randomUUID());
-    const now = options.now ?? (() => new Date());
-    const timers = options.timers ?? defaultTimers;
-    const keepAliveMs = options.keepAliveMs ?? KEEP_ALIVE_MS;
-    const waitRetryMs = options.waitRetryMs ?? WAIT_RETRY_MS;
-    const backoffFirstMs = options.backoffFirstMs ?? BACKOFF_FIRST_MS;
-    const backoffMaxMs = options.backoffMaxMs ?? BACKOFF_MAX_MS;
-    const insertAheadChunk = options.insertAheadChunk ?? INSERT_AHEAD_CHUNK;
-    const log = options.log ?? (() => undefined);
-
-    /** Doubles from the first delay up to the cap; a server's `Retry-After` is followed, within the cap. */
-    function failureDelay(count: number, after: number | null): number {
-        if (after !== null && after > 0) {
-            return Math.min(after * 1000, backoffMaxMs);
-        }
-        return Math.min(backoffFirstMs * 2 ** Math.max(0, count - 1), backoffMaxMs);
+/** Doubles from the first delay up to the cap; a server's `Retry-After` is followed, within the cap. */
+function failureDelay(count: number, after: number | null): number {
+    if (after !== null && after > 0) {
+        return Math.min(after * 1000, BACKOFF_MAX_MS);
     }
+    return Math.min(BACKOFF_FIRST_MS * 2 ** Math.max(0, count - 1), BACKOFF_MAX_MS);
+}
+
+export function createDeviceSender(options: SenderOptions): DeviceSender {
+    const { transport, outbox, identity, gameState, replay } = options;
+    const newStreamId = options.newStreamId ?? (() => crypto.randomUUID());
+    const log = options.log ?? (() => undefined);
 
     let running = false;
     let loop: Promise<void> | null = null;
@@ -164,12 +138,17 @@ export function createDeviceSender(options: SenderOptions): DeviceSender {
     let wake: () => void = noop;
     function sleep(ms: number): Promise<void> {
         return new Promise((resolve) => {
-            const handle = timers.setTimeout(() => {
+            if (!running) {
+                // Stopped while a request was out: nothing more to wait for.
+                resolve();
+                return;
+            }
+            const handle = setTimeout(() => {
                 wake = noop;
                 resolve();
             }, ms);
             wake = () => {
-                timers.clearTimeout(handle);
+                clearTimeout(handle);
                 wake = noop;
                 resolve();
             };
@@ -243,7 +222,7 @@ export function createDeviceSender(options: SenderOptions): DeviceSender {
     }
 
     function stateEvent(initial: boolean): UnnumberedEvent {
-        return { kind: 'state', at: now().toISOString(), initial, ...gameState() };
+        return { kind: 'state', at: new Date().toISOString(), initial, ...gameState() };
     }
 
     function noteFailure(reply: DeviceReply | null, what: string) {
@@ -303,11 +282,6 @@ export function createDeviceSender(options: SenderOptions): DeviceSender {
                 noteFailure({ transportError: 'replay', error: String(err) }, 'replay');
                 return false;
             }
-            if (outbox.stream() !== stream) {
-                // The outbox filled during the replay and started another stream, which needs its own.
-                replaying = false;
-                return false;
-            }
             try {
                 // A live line read between the replay's end and this is numbered, not dropped: the replay is over.
                 await serial(() => placeCarried(newestAt));
@@ -348,13 +322,13 @@ export function createDeviceSender(options: SenderOptions): DeviceSender {
     async function insertAhead(events: UnnumberedEvent[]) {
         // One gap in several records: the outbox moves nothing until the last one is stored.
         const gap = crypto.randomUUID();
-        for (let start = 0; start < events.length; start += insertAheadChunk) {
-            const chunk = events.slice(start, start + insertAheadChunk);
+        for (let start = 0; start < events.length; start += INSERT_AHEAD_CHUNK) {
+            const chunk = events.slice(start, start + INSERT_AHEAD_CHUNK);
             const numbered: OutboxEntry[] = chunk.map((event, i) => ({
                 event: { ...event, n: lastN + 1 + start + i },
                 keep: false
             }));
-            const more = start + insertAheadChunk < events.length;
+            const more = start + INSERT_AHEAD_CHUNK < events.length;
             // oxlint-disable-next-line eslint/no-await-in-loop -- the parts are stored in order
             await outbox.insertAhead(lastN, numbered, { gap, more });
         }
@@ -407,7 +381,7 @@ export function createDeviceSender(options: SenderOptions): DeviceSender {
             if (batch.length > 0) {
                 await send(batch);
             } else {
-                await sleep(keepAliveMs);
+                await sleep(KEEP_ALIVE_MS);
                 if (!running || needHello || outbox.peek(1).length > 0) {
                     return;
                 }
@@ -419,7 +393,7 @@ export function createDeviceSender(options: SenderOptions): DeviceSender {
             if (needHello) {
                 await sleep(failureDelay(failures, retryAfter));
             } else if (waiting) {
-                await sleep(waitRetryMs);
+                await sleep(WAIT_RETRY_MS);
             }
         } catch (err) {
             failures += 1;

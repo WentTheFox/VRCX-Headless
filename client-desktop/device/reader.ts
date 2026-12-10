@@ -11,7 +11,8 @@
  *   so the game log is read while the server is down. The reader drains that first pass itself, since upstream's
  *   start-up drain needs the database; upstream's own `Get()` calls are then answered from what it read.
  * - **Watermark.** Lines at or before the newest line already forwarded are not stored again: `Get()` returns live lines
- *   too, and a renderer reload gets back every line since the last drain.
+ *   too, and a renderer reload gets back every line since the last drain. The mark passes a line only once the outbox
+ *   holds it, so a failed append is tried again at the next tick, and a restart reads the line again.
  * - **Reconcile.** When the server is reached after a start without it, the log is read again from the server's cursor
  *   only if that cursor is older than the oldest line the outbox holds; the lines missing are put ahead of the unsent
  *   events. Nothing stored is discarded.
@@ -23,10 +24,28 @@
  */
 import { isForwardedType } from '../../shared/protocol/game-log-types.ts';
 import type { DeviceHelloReplyType } from '../../shared/protocol/device.ts';
-import { deviceTransportFrom, outboxFilesFrom, type DesktopDeviceAgent } from './bridge.ts';
 import { loadIdentity, type IdentityStorage } from './identity.ts';
-import { openOutbox, type Outbox, type UnnumberedEvent } from './outbox.ts';
-import { createDeviceSender, type DeviceSender, type GameState, type HelloContext } from './sender.ts';
+import { openOutbox, type Outbox, type OutboxFiles, type UnnumberedEvent } from './outbox.ts';
+import {
+    createDeviceSender,
+    type DeviceSender,
+    type DeviceTransport,
+    type GameState,
+    type HelloContext
+} from './sender.ts';
+
+/**
+ * The device channel's ends in the main process, as the preload exposes them
+ * on `window.vrcxDesktopAgent`: the outbox files and the routes, each a
+ * request the main process makes with this desktop's bearer session.
+ */
+export type DesktopDeviceAgent = {
+    outboxRead: OutboxFiles['read'];
+    outboxAppend: OutboxFiles['append'];
+    outboxTrim: OutboxFiles['trim'];
+    deviceHello: DeviceTransport['hello'];
+    deviceEvents: DeviceTransport['events'];
+};
 
 /** The native calls the reader wraps, as `InteropApi.LogWatcher` answers them. */
 export type NativeLogWatcher = {
@@ -102,7 +121,6 @@ export type ReaderOptions = {
     storage: IdentityStorage;
     now?: () => Date;
     sleep?: (ms: number) => Promise<void>;
-    passWaitMs?: number;
     log?: (message: string, detail?: unknown) => void;
 };
 
@@ -112,7 +130,6 @@ export function createDeviceReader(options: ReaderOptions) {
     const { native, game, outbox, storage } = options;
     const now = options.now ?? (() => new Date());
     const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-    const passWaitMs = options.passWaitMs ?? READ_PASS_WAIT_MS;
     const log = options.log ?? (() => undefined);
 
     let sender: Pick<DeviceSender, 'append' | 'gameStateChanged'> | null = null;
@@ -139,6 +156,13 @@ export function createDeviceReader(options: ReaderOptions) {
     let upstreamGaveUp = false;
     /** Live lines for upstream, as JSON strings. */
     let liveBuffer: string[] = [];
+    /**
+     * Lines read and not yet stored, oldest first. The mark moves past a line
+     * only once the outbox holds it, so a failed append leaves the line here
+     * for the next tick, and a restart reads it again from the log.
+     */
+    let unstored: { item: string[]; key: string; time: number; replay: boolean }[] = [];
+    const unstoredKeys = new Set<string>();
 
     // One reading of the log at a time: a start, a replay, a reconcile or a drain.
     let chain: Promise<unknown> = Promise.resolve();
@@ -161,8 +185,35 @@ export function createDeviceReader(options: ReaderOptions) {
         }
     }
 
-    /** Lines the mark has not seen go to the outbox and move it; every line is returned for upstream. */
-    async function takeNew(items: string[][], replay: boolean) {
+    /** Whether a line is stored already, or waits to be. */
+    const seen = (time: number, key: string) => covers(mark, time, key) || unstoredKeys.has(key);
+
+    function queueLine(item: string[], key: string, time: number, replay: boolean) {
+        unstored.push({ item, key, time, replay });
+        unstoredKeys.add(key);
+    }
+
+    function forgetUnstored() {
+        unstored = [];
+        unstoredKeys.clear();
+    }
+
+    /** Stores the waiting lines in order, moving the mark past each once it is stored. */
+    async function storeUnstored() {
+        while (unstored.length > 0) {
+            const next = unstored[0];
+            // oxlint-disable-next-line eslint/no-await-in-loop -- lines are stored in the order they were read
+            await copy(next.item, next.replay);
+            unstored.shift();
+            unstoredKeys.delete(next.key);
+            if (advance(mark, next.time, next.key)) {
+                markSaved = false;
+            }
+        }
+    }
+
+    /** Queues the lines not seen before, to be stored in order. */
+    function takeNew(items: string[][], replay: boolean) {
         for (const item of items) {
             if (!isItem(item)) {
                 continue;
@@ -170,14 +221,10 @@ export function createDeviceReader(options: ReaderOptions) {
             const key = JSON.stringify(item);
             const time = lineTime(item[1]);
             // A gap still to reconcile is stored ahead of what is waiting, not after it.
-            if (covers(mark, time, key) || (gapBound !== null && time <= gapBound && isForwardedType(item[2]))) {
+            if (seen(time, key) || (gapBound !== null && time <= gapBound && isForwardedType(item[2]))) {
                 continue;
             }
-            if (advance(mark, time, key)) {
-                markSaved = false;
-            }
-            // oxlint-disable-next-line eslint/no-await-in-loop -- lines are stored in the order they were read
-            await copy(item, replay);
+            queueLine(item, key, time, replay);
         }
     }
 
@@ -211,9 +258,10 @@ export function createDeviceReader(options: ReaderOptions) {
     /** Starts LogWatcher at a time and reads its first pass. */
     async function startAt(from: number) {
         await native.SetDateTill(secondBefore(from));
-        await sleep(passWaitMs);
+        await sleep(READ_PASS_WAIT_MS);
         const items = await drainGet();
-        await takeNew(items, true);
+        takeNew(items, true);
+        await storeUnstored();
         forUpstream(items);
     }
 
@@ -246,7 +294,7 @@ export function createDeviceReader(options: ReaderOptions) {
         await native.SetDateTill(secondBefore(from));
         await native.Reset();
         // Reset() only sets a flag; the watcher thread's next pass does it.
-        await sleep(passWaitMs);
+        await sleep(READ_PASS_WAIT_MS);
         return drainGet();
     }
 
@@ -269,6 +317,8 @@ export function createDeviceReader(options: ReaderOptions) {
     function replayFromCursor(cursor: string): Promise<{ newestAt: string | null }> {
         const replay = locked(async () => {
             let newest = Number.NEGATIVE_INFINITY;
+            // The replay reads every line from the cursor, those still waiting to be stored too.
+            forgetUnstored();
             const items = await rereadFrom(Date.parse(cursor));
             if (!started) {
                 // A start: upstream's start-up drain gets the whole first pass, as it would from the native object.
@@ -280,12 +330,13 @@ export function createDeviceReader(options: ReaderOptions) {
                     continue;
                 }
                 const time = lineTime(item[1]);
-                passOnNewer(item, JSON.stringify(item), time);
                 if (isForwardedType(item[2])) {
                     newest = Math.max(newest, time);
                     // oxlint-disable-next-line eslint/no-await-in-loop -- lines are stored in the order they were read
                     await copy(item, true);
                 }
+                // Marked only once stored: a replay that fails here is read again whole.
+                passOnNewer(item, JSON.stringify(item), time);
             }
             return { newestAt: Number.isFinite(newest) ? new Date(newest).toISOString() : null };
         });
@@ -313,6 +364,8 @@ export function createDeviceReader(options: ReaderOptions) {
         }
         log(`device reader: reading the game log the server lacks, from ${context.reply.cursor}`);
         const gap = await locked(async () => {
+            // Lines read before and still waiting go first, so the mark covers what is stored.
+            await storeUnstored();
             const stored = new Set(
                 outbox
                     .peek(Number.MAX_SAFE_INTEGER)
@@ -334,9 +387,9 @@ export function createDeviceReader(options: ReaderOptions) {
                     }
                 } else if (!covers(mark, time, key)) {
                     // Newer than anything read before: a live line the first pass kept from the queue.
-                    passOnNewer(item, key, time);
                     // oxlint-disable-next-line eslint/no-await-in-loop -- lines are stored in the order they were read
                     await copy(item, true);
+                    passOnNewer(item, key, time);
                 }
             }
             return missing;
@@ -452,15 +505,21 @@ export function createDeviceReader(options: ReaderOptions) {
             const key = JSON.stringify(item);
             const time = lineTime(item[1]);
             // Already taken from Get(), which every line after the first pass also reaches.
-            if (covers(mark, time, key)) {
+            if (seen(time, key)) {
                 continue;
             }
-            if (advance(mark, time, key)) {
-                markSaved = false;
-            }
             liveBuffer = keepFor(liveBuffer, [line], LIVE_BUFFER_MAX);
-            // oxlint-disable-next-line eslint/no-await-in-loop -- lines are stored in the order they were read
-            await copy(item, false);
+            queueLine(item, key, time, false);
+        }
+        await storeQueuedOrWait();
+    }
+
+    /** A failed append leaves the lines waiting for the next tick; upstream still gets them now. */
+    async function storeQueuedOrWait() {
+        try {
+            await storeUnstored();
+        } catch (err) {
+            log('device reader: lines not stored yet, trying again at the next tick', err);
         }
     }
 
@@ -530,7 +589,8 @@ export function createDeviceReader(options: ReaderOptions) {
             }
             return locked(async () => {
                 const items = (await native.Get()) ?? [];
-                await takeNew(items, true);
+                takeNew(items, true);
+                await storeQueuedOrWait();
                 return items;
             });
         },
@@ -580,11 +640,15 @@ export async function startDeviceChannel({
     storage: IdentityStorage;
     log?: (message: string, detail?: unknown) => void;
 }): Promise<DeviceChannel> {
-    const outbox = await openOutbox(outboxFilesFrom(agent));
+    const outbox = await openOutbox({
+        read: () => agent.outboxRead(),
+        append: (key, record, durable) => agent.outboxAppend(key, record, durable),
+        trim: (key, seqs) => agent.outboxTrim(key, seqs)
+    });
     const identity = await loadIdentity(storage, outbox.key);
     const reader = createDeviceReader({ native, game, outbox, storage, log });
     const sender = createDeviceSender({
-        transport: deviceTransportFrom(agent),
+        transport: { hello: (body) => agent.deviceHello(body), events: (body) => agent.deviceEvents(body) },
         outbox,
         identity,
         gameState: reader.gameState,
@@ -630,9 +694,4 @@ export function installDeviceReader(deps: {
         Reset: async () => ((await channel)?.reader ?? native).Reset(),
         GetNotificationLog: async (since) => ((await channel)?.reader ?? native).GetNotificationLog(since)
     };
-}
-
-/** Forgets the installed channel; for tests. */
-export function resetDeviceChannel(): void {
-    current = null;
 }

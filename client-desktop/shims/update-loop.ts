@@ -49,7 +49,7 @@ import { addGameLogEvent } from '../../vrcx/src/coordinators/gameLogCoordinator.
 import { useDiscordPresenceSettingsStore } from '../../vrcx/src/stores/settings/discordPresence.js';
 import { useVrStore } from '../../vrcx/src/stores/vr.js';
 import { useVrcxStore } from '../../vrcx/src/stores/vrcx.js';
-import { maybeAutoBackup, noteGameRunning } from '../device/backup-gate.ts';
+import { createGameRunningRecorder, maybeAutoBackup } from '../device/backup-gate.ts';
 import { currentDeviceChannel } from '../device/reader.ts';
 import { installCurrentInstanceSync } from '../../client-web/shims/current-instance-sync.ts';
 import { watchState } from '../../vrcx/src/services/watchState.js';
@@ -68,6 +68,7 @@ export const useUpdateLoopStore = defineStore('UpdateLoop', () => {
     // Ticks until each runs, as upstream's loop counts them.
     let nextDiscordUpdate = 0;
     let nextAutoBackup = 3600;
+    const playRecord = createGameRunningRecorder();
 
     async function localMachineLoop() {
         try {
@@ -76,7 +77,7 @@ export const useUpdateLoopStore = defineStore('UpdateLoop', () => {
             const game = channel
                 ? await channel.reader.tick()
                 : { gameRunning: await AppApi.IsGameRunning(), steamVRRunning: await AppApi.IsSteamVRRunning() };
-            await noteGameRunning(game.gameRunning);
+            await playRecord.note(game.gameRunning);
             if (watchState.isLoggedIn) {
                 const logLines = await LogWatcher.GetLogLines();
                 if (logLines) {

@@ -36,7 +36,7 @@ vi.mock('../../vrcx/src/stores/vrcx.js', () => ({
 }));
 
 const { useUpdateLoopStore } = await import('../../client-desktop/shims/update-loop.ts');
-const { LAST_GAME_RUNNING_KEY, maybeAutoBackup, noteGameRunning, resetGameRunningRecord } =
+const { LAST_GAME_RUNNING_KEY, createGameRunningRecorder, maybeAutoBackup } =
     await import('../../client-desktop/device/backup-gate.ts');
 
 function fakeStorage(initial: Record<string, string> = {}) {
@@ -61,7 +61,6 @@ describe('desktop update loop', () => {
             HasVRChatRegistryFolder: vi.fn().mockResolvedValue(true)
         });
         vi.stubGlobal('VRCXStorage', fakeStorage());
-        resetGameRunningRecord();
         mocks.discord.discordActive = false;
         mocks.channel = null;
         mocks.watchState.isLoggedIn = true;
@@ -88,18 +87,24 @@ describe('desktop update loop', () => {
         expect(mocks.vrInit).toHaveBeenCalledTimes(2);
     });
 
+    // Upstream's loop updates Discord presence every third one-second tick; a count after exactly three and
+    // six seconds fails for any other period.
     it('updates Discord every three ticks while it is active, and never while it is not', async () => {
         mocks.discord.discordActive = true;
         const store = useUpdateLoopStore();
         store.updateLoop();
         await vi.advanceTimersByTimeAsync(0);
         expect(mocks.discord.updateDiscord).toHaveBeenCalledTimes(1);
-        await vi.advanceTimersByTimeAsync(5000);
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(mocks.discord.updateDiscord).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(1000);
         expect(mocks.discord.updateDiscord).toHaveBeenCalledTimes(2);
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(mocks.discord.updateDiscord).toHaveBeenCalledTimes(3);
 
         mocks.discord.discordActive = false;
         await vi.advanceTimersByTimeAsync(9000);
-        expect(mocks.discord.updateDiscord).toHaveBeenCalledTimes(2);
+        expect(mocks.discord.updateDiscord).toHaveBeenCalledTimes(3);
     });
 
     it('records recent play and tries the backup once an hour', async () => {
@@ -155,7 +160,6 @@ describe('settings backup gate', () => {
     afterEach(() => {
         vi.unstubAllGlobals();
         vi.clearAllMocks();
-        resetGameRunningRecord();
     });
 
     function stub(hasFolder: boolean, lastRunningAt?: number) {
@@ -194,12 +198,15 @@ describe('settings backup gate', () => {
         expect(store.tryAutoBackupVrcRegistry).toHaveBeenCalledOnce();
     });
 
+    // VRCX.json is rewritten on every change, so the second-by-second loop records recent play at most once a
+    // minute; each recorder (one per update loop) keeps its own throttle.
     it('records the game running at most once a minute, and never while it is not', async () => {
         stub(true);
-        await noteGameRunning(false, now);
-        await noteGameRunning(true, now);
-        await noteGameRunning(true, now + 30_000);
-        await noteGameRunning(true, now + 61_000);
+        const record = createGameRunningRecorder();
+        await record.note(false, now);
+        await record.note(true, now);
+        await record.note(true, now + 30_000);
+        await record.note(true, now + 61_000);
         expect(globalThis.VRCXStorage.Set).toHaveBeenCalledTimes(2);
         expect(globalThis.VRCXStorage.data.get(LAST_GAME_RUNNING_KEY)).toBe(String(now + 61_000));
     });

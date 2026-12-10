@@ -14,9 +14,14 @@ import path from 'node:path';
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
+import { loadIdentity } from '../../client-desktop/device/identity.ts';
+import { openOutbox, type DeviceEvent, type OutboxFiles } from '../../client-desktop/device/outbox.ts';
+import { createDeviceSender } from '../../client-desktop/device/sender.ts';
+
 const require = createRequire(import.meta.url);
 
 const SERVER = 'http://127.0.0.1:9';
+const OTHER_SERVER = 'http://127.0.0.1:10';
 const ipcHandle = new Map<string, (...args: any[]) => any>();
 
 function cacheModule(id: string, exports: unknown) {
@@ -33,11 +38,14 @@ cacheModule('ws', { WebSocket: class extends EventEmitter {} });
 
 type Sent = { url: string; init: RequestInit };
 const sent: Sent[] = [];
-let reply: () => Promise<Response> = async () => Response.json({});
+let reply: (url: string, init: RequestInit) => Promise<Response> = async () => Response.json({});
 const realFetch = globalThis.fetch;
 const realEnv = { APPDATA: process.env.APPDATA, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME };
 let dataDir: string;
 let deviceOutbox: any;
+let connection: any;
+/** The main process's start after `restartApp()`: the default server's session is refreshed again. */
+let restarted: Promise<boolean> = Promise.resolve(true);
 
 beforeAll(async () => {
     dataDir = mkdtempSync(path.join(os.tmpdir(), 'vrcx-data-'));
@@ -48,17 +56,27 @@ beforeAll(async () => {
             return Response.json({ ok: true, token: 'token-2' });
         }
         sent.push({ url: String(url), init: init ?? {} });
-        return reply();
+        return reply(String(url), init ?? {});
     };
-    const storage = new Map([['VRCX_Servers', JSON.stringify([{ url: SERVER, token: 'token-1', isDefault: true }])]]);
+    const storage = new Map([
+        [
+            'VRCX_Servers',
+            JSON.stringify([
+                { url: SERVER, token: 'token-1', isDefault: true },
+                { url: OTHER_SERVER, token: 'token-1', isDefault: false }
+            ])
+        ]
+    ]);
     const { install } = require('../../overlay/src-electron/serverConnection.js');
     deviceOutbox = require('../../overlay/src-electron/deviceOutbox.js');
-    const connection = install({
+    connection = install({
         getMainWindow: () => ({ isDestroyed: () => false, webContents: { send() {} } }),
         getVRCXStorage: () => ({ Get: (key) => storage.get(key) ?? '', Set: (k, v) => storage.set(k, v), Save() {} }),
         loadRealApp() {},
         loadServerSetup() {},
-        restartApp() {},
+        restartApp() {
+            restarted = connection.connectDefaultServer();
+        },
         callDotNetMethodChecked() {}
     });
     if (!(await connection.connectDefaultServer())) {
@@ -147,16 +165,106 @@ describe('the outbox files', () => {
         const { key, segments } = await invoke('vrcx-outbox-read');
         expect(key).toBe(deviceOutbox.serverKey(SERVER));
         expect(segments).toEqual([]);
-        expect(await invoke('vrcx-outbox-append', key, [{ t: 'e', s: 'stream' }], true)).toEqual({
+        expect(await invoke('vrcx-outbox-append', key, { t: 'e', s: 'stream' }, true)).toEqual({
             seq: 1,
             bytes: expect.any(Number)
         });
         expect(readdirSync(path.join(dataDir, 'VRCX', 'device-outbox', key))).toEqual(['00000001.seg']);
-        expect(() => invoke('vrcx-outbox-append', deviceOutbox.serverKey('http://other'), [{}], true)).toThrow(
+        expect(() => invoke('vrcx-outbox-append', deviceOutbox.serverKey('http://other'), {}, true)).toThrow(
             'Not the active server'
         );
         expect(() => invoke('vrcx-outbox-trim', '../x', [1])).toThrow('Not the active server');
         await invoke('vrcx-outbox-trim', key, [1]);
         expect(readdirSync(path.join(dataDir, 'VRCX', 'device-outbox', key))).toEqual([]);
+    });
+});
+
+/** The renderer's view of the outbox files: the preload's three calls, answered by the real handlers. */
+const ipcFiles: OutboxFiles = {
+    read: () => invoke('vrcx-outbox-read'),
+    append: (key, record, durable) => invoke('vrcx-outbox-append', key, record, durable),
+    trim: (key, seqs) => invoke('vrcx-outbox-trim', key, seqs)
+};
+
+async function switchTo(url: string) {
+    expect(await invoke('vrcx-switch-server', url)).toEqual({ ok: true });
+    expect(await restarted).toBe(true);
+}
+
+// S26's desktop half, through the real main-process handlers, outbox and sender: with events of server A waiting,
+// switching to server B and back keeps them on disk for A, and B is sent none of them.
+describe('switching servers with events waiting', () => {
+    it("keeps A's waiting events for A, and gives B none of them", async () => {
+        const waiting: DeviceEvent[] = [
+            { kind: 'log', n: 1, replay: false, item: ['output_log.txt', '2026-12-10T10:00:01Z', 'location', 'wrld'] },
+            {
+                kind: 'state',
+                n: 2,
+                at: '2026-12-10T10:00:02.000Z',
+                initial: false,
+                gameRunning: true,
+                steamVRRunning: false
+            }
+        ];
+        const onA = await openOutbox(ipcFiles);
+        expect(onA.key).toBe(deviceOutbox.serverKey(SERVER));
+        await onA.useStream('stream-a');
+        for (const event of waiting) {
+            await onA.append(event);
+        }
+
+        await switchTo(OTHER_SERVER);
+        const onB = await openOutbox(ipcFiles);
+        expect(onB.key).toBe(deviceOutbox.serverKey(OTHER_SERVER));
+        expect(onB.stream()).toBeNull();
+        expect(onB.peek(10)).toEqual([]);
+        // A page left from before the switch cannot write to A's outbox.
+        expect(() => invoke('vrcx-outbox-append', onA.key, { t: 'e', s: 'stream-a' }, true)).toThrow(
+            'Not the active server'
+        );
+
+        // B's sender, through the main process's routes: it reaches B only, and sends nothing of A's.
+        sent.length = 0;
+        const received: DeviceEvent[] = [];
+        reply = async (url, init) => {
+            const body = JSON.parse(init.body as string);
+            if (url.endsWith('/api/device/hello')) {
+                return Response.json({ seat: false, cursor: '2026-12-10T09:00:00.000Z', lastN: 0, nextN: 1 });
+            }
+            received.push(...body.events);
+            return Response.json({ acked: body.events.at(-1)?.n ?? 0 });
+        };
+        const storage = new Map([['VRCX_DeviceId', '0f8e6c0a-3a4b-4c5d-8e9f-0a1b2c3d4e5f']]);
+        const sender = createDeviceSender({
+            transport: {
+                hello: (body) => invoke('vrcx-device-hello', body),
+                events: (body) => invoke('vrcx-device-events', body)
+            },
+            outbox: onB,
+            identity: await loadIdentity(
+                { Get: (key) => storage.get(key) ?? '', Set: (key, value) => void storage.set(key, value) },
+                onB.key
+            ),
+            gameState: () => ({ gameRunning: false, steamVRRunning: false }),
+            replay: async () => ({ newestAt: null })
+        });
+        sender.start();
+        await expect.poll(() => received.length).toBe(1);
+        await sender.stop();
+        expect(received.map((event) => event.kind === 'state' && event.initial)).toEqual([true]);
+        expect(new Set(sent.map((request) => new URL(request.url).origin))).toEqual(new Set([OTHER_SERVER]));
+
+        await switchTo(SERVER);
+        const backOnA = await openOutbox(ipcFiles);
+        expect(backOnA.key).toBe(onA.key);
+        expect(backOnA.stream()).toBe('stream-a');
+        expect(backOnA.peek(10)).toEqual(waiting);
+        // And B's outbox is still B's own: its stream, and nothing of A's.
+        const streamOfB = onB.stream();
+        await switchTo(OTHER_SERVER);
+        const backOnB = await openOutbox(ipcFiles);
+        expect(backOnB.stream()).toBe(streamOfB);
+        expect(backOnB.peek(10).filter((event) => event.kind !== 'state' || !event.initial)).toEqual([]);
+        await switchTo(SERVER);
     });
 });

@@ -56,7 +56,8 @@ type OutboxRecord = StreamRecord | EventRecord | CarryRecord | PlacedRecord | Ga
 export type OutboxFiles = {
     /** Reads the current server's outbox; later appends go to a new segment. */
     read(): Promise<{ key: string; segments: { seq: number; bytes: number; records: unknown[]; skipped: number }[] }>;
-    append(key: string, records: unknown[], durable: boolean): Promise<{ seq: number; bytes: number }>;
+    /** Appends one record; a durable one is on disk when this resolves. */
+    append(key: string, record: unknown, durable: boolean): Promise<{ seq: number; bytes: number }>;
     trim(key: string, seqs: number[]): Promise<void>;
 };
 
@@ -72,7 +73,8 @@ export type Outbox = {
     /**
      * Stores a numbered event of the current stream. Kept events are on disk
      * when this resolves; others within about half a second. A replayable
-     * event is refused with `full` when the caps are reached.
+     * event is refused with `full` when the caps are reached, except while
+     * the log is replayed into a new stream.
      */
     append(event: DeviceEvent, options?: { keep?: boolean }): Promise<AppendResult>;
     /** Up to `maxEvents` unacknowledged events, oldest first. */
@@ -274,14 +276,10 @@ export async function openOutbox(
         return run;
     }
 
-    async function write(records: OutboxRecord[], durable: boolean) {
-        const { seq, bytes } = await files.append(key, records, durable);
-        const into = segment(seq);
-        into.bytes = bytes;
-        for (const record of records) {
-            apply(seq, record);
-        }
-        return seq;
+    async function write(record: OutboxRecord, durable: boolean) {
+        const { seq, bytes } = await files.append(key, record, durable);
+        segment(seq).bytes = bytes;
+        apply(seq, record);
     }
 
     function totalBytes() {
@@ -319,7 +317,7 @@ export async function openOutbox(
             carry: kept.map((entry) => ({ event: entry.event, keep: entry.keep })),
             replay: replayNeeded
         };
-        await write([record], true);
+        await write(record, true);
         acked = 0;
         await trimDead();
     }
@@ -341,10 +339,12 @@ export async function openOutbox(
                 }
                 const keep = options.keep === true;
                 const kept = isKept({ event, keep });
-                if (!kept && (entries.length + carry.length >= maxEvents || totalBytes() >= maxBytes)) {
+                // A replay into a new stream is never refused: the server is reachable then, and a refused line
+                // would start the replay over, for ever if the log since the cursor is larger than the caps.
+                if (!kept && !replay && (entries.length + carry.length >= maxEvents || totalBytes() >= maxBytes)) {
                     return 'full';
                 }
-                await write([{ t: 'e', s: stream, e: event, ...keepFlag(keep) }], kept);
+                await write({ t: 'e', s: stream, e: event, ...keepFlag(keep) }, kept);
                 return 'stored';
             }),
         peek: (limit) => entries.slice(0, Math.max(0, limit)).map((entry) => entry.event),
@@ -373,7 +373,7 @@ export async function openOutbox(
                 if (stream === null) {
                     throw new Error('The outbox has no stream yet');
                 }
-                await write([{ t: 'c', s: stream, e: event, ...keepFlag(options.keep === true) }], true);
+                await write({ t: 'c', s: stream, e: event, ...keepFlag(options.keep === true) }, true);
             }),
         replayPending: () => replay,
         carried: () => carry.slice(),
@@ -383,13 +383,7 @@ export async function openOutbox(
                     throw new Error('The outbox has no stream yet');
                 }
                 await write(
-                    [
-                        {
-                            t: 'p',
-                            s: stream,
-                            events: events.map((entry) => ({ e: entry.event, ...keepFlag(entry.keep) }))
-                        }
-                    ],
+                    { t: 'p', s: stream, events: events.map((entry) => ({ e: entry.event, ...keepFlag(entry.keep) })) },
                     true
                 );
             }),
@@ -402,16 +396,14 @@ export async function openOutbox(
                     return;
                 }
                 await write(
-                    [
-                        {
-                            t: 'g',
-                            s: stream,
-                            after,
-                            events: events.map((entry) => ({ e: entry.event, ...keepFlag(entry.keep) })),
-                            ...(options.gap === undefined ? {} : { gap: options.gap }),
-                            ...(options.more === true ? { more: true as const } : {})
-                        }
-                    ],
+                    {
+                        t: 'g',
+                        s: stream,
+                        after,
+                        events: events.map((entry) => ({ e: entry.event, ...keepFlag(entry.keep) })),
+                        ...(options.gap === undefined ? {} : { gap: options.gap }),
+                        ...(options.more === true ? { more: true as const } : {})
+                    },
                     true
                 );
             }),

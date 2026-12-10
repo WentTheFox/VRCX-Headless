@@ -20,14 +20,15 @@ const { createOutboxFiles, serverKey } = require('../../../overlay/src-electron/
 const KEY = serverKey('https://vrcx.example');
 
 let root: string;
-let opened: { close(): Promise<void> }[] = [];
+let opened: { read(key: string): Promise<unknown> }[] = [];
 
 beforeEach(() => {
     root = mkdtempSync(path.join(os.tmpdir(), 'outbox-'));
 });
 
 afterEach(async () => {
-    await Promise.all(opened.map((files) => files.close()));
+    // A read closes the segment a run has open, as quitting the app does, so the folder can be removed.
+    await Promise.all(opened.map((files) => files.read(KEY)));
     opened = [];
     rmSync(root, { recursive: true, force: true });
 });
@@ -38,7 +39,7 @@ function run(segmentMaxBytes?: number): OutboxFiles {
     opened.push(files);
     return {
         read: async () => ({ key: KEY, ...(await files.read(KEY)) }),
-        append: (key, records, durable) => files.append(key, records, durable),
+        append: (key, record, durable) => files.append(key, record, durable),
         trim: (key, seqs) => files.trim(key, seqs)
     };
 }
@@ -84,6 +85,52 @@ describe('the stored outbox', () => {
             ['log', true]
         ]);
         expect(again.size().events).toBe(4);
+    });
+
+    // Decision 0012: an event the log cannot give again (a state event, a kept crash line, and every record that
+    // carries or places them, or changes the stream) is fsynced before it counts as stored; a replayable line is
+    // fsynced with the next batch. Each append is recorded with the durability the outbox asked for.
+    it('asks for every kept event and every stream, carry, placement and gap record to be durable, and no line', async () => {
+        const files = run();
+        const writes: string[] = [];
+        const outbox = await openOutbox({
+            ...files,
+            append: (key, record, durable) => {
+                const { t, e, events } = record as { t: string; e?: DeviceEvent; events?: unknown[] };
+                writes.push(`${t}${e ? `:${e.kind}` : ''}${events ? `:${events.length}` : ''}:${durable}`);
+                return files.append(key, record, durable);
+            }
+        });
+        await outbox.useStream('stream-a');
+        await outbox.append(log(1));
+        await outbox.append({ kind: 'notification-log', n: 2, item: ['f', 'dt', 'notification'] });
+        await outbox.append(state(3));
+        await outbox.append(log(4, 'event'), { keep: true });
+        await outbox.dropReplayable('stream-b');
+        await outbox.append(log(1));
+        await outbox.carry({
+            kind: 'state',
+            at: '2026-12-10T11:00:00Z',
+            initial: false,
+            gameRunning: false,
+            steamVRRunning: false
+        });
+        await outbox.placeCarried(
+            outbox.carried().map((entry, i) => ({ event: { ...entry.event, n: 2 + i }, keep: entry.keep }))
+        );
+        await outbox.insertAhead(0, [{ event: log(1, 'player-joined'), keep: false }]);
+        expect(writes).toEqual([
+            's:true',
+            'e:log:false',
+            'e:notification-log:false',
+            'e:state:true',
+            'e:log:true',
+            's:true',
+            'e:log:false',
+            'c:state:true',
+            'p:3:true',
+            'g:1:true'
+        ]);
     });
 
     it('forgets acknowledged events, deletes the segments that held only those, and keeps its highest number', async () => {

@@ -17,20 +17,22 @@ export const RECENT_PLAY_MS = 24 * 60 * 60 * 1000;
 // records at most once a minute.
 const RECORD_INTERVAL_MS = 60 * 1000;
 
-let lastRecordedAt = 0;
-
-/**
- * Records that the game is running on this machine now.
- *
- * @param isGameRunning What `AppApi.IsGameRunning()` answered
- * @param now Epoch ms
- */
-export async function noteGameRunning(isGameRunning: boolean, now: number = Date.now()): Promise<void> {
-    if (!isGameRunning || now - lastRecordedAt < RECORD_INTERVAL_MS) {
-        return;
-    }
-    lastRecordedAt = now;
-    await VRCXStorage.Set(LAST_GAME_RUNNING_KEY, String(now));
+/** Records, for the update loop that owns it, that the game is running on this machine. */
+export function createGameRunningRecorder() {
+    let lastRecordedAt = 0;
+    return {
+        /**
+         * @param isGameRunning What `AppApi.IsGameRunning()` answered
+         * @param now Epoch ms
+         */
+        async note(isGameRunning: boolean, now: number = Date.now()): Promise<void> {
+            if (!isGameRunning || now - lastRecordedAt < RECORD_INTERVAL_MS) {
+                return;
+            }
+            lastRecordedAt = now;
+            await VRCXStorage.Set(LAST_GAME_RUNNING_KEY, String(now));
+        }
+    };
 }
 
 /**
@@ -58,9 +60,4 @@ export async function maybeAutoBackup(
     }
     await vrcxStore.tryAutoBackupVrcRegistry();
     return true;
-}
-
-/** Forgets the throttle; for tests. */
-export function resetGameRunningRecord(): void {
-    lastRecordedAt = 0;
 }

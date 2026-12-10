@@ -21,40 +21,24 @@
  */
 const crypto = require('node:crypto');
 const path = require('node:path');
+const zlib = require('node:zlib');
 
 /** A segment holding more than this is closed and the next one started. */
 const SEGMENT_MAX_BYTES = 4 * 1024 * 1024;
 const FLUSH_DELAY_MS = 500;
-/** The most records, and bytes of them, one append may carry: the renderer sends one record at a time. */
-const APPEND_MAX_RECORDS = 1000;
+/** The most bytes one record may take. */
 const APPEND_MAX_BYTES = 16 * 1024 * 1024;
 const RECORD_TYPES = new Set(['s', 'e', 'c', 'p', 'g']);
 const SEGMENT_NAME = /^(\d{8})\.seg$/;
 const SERVER_KEY = /^[a-z0-9.-]{1,80}-[0-9a-f]{16}$/;
 const LINE = /^([0-9a-f]{8}) (.*)$/;
 
-const CRC_TABLE = (() => {
-    const table = new Uint32Array(256);
-    for (let i = 0; i < 256; i++) {
-        let c = i;
-        for (let k = 0; k < 8; k++) {
-            c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-        }
-        table[i] = c >>> 0;
-    }
-    return table;
-})();
-
 /**
  * @param {string} text
  * @returns {string} The CRC-32 of the text's UTF-8 bytes, eight hex digits
  */
 function crc32(text) {
-    let crc = 0xffffffff;
-    for (const byte of Buffer.from(text, 'utf8')) {
-        crc = CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8);
-    }
-    return ((crc ^ 0xffffffff) >>> 0).toString(16).padStart(8, '0');
+    return zlib.crc32(text).toString(16).padStart(8, '0');
 }
 
 /**
@@ -123,31 +107,23 @@ function vrcxDataPath(platform = process.platform, env = process.env) {
 }
 
 /**
- * Encodes the records of one append, refusing anything that is not an
- * outbox record: an object with a known type and a stream id.
+ * Encodes one record, refusing anything that is not an outbox record: an
+ * object with a known type and a stream id.
  *
- * @param {unknown} records
+ * @param {unknown} record
  * @returns {Buffer}
  */
-function encodeAppend(records) {
-    if (!Array.isArray(records) || records.length === 0) {
-        throw new Error('Nothing to append');
+function encodeAppend(record) {
+    if (
+        typeof record !== 'object' ||
+        record === null ||
+        Array.isArray(record) ||
+        !RECORD_TYPES.has(record.t) ||
+        typeof record.s !== 'string'
+    ) {
+        throw new Error('Not an outbox record');
     }
-    if (records.length > APPEND_MAX_RECORDS) {
-        throw new Error('Too many records in one append');
-    }
-    for (const record of records) {
-        if (
-            typeof record !== 'object' ||
-            record === null ||
-            Array.isArray(record) ||
-            !RECORD_TYPES.has(record.t) ||
-            typeof record.s !== 'string'
-        ) {
-            throw new Error('Not an outbox record');
-        }
-    }
-    const buffer = Buffer.from(records.map(encodeLine).join(''), 'utf8');
+    const buffer = Buffer.from(encodeLine(record), 'utf8');
     if (buffer.length > APPEND_MAX_BYTES) {
         throw new Error('Append too large');
     }
@@ -305,19 +281,19 @@ function createOutboxFiles({
     }
 
     /**
-     * Appends records to this run's segment, starting the next one when it is
-     * full. A durable append is on disk when this resolves.
+     * Appends a record to this run's segment, starting the next one when it
+     * is full. A durable append is on disk when this resolves.
      *
      * @param {string} key
-     * @param {unknown[]} records
+     * @param {unknown} record
      * @param {boolean} durable
      * @returns {Promise<{ seq: number; bytes: number }>} The segment written to, and its size now
      */
-    function append(key, records, durable) {
+    function append(key, record, durable) {
         assertKey(key);
         let buffer;
         try {
-            buffer = encodeAppend(records);
+            buffer = encodeAppend(record);
         } catch (err) {
             return Promise.reject(err);
         }
@@ -418,12 +394,7 @@ function createOutboxFiles({
         });
     }
 
-    /** Fsyncs every pending batch and closes the files, for a clean quit. */
-    async function close() {
-        await Promise.all([...active.keys()].map((key) => queue(key, () => closeActive(key))));
-    }
-
-    return { read, append, trim, close };
+    return { read, append, trim };
 }
 
 module.exports = {
@@ -435,6 +406,5 @@ module.exports = {
     decodeLine,
     SEGMENT_MAX_BYTES,
     FLUSH_DELAY_MS,
-    APPEND_MAX_RECORDS,
     APPEND_MAX_BYTES
 };
