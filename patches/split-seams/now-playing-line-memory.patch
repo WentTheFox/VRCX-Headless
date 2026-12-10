@@ -1,0 +1,103 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Let the server retry a Now Playing line from the state before it
+
+The headless server runs each desktop's game-log lines with upstream's own
+handlers, and runs a line again when one of its database writes failed,
+from the state before it. The "Now Playing" handler keeps private memory
+that it changes before awaiting its write: the video row it stored, whose
+title it marks filled in first, and the players it follows, which it marks
+published first. A retry then took the title or the video for one already
+stored and wrote nothing, so a failed title or play was lost for good.
+
+The game-log store now offers a function that saves that memory and
+returns one that puts it back. It has to be an upstream edit: the memory
+is local to the store's and the handler's closures, which no alias or
+overlay file can reach.
+
+Patch-Topic: split-seams
+Patch-Name: now-playing-line-memory
+---
+ src/stores/gameLog/index.js          | 14 +++++++++++++-
+ src/stores/gameLog/nowPlayingSpec.js | 24 ++++++++++++++++++++++++
+ 2 files changed, 37 insertions(+), 1 deletion(-)
+
+diff --git a/src/stores/gameLog/index.js b/src/stores/gameLog/index.js
+index c887189a1281461c92b94527de304d9b90f2230b..485d433878468e1222ac9ef90950c52e49860164 100644
+--- a/src/stores/gameLog/index.js
++++ b/src/stores/gameLog/index.js
+@@ -12,7 +12,7 @@ import {
+     getGroupName
+ } from '../../shared/utils';
+ import { createMediaParsers } from './mediaParsers';
+-import { createNowPlayingSpecHandler } from './nowPlayingSpec';
++import { createNowPlayingSpecHandler, saveNowPlayingSpecMemory } from './nowPlayingSpec';
+ import { database } from '../../services/database';
+ import { tryLoadPlayerList } from '../../coordinators/gameLogCoordinator';
+ import { useAdvancedSettingsStore } from '../settings/advanced';
+@@ -242,6 +242,17 @@ export const useGameLogStore = defineStore('GameLog', () => {
+         }
+     }
+ 
++    // Fork: the headless server runs a device line again from the state before it when one of its writes failed
++    // (server/src/ingest/line-memory.ts). The video row's title is marked filled in before its write is awaited.
++    function saveNowPlayingMemory() {
++        const entry = nowPlayingEntry;
++        const restoreSpec = saveNowPlayingSpecMemory();
++        return () => {
++            nowPlayingEntry = entry;
++            restoreSpec();
++        };
++    }
++
+     function resetLastMediaUrls() {
+         lastVideoUrl.value = '';
+         lastResourceloadUrl.value = '';
+@@ -1200,6 +1211,7 @@ export const useGameLogStore = defineStore('GameLog', () => {
+         handleNowPlayingEvent,
+         resetNowPlayingProducers,
+         hasNowPlayingProducer,
++        saveNowPlayingMemory,
+         setLastVideoUrl,
+         setLastResourceloadUrl
+     };
+diff --git a/src/stores/gameLog/nowPlayingSpec.js b/src/stores/gameLog/nowPlayingSpec.js
+index 233c5a032dfbc448664e2b93b4ef897c9029def3..bd209b345870b8199239ebb1ff5bfaf1aecc1d19 100644
+--- a/src/stores/gameLog/nowPlayingSpec.js
++++ b/src/stores/gameLog/nowPlayingSpec.js
+@@ -1,3 +1,16 @@
++// Fork: the headless server runs a device line again from the state before it when one of its writes failed
++// (server/src/ingest/line-memory.ts). The game-log store creates one handler; this saves the newest one's state.
++let saveLatestHandlerMemory = () => () => {};
++
++/**
++ * Saves the producers the "Now Playing" handler follows.
++ *
++ * @returns {() => void} Puts them back as they were
++ */
++export function saveNowPlayingSpecMemory() {
++    return saveLatestHandlerMemory();
++}
++
+ /**
+  * Consumer for the "Now Playing" log spec: https://protv.dev/guides/nowplaying
+  *
+@@ -21,6 +34,17 @@ export function createNowPlayingSpecHandler({
+     const producers = new Map();
+     let followedId = '';
+     let changeSequence = 0;
++    saveLatestHandlerMemory = () => {
++        const saved = { producers: structuredClone([...producers]), followedId, changeSequence };
++        return () => {
++            producers.clear();
++            for (const [id, producer] of structuredClone(saved.producers)) {
++                producers.set(id, producer);
++            }
++            followedId = saved.followedId;
++            changeSequence = saved.changeSequence;
++        };
++    };
+ 
+     function parseEvent(data) {
+         try {

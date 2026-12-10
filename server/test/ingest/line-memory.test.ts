@@ -110,4 +110,91 @@ describe("a device line's memory", () => {
         expect(ids(notifications.notificationTable.data)).toEqual(['not_waiting', 'not_pipeline']);
         expect(notifications.unseenNotifications).toEqual(['not_pipeline']);
     });
+
+    /** A "Now Playing" spec event from a video player, as upstream's game-log handler takes it. */
+    const nowPlayingEvent = (event: Record<string, unknown>) => ({
+        dt: new Date().toISOString(),
+        data: JSON.stringify({ id: 'player-1', ...event })
+    });
+    const LOCATION = 'wrld_00000000-0000-0000-0000-000000000001:1';
+
+    /** Runs one attempt of a line on the real game-log store, and puts the memory back when its write failed. */
+    async function attempt(memory: ReturnType<typeof createLineMemory>, run: () => Promise<unknown>, fails: boolean) {
+        const restore = memory.save();
+        try {
+            await run();
+        } catch {
+            // The flow throws on the failed write; the line is retried from the state before it.
+        }
+        if (fails) {
+            restore();
+        }
+    }
+
+    // Upstream fills in the title of the video playing after it was stored without one, and marks it filled in its
+    // private memory before the write. Passing proves a title whose write failed is written again by the retry.
+    it('writes a video title again when its first write failed', async () => {
+        const { gameLog, notification: notifications } = stores;
+        gameLog.clearNowPlaying();
+        gameLog.resetNowPlayingProducers();
+        vi.spyOn(database, 'addGamelogVideoPlayToDatabase').mockImplementation(async (entry: any) => ({
+            ...entry,
+            rowId: 7
+        }));
+        const titleWrite = vi.spyOn(database, 'updateGamelogVideoPlayName').mockResolvedValue(undefined);
+        const memory = createLineMemory(gameLog, notifications);
+        await attempt(
+            memory,
+            () =>
+                gameLog.handleNowPlayingEvent(
+                    nowPlayingEvent({ type: 'mediaChange', mediaUrl: 'https://example.invalid/video.mp4' }),
+                    LOCATION
+                ),
+            false
+        );
+
+        const title = () =>
+            gameLog.handleNowPlayingEvent(nowPlayingEvent({ type: 'mediaInfo', mediaName: 'A Song' }), LOCATION);
+        titleWrite.mockRejectedValueOnce(new Error('disk I/O error'));
+        await attempt(memory, title, true);
+        await attempt(memory, title, false);
+        expect(titleWrite.mock.calls).toEqual([
+            [7, 'A Song'],
+            [7, 'A Song']
+        ]);
+    });
+
+    // A player whose URL is hidden publishes nothing until it names its video; upstream records the video as
+    // published before storing it. Passing proves a play whose first write failed is stored by the retry.
+    it('stores a named video again when its first write failed', async () => {
+        const { gameLog, notification: notifications } = stores;
+        gameLog.clearNowPlaying();
+        gameLog.resetNowPlayingProducers();
+        const playWrite = vi
+            .spyOn(database, 'addGamelogVideoPlayToDatabase')
+            .mockImplementation(async (entry: any) => ({ ...entry, rowId: 8 }));
+        const memory = createLineMemory(gameLog, notifications);
+        await attempt(
+            memory,
+            () =>
+                gameLog.handleNowPlayingEvent(
+                    nowPlayingEvent({
+                        type: 'mediaChange',
+                        mediaUrl: 'https://example.invalid/hidden.mp4',
+                        hideUrl: true
+                    }),
+                    LOCATION
+                ),
+            false
+        );
+        expect(playWrite).not.toHaveBeenCalled();
+
+        const named = () =>
+            gameLog.handleNowPlayingEvent(nowPlayingEvent({ type: 'mediaInfo', mediaName: 'Hidden Song' }), LOCATION);
+        playWrite.mockRejectedValueOnce(new Error('disk I/O error'));
+        await attempt(memory, named, true);
+        await attempt(memory, named, false);
+        expect(playWrite).toHaveBeenCalledTimes(2);
+        expect(playWrite.mock.calls[1][0]).toMatchObject({ videoName: 'Hidden Song' });
+    });
 });

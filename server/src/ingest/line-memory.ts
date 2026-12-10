@@ -2,8 +2,9 @@
  * What upstream holds in memory that a line changes and a retry reads, put
  * back when a write of the line failed, before it is tried again:
  *
- * - The video now playing and the last media URLs, which a retry would take for the same video already stored. Only
- *   device lines change them, one at a time, so they are put back whole.
+ * - The video now playing, the last media URLs, and the "Now Playing" spec's private memory (the row it last stored,
+ *   whose title it marks filled in before the write, and the players it follows), which a retry would take for the same
+ *   video already stored. Only device lines change them, one at a time, so they are put back whole.
  * - The notifications the game-log source recovered. The pipeline delivers notifications, and clients mark them seen,
  *   while a line awaits its writes, so the whole lists are not put back: that would drop a notification delivered
  *   meanwhile, or bring back one marked seen. Only the notifications the attempt itself added are taken back, as the
@@ -34,6 +35,7 @@ export function createLineMemory(
         save() {
             const nowPlaying = { ...gameLogStore.nowPlaying };
             const { lastVideoUrl, lastResourceloadUrl } = gameLogStore;
+            const restoreNowPlaying: () => void = gameLogStore.saveNowPlayingMemory();
             const attempt: Notification[] = [];
             added = attempt;
             return () => {
@@ -41,6 +43,7 @@ export function createLineMemory(
                     added = null;
                 }
                 gameLogStore.nowPlaying = nowPlaying;
+                restoreNowPlaying();
                 gameLogStore.setLastVideoUrl(lastVideoUrl);
                 gameLogStore.setLastResourceloadUrl(lastResourceloadUrl);
                 takeBack(notificationStore, attempt);
