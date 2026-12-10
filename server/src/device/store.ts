@@ -36,7 +36,13 @@ export type ReplayContext = {
 };
 
 /** The copies of each line, by hash, a replay on `stream` has matched against the cursor's `second`. */
-export type ReplayMatched = { stream: string | null; second: string | null; counts: Record<string, number> };
+export type ReplayMatched = {
+    stream: string | null;
+    second: string | null;
+    /** The number of the last replayed line of the replay; the next one starts a new replay unless it follows it */
+    through?: number | null;
+    counts: Record<string, number>;
+};
 
 export type DeviceRecord = {
     id: string;

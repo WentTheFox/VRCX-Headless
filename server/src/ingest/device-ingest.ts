@@ -240,9 +240,30 @@ function stateWork(device: DeviceEntry, at: string, gameRunning: boolean): State
 function matchedInReplay(device: DeviceEntry): Record<string, number> {
     const entry = device.replayMatched;
     if (entry === null || entry.stream !== device.stream || entry.second !== device.cursorSecond) {
-        device.replayMatched = { stream: device.stream, second: device.cursorSecond, counts: {} };
+        device.replayMatched = {
+            stream: device.stream,
+            second: device.cursorSecond,
+            through: entry?.through ?? null,
+            counts: {}
+        };
     }
     return device.replayMatched.counts;
+}
+
+/**
+ * Notes a replayed line as part of the current replay, or as the start of a
+ * new one. A replay's lines are numbered one after another, and each replay
+ * after a hello ends with its `initial` state event; so a replayed line that
+ * does not follow the last one starts a replay whose matches start afresh,
+ * also on the same stream, as a desktop's reconcile of a gap sends.
+ */
+function followReplay(device: DeviceEntry, n: number) {
+    const entry = device.replayMatched;
+    if (entry === null || entry.stream !== device.stream || entry.through !== n - 1) {
+        device.replayMatched = { stream: device.stream, second: device.cursorSecond, through: n, counts: {} };
+        return;
+    }
+    entry.through = n;
 }
 
 /** Whether a replayed line is one the server has processed already. */
@@ -275,7 +296,12 @@ function advanceCursor(device: DeviceEntry, second: string | null, hash: string,
     if (device.cursorSecond === null || second > device.cursorSecond) {
         device.cursorSecond = second;
         device.cursorHashes = { [hash]: 1 };
-        device.replayMatched = { stream: device.stream, second, counts: replay ? { [hash]: 1 } : {} };
+        device.replayMatched = {
+            stream: device.stream,
+            second,
+            through: replay ? (device.replayMatched?.through ?? null) : null,
+            counts: replay ? { [hash]: 1 } : {}
+        };
         return;
     }
     if (second === device.cursorSecond) {
@@ -498,6 +524,9 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
         const [file, dt, type, ...args] = event.item;
         const second = secondOf(dt);
         const hash = hashLine(event.item);
+        if (event.replay) {
+            followReplay(device, event.n);
+        }
         if (event.replay && second !== null && alreadyProcessed(device, second, hash)) {
             return 'done';
         }

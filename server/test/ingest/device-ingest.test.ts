@@ -120,6 +120,30 @@ describe('device ingest', () => {
         expect(world.calls).toHaveLength(3);
     });
 
+    // A desktop replays from the cursor after each hello, on the same stream when it only reconciles a gap, and ends
+    // each replay with its `initial` state event. Passing proves a second replay of the cursor's second, with a
+    // server restart before it, matches its lines afresh: both are dropped, rather than counted against the first
+    // replay's matches and run again, which would store the world join and the player's join a second time.
+    it('matches a later replay of the cursor second afresh, on the same stream and after a restart', async () => {
+        world = await ingestWorld();
+        const lines = [line(T, 'location', 'wrld_a:1', 'World A'), line(T, 'player-joined', 'Player 1', 'usr_1')];
+        const again = lines.map((event) => ({ ...event, replay: true }));
+        await world.send(lines);
+        const { n: _n, ...foundStopped } = { ...stateEvent(0, false, T1), initial: true };
+        await world.send([...again, foundStopped]);
+        expect(world.calls).toHaveLength(2);
+        const leftRows = () =>
+            world.handle.sql.Execute(
+                "SELECT created_at, display_name FROM gamelog_join_leave WHERE type = 'OnPlayerLeft'"
+            );
+        // The game found stopped ended the play at its last line: Player 1's one "left" row.
+        expect(await leftRows()).toEqual([[T, 'Player 1']]);
+        await world.restart();
+        await world.send(again);
+        expect(world.calls).toHaveLength(2);
+        expect(await leftRows()).toEqual([[T, 'Player 1']]);
+    });
+
     it('moves n but not the cursor for a state event', async () => {
         world = await ingestWorld();
         await world.send([line(T, 'event', 'a')]);
