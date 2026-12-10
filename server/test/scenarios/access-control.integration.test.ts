@@ -85,6 +85,20 @@ scenario('S36', 'A client reads cookies, a server-only key and the saved logins'
     expect(entry.loginParams.password).toBe(PASSWORD_PLACEHOLDER);
     expect(JSON.stringify(saved)).not.toContain(fake.account.password);
 
+    // The settings snapshot is another read path, under the same rules.
+    const { keys } = await reader.rpc('config', 'snapshot', []);
+    for (const key of ['VRCX_ServerTotpSecret', 'VRCX_ServerSessionSecret', 'VRCX_ServerApiKeys']) {
+        expect(keys).not.toHaveProperty(key.toLowerCase());
+    }
+    expect(keys.savedcredentials.value).toBe(
+        (await reader.rpc('config', 'getString', ['savedCredentials', '{}'])).value
+    );
+    expect(JSON.stringify(keys)).not.toContain(fake.account.password);
+    expect((await reader.rpc('config', 'getBool', ['enablePrimaryPassword', true])).value).toBe(false);
+    if (keys.enableprimarypassword !== undefined) {
+        expect(keys.enableprimarypassword.value).toBe('false');
+    }
+
     // The relay frame is the other read path: an ordinary key carries what a getter answers, a saved-login write
     // carries no value, and a refused write sends nothing.
     await writer.rpc('config', 'setString', ['VRCX_scenarioRelay', 'relayed value']);

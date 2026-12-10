@@ -127,6 +127,12 @@ export const Config = z.object({
 
 export const Heartbeat = z.object({ t: z.literal('hb'), seq: z.number().int().nonnegative() });
 
+/**
+ * Past this size a config value is left out of a `config` message and of the
+ * settings snapshot, and a client reads the key over RPC when it needs it.
+ */
+export const MAX_INLINE_VALUE_BYTES = 64 * 1024;
+
 /** 0 for a key never versioned. */
 const snapshotVersion = z.number().int().nonnegative();
 
@@ -139,13 +145,13 @@ export const ConfigSnapshot = z.object({
     keys: z.record(
         z.string().max(256),
         z.union([
+            // A key removed since it was written. First: the entry below would parse it too, dropping `removed`.
+            z.object({ removed: z.literal(true), version: snapshotVersion }),
             z.object({
                 // The stored string; absent over 64 KiB, fetched by RPC when read.
                 value: z.string().optional(),
                 version: snapshotVersion
-            }),
-            // A key removed since it was written.
-            z.object({ removed: z.literal(true), version: snapshotVersion })
+            })
         ])
     )
 });

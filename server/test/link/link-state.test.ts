@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createLink } from '../../../shared/link/link.ts';
+import { PROTOCOL } from '../../../shared/protocol/version.ts';
 import { fakeActions, FakeTransport, quietLog } from './fakes.ts';
 
 beforeEach(() => {
@@ -22,7 +23,7 @@ describe('link state', () => {
     it('connects with the protocol and client id, and no epoch the first time', async () => {
         const { transport, link, actions } = setUp();
         await link.start();
-        expect(Object.fromEntries(transport.lastQuery)).toEqual({ protocol: '2', client: 'client-aaaa' });
+        expect(Object.fromEntries(transport.lastQuery)).toEqual({ protocol: String(PROTOCOL), client: 'client-aaaa' });
         expect(actions.onStateChange).toHaveBeenLastCalledWith('connecting');
         transport.hello({ seq: 7 });
         expect(link.state).toBe('connected');
@@ -52,7 +53,7 @@ describe('link state', () => {
         expect(actions.setPipelineConnected).toHaveBeenLastCalledWith(false);
         await vi.advanceTimersByTimeAsync(1_000);
         expect(Object.fromEntries(transport.lastQuery)).toEqual({
-            protocol: '2',
+            protocol: String(PROTOCOL),
             client: 'client-aaaa',
             epoch: 'epoch-1',
             after: '4'
@@ -209,7 +210,7 @@ describe('link state', () => {
     it('treats a hello with another protocol as a mismatch', async () => {
         const { transport, link, actions } = setUp();
         await link.start();
-        transport.hello({ protocol: 3 });
+        transport.hello({ protocol: PROTOCOL + 1 });
         expect(link.state).toBe('versionMismatch');
         expect(actions.onProtocolMismatch).toHaveBeenCalledWith({ client: 'older', serverVersion: '20261114.10' });
     });

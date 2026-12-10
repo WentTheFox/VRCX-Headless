@@ -83,7 +83,7 @@ export function recordKind(handle: DatabaseHandle, request: Request): RecordKind
             }
             return isWrappedUserWrite(method) && handle.sql instanceof Gateway ? 'transaction' : 'twoStep';
         case 'config':
-            if (CONFIG_GETTERS.includes(method)) {
+            if (CONFIG_GETTERS.includes(method) || method === 'snapshot') {
                 return 'none';
             }
             // A write shares its transaction with its version and its record.

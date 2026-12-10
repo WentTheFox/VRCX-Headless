@@ -26,7 +26,8 @@
  *   (`server/src/saved-credentials.ts`), so passwords never reach clients and the placeholder never replaces one.
  * - `config` reads go through one read function and writes through one check (`rpc-access.ts`): server-only keys read as
  *   the caller's default and cannot be written; the schema version and primary-password flag ignore writes; the update
- *   repository refuses them unless the operator allows client choice.
+ *   repository refuses them unless the operator allows client choice. `config.snapshot` (no arguments) answers every
+ *   key a client may read, with its version, through the same read function (`http/config-snapshot.ts`).
  * - `db` accepts only the methods the database manifest lets a client call (`shared/protocol/db-manifest.ts`), applies
  *   its by-argument rules, clamps row limits, checks the arguments of the methods whose values reach SQL and runs
  *   `initUserTables` only for a user id the server confirms (`server/src/http/rpc-db-policy.ts`). The value sites
@@ -41,6 +42,7 @@
  * whole or not at all.
  */
 import { createApiKey, listApiKeys, revokeApiKey, SCOPES } from './api-keys.ts';
+import { buildConfigSnapshot } from './http/config-snapshot.ts';
 import { getFreshEntity, getStoredEntity } from './entity-cache.ts';
 import { tempAutoAcceptTarget } from './features/temp-auto-accept.ts';
 import { log } from './log.ts';
@@ -219,6 +221,12 @@ export async function dispatchRpc(
         // without installWebApi() having run first — 'db'/'config' always
         // exist on a successfully opened handle.
         return { ok: false, error: `RPC target not available: ${target}` };
+    }
+    if (target === 'config' && method === 'snapshot' && isMethodAllowed(target, method)) {
+        if (Array.isArray(args) && args.length > 0) {
+            return { ok: false, error: 'config.snapshot takes no arguments' };
+        }
+        return settle(() => buildConfigSnapshot(handle), { waitForStatements: true });
     }
     const fn = targetObject[method];
     // The allow-list first: `typeof fn === 'function'` alone would let

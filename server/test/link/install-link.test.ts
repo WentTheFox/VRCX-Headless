@@ -74,7 +74,7 @@ describe('installLink', () => {
             const link = installLink({ WebSocketImpl: FakeSocket as any });
             await link.start();
             expect(FakeSocket.opened).toHaveLength(1);
-            expect(FakeSocket.opened[0]).toMatch(/\/api\/sync\?protocol=2&client=/);
+            expect(FakeSocket.opened[0]).toMatch(/\/api\/sync\?protocol=3&client=/);
             FakeSocket.last.dispatchEvent(Object.assign(new Event('close'), { code: 1006, reason: '' }));
             expect(FakeSocket.opened).toHaveLength(1);
             window.dispatchEvent(new Event('online'));

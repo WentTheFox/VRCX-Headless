@@ -24,7 +24,8 @@ export const WEBAPI_METHODS = ['Execute'] as const;
 
 export const CONFIG_GETTERS = ['getString', 'getBool', 'getInt', 'getFloat', 'getObject', 'getArray'] as const;
 export const CONFIG_SETTERS = ['setString', 'setBool', 'setInt', 'setFloat', 'setObject', 'setArray'] as const;
-export const CONFIG_METHODS = ['init', 'remove', ...CONFIG_GETTERS, ...CONFIG_SETTERS] as const;
+/** `snapshot`, with no arguments: every key a client may read, with its version, in one reply. */
+export const CONFIG_METHODS = ['init', 'remove', 'snapshot', ...CONFIG_GETTERS, ...CONFIG_SETTERS] as const;
 
 export const UPDATE_METHODS = ['getUpdateInfo'] as const;
 export const USERCACHE_METHODS = ['get'] as const;

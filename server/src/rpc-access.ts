@@ -8,9 +8,9 @@
  * - Config keys are compared lowercased, as `configRepository` stores them, so a case variant cannot slip past. A
  *   server-only key reads as the caller's default and cannot be written. A read-only key reads as stored (or as its
  *   override) and a write to it is ignored or refused.
- * - Every config value a client reads, over a getter or in a settings-change frame, comes through
- *   {@link readConfigForClient} or the same key rules, so a secret has one place to be kept back. Saved logins are read
- *   redacted and written by merging (`saved-credentials.ts`).
+ * - Every config value a client reads, over a getter, in the settings snapshot or in a settings-change frame, comes
+ *   through {@link readConfigForClient} or the same key rules, so a secret has one place to be kept back. Saved logins
+ *   are read redacted and written by merging (`saved-credentials.ts`).
  */
 import * as access from '../../shared/protocol/access.ts';
 import {
@@ -52,11 +52,12 @@ export const CLIENT_TARGET_METHODS: Readonly<Record<string, readonly string[]>> 
 };
 
 /**
- * Calls whose reply must never be written to the request record, because it
- * carries a secret: a new API key, shown once. A repeat of one is told it was
- * done, without the reply.
+ * Calls whose reply must never be written to the request record: a new API
+ * key, shown once, because it carries a secret; the settings snapshot, because
+ * it is large and a client takes it again rather than asking what became of it.
+ * A repeat of one is told it was done, without the reply.
  */
-export const DO_NOT_STORE_METHODS: readonly string[] = ['apikeys.create'];
+export const DO_NOT_STORE_METHODS: readonly string[] = ['apikeys.create', 'config.snapshot'];
 
 /**
  * Whether `url` is one of VRChat's sign-in routes (`auth` and below), whose
