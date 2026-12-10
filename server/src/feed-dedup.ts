@@ -65,8 +65,12 @@
  * again) still gets its own row from every caller.
  *
  * It sits above the commit gate (`commit/gate.ts`), so a duplicate collapsed
- * here is never announced to clients. It goes once clients stop writing
- * these rows themselves and the server is their only writer.
+ * here is never announced to clients.
+ *
+ * Clients no longer send these writes, but the check stays: an answer a client
+ * fetched from VRChat and handed to the server is written on the server under
+ * that client's id, beside the server's own write for the same event, and the
+ * history above is why the two must collapse onto one row.
  */
 
 import { currentCaller } from './rpc-caller.ts';

@@ -16,7 +16,7 @@
  */
 import { createRowRouter } from '../../shared/link/row-router.ts';
 import { createDatabaseShim } from './database-core.ts';
-import { buildRowRouterActions } from './row-router-actions.ts';
+import { buildRowRouterActions, isTableFilter } from './row-router-actions.ts';
 import { clientId, rpcCall } from './rpc-client.ts';
 
 /** Shows the rows the server pushes; the link hands it `row` and `changed` messages. */
@@ -42,4 +42,4 @@ const localOverrides = {
     }
 };
 
-export const database = createDatabaseShim({ rpcCall, router: rowRouter, overrides: localOverrides });
+export const database = createDatabaseShim({ rpcCall, router: rowRouter, isTableFilter, overrides: localOverrides });

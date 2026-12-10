@@ -8,7 +8,7 @@
  */
 import { createRowRouter } from '../../shared/link/row-router.ts';
 import { createDatabaseShim } from '../../client-web/shims/database-core.ts';
-import { buildRowRouterActions } from '../../client-web/shims/row-router-actions.ts';
+import { buildRowRouterActions, isTableFilter } from '../../client-web/shims/row-router-actions.ts';
 import { clientId, rpcCall } from './agent-rpc.ts';
 
 /** Shows the rows the server pushes; the link hands it `row` and `changed` messages. */
@@ -34,4 +34,4 @@ const localOverrides = {
     }
 };
 
-export const database = createDatabaseShim({ rpcCall, router: rowRouter, overrides: localOverrides });
+export const database = createDatabaseShim({ rpcCall, router: rowRouter, isTableFilter, overrides: localOverrides });
