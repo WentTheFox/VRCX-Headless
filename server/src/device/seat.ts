@@ -78,9 +78,14 @@ export class Seat {
     }
 
     /**
-     * Opens a device's session, if the seat is free; the session is stored so it
-     * survives a restart. A device that finds another holding the seat gets a
-     * place in the queue, as one refused at admission does.
+     * Opens a device's session, if the seat is free. A device that finds
+     * another holding the seat gets a place in the queue, as one refused at
+     * admission does.
+     *
+     * The caller saves the record once the session's game has opened too: saved
+     * here, a server killed before the game opened would restore the session at
+     * boot without the game ever opening, and the resent event would find it
+     * open already.
      *
      * @param startedAt When the game started, by the device's clock; the server's time when not given
      */
@@ -96,18 +101,16 @@ export class Seat {
         device.sessionMinor = this.#sessionMinor;
         device.sessionStartedAt = startedAt ?? new Date(this.#now()).toJSON();
         this.#leaveQueue(device.id);
-        await this.#registry.save(device);
         log.info('Device session opened', { deviceId: device.id, name: device.name });
         return true;
     }
 
-    /** Closes a device's session, if it has one. */
+    /** Closes a device's session, if it has one. The caller saves the record once the game has closed, as for `open`. */
     async close(device: DeviceEntry, why: string): Promise<boolean> {
         if (!device.sessionOpen) {
             return false;
         }
         device.sessionOpen = false;
-        await this.#registry.save(device);
         log.info('Device session closed', { deviceId: device.id, name: device.name, why });
         return true;
     }

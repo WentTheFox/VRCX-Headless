@@ -12,18 +12,25 @@
  * closes it without waiting. The interruption lands on any event after the
  * clean restart, a line or a game started or stopped, at one of four points:
  *
- * - `mid-line`: the process dies at the event's first write, before it is stored (at its save, if it writes nothing);
+ * - `mid-line`: the process dies at the event's first write, before it is stored (at its save, if it writes nothing: a
+ *   game started);
  * - `before-save`: the event's writes are stored, and the process dies at the save of the stream's `lastN` and cursor;
  * - `after-save`: the process dies once that save is stored, before the next event;
  * - `write-fails`: the event's first write fails once, and the same server tries the event again, upstream's memory (the
- *   video playing) put back as it was before the attempt.
+ *   video playing) put back as it was before the attempt. It lands only on an event that writes: a line, or a game
+ *   stopped, which ends the instance.
+ *
+ * The interruption is keyed on the event the server is handling, not on the
+ * number a write runs under: a game started or stopped runs its writes under
+ * the number of the event before it.
  *
  * Rows alone cannot show an event processed twice: the inserts ignore a row
  * already there. So the flows' calls are compared too, counting only what a
  * process did before it died. Killed before the save, or with a write failed,
  * the interrupted event runs again, and the calls beyond the reference run
- * must be exactly that event's first attempt; killed after the save, there
- * must be none. Nothing else repeats. Reference and subject share the same
+ * must be exactly that event's first attempt, or for a game started or
+ * stopped, which may find its session already open or closed, nothing at
+ * all; killed after the save, there must be none. Nothing else repeats. Reference and subject share the same
  * stand-in for upstream's game-log flow, so this checks ingest's
  * orchestration around it, not upstream's flow itself.
  *
@@ -32,7 +39,8 @@
  * `VRCX_PROPERTY_RUNS` (default 40) seeds from `VRCX_PROPERTY_SEED`, and 10
  * more drawn fresh from the clock, named in the test so a failure can be
  * rerun. A separate test checks that the fixed seeds reach the cases this
- * header names.
+ * header names, every interruption point on a game started or stopped
+ * included.
  */
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -44,13 +52,12 @@ import type { DeviceEventType } from '../../../shared/protocol/device.ts';
 import { migrate, openDatabase } from '../../src/db/database.ts';
 import { trackStatement } from '../../src/db/scopes.ts';
 import { createDeviceChannel, type DeviceChannel } from '../../src/device/channel.ts';
-import { currentIngestContext } from '../../src/ingest/context.ts';
 import { createDeviceIngest, type DeviceIngest } from '../../src/ingest/device-ingest.ts';
 import { batch, hello } from '../device/fixtures.ts';
 import { fakeGameLog, fakeLocationStore, type Calls } from './fixtures.ts';
 
 const RUNS = Math.max(1, Number(process.env.VRCX_PROPERTY_RUNS) || 40);
-const FIRST_SEED = Number(process.env.VRCX_PROPERTY_SEED) || 0x1d3;
+const FIRST_SEED = Number(process.env.VRCX_PROPERTY_SEED) || 0x1f5;
 /** Seeds no earlier run has tried, so the property is checked beyond the fixed ones */
 const FRESH = 10;
 const FRESH_SEED = Date.now() % 0x7fffffff;
@@ -200,6 +207,8 @@ async function startServer(
         return failedStatement('The server process died');
     };
     let writeFailed = false;
+    /** True while the server handles the interrupted event, its first time through */
+    let handlingKilled = false;
     const sql = new Proxy(handle.sql, {
         get(target, prop) {
             const value = Reflect.get(target, prop, target);
@@ -239,10 +248,10 @@ async function startServer(
                 if (died !== null) {
                     return failedStatement('The server process died');
                 }
-                if (currentIngestContext()?.n === killAt && killPoint === 'mid-line') {
+                if (handlingKilled && killPoint === 'mid-line') {
                     return kill();
                 }
-                if (currentIngestContext()?.n === killAt && killPoint === 'write-fails' && !writeFailed) {
+                if (handlingKilled && killPoint === 'write-fails' && !writeFailed) {
                     writeFailed = true;
                     interrupted();
                     return failedStatement('disk I/O error');
@@ -270,13 +279,18 @@ async function startServer(
             });
             return {
                 ...ingest,
-                handle(device, event) {
+                async handle(device, event) {
                     // Once: the replay on a new stream numbers its events from 1 again.
-                    if (event.n === killAt && marks.callsAt === null) {
+                    handlingKilled = event.n === killAt && marks.callsAt === null;
+                    if (handlingKilled) {
                         marks.calls = calls.length;
                         marks.flows = fake.game.flowCalls.length;
                     }
-                    return ingest.handle(device, event);
+                    try {
+                        return await ingest.handle(device, event);
+                    } finally {
+                        handlingKilled = false;
+                    }
                 }
             };
         }
@@ -293,6 +307,8 @@ async function startServer(
         /** The calls the process made while it was alive */
         calls: () => upTo(calls, marks.callsAt),
         flows: () => upTo(fake.game.flowCalls, marks.flowsAt),
+        /** Whether the interruption happened */
+        interrupted: () => marks.callsAt !== null,
         /** What the interrupted event did before the interruption, or null if it was not interrupted */
         attempt: () =>
             marks.callsAt === null
@@ -408,13 +424,16 @@ function caseOf(seed: number) {
     const killPoint = KILL_POINTS[random.below(KILL_POINTS.length)];
     // A failed write lands on a video line where it can: its retry reads upstream's memory of the video playing.
     const videos = after.filter((event) => event.kind === 'log' && event.item[2] === 'video-play');
-    // A game started or stopped is a few events among many: it is chosen on its own a quarter of the time.
-    const states = after.filter((event) => event.kind === 'state');
+    // A game started or stopped is a few events among many: it is chosen on its own half of the time. A failed
+    // write needs a write, which only a game stopped makes.
+    const states = after.filter(
+        (event) => event.kind === 'state' && (killPoint !== 'write-fails' || !event.gameRunning)
+    );
     const candidates =
-        killPoint === 'write-fails' && videos.length > 0
-            ? videos
-            : states.length > 0 && random.below(4) === 0
-              ? states
+        states.length > 0 && random.below(2) === 0
+            ? states
+            : killPoint === 'write-fails' && videos.length > 0
+              ? videos
               : after;
     const killed = candidates.length === 0 ? null : candidates[random.below(candidates.length)];
     return { sessions, prefix, restartAt, killPoint, killed };
@@ -467,6 +486,11 @@ async function checkSeed(seed: number) {
     }
     const last = servers.at(-1);
     await send(last.channel, device, prefix);
+    // The chosen event was interrupted, so the case checks what its label says. A failed write cannot land on a line
+    // that writes nothing (a player leaving who never joined): only those may pass uninterrupted.
+    const mayWriteNothing =
+        killPoint === 'write-fails' && theCase.killed?.kind === 'log' && theCase.killed.item[2] !== 'video-play';
+    expect(killAt === null || mayWriteNothing || interrupted.interrupted(), label).toBe(true);
     const replay = { ...device, stream: 'stream-replay' };
     await last.channel.hello(replay);
     await send(
@@ -497,11 +521,11 @@ async function checkSeed(seed: number) {
     // Each repeat is one of the first attempt's, and a line repeats all of it.
     extra(calls, repeated.calls, String);
     extra(flows, repeated.flows, String);
-    const all = theCase.killed?.kind !== 'state';
-    expect({ calls: calls.length, flows: flows.length }, label).toEqual({
-        calls: all ? repeated.calls.length : calls.length,
-        flows: all ? repeated.flows.length : flows.length
-    });
+    // A line repeats all of its first attempt; a game started or stopped all of it, or nothing.
+    const none = theCase.killed?.kind === 'state' && calls.length === 0 && flows.length === 0;
+    expect({ calls: calls.length, flows: flows.length }, label).toEqual(
+        none ? { calls: 0, flows: 0 } : { calls: repeated.calls.length, flows: repeated.flows.length }
+    );
 }
 
 describe('device ingest processes a resent prefix once', () => {
@@ -529,15 +553,12 @@ describe('device ingest processes a resent prefix once', () => {
         }
         const wanted = KILL_POINTS.flatMap((point) => [
             `${point}, log`,
+            `${point}, state`,
             `${point}, sessions`,
             `${point}, no sessions`,
             `${point}, file 0`,
             `${point}, file 1`
         ]);
         expect(wanted.filter((item) => !reached.has(item))).toEqual([]);
-        expect(
-            [...reached].some((item) => item.endsWith(', state')),
-            'an interruption on a state event'
-        ).toBe(true);
     });
 });
