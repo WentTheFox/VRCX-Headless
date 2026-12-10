@@ -5,12 +5,13 @@
 #
 # Which scenarios run (server/test/scenarios/scenario.ts):
 #   pr       the scenarios that need no large database (pull requests, pushes)
-#   nightly  the large-database scenarios (the schedule)
+#   nightly  the large-database scenarios (a manual run; nothing runs on a
+#            schedule, long runs stay local)
 #   all      both: a pull request labelled `scenarios:all`, or a manual run that asks for it
 #
 # Locally: `pnpm run test:integration`, with VRCX_SCENARIO_RUN=all for everything.
 #
-# If a shard outgrows its 30 minutes, move test files to the nightly run one
+# If a shard outgrows its 30 minutes, move test files to the nightly set one
 # at a time, slowest first, and record each move here.
 name: Integration
 
@@ -50,8 +51,6 @@ on:
       - 'pnpm-lock.yaml'
       - '.github/actions/**'
       - '.github/workflows/integration.yaml'
-  schedule:
-    - cron: '30 2 * * *'
   workflow_dispatch:
     inputs:
       run:
@@ -87,8 +86,7 @@ jobs:
     env:
       VRCX_SCENARIO_RUN: >-
         ${{
-          github.event_name == 'schedule' && 'nightly'
-          || github.event_name == 'workflow_dispatch' && inputs.run
+          github.event_name == 'workflow_dispatch' && inputs.run
           || github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'scenarios:all') && 'all'
           || 'pr'
         }}

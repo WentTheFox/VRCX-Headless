@@ -2,15 +2,14 @@
 # against the large database. They measure; they never fail on a slow figure,
 # because shared runners are too noisy for a timing gate. Each run's figures
 # are uploaded as JSON and shown in the job summary, and compared by hand when
-# a change to the database path is accepted.
+# a change to the database path is accepted. It runs only when started by hand:
+# long runs stay out of scheduled Actions.
 #
 # Locally:
 #   node --import ./server/register-hooks.mts server/test/benchmarks/<name>.bench.ts --out=<results.json>
 name: Benchmarks
 
 on:
-  schedule:
-    - cron: '30 3 * * 1'
   workflow_dispatch:
     inputs:
       runs:

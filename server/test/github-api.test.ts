@@ -17,7 +17,7 @@ vi.mock('node:https', () => ({
 
 import https from 'node:https';
 
-import { githubGet } from '../src/github-api.ts';
+import { GITHUB_TIMEOUT_MS, githubGet } from '../src/github-api.ts';
 
 /**
  * @param body String, or anything `JSON.stringify` can encode
@@ -76,5 +76,21 @@ describe('githubGet', () => {
         respondWith(502, 'Bad Gateway', '<html>');
 
         await expect(githubGet('/repos/x/y/tags')).rejects.toThrow('returned 502 Bad Gateway');
+    });
+
+    // A connection GitHub never answers must fail, not hang: the update-info
+    // route every desktop launch calls would otherwise never reply.
+    it('gives up on a request that stays silent past the timeout', async () => {
+        const req: any = new EventEmitter();
+        req.destroy = vi.fn((err: Error) => req.emit('error', err));
+        (https.get as any).mockImplementation(() => req);
+
+        const pending = githubGet('/repos/x/y/releases');
+        expect((https.get as any).mock.calls[0][1].timeout).toBe(GITHUB_TIMEOUT_MS);
+        // Node emits 'timeout' once the socket has been idle that long.
+        req.emit('timeout');
+
+        await expect(pending).rejects.toThrow(`GitHub API /repos/x/y/releases timed out after ${GITHUB_TIMEOUT_MS} ms`);
+        expect(req.destroy).toHaveBeenCalledOnce();
     });
 });

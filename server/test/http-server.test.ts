@@ -10,6 +10,10 @@ import path from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
+// Tests never reach the internet: `/api/update-info` asks GitHub for releases.
+const { githubGet } = vi.hoisted(() => ({ githubGet: vi.fn(async () => []) }));
+vi.mock('../src/github-api.ts', () => ({ githubGet }));
+
 import { PROTOCOL } from '../../shared/protocol/version.ts';
 import { openDatabase } from '../src/db/database.ts';
 import { SESSION_TTL_MS, setServerTotp } from '../src/http-auth.ts';
@@ -535,11 +539,8 @@ describe('/api/update-info', () => {
         expect(response.status).toBe(200);
         const body = await response.json();
         expect(typeof body.serverVersion).toBe('string');
-        // No GitHub access in this test environment — getUpdateInfo()
-        // itself already turns that into `release: null`, not a throw, so
-        // this endpoint still answers 200 rather than 500ing on a client
-        // that hasn't even connected the network cable yet.
-        expect(body).toHaveProperty('release');
+        expect(body.release).toBeNull();
+        expect(githubGet).toHaveBeenCalled();
     });
 });
 
