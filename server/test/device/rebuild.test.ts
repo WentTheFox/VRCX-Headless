@@ -46,6 +46,7 @@ async function addJoinLeave(createdAt: string, type: string, name: string, userI
 }
 
 describe('rebuilding a session’s instance', () => {
+    // 600 rows, each its own durable write through the worker, take seconds on a loaded machine: a longer timeout.
     it('reads every row since the location, past upstream’s 500-row window', async () => {
         db = await workerDatabase();
         await addLocation(at(0), 'wrld_a:1');
@@ -65,7 +66,7 @@ describe('rebuilding a session’s instance', () => {
             'usr_stayer_3'
         ]);
         expect(context).toMatchObject({ location: 'wrld_a:1', date: START, friends: ['usr_stayer_2'] });
-    });
+    }, 30_000);
 
     it('skips the world joins the API path stamped, and the rows of other locations', async () => {
         db = await workerDatabase();
