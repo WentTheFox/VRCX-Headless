@@ -10,6 +10,7 @@ import { createLink, type Link } from '../../shared/link/link.ts';
 import { createPipelineStandIn, STAND_IN_SENTINEL } from '../../shared/link/stand-in.ts';
 import { createBrowserTransport } from '../../shared/link/transport-browser.ts';
 import { AppDebug } from '../../vrcx/src/services/appConfig.js';
+import { rowRouter } from './database.ts';
 import { buildWebLinkActions, setPipelineConnected } from './link-actions.ts';
 import { clientId, setRpcLink } from './rpc-client.ts';
 
@@ -48,6 +49,7 @@ export function installLink({
         actions: wrapActions(
             buildWebLinkActions({
                 standIn,
+                rowRouter,
                 // The server serves the bundle of its own version, so a reload loads a matching client.
                 onProtocolMismatch: reloadForNewBundle,
                 // As a refused session does at start-up: the page asks for a code again.
@@ -55,7 +57,8 @@ export function installLink({
             })
         ),
         clientId,
-        validate
+        validate,
+        debugState: () => rowRouter.debugState()
     });
     setRpcLink(link);
     globalThis.WebSocket = standIn.WebSocket as unknown as typeof WebSocket;

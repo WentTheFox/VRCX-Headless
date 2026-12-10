@@ -11,6 +11,7 @@ import { toast } from 'vue-sonner';
 
 import type { LinkActions, LinkState } from '../../shared/link/actions.ts';
 import { applyObserved, type ObservedActions, type ObservedAppliers } from '../../shared/link/observed.ts';
+import type { RowRouter } from '../../shared/link/row-router.ts';
 import type { PipelineStandIn } from '../../shared/link/stand-in.ts';
 import { watchState } from '../../vrcx/src/services/watchState.js';
 import { setResyncing } from '../../vrcx/src/shared/utils/resyncState.js';
@@ -112,9 +113,12 @@ export function buildWebLinkActions({
     onProtocolMismatch,
     onSessionEnded,
     onStateChange = () => {},
-    clientId = webClientId
+    clientId = webClientId,
+    rowRouter
 }: {
     standIn: PipelineStandIn;
+    /** The database shim's row router, which shows pushed rows and re-reads changed sets. */
+    rowRouter: Pick<RowRouter, 'applyRow' | 'applyChanged'>;
     /** The id this client names itself with, so it can ignore what it fetched itself. */
     clientId?: string;
     onProtocolMismatch: LinkActions['onProtocolMismatch'];
@@ -137,6 +141,8 @@ export function buildWebLinkActions({
                 console.error('Could not apply observed objects:', err)
             );
         },
+        applyRow: (message) => rowRouter.applyRow(message),
+        applyChanged: (message) => rowRouter.applyChanged(message),
         applyNotification: () => {
             console.warn('Sync: notification message received, but the server does not send them yet');
         },

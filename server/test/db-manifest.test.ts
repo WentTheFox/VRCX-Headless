@@ -14,7 +14,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DB_CLIENT_METHODS } from '../../shared/protocol/access.ts';
 import {
     classifyDbCall,
-    DB_GATE_ENFORCED,
     DB_MANIFEST,
     emptyDbValue,
     FRIEND_LOG_TYPES_DERIVED,
@@ -170,49 +169,43 @@ describe('rows', () => {
 });
 
 describe('classifyDbCall', () => {
-    const enforced = { enforced: true };
-
-    it.each(FRIEND_LOG_TYPES_DERIVED)('drops a client friend-log %s entry once enforced', (type) => {
-        expect(classifyDbCall('addFriendLogHistory', [{ type }], enforced)).toBe('drop');
-        expect(classifyDbCall('addFriendLogHistory', [{ type }], { enforced: false })).toBe('call');
+    it.each(FRIEND_LOG_TYPES_DERIVED)('drops a client friend-log %s entry', (type) => {
+        expect(classifyDbCall('addFriendLogHistory', [{ type }])).toBe('drop');
     });
 
     it.each(FRIEND_LOG_TYPES_FROM_CLIENT)('writes a client friend-log %s entry', (type) => {
-        expect(classifyDbCall('addFriendLogHistory', [{ type }], enforced)).toBe('call');
+        expect(classifyDbCall('addFriendLogHistory', [{ type }])).toBe('call');
     });
 
     it.each([[{ type: 'Invented' }], [{}], [null], ['Friend'], [{ type: 7 }]])(
-        'refuses a friend-log entry of no known type (%j), enforced or not',
+        'refuses a friend-log entry of no known type (%j)',
         (entry) => {
-            expect(classifyDbCall('addFriendLogHistory', [entry], enforced)).toBe('refuse');
-            expect(classifyDbCall('addFriendLogHistory', [entry], { enforced: false })).toBe('refuse');
+            expect(classifyDbCall('addFriendLogHistory', [entry])).toBe('refuse');
         }
     );
 
-    it('drops a client groupChange notification once enforced, and writes any other', () => {
-        expect(classifyDbCall('addNotificationToDatabase', [{ type: 'groupChange' }], enforced)).toBe('drop');
-        expect(classifyDbCall('addNotificationToDatabase', [{ type: 'groupChange' }], { enforced: false })).toBe(
-            'call'
-        );
-        expect(classifyDbCall('addNotificationToDatabase', [{ type: 'invite' }], enforced)).toBe('call');
+    it('drops a client groupChange notification, and writes any other', () => {
+        expect(classifyDbCall('addNotificationToDatabase', [{ type: 'groupChange' }])).toBe('drop');
+        expect(classifyDbCall('addNotificationToDatabase', [{ type: 'invite' }])).toBe('call');
     });
 
     it('refuses event and server calls and unknown names, and runs the rest', () => {
-        expect(classifyDbCall('setUserProfile', [{}], enforced)).toBe('refuse');
-        expect(classifyDbCall('setUserProfile', [{}], { enforced: false })).toBe('call');
-        expect(classifyDbCall('begin', [], { enforced: false })).toBe('refuse');
-        expect(classifyDbCall('notAMethod', [], { enforced: false })).toBe('refuse');
-        expect(classifyDbCall('constructor', [], { enforced: false })).toBe('refuse');
-        expect(classifyDbCall('vacuum', [], enforced)).toBe('call');
-        expect(classifyDbCall('setUserMemo', [{}], enforced)).toBe('call');
-        expect(classifyDbCall('getUserMemo', [], enforced)).toBe('call');
+        expect(classifyDbCall('setUserProfile', [{}])).toBe('refuse');
+        expect(classifyDbCall('addGPSToDatabase', [{}])).toBe('refuse');
+        expect(classifyDbCall('begin', [])).toBe('refuse');
+        expect(classifyDbCall('notAMethod', [])).toBe('refuse');
+        expect(classifyDbCall('constructor', [])).toBe('refuse');
+        expect(classifyDbCall('vacuum', [])).toBe('call');
+        expect(classifyDbCall('setUserMemo', [{}])).toBe('call');
+        expect(classifyDbCall('getUserMemo', [])).toBe('call');
     });
 
-    it('is not enforced yet, so a client still reaches event methods', () => {
-        expect(DB_GATE_ENFORCED).toBe(false);
-        expect(DB_CLIENT_METHODS).toContain('setUserProfile');
+    it('lists no event or server method for clients, and keeps the by-argument ones', () => {
+        expect(DB_CLIENT_METHODS).not.toContain('setUserProfile');
+        expect(DB_CLIENT_METHODS).not.toContain('addGPSToDatabase');
         expect(DB_CLIENT_METHODS).not.toContain('begin');
         expect(DB_CLIENT_METHODS).toContain('addFriendLogHistory');
+        expect(DB_CLIENT_METHODS).toContain('addGamelogLocationToDatabase');
     });
 });
 

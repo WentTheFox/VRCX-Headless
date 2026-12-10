@@ -13,6 +13,7 @@ import { migrate, openDatabase, type DatabaseHandle } from '../../src/db/databas
 import type { Gateway } from '../../src/db/gateway.ts';
 import { callScope } from '../../src/db/scopes.ts';
 import { FEED_DEDUP_METHODS } from '../../src/feed-dedup.ts';
+import { dbManifestEntry } from '../../../shared/protocol/db-manifest.ts';
 import { encodeRpcValue } from '../../../shared/protocol/codec.ts';
 import { dispatchRpc } from '../../src/rpc.ts';
 
@@ -167,7 +168,10 @@ describe('never wrapped', () => {
         return gateway.inTransaction;
     };
 
-    it.each(FEED_DEDUP_METHODS)('%s, a feed-dedup method', async (method) => {
+    // The feed writers are `event` methods, which a client may not call at all.
+    const clientCallable = FEED_DEDUP_METHODS.filter((method) => dbManifestEntry(method)?.class !== 'event');
+
+    it.each(clientCallable)('%s, a feed-dedup method', async (method) => {
         replaceMethod(method, probe);
         // A friend-log entry needs a type a client may write.
         expect(await rpc(method, [{ type: 'FriendRequest' }])).toEqual({ ok: true, result: false });

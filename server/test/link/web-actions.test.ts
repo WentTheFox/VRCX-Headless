@@ -53,8 +53,9 @@ function build() {
     const standIn = { deliver: vi.fn() } as any;
     const onProtocolMismatch = vi.fn();
     const onSessionEnded = vi.fn();
-    const actions = buildWebLinkActions({ standIn, onProtocolMismatch, onSessionEnded });
-    return { actions, standIn, onProtocolMismatch, onSessionEnded };
+    const rowRouter = { applyRow: vi.fn(), applyChanged: vi.fn() };
+    const actions = buildWebLinkActions({ standIn, onProtocolMismatch, onSessionEnded, rowRouter });
+    return { actions, standIn, onProtocolMismatch, onSessionEnded, rowRouter };
 }
 
 beforeEach(() => {
@@ -64,6 +65,16 @@ beforeEach(() => {
 });
 
 describe('web link actions', () => {
+    it('hands row and changed messages to the row router', () => {
+        const { actions, rowRouter } = build();
+        const row = { t: 'row' as const, seq: 1, set: 'feed.gps' as const, rows: [{ rowId: 1 }] };
+        const changed = { t: 'changed', seq: 2, set: 'friendLog', by: null } as const;
+        actions.applyRow(row);
+        actions.applyChanged(changed);
+        expect(rowRouter.applyRow).toHaveBeenCalledWith(row);
+        expect(rowRouter.applyChanged).toHaveBeenCalledWith(changed);
+    });
+
     it("delivers a pipeline frame to upstream's socket", () => {
         const { actions, standIn } = build();
         actions.applyVrcFrame('{"type":"friend-online"}');

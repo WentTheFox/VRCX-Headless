@@ -57,7 +57,8 @@ export function createLink({
     validate = false,
     timers = defaultTimers,
     random = Math.random,
-    log = console
+    log = console,
+    debugState = () => ({})
 }: {
     transport: LinkTransport;
     actions: LinkActions;
@@ -67,6 +68,8 @@ export function createLink({
     timers?: LinkTimers;
     random?: () => number;
     log?: Pick<Console, 'error' | 'warn'>;
+    /** What the client adds to the link's debug state, such as the row router's counters. */
+    debugState?: () => Record<string, unknown>;
 }) {
     let state: LinkState = 'connecting';
     let epoch: string | null = null;
@@ -285,8 +288,13 @@ export function createLink({
             case 'notice':
                 actions.applyNotice(message as any);
                 break;
+            case 'row':
+                actions.applyRow(message as any);
+                break;
+            case 'changed':
+                actions.applyChanged(message as any);
+                break;
             default:
-                // `row` and `changed` have no action yet: the server does not send them.
                 break;
         }
     }
@@ -426,6 +434,7 @@ export function createLink({
         },
         get epoch() {
             return epoch;
-        }
+        },
+        debugState: () => ({ state, epoch, lastSeq, ...debugState() })
     };
 }

@@ -4,7 +4,14 @@
  * every call into upstream's stores is one of these actions, built by the
  * client's seam shims (`client-web/`, `client-desktop/`) and passed in.
  */
-import type { ConfigType, NoticeType, ObservedType, ProtocolCloseReasonType } from '../protocol/messages.ts';
+import type {
+    ChangedType,
+    ConfigType,
+    NoticeType,
+    ObservedType,
+    ProtocolCloseReasonType,
+    RowType
+} from '../protocol/messages.ts';
 
 export type LinkState = 'connecting' | 'connected' | 'reconnecting' | 'resyncing' | 'versionMismatch' | 'stopped';
 
@@ -15,6 +22,10 @@ export type LinkActions = {
     applyVrcFrame: (raw: string) => void;
     applyConfig: (message: ConfigType) => void;
     applyObserved: (message: ObservedType) => void;
+    /** Rows the server committed, for the row router (`row-router.ts`). */
+    applyRow: (message: RowType) => void;
+    /** A set to re-read; the row router ignores one this client caused. */
+    applyChanged: (message: ChangedType) => void;
     /** A notification the server has handled; not sent until the server handles notifications itself. */
     applyNotification: (json: unknown) => void;
     /** Something the server did on the user's behalf; not sent until the server does such things. */

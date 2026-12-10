@@ -8,8 +8,8 @@
  * "write" call the exact same method on this shared object (Node's module
  * cache guarantees one instance) -- the client still runs the real,
  * unmodified `handlePipeline` against relayed pipeline frames, same
- * reasoning as `client-web/shims/database.ts`'s pre-existing
- * `pipelineOnlyWrites` allowlist. That allowlist only covers
+ * reasoning as the client database shim's former `pipelineOnlyWrites`
+ * allowlist (gone now that clients send no event writes at all). It covered
  * `addOnlineOfflineToDatabase`, whose only 2 call sites are both
  * exclusively inside a pipeline-only flow -- but GPS/status/avatar/bio all
  * funnel through `runHandleUserUpdateFlow`, reached via `applyUser` from

@@ -27,7 +27,7 @@ export type HeadlessClient = {
     setState: (path: string, value: unknown) => Promise<void>;
     getRecords: () => Promise<ClientRecord[]>;
     /**
-     * Calls a function by path from the same roots plus `coordinators.gameLog`
+     * Calls a function by path from the same roots plus `coordinators.gameLog` and `coordinators.user`
      * (`coordinators.gameLog.addGameLogEntry`).
      */
     callFunction: (path: string, args?: unknown[]) => Promise<any>;

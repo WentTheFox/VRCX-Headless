@@ -21,6 +21,7 @@ import {
     type ServerUnderTest,
     type Template
 } from '../harness/index.ts';
+import { seedAvatarHistory } from './setup.ts';
 
 const AVATAR = 'avtr_00000000-0000-4000-8000-000000000020';
 
@@ -70,7 +71,7 @@ async function timeSpent(client: ScriptedClient): Promise<number> {
 test('the server is killed during a wrapped write, and the client repeats it', async () => {
     let server = await start();
     let client = await signedInClient(server);
-    await client.rpc('db', 'addAvatarToHistory', [AVATAR]);
+    seedAvatarHistory(server, fake, AVATAR);
     expect(await timeSpent(client)).toBe(0);
 
     // Killed as soon as the request is written: before or after it commits.

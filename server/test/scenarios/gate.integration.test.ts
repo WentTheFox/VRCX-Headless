@@ -14,6 +14,7 @@ import { expect } from 'vitest';
 
 import {
     CALLER_RECORDER,
+    currentUserBody,
     fakeFriend,
     readCallerRecord,
     waitFor,
@@ -90,6 +91,8 @@ scenario('S1', "A friend's location changes with two clients connected, and agai
     const streams = await Promise.all(clients.map((client) => client.sync()));
     const before = rowsFor(server, fake, 'feed_gps', ALICE.id);
 
+    // The fake's REST answers follow the frames, as VRChat's do, so a later sign-in sees no change.
+    fake.updateFriend(ALICE.id, { location: `${WORLD}:100` });
     fake.pushFrame(friendLocation(ALICE, `${WORLD}:100`));
     await waitFor(() => rowsFor(server, fake, 'feed_gps', ALICE.id) === before + 1, 30_000);
     for (const stream of streams) {
@@ -102,6 +105,7 @@ scenario('S1', "A friend's location changes with two clients connected, and agai
         await stream.close();
     }
 
+    fake.updateFriend(ALICE.id, { location: `${WORLD}:200` });
     fake.pushFrame(friendLocation(ALICE, `${WORLD}:200`));
     await waitFor(() => rowsFor(server, fake, 'feed_gps', ALICE.id) === before + 2, 30_000);
     await settle();
@@ -251,11 +255,12 @@ scenario('S15', 'A table lookup and a row push are forced into each order', asyn
             (row) => row.location === location
         ).length;
 
-    // The lookup's reply is computed before the push and reaches the table after it.
+    // The lookup's reply is computed before the push and reaches the table after it. The sign-in may
+    // still be loading the table too, so the action's lookup can be one of two held.
     const first = `${WORLD}:400`;
     await app.holdRpc('lookupFeedDatabase');
     const lookup = app.callAction('feed', 'feedTableLookup');
-    await waitFor(async () => (await app.heldRpc('lookupFeedDatabase')) === 1, 30_000);
+    await waitFor(async () => (await app.heldRpc('lookupFeedDatabase')) >= 1, 30_000);
     fake.pushFrame(friendLocation(BOB, first));
     await stream.waitForMessage('row', (m) => JSON.stringify(m.rows).includes(first), 30_000);
     await settle(1_000);
@@ -271,7 +276,7 @@ scenario('S15', 'A table lookup and a row push are forced into each order', asyn
     await app.waitForState('stores.feed.feedTableData', (rows: any[]) => rows.some((r) => r.location === second));
     await app.holdRpc('lookupFeedDatabase');
     const again = app.callAction('feed', 'feedTableLookup');
-    await waitFor(async () => (await app.heldRpc('lookupFeedDatabase')) === 1, 30_000);
+    await waitFor(async () => (await app.heldRpc('lookupFeedDatabase')) >= 1, 30_000);
     await app.releaseRpc('lookupFeedDatabase');
     await again;
     await settle(1_000);
@@ -330,7 +335,8 @@ scenario('S38', 'A client opens the profile of a friend whose bio changed', asyn
     const before = rowsFor(server, fake, 'feed_bio', CAROL.id);
     fake.updateFriend(CAROL.id, { bio: 'A fixture bio, changed' });
 
-    await client.callAction('user', 'showUserDialog', [CAROL.id]).catch(() => {});
+    // Opening the dialog fetches the public profile; a dialog the headless app cannot draw may throw after that.
+    await client.callFunction('coordinators.user.showUserDialog', [CAROL.id]).catch(() => {});
     await stream.waitForMessage('row', (m) => JSON.stringify(m.rows).includes('A fixture bio, changed'), 30_000);
     await settle(2_000);
     expect(rowsFor(server, fake, 'feed_bio', CAROL.id)).toBe(before + 1);
@@ -341,17 +347,51 @@ scenario('S39', 'A client discovers a group change before the server does', asyn
     const [client, watcher] = await signedInClients(server, 2);
     const stream = await watcher.sync();
     const group = 'grp_00000000-0000-4000-8000-000000000039';
-    const groups = [{ id: group, groupId: group, name: 'Fixture Group', memberCount: 2, isRepresenting: false }];
-    fake.setRoute(`GET /users/${fake.account.id}/groups`, { body: groups });
+    const groupJson = (name: string) => ({
+        id: group,
+        name,
+        ownerId: '',
+        iconUrl: '',
+        roles: [],
+        memberCount: 2,
+        membershipStatus: 'member'
+    });
+    fake.setRoute(`GET /groups/${group}`, { body: groupJson('Fixture Group') });
+
+    // The server joins the group first, as the current user's presence reports it: a change upstream
+    // recognises needs a group the server already counts as the user's, under its old name.
+    const ownRoute = fake.route('GET /auth/user');
+    const self = currentUserBody(fake.account, fake.friends);
+    fake.setRoute('GET /auth/user', { body: { ...self, presence: { ...self.presence, groups: [group] } } });
+    try {
+        await client.rpc('webapi', 'Execute', [{ url: `${fake.apiBase}/auth/user`, method: 'GET' }]);
+        await waitFor(
+            () => fake.requests.some((r) => r.method === 'GET' && r.path.includes(`/groups/${group}`)),
+            30_000
+        );
+    } finally {
+        fake.setRoute('GET /auth/user', ownRoute);
+    }
+    await settle(2_000);
+
     const groupChanges = () =>
         countRows(server, `SELECT 1 FROM ${userTable(fake, 'notifications')} WHERE type = 'groupChange'`);
     const before = groupChanges();
+    // The group was renamed; a client's fetch of the list is the first to show it.
+    const renamed = {
+        ...groupJson('Fixture Group Renamed'),
+        id: 'gmem_00000000-0000-4000-8000-000000000039',
+        groupId: group,
+        isRepresenting: false
+    };
+    fake.setRoute(`GET /users/${fake.account.id}/groups`, { body: [renamed] });
 
     await client.rpc('webapi', 'Execute', [{ url: `${fake.apiBase}/users/${fake.account.id}/groups`, method: 'GET' }]);
     await stream.waitForMessage('observed', (m) => m.kind === 'groupList');
     await waitFor(() => groupChanges() === before + 1, 30_000);
     await settle(2_000);
     expect(groupChanges()).toBe(before + 1);
+    fake.setRoute(`GET /users/${fake.account.id}/groups`, { body: [] });
 });
 
 scenario('S40', 'A signed-out client sees the server publish the current user', async () => {
@@ -419,12 +459,14 @@ scenario('S41', "The server's pipeline drops and reconnects while three friends 
     const before = total();
     // Three changes from whatever earlier scenarios left: each is a real change.
     const current = (id: string) => fake.friends.find((friend) => friend.id === id);
-    expect(current(ALICE.id).location).not.toBe('offline');
+    const aliceLocation = current(ALICE.id).location === `${WORLD}:411` ? `${WORLD}:412` : `${WORLD}:411`;
     const daveStatus = current(DAVE.id).status === 'join me' ? 'ask me' : 'join me';
 
     // The pipeline drops; meanwhile three friends change, which the server sees only in its catch-up.
     expect(fake.dropSockets()).toBeGreaterThan(0);
-    fake.updateFriend(ALICE.id, { state: 'offline', location: 'offline' });
+    // A move rather than going offline: upstream holds an offline change for 170 s against
+    // flapping, and the server, now the only writer, waits that out before its row.
+    fake.updateFriend(ALICE.id, { location: aliceLocation });
     fake.updateFriend(BOB.id, { location: `${WORLD}:410` });
     fake.updateFriend(DAVE.id, { status: daveStatus });
 

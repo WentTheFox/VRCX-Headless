@@ -235,16 +235,27 @@ describe('dispatchRpc db policy', () => {
         expect(calls).toEqual([]);
     });
 
-    it('still runs an event write from a client until the gate is enforced', async () => {
+    it.each(['setFriendLogCurrent', 'addGPSToDatabase', 'setUserProfile'])(
+        'refuses the event method %s, whose rows the server commits',
+        async (method) => {
+            const { handle, calls } = recordingHandle();
+            handle.database[method] = async (...args) => calls.push([method, ...args]);
+            const result = await dispatchRpc(handle, { target: 'db', method, args: [{ userId: 'x' }] });
+            expect(result).toEqual({ ok: false, error: `database.${method} is committed by the server` });
+            expect(calls).toEqual([]);
+        }
+    );
+
+    it.each([
+        ['addNotificationToDatabase', { type: 'groupChange' }],
+        ['addFriendLogHistory', { type: 'Friend' }],
+        ['addFriendLogHistory', { type: 'DisplayName' }]
+    ])('answers a %s the server derives itself ok, writing nothing', async (method, entry) => {
         const { handle, calls } = recordingHandle();
-        handle.database.setFriendLogCurrent = async (...args) => calls.push(['setFriendLogCurrent', ...args]);
-        const result = await dispatchRpc(handle, {
-            target: 'db',
-            method: 'setFriendLogCurrent',
-            args: [{ userId: 'x' }]
-        });
-        expect(result.ok).toBe(true);
-        expect(calls).toEqual([['setFriendLogCurrent', { userId: 'x' }]]);
+        handle.database[method] = async (...args) => calls.push([method, ...args]);
+        const result = await dispatchRpc(handle, { target: 'db', method, args: [entry] });
+        expect(result).toEqual({ ok: true, result: null });
+        expect(calls).toEqual([]);
     });
 
     it('refuses a friend-log entry of a type no rule names', async () => {
@@ -443,11 +454,14 @@ describe('dispatchRpc db arguments', () => {
         expect((await call(handle, 'setFriendLogCurrentArray', [[null]])).ok).toBe(false);
     });
 
-    it('passes setFriendLogCurrentArray with friendNumber 0', async () => {
+    it('refuses even a well-formed setFriendLogCurrentArray: the server commits the friend list', async () => {
         const { handle, calls } = recordingHandle();
         const rows = [{ userId: SIGNED_IN, displayName: 'a', trustLevel: 'User', friendNumber: 0 }];
-        expect((await call(handle, 'setFriendLogCurrentArray', [rows])).ok).toBe(true);
-        expect(calls).toEqual([['setFriendLogCurrentArray', rows]]);
+        expect(await call(handle, 'setFriendLogCurrentArray', [rows])).toEqual({
+            ok: false,
+            error: 'database.setFriendLogCurrentArray is committed by the server'
+        });
+        expect(calls).toEqual([]);
     });
 
     it('refuses getAvatarHistory with a crafted user id, and clamps its limit', async () => {

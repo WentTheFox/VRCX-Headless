@@ -237,11 +237,13 @@ const { stores } = await mountHeadlessApp();
 
 // Coordinators are modules, not stores: the game log's is how the desktop hands LogWatcher's lines to the stores.
 const gameLogCoordinator = await import('../../../../vrcx/src/coordinators/gameLogCoordinator.js');
+// The user coordinator's, where opening a user's profile starts.
+const userCoordinator = await import('../../../../vrcx/src/coordinators/userCoordinator.js');
 const roots: Record<string, unknown> = {
     stores,
     watchState,
     wsState,
-    coordinators: { gameLog: gameLogCoordinator },
+    coordinators: { gameLog: gameLogCoordinator, user: userCoordinator },
     sync
 };
 

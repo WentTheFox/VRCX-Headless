@@ -72,6 +72,8 @@ export function fakeActions(overrides: Partial<LinkActions> = {}): Record<keyof 
         applyObserved: vi.fn(),
         applyNotification: vi.fn(),
         applyNotice: vi.fn(),
+        applyRow: vi.fn(),
+        applyChanged: vi.fn(),
         setPipelineConnected: vi.fn(),
         isSignedIn: vi.fn(() => true),
         onStateChange: vi.fn(),

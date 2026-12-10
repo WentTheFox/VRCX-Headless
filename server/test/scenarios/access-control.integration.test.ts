@@ -16,7 +16,7 @@ import { PASSWORD_PLACEHOLDER } from '../../src/saved-credentials.ts';
 import { generateTotpCode } from '../../src/totp.ts';
 import { fakeFriend, rawRequest, waitFor, type FakeRequest, type ServerUnderTest } from '../harness/index.ts';
 import { scenario } from './scenario.ts';
-import { scenarioServer, syncWhenReady, waitForSignedIn } from './setup.ts';
+import { scenarioServer, seedAvatarHistory, syncWhenReady, waitForSignedIn } from './setup.ts';
 
 const FRIEND = fakeFriend(1, { state: 'offline', location: 'offline' });
 
@@ -187,11 +187,12 @@ scenario('S42', 'Crafted arguments to the database methods that build SQL', asyn
     // The argument checks refuse malformed values before any SQL is built.
     await expect(client.rpc('db', 'getAllUserStats', [['not a user id'], []])).rejects.toThrow(/user id/);
     await expect(client.rpc('db', 'getAllUserStats', [[], [42]])).rejects.toThrow(/string/);
+    // The friend list is the server's to commit, so a client never reaches its argument check.
     await expect(
         client.rpc('db', 'setFriendLogCurrentArray', [
             [{ userId: FRIEND.id, displayName: 'x', trustLevel: 'User', friendNumber: '1 OR 1=1' }]
         ])
-    ).rejects.toThrow(/integer/);
+    ).rejects.toThrow(/committed by the server/);
     await expect(client.rpc('db', 'getAvatarHistory', ["usr_x' OR '1'='1", 10])).rejects.toThrow(/user id/);
     await expect(
         client.rpc('db', 'deleteGameLogInstance', [{ id: 'x', location: 'x', events: ['1); DROP TABLE configs; --'] }])
@@ -214,7 +215,7 @@ scenario('S42', 'Crafted arguments to the database methods that build SQL', asyn
                 name: `A${n}`
             }
         ]);
-        await client.rpc('db', 'addAvatarToHistory', [id]);
+        seedAvatarHistory(server, fake, id);
     }
     const history = async (limit: unknown) =>
         (await client.rpc('db', 'getAvatarHistory', [fake.account.id, limit])).length;

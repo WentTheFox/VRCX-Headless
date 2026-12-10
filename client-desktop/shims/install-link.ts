@@ -11,6 +11,7 @@ import { createElectronTransport, type DesktopSyncAgent } from '../../shared/lin
 import { AppDebug } from '../../vrcx/src/services/appConfig.js';
 import { setPipelineConnected } from '../../client-web/shims/link-actions.ts';
 import { clientId, setRpcLink } from './agent-rpc.ts';
+import { rowRouter } from './database.ts';
 import { buildDesktopLinkActions } from './link-actions.ts';
 
 export function installDesktopLink({
@@ -33,7 +34,8 @@ export function installDesktopLink({
         transport: createElectronTransport(agent),
         actions: wrapActions(buildDesktopLinkActions({ standIn })),
         clientId,
-        validate
+        validate,
+        debugState: () => rowRouter.debugState()
     });
     setRpcLink(link);
     globalThis.WebSocket = standIn.WebSocket as unknown as typeof WebSocket;

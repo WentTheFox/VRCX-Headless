@@ -50,14 +50,6 @@ export type DbMethodEntry = {
     favourites?: FavouritesTable;
 };
 
-/**
- * While false, the server still runs a client's `event` calls and the calls
- * the by-argument rules drop: refusing them before the client shim stops
- * sending them, and before the server learns of what clients fetch, would
- * break upstream's uncaught calls and delay rows to the server's own poll.
- */
-export const DB_GATE_ENFORCED: boolean = false;
-
 const READ: DbMethodEntry = Object.freeze({ class: 'read' });
 const USER: DbMethodEntry = Object.freeze({ class: 'user' });
 const SERVER: DbMethodEntry = Object.freeze({ class: 'server' });
@@ -334,28 +326,19 @@ function typeOf(value: unknown): unknown {
 
 /**
  * What the `db` target does with a client's call: run it, answer it with the
- * method's empty value without running it, or refuse it.
- *
- * @param options.enforced Defaults to {@link DB_GATE_ENFORCED}; while false, `event` calls and drops run.
+ * method's empty value without running it, or refuse it. The client shim
+ * applies the same rule, so a current client never sends what is refused or
+ * dropped.
  */
-export function classifyDbCall(
-    method: string,
-    args: readonly unknown[],
-    { enforced = DB_GATE_ENFORCED }: { enforced?: boolean } = {}
-): DbCallDecision {
+export function classifyDbCall(method: string, args: readonly unknown[]): DbCallDecision {
     const entry = dbManifestEntry(method);
     switch (entry?.class) {
         case 'read':
         case 'user':
         case 'maintenance':
             return 'call';
-        case 'event':
-            return enforced ? 'refuse' : 'call';
-        case 'byArgument': {
-            // An unknown friend-log type is refused even now: upstream never sends one.
-            const decision = byArgument(method, args);
-            return decision === 'drop' && !enforced ? 'call' : decision;
-        }
+        case 'byArgument':
+            return byArgument(method, args);
         default:
             return 'refuse';
     }

@@ -5,16 +5,16 @@
  *
  * The `db` target's list comes from the database manifest (`db-manifest.ts`).
  */
-import { DB_GATE_ENFORCED, DB_MANIFEST } from './db-manifest.ts';
+import { DB_MANIFEST } from './db-manifest.ts';
 
 /**
- * The facade methods a client may call: every class but `server`, and
- * `event` only until the server refuses those calls. A by-argument method is
+ * The facade methods a client may call: every class but `server` and
+ * `event`, whose rows the server alone commits. A by-argument method is
  * listed; its rule then decides each call.
  */
 export const DB_CLIENT_METHODS: readonly string[] = Object.freeze(
     Object.entries(DB_MANIFEST)
-        .filter(([, entry]) => (entry.class === 'event' ? !DB_GATE_ENFORCED : entry.class !== 'server'))
+        .filter(([, entry]) => entry.class !== 'event' && entry.class !== 'server')
         .map(([method]) => method)
 );
 

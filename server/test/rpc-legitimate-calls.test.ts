@@ -57,16 +57,13 @@ describe('legitimate client calls', () => {
     }
 
     it('reads and writes the database', async () => {
-        await call('db', 'setFriendLogCurrent', [
-            {
-                userId: 'usr_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
-                displayName: 'a',
-                trustLevel: 'User',
-                friendNumber: 1
-            }
+        await call('db', 'setUserMemo', [
+            { userId: 'usr_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', editedAt: '2026-01-01T00:00:00.000Z', memo: 'a' }
         ]);
-        const rows = await call('db', 'getFriendLogCurrent');
-        expect(rows).toEqual([expect.objectContaining({ userId: 'usr_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' })]);
+        const memo = await call('db', 'getUserMemo', ['usr_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee']);
+        expect(memo).toEqual(
+            expect.objectContaining({ userId: 'usr_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', memo: 'a' })
+        );
     });
 
     it('runs every config method on an ordinary key', async () => {

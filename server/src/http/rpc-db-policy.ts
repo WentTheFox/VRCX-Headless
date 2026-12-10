@@ -6,8 +6,10 @@
  * allow-list. A name it does not list is refused, as is every `server` entry:
  * `begin`/`commit` (a client could hold the only writer's transaction open
  * across two requests), and the migrations and one-off table fixes, which the
- * server runs itself before any client connects. `classifyDbCall` then
- * decides the by-argument methods call by call.
+ * server runs itself before any client connects, and every `event` entry,
+ * whose rows the server alone commits. `classifyDbCall` then decides the
+ * by-argument methods call by call, answering a call it drops with the
+ * method's empty value without running it.
  *
  * Sizes: the table and search limits are clamped to the range upstream's own
  * settings dialog allows (`src/shared/constants/settings.js`), so a request
@@ -151,8 +153,12 @@ export async function resolveInitUserTables(
  * @returns Why the call is refused, or null if it may run
  */
 export function refuseDbMethod(method: string): string | null {
-    if (!dbManifestEntry(method)) {
+    const entry = dbManifestEntry(method);
+    if (!entry) {
         return `database.${method} is not in the manifest; an old client?`;
+    }
+    if (entry.class === 'event') {
+        return `database.${method} is committed by the server`;
     }
     return DB_CLIENT_METHODS.includes(method) ? null : `database.${method} is run by the server only`;
 }

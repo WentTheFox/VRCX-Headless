@@ -1,13 +1,16 @@
 /**
- * The server half of the row router's contract: every database writer that
+ * The row router's contract. Server half: every database writer that
  * returns a row has a set to push it under, and every `type` upstream's feed
  * and game-log lookups produce maps to the table it came from
  * (`shared/protocol/row-sets.ts`). Without the second, a client could not
  * key a lookup row by table, and would show a pushed row twice or drop it.
+ * Client half: every set has a route in the router (`shared/link/row-router.ts`),
+ * and every lookup that fills a table is one the router hears of.
  */
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
+import { LOOKUP_GROUPS, ROW_ROUTES, tableGroup } from '../../../shared/link/row-router.ts';
 import { DB_MANIFEST } from '../../../shared/protocol/db-manifest.ts';
 import { RowSet } from '../../../shared/protocol/messages.ts';
 import {
@@ -190,5 +193,25 @@ describe('the lookup type-to-table map', () => {
         expect(lookupRowTable('OnPlayerLeft')).toBe('gamelog_join_leave');
         expect(lookupRowTable('constructor')).toBeUndefined();
         expect(lookupRowTable(7)).toBeUndefined();
+    });
+});
+
+describe('the client router', () => {
+    it('has a route for every set, to the store that shows its table', () => {
+        expect(Object.keys(ROW_ROUTES).toSorted()).toEqual([...RowSet.options].toSorted());
+        for (const [set, table] of Object.entries(ROW_SET_TABLES)) {
+            expect(ROW_ROUTES[set], set).toBe(tableGroup(table) === 'feed' ? 'addFeedEntry' : 'addGameLog');
+        }
+    });
+
+    it('hears of every feed and game-log lookup the manifest lets a client make', () => {
+        const lookups = expectFound(
+            Object.keys(DB_MANIFEST).filter((method) => /^(lookup|search)(Feed|GameLog)Database$/.test(method)),
+            'feed and game-log lookups'
+        );
+        expect(Object.keys(LOOKUP_GROUPS).toSorted()).toEqual(lookups.toSorted());
+        for (const method of lookups) {
+            expect(DB_MANIFEST[method].class, method).toBe('read');
+        }
     });
 });

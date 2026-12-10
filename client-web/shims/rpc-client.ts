@@ -38,6 +38,8 @@ function rpcOnlyLink(): Link {
             applyObserved: noop,
             applyNotification: noop,
             applyNotice: noop,
+            applyRow: noop,
+            applyChanged: noop,
             setPipelineConnected: noop,
             isSignedIn: () => false,
             onStateChange: noop,
