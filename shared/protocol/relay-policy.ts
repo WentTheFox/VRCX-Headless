@@ -1,0 +1,62 @@
+/**
+ * Which VRChat pipeline frames the server relays to clients as they arrived
+ * (`vrc` messages), and which it will instead turn into messages of its own
+ * once it handles them itself (docs/architecture/commit-gate.md).
+ *
+ * Every `case` label of upstream's `handlePipeline` is on exactly one list;
+ * `server/test/contract/relay-policy.test.ts` fails when upstream adds,
+ * renames or removes one, so the decision is made here, at the sync.
+ */
+
+/** Relayed verbatim; each client runs upstream's handler on it. */
+export const RAW_TYPES = [
+    'notification-v2',
+    'notification-v2-delete',
+    'notification-v2-update',
+    'see-notification',
+    'hide-notification',
+    'response-notification',
+    'friend-add',
+    'friend-delete',
+    'friend-online',
+    'friend-active',
+    'friend-offline',
+    'friend-update',
+    'friend-location',
+    'user-update',
+    'user-location',
+    'group-joined',
+    'group-left',
+    'group-role-updated',
+    'group-member-updated',
+    'instance-queue-joined',
+    'instance-queue-position',
+    'instance-queue-ready',
+    'instance-queue-left',
+    'content-refresh',
+    'instance-closed',
+    'economy-update'
+] as const;
+
+/** Handled on the server, which publishes the result as a message of its own. */
+export const DERIVED_TYPES = ['notification'] as const;
+
+/**
+ * Derived types still relayed raw while the server does not yet build their
+ * messages. Empty: the server answers invites and requests itself and sends
+ * each client the notification it handled (`server/src/sync/notification-relay.ts`).
+ */
+export const DERIVED_STILL_RAW: readonly string[] = [];
+
+export type RelayPolicy = 'raw' | 'derived' | 'unknown';
+
+const raw: ReadonlySet<string> = new Set(RAW_TYPES);
+const derived: ReadonlySet<string> = new Set(DERIVED_TYPES);
+
+/** How the server relays a pipeline frame of this type. */
+export function relayPolicy(type: string): RelayPolicy {
+    if (raw.has(type) || DERIVED_STILL_RAW.includes(type)) {
+        return 'raw';
+    }
+    return derived.has(type) ? 'derived' : 'unknown';
+}

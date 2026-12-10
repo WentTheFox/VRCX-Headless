@@ -109,8 +109,9 @@ function collect(value: unknown, out: [string, string][]) {
 }
 
 /**
- * Called with every response body the WebApi shim returns. Never throws and
- * never delays the response.
+ * Called by the WebApi shim with the body of every response that came from
+ * the VRChat API origin on every hop; it never sees another host's. Never
+ * throws and never delays the response.
  */
 export function recordFromResponseBody(body: string) {
     if (typeof body !== 'string' || !body.includes('"discordId"')) {

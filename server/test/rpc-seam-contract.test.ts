@@ -15,10 +15,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { rpcCall as desktopRpcCall } from '../../client-desktop/shims/agent-rpc.ts';
 import { rpcCall as webRpcCall } from '../../client-web/shims/rpc-client.ts';
-import { migrate, openDatabase } from '../src/db.ts';
+import { migrate, openDatabase } from '../src/db/database.ts';
 import { setServerTotp } from '../src/http-auth.ts';
 import { createHttpServer } from '../src/http-server.ts';
-import { decodeRpcValue, encodeRpcValue } from '../src/rpc-codec.ts';
 import { generateTotpCode, generateTotpSecret } from '../src/totp.ts';
 
 const TEST_USER_ID = 'usr_12345678-1234-1234-1234-123456789abc';
@@ -57,19 +56,25 @@ beforeAll(async () => {
             ...init,
             headers: { ...init.headers, Authorization: `Bearer ${token}` }
         });
-    // The desktop client's main process: JSON body, bearer token, parsed reply.
+    // The desktop client's main process (`src-electron/serverConnection.js`): the encoded body, the bearer token,
+    // the reply's status and text.
     globalThis.window.vrcxDesktopAgent = {
-        rpc: async (target, method, args) => {
+        rpc: async (body, headers) => {
             const response = await realFetch(`${origin}/api/rpc`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    Authorization: `Bearer ${token}`
+                    Authorization: `Bearer ${token}`,
+                    ...headers
                 },
-                body: JSON.stringify({ target, method, args })
+                body
             });
-            return response.json();
-        }
+            return { httpStatus: response.status, body: await response.text() };
+        },
+        syncConnect() {},
+        syncClose() {},
+        syncAck() {},
+        onSyncEvent() {}
     };
 });
 
@@ -81,35 +86,14 @@ afterAll(async () => {
     rmSync(dir, { recursive: true, force: true });
 });
 
-describe('rpc-codec', () => {
-    it('round-trips Map, Set and undefined, nested', () => {
-        const value = [
-            undefined,
-            new Map([['a', new Set([1, undefined])]]),
-            { list: [undefined, null], skipped: undefined }
-        ];
-        const decoded = decodeRpcValue(JSON.parse(JSON.stringify(encodeRpcValue(value))));
-        expect(decoded).toHaveLength(3);
-        expect(decoded[0]).toBeUndefined();
-        expect(decoded[1]).toBeInstanceOf(Map);
-        expect([...decoded[1].get('a')]).toEqual([1, undefined]);
-        expect(decoded[2].list).toEqual([undefined, null]);
-        expect('skipped' in decoded[2]).toBe(false);
-    });
-
-    it('leaves untagged data alone', () => {
-        const value = { __rpcType: 'undefined', other: 1 };
-        expect(decodeRpcValue(value)).toEqual(value);
-        expect(decodeRpcValue([null, 'x', 3])).toEqual([null, 'x', 3]);
-    });
-});
-
 describe.each([
     ['web client', webRpcCall],
     ['desktop client', desktopRpcCall]
 ])('RPC seam contract: %s', (_name, rpcCall) => {
     it('arguments and results survive the round trip', async () => {
-        handle.database.__testEcho = async (...args) => args;
+        // A real method's name, standing in: the db target runs only what the database manifest lists.
+        const original = handle.database.getUserMemo;
+        handle.database.getUserMemo = async (...args) => args;
         try {
             const sent = [
                 new Map([['usr_a', ['usr_b']]]),
@@ -119,7 +103,7 @@ describe.each([
                 { nested: new Map([['k', 1]]) },
                 'tail'
             ];
-            const received = await rpcCall('db', '__testEcho', sent);
+            const received = await rpcCall('db', 'getUserMemo', sent);
             expect(received).toHaveLength(sent.length);
             expect(received[0]).toBeInstanceOf(Map);
             expect([...received[0]]).toEqual([['usr_a', ['usr_b']]]);
@@ -130,26 +114,27 @@ describe.each([
             expect(received[4].nested).toBeInstanceOf(Map);
             expect(received[5]).toBe('tail');
         } finally {
-            delete handle.database.__testEcho;
+            handle.database.getUserMemo = original;
         }
     });
 
     // FORK-1: upstream calls lookupFeedDatabase(filter, vipList, undefined,
     // excludedUserIds). As null, the default no longer applies.
     it('an undefined argument still takes the parameter default', async () => {
-        handle.database.__testDefaulted = async (a, limit = 50, c = 'c') => ({
+        const original = handle.database.getUserStats;
+        handle.database.getUserStats = async (a, limit = 50, c = 'c') => ({
             a,
             limit,
             c
         });
         try {
-            expect(await rpcCall('db', '__testDefaulted', ['a', undefined, 'z'])).toEqual({
+            expect(await rpcCall('db', 'getUserStats', ['a', undefined, 'z'])).toEqual({
                 a: 'a',
                 limit: 50,
                 c: 'z'
             });
         } finally {
-            delete handle.database.__testDefaulted;
+            handle.database.getUserStats = original;
         }
     });
 
@@ -171,7 +156,7 @@ describe.each([
 
         const snapshot = await rpcCall('db', 'getMutualGraphSnapshot', []);
         expect(snapshot).toBeInstanceOf(Map);
-        expect(snapshot.get('usr_a')?.sort()).toEqual(['usr_x', 'usr_y']);
+        expect(snapshot.get('usr_a')?.toSorted()).toEqual(['usr_x', 'usr_y']);
         expect(snapshot.get('usr_b')).toEqual(['usr_x']);
         const meta = await rpcCall('db', 'getMutualGraphMeta', []);
         expect(meta.size).toBe(2);

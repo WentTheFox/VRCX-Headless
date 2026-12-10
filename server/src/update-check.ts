@@ -17,9 +17,10 @@ import { URLSearchParams } from 'node:url';
 import { githubGet } from './github-api.ts';
 import { readVersion } from './globals.ts';
 import { log } from './log.ts';
+import { DEFAULT_FORK_REPO } from './update-release.ts';
 
 const UPSTREAM_REPO = 'vrcx-team/VRCX';
-const FORK_REPO = 'WentTheFox/VRCX-Headless';
+const FORK_REPO = DEFAULT_FORK_REPO;
 
 // Upstream cuts a release roughly every few weeks (CLAUDE.md §6) — this just
 // needs to avoid hammering GitHub's unauthenticated rate limit (60/hr/IP) on

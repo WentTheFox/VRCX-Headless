@@ -4,19 +4,23 @@
  * (the archive comes off the network, so every escape/oddity case matters),
  * and which directory a request resolves to once a bundle has been installed.
  */
+import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { resolveWebClientFile } from '../src/http-server.ts';
 import {
+    checkForWebBundleUpdate,
     extractTarGz,
     getWebClientRoots,
     parseForkTag,
     parseSha256Digest,
+    readServedWebBundle,
     selectWebBundleAsset,
     shouldApplyWebBundle
 } from '../src/web-bundle.ts';
@@ -310,26 +314,103 @@ describe('resolveWebClientFile', () => {
 });
 
 describe('getWebClientRoots', () => {
-    test('prefers an installed bundle over the image\u2019s build', () => {
+    const SERVER = '20261114.10.0';
+
+    /** An installed bundle in a fresh data directory, with `state` as its state file (none when null). */
+    function install(state: string | null, { withPrevious = false } = {}) {
         const dataDir = tempDir();
         process.env.VRCX_DATA_DIR = dataDir;
-        const current = path.join(dataDir, 'web-client', 'current');
+        const root = path.join(dataDir, 'web-client');
+        const current = path.join(root, 'current');
+        const previous = path.join(root, 'previous');
         mkdirSync(current, { recursive: true });
         writeFileSync(path.join(current, 'index.html'), 'installed');
+        if (withPrevious) {
+            mkdirSync(previous, { recursive: true });
+        }
+        if (state !== null) {
+            writeFileSync(path.join(root, 'current.json'), state);
+        }
+        return { root, current, previous };
+    }
 
-        expect(getWebClientRoots()[0]).toBe(current);
+    const stateFor = (tag: string) => JSON.stringify({ tag, digest: 'sha256:x', asset: 'a', installedAt: 'now' });
+
+    test("serves current, then previous, then the image, for a bundle of the server's MINOR", () => {
+        const { current, previous } = install(stateFor('v20261114.10.3'), { withPrevious: true });
+
+        const roots = getWebClientRoots(SERVER);
+        expect(roots.slice(0, 2)).toEqual([current, previous]);
+        expect(roots.slice(2).every((dir) => !dir.startsWith(path.dirname(current)))).toBe(true);
     });
 
     test('keeps previous as a chunk fallback even without an index.html', () => {
-        const dataDir = tempDir();
-        process.env.VRCX_DATA_DIR = dataDir;
-        const current = path.join(dataDir, 'web-client', 'current');
-        const previous = path.join(dataDir, 'web-client', 'previous');
-        mkdirSync(current, { recursive: true });
-        mkdirSync(previous, { recursive: true });
-        writeFileSync(path.join(current, 'index.html'), 'installed');
+        const { current, previous } = install(stateFor('v20261114.10.1'), { withPrevious: true });
 
-        const roots = getWebClientRoots();
-        expect(roots.slice(0, 2)).toEqual([current, previous]);
+        expect(getWebClientRoots(SERVER).slice(0, 2)).toEqual([current, previous]);
+    });
+
+    test.each([
+        ['another MINOR', stateFor('v20261114.9.4')],
+        ['another upstream base', stateFor('v20261001.10.4')],
+        ['a tag that is not a release', stateFor('main')],
+        ['an unreadable state', '{not json'],
+        ['no state', null]
+    ])('serves only the image for an installed bundle with %s', (_name, state) => {
+        const { root } = install(state, { withPrevious: true });
+
+        expect(getWebClientRoots(SERVER).filter((dir) => dir.startsWith(root))).toEqual([]);
+    });
+
+    test('reports the installed bundle as served only while it is', () => {
+        const { root } = install(stateFor('v20261114.9.4'));
+        expect(readServedWebBundle(SERVER)).toBeNull();
+
+        writeFileSync(path.join(root, 'current.json'), stateFor('v20261114.10.2'));
+        expect(readServedWebBundle(SERVER)).toMatchObject({ tag: 'v20261114.10.2' });
+    });
+
+    test('serves current again once a bundle of the right MINOR is installed', () => {
+        const { root, current } = install(stateFor('v20261114.9.4'));
+        expect(getWebClientRoots(SERVER)).not.toContain(current);
+
+        // As installWebBundle leaves it: a new current/ and its state file.
+        writeFileSync(path.join(root, 'current.json'), stateFor('v20261114.10.2'));
+        expect(getWebClientRoots(SERVER)[0]).toBe(current);
+    });
+});
+
+describe('checkForWebBundleUpdate repository', () => {
+    afterEach(() => {
+        vi.restoreAllMocks();
+        vi.doUnmock('../../vrcx/src/services/config.js');
+    });
+
+    test('a repository a client stored is not where bundles come from', async () => {
+        process.env.VRCX_DATA_DIR = tempDir();
+        vi.doMock('../../vrcx/src/services/config.js', () => ({
+            default: { getString: async () => 'attacker/repo' }
+        }));
+        const urls: string[] = [];
+        vi.spyOn(https, 'get').mockImplementation(((url, _options, callback) => {
+            urls.push(String(url));
+            const res: any = new EventEmitter();
+            res.statusCode = 200;
+            res.headers = {};
+            res.resume = () => {};
+            callback(res);
+            res.emit('data', '[]');
+            res.emit('end');
+            return new EventEmitter();
+        }) as any);
+
+        const result = await checkForWebBundleUpdate({ force: true, manual: true });
+
+        expect(result).toMatchObject({ updated: false, reason: 'no-release' });
+        expect(urls.length).toBeGreaterThan(0);
+        for (const url of urls) {
+            expect(url).toContain('/repos/WentTheFox/VRCX-Headless/');
+            expect(url).not.toContain('attacker');
+        }
     });
 });
