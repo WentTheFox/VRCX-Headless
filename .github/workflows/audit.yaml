@@ -1,0 +1,93 @@
+name: Dependency audit
+
+# `pnpm audit` over the lockfile, started by hand (or `pnpm audit --prod` locally),
+# for advisories published after a dependency was added (dependency-review.yaml
+# checks only what a pull request changes).
+# It never gates a pull request: a finding opens, or
+# updates, one issue, and a later clean run closes it. A failure of the audit
+# itself fails the run without touching the issue.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run at a time, queued rather than cancelled, so two runs can't both
+# find no open issue and each create one.
+concurrency:
+  group: dependency-audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    name: pnpm audit (high and above)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: ./.github/actions/install-deps
+      - name: pnpm audit
+        id: audit
+        run: |
+          set -uo pipefail
+          # pnpm exits non-zero both for advisories and for its own failure (a
+          # registry error), so the JSON tells them apart: no readable report
+          # fails this step, and advisories are counted from the report.
+          pnpm audit --audit-level=high --json > audit.json || true
+          node - <<'JS'
+          const fs = require('node:fs');
+          let report;
+          try {
+              report = JSON.parse(fs.readFileSync('audit.json', 'utf8'));
+          } catch {
+              report = null;
+          }
+          if (!report?.metadata?.vulnerabilities) {
+              console.error('::error::pnpm audit gave no report (a registry or network error?)');
+              process.exit(1);
+          }
+          const found = Object.values(report.advisories ?? {}).filter((a) => ['high', 'critical'].includes(a.severity));
+          const lines = found
+              .sort((a, b) => a.module_name.localeCompare(b.module_name))
+              .map((a) => `- **${a.severity}** \`${a.module_name}\` ${a.vulnerable_versions}: [${a.title}](${a.url})`);
+          fs.writeFileSync('advisories.md', lines.join('\n') + '\n');
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `count=${found.length}\n`);
+          console.log(`${found.length} high or critical advisories`);
+          JS
+      - name: Open, update or close the audit issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COUNT: ${{ steps.audit.outputs.count }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title='pnpm audit'
+          existing=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+              --jq "map(select(.title == \"$title\")) | .[0].number // empty")
+          if [ "$COUNT" = 0 ]; then
+              if [ -n "$existing" ]; then
+                  gh issue close "$existing" --comment "No high or critical advisories on $(date -u +%Y-%m-%d) ([run]($RUN_URL))."
+              fi
+              exit 0
+          fi
+          {
+              echo "\`pnpm audit --audit-level=high\` found $COUNT advisories on $(date -u +%Y-%m-%d) ([run]($RUN_URL))."
+              echo
+              # An issue body is limited to 65536 characters.
+              head -c 60000 advisories.md
+          } > body.md
+          if [ -n "$existing" ]; then
+              gh issue edit "$existing" --body-file body.md
+          else
+              gh issue create --title "$title" --body-file body.md
+          fi
+          # Advisories found fail the run.
+          exit 1

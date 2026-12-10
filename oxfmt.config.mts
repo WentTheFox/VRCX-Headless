@@ -19,8 +19,8 @@ export default defineConfig({
         lineWrappingStyle: 'balance',
         commentLineStrategy: 'keep'
     },
-    // vrcx/ is checked by scripts/check-upstream-format.mts.
-    ignorePatterns: ['build/**', 'vrcx/**'],
+    // vrcx/ is checked by scripts/check-upstream-format.mts. The golden files are written by the .NET LogWatcher test.
+    ignorePatterns: ['build/**', 'vrcx/**', 'tests/fixtures/**/*.expected.json'],
     overrides: [
         {
             files: ['*.vue'],

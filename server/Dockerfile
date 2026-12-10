@@ -99,6 +99,7 @@ COPY vrcx/Version ./vrcx/Version
 COPY client-web ./client-web
 COPY client-desktop ./client-desktop
 COPY server ./server
+COPY shared ./shared
 # ChangelogDialog.vue imports these with `?raw`; .dockerignore re-includes them.
 COPY CHANGELOG.md UPSTREAM_CHANGELOG.md ./
 # Three onboarding/nav components (src/components/onboarding/*.vue,
@@ -138,6 +139,10 @@ WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY server/package.json ./package.json
 COPY server ./server
+COPY shared ./shared
+# The one client module the server imports: upstream's settings helpers, which
+# shared/ cannot import itself (server/src/commit/settings-apply.ts).
+COPY client-web/shims/settings-helpers.ts ./client-web/shims/settings-helpers.ts
 COPY vrcx/src ./vrcx/src
 COPY vrcx/Version ./vrcx/Version
 COPY --from=webclient /app/build/html-web ./build/html-web
