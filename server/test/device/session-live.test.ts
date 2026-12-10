@@ -209,6 +209,36 @@ describe('a session drives the server’s game state', () => {
         ).toEqual([['wrld_a:1']]);
     });
 
+    // The kept location and the ended players must be what the server stores, not only what it holds: after a
+    // restart the reopen reads the stored context. Passing proves a restart between a release or a close rule and
+    // the reopen seeds the location without the players, so Player 1's leave adds no second "left" row.
+    it.each([
+        ['a release', () => world.channel.releaseSeat(world.device.deviceId).then((reply) => reply.released)],
+        [
+            'a close rule',
+            () =>
+                world.channel.closeSession(world.device.deviceId, {
+                    why: 'VRChat shows the account offline',
+                    at: T2,
+                    seen: 'server'
+                })
+        ]
+    ])('reopens in the kept instance after %s and a server restart, without the players it ended', async (_, close) => {
+        world = await ingestWorld();
+        await world.send([
+            state(true, T),
+            line(T, 'location', 'wrld_a:1', 'World A'),
+            line(T1, 'player-joined', 'Player 1', 'usr_1')
+        ]);
+        expect(await close()).toBe(true);
+        await world.restart();
+        await world.send([state(true, T9, { initial: true }), line(T9, 'player-left', 'Player 1', 'usr_1')]);
+        expect(device().seed).toMatchObject({ rule: 'context' });
+        expect(world.locationStore.lastLocation).toMatchObject({ location: 'wrld_a:1' });
+        expect(world.locationStore.lastLocation.playerList.size).toBe(0);
+        expect((await leftRows()).map((row) => row[2])).toEqual(['Player 1']);
+    });
+
     // The location a server close keeps belongs to that play only. Passing proves a device that then reports its game
     // stopped ends it, so the next play starts with no instance rather than the old one.
     it('forgets the kept location once the device reports its game stopped', async () => {

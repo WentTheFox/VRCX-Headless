@@ -127,6 +127,9 @@ export function createDeviceChannel(sql: () => SQLiteContract, options: DeviceCh
                 // The game-running state the device last said hello with is what the rule overruled: the keep-alive
                 // backstop must not reopen the session on it. The device's next hello and `initial` event can.
                 device.runningAtHello = false;
+                // The seat's close saved the record before the game's close changed the context: saved again, so a
+                // restart reopens from what the close left.
+                await registry.save(device);
                 return true;
             });
         },
@@ -163,6 +166,7 @@ export function createDeviceChannel(sql: () => SQLiteContract, options: DeviceCh
                 if (released && device !== undefined) {
                     // As for a close rule: the keep-alive backstop must not take the seat straight back.
                     device.runningAtHello = false;
+                    await registry.save(device);
                 }
                 return { released };
             });

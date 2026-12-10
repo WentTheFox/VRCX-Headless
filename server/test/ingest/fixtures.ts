@@ -341,25 +341,29 @@ export async function ingestWorld(options: Partial<DeviceIngestOptions> = {}) {
             });
         }
     });
-    const channel = createDeviceChannel(() => db.handle.sql, {
-        sink: (sessions) => {
-            ingest = createDeviceIngest({
-                sessions,
-                sql: () => db.handle.sql,
-                upstream,
-                retryDelaysMs: [0, 0, 0, 0, 0],
-                ...options
-            });
-            return ingest;
-        }
-    });
+    const newChannel = () =>
+        createDeviceChannel(() => db.handle.sql, {
+            sink: (sessions) => {
+                ingest = createDeviceIngest({
+                    sessions,
+                    sql: () => db.handle.sql,
+                    upstream,
+                    retryDelaysMs: [0, 0, 0, 0, 0],
+                    ...options
+                });
+                return ingest;
+            }
+        });
+    let channel = newChannel();
     const device = hello({ deviceId: randomUUID() });
     await channel.hello(device);
     let next = 1;
     return {
         ...db,
         published,
-        channel,
+        get channel() {
+            return channel;
+        },
         device,
         locationStore,
         calls,
@@ -370,6 +374,23 @@ export async function ingestWorld(options: Partial<DeviceIngestOptions> = {}) {
         upstream,
         get ingest() {
             return ingest;
+        },
+        /**
+         * The server restarts: a new channel and ingest over the same database, upstream's memory empty, and the
+         * device says hello again. Later events are numbered on from what the server stored.
+         */
+        async restart() {
+            locationStore.setLastLocation({
+                date: 0,
+                location: '',
+                name: '',
+                playerList: new Map(),
+                friendList: new Map()
+            });
+            fake.game.gameStore.setIsGameRunning(false);
+            channel = newChannel();
+            const reply = await channel.hello(device);
+            next = (reply.body as { lastN: number }).lastN + 1;
         },
         /** Sends events numbered on from the last. */
         async send(events: Omit<DeviceEventType, 'n'>[]) {
