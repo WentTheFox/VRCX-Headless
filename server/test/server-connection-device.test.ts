@@ -147,7 +147,7 @@ describe('the outbox files', () => {
         const { key, segments } = await invoke('vrcx-outbox-read');
         expect(key).toBe(deviceOutbox.serverKey(SERVER));
         expect(segments).toEqual([]);
-        expect(await invoke('vrcx-outbox-append', key, [{ t: 'e' }], true)).toEqual({
+        expect(await invoke('vrcx-outbox-append', key, [{ t: 'e', s: 'stream' }], true)).toEqual({
             seq: 1,
             bytes: expect.any(Number)
         });

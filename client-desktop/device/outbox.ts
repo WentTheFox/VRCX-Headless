@@ -86,7 +86,8 @@ export type Outbox = {
     highestN(): number;
     /** The oldest unacknowledged `log` event, or null. */
     oldestLogEvent(): DeviceEvent | null;
-    size(): { events: number; bytes: number };
+    /** `skipped` counts the lines found torn or damaged when the outbox was opened. */
+    size(): { events: number; bytes: number; skipped: number };
 };
 
 const isKept = (entry: { event: { kind: string }; keep: boolean }) => entry.event.kind === 'state' || entry.keep;
@@ -96,11 +97,17 @@ type Segment = { seq: number; bytes: number; maxN: number; holdsCarry: boolean; 
 
 export async function openOutbox(
     files: OutboxFiles,
-    caps: { maxEvents?: number; maxBytes?: number } = {}
+    settings: { maxEvents?: number; maxBytes?: number; warn?: (message: string) => void } = {}
 ): Promise<Outbox> {
-    const maxEvents = caps.maxEvents ?? OUTBOX_MAX_EVENTS;
-    const maxBytes = caps.maxBytes ?? OUTBOX_MAX_BYTES;
+    const maxEvents = settings.maxEvents ?? OUTBOX_MAX_EVENTS;
+    const maxBytes = settings.maxBytes ?? OUTBOX_MAX_BYTES;
+    const warn = settings.warn ?? ((message: string) => console.warn(message));
     const { key, segments: stored } = await files.read();
+    const skipped = stored.reduce((total, one) => total + one.skipped, 0);
+    if (skipped > 0) {
+        // A torn last line after a crash is expected; anything more means the files were damaged.
+        warn(`device outbox ${key}: skipped ${skipped} damaged line${skipped === 1 ? '' : 's'}`);
+    }
 
     let stream: string | null = null;
     let entries: OutboxEntry[] = [];
@@ -312,7 +319,7 @@ export async function openOutbox(
         nonReplayable: () => [...carry, ...entries.filter(isKept).map(unnumber)],
         highestN: () => highest,
         oldestLogEvent: () => entries.find((entry) => entry.event.kind === 'log')?.event ?? null,
-        size: () => ({ events: entries.length + carry.length, bytes: totalBytes() })
+        size: () => ({ events: entries.length + carry.length, bytes: totalBytes(), skipped })
     };
 }
 

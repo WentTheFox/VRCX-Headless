@@ -10,7 +10,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { openOutbox, type DeviceEvent, type OutboxFiles } from '../../../client-desktop/device/outbox.ts';
 
@@ -211,30 +211,34 @@ describe('the stored outbox', () => {
         expect(reopened.replayPending()).toBe(true);
     });
 
-    it('ignores records it does not recognise and records of an older stream', async () => {
-        const files = createOutboxFiles({ root, fs: fsPromises });
-        opened.push(files);
-        await files.read(KEY);
-        await files.append(
-            KEY,
-            [
-                { t: 'e', s: 'stream-a', e: log(1) },
-                { t: 'x', s: 'stream-a' },
-                null,
-                { t: 'e', s: 'stream-a', e: { kind: 'other', n: 2 } },
-                { t: 'e', s: 'stream-a', e: { kind: 'log', n: 0 } },
-                { t: 'e', s: 'stream-old', e: log(3) },
-                { t: 's', s: 'stream-b', carry: 'nope', replay: false },
-                { t: 'p', s: 'stream-a', events: [{ e: { kind: 'log' } }] },
-                { t: 'c', s: 'stream-a', e: { kind: 'state' } },
-                { e: log(4) }
-            ],
-            true
+    it('ignores records it does not recognise and records of an older stream, and reports damaged lines', async () => {
+        // Records a newer or damaged outbox might hold; the main process would not write them itself.
+        const records = [
+            { t: 'e', s: 'stream-a', e: log(1) },
+            { t: 'x', s: 'stream-a' },
+            null,
+            { t: 'e', s: 'stream-a', e: { kind: 'other', n: 2 } },
+            { t: 'e', s: 'stream-a', e: { kind: 'log', n: 0 } },
+            { t: 'e', s: 'stream-old', e: log(3) },
+            { t: 's', s: 'stream-b', carry: 'nope', replay: false },
+            { t: 'p', s: 'stream-a', events: [{ e: { kind: 'log' } }] },
+            { t: 'c', s: 'stream-a', e: { kind: 'state' } },
+            { e: log(4) }
+        ];
+        const warn = vi.fn();
+        const outbox = await openOutbox(
+            {
+                read: async () => ({ key: KEY, segments: [{ seq: 1, bytes: 100, records, skipped: 2 }] }),
+                append: async () => ({ seq: 2, bytes: 0 }),
+                trim: async () => undefined
+            },
+            { warn }
         );
-        const outbox = await openOutbox(run());
         expect(outbox.stream()).toBe('stream-a');
         expect(numbers(outbox.peek(10))).toEqual([1]);
         expect(outbox.carried()).toHaveLength(1);
+        expect(outbox.size().skipped).toBe(2);
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('2 damaged lines'));
     });
 
     it('refuses carried events and placement before there is a stream', async () => {
