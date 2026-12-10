@@ -98,14 +98,19 @@ describe.each([
         expect(await config.getString('VRCX_a', '')).toBe('new');
     });
 
-    // A client left open across a database import or restore: the server restarts with versions that start
-    // again lower, and the resync's snapshot must still give the new database's settings.
-    it("shows the replaced database's settings after a resync, though their versions are lower", async () => {
+    // A client left open across a database import or restore: the server restarts (a new epoch) with versions
+    // that start again lower, and the resync's snapshot must still give the new database's settings. Within one
+    // epoch the version rule holds.
+    it("shows a replaced database's settings after a resync in a new epoch, though their versions are lower", async () => {
         const config = new Repository();
         serve({ vrcx_a: { value: 'old', version: 7 }, vrcx_gone: { value: 'x', version: 3 } });
         expect(await config.getString('VRCX_a', '')).toBe('old');
+        expect(await config.refreshSnapshot('epoch-1')).toEqual([]);
+        serve({ vrcx_a: { value: 'older', version: 6 }, vrcx_gone: { value: 'x', version: 3 } });
+        expect(await config.refreshSnapshot('epoch-1')).toEqual([]);
+        expect(await config.getString('VRCX_a', '')).toBe('old');
         serve({ vrcx_a: { value: 'imported', version: 0 } });
-        expect(await config.refreshSnapshot()).toEqual([
+        expect(await config.refreshSnapshot('epoch-2')).toEqual([
             { key: 'vrcx_a', removed: false, value: 'imported' },
             { key: 'vrcx_gone', removed: true }
         ]);

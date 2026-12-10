@@ -98,15 +98,16 @@ type RemoteApplier = Partial<Pick<ClientConfigRepository, 'applyRemote' | 'refre
 /**
  * After a gap in the sync channel, other clients' setting changes may have
  * been missed, or the server's database replaced: takes the settings snapshot
- * again in place of what this client holds, and applies each key whose value
- * changed, as a `config` message would. Run while the resync holds incoming
- * `config` messages, which are then delivered under the version rule.
+ * again and applies each key whose value changed, as a `config` message
+ * would. Run while the resync holds incoming `config` messages, which are then
+ * delivered under the version rule.
  *
+ * @param epoch The sync hub's epoch; on a new one the snapshot replaces what this client holds
  * @returns The keys whose value changed, lowercased
  * @throws When the snapshot cannot be taken, so the resync tries again
  */
-export async function revalidateConfigCache(): Promise<string[]> {
-    const changes = (await (configRepository as RemoteApplier).refreshSnapshot?.()) ?? [];
+export async function revalidateConfigCache(epoch: string | null = null): Promise<string[]> {
+    const changes = (await (configRepository as RemoteApplier).refreshSnapshot?.(epoch)) ?? [];
     for (const change of changes) {
         applySetting(change.key, change.removed, asMessageValue(change.value));
     }

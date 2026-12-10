@@ -51,10 +51,11 @@ export type LinkActions = {
     /** Waits for this device's outbox to reach the server; at once until devices have one. */
     waitForOutbox: () => Promise<void>;
     /**
-     * Takes the settings snapshot again in place of the cached one, and applies each difference, as a `config` message
-     * would.
+     * Takes the settings snapshot again and applies each difference, as a `config` message would.
+     *
+     * @param epoch The sync hub's epoch: a new one means the server restarted, perhaps on another database
      */
-    rereadConfig: () => Promise<void>;
+    rereadConfig: (epoch: string | null) => Promise<void>;
     /** Whether this is a desktop whose game is running, when the resync starts. */
     isGameRunning: () => Promise<boolean>;
     isFriendsLoaded: () => boolean;

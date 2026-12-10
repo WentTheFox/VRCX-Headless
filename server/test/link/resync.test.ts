@@ -85,7 +85,7 @@ describe('the resync', () => {
         expect(steps).toEqual([
             'setResyncing(true)',
             'waitForOutbox',
-            'rereadConfig',
+            'rereadConfig(epoch-1)',
             'reloadCurrentUser',
             'runInitFriendsListFlow',
             'runLoginLoaders(full)',
@@ -137,7 +137,7 @@ describe('the resync', () => {
         transport.send(observed(12));
         transport.send(config(13, 'early'));
         await vi.advanceTimersByTimeAsync(0);
-        expect(steps).toEqual(['setResyncing(true)', 'waitForOutbox', 'rereadConfig']);
+        expect(steps).toEqual(['setResyncing(true)', 'waitForOutbox', 'rereadConfig(epoch-1)']);
         // After it: delivered.
         transport.send({ t: 'vrc', seq: 14, raw: 'after' });
         transport.send(observed(15));

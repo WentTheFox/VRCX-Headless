@@ -12,9 +12,9 @@
  * waits for, and `config` messages and this client's writes keep it current.
  * A value over 64 KiB and the saved logins are read over RPC every time. If
  * the snapshot cannot be taken, the reads waiting for it fail as any RPC does,
- * and the next read asks for it again. A resync's snapshot replaces what the
- * client holds, so a client left open across a database import shows the new
- * database's settings.
+ * and the next read asks for it again. The first resync after the server
+ * restarts takes its snapshot whole, so a client left open across a database
+ * import shows the new database's settings.
  *
  * Every read reply and write reply carries the key's version; the cache keeps
  * it beside the value and the getters return only the value. A write of a
@@ -119,6 +119,8 @@ export class SharedClientConfigRepository {
     #cache = new ConfigCache();
     /** The first snapshot, which every read waits for; started by the first read, and again after one failed. */
     #ready: Promise<void> | null = null;
+    /** The sync hub's epoch the last resync's snapshot was taken in; unknown for the first snapshot. */
+    #snapshotEpoch: string | null | undefined = undefined;
     #rpc: ConfigRpc;
 
     constructor(rpc: ConfigRpc) {
@@ -161,15 +163,19 @@ export class SharedClientConfigRepository {
 
     /**
      * Takes the snapshot again after a gap in the sync channel, when other
-     * clients' writes may have been missed or the server's database replaced.
-     * The resync holds `config` messages meanwhile, so the snapshot replaces
-     * what this client holds.
+     * clients' writes may have been missed. In a new epoch the server has
+     * restarted, perhaps on an imported or restored database whose versions
+     * start again lower than the ones held: the snapshot then replaces what
+     * this client holds. The resync holds `config` messages meanwhile, so none
+     * newer is lost.
      *
+     * @param epoch The sync hub's epoch the resync runs in
      * @returns Each key whose value changed from what this client held
      * @throws When the snapshot cannot be taken; the cache is left as it was
      */
-    async refreshSnapshot(): Promise<ConfigChange[]> {
-        const changes = await this.#takeSnapshot(true);
+    async refreshSnapshot(epoch: string | null = null): Promise<ConfigChange[]> {
+        const changes = await this.#takeSnapshot(epoch !== this.#snapshotEpoch);
+        this.#snapshotEpoch = epoch;
         this.#ready = Promise.resolve();
         return changes;
     }
