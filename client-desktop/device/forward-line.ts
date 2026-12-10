@@ -7,9 +7,10 @@
  * which the server stores as it stores any line.
  *
  * The line cannot be read from the log again, so the outbox keeps it through
- * a replay. A real `event` line the desktop's own game-log flow writes is
- * forwarded too, and the server's insert of the second copy is ignored by the
- * table's unique key.
+ * a replay. Upstream writes the same row for a real `event` line of the log,
+ * which the reader has already copied to the outbox; that one is not sent
+ * again. The photon and external-notifier events, which are not log lines,
+ * are sent as lines too.
  */
 import type { DeviceChannel } from './reader.ts';
 
@@ -42,6 +43,9 @@ export async function forwardEventLine(
     const running = await channel;
     if (running === null || running === undefined) {
         log('The device channel is not running: the event row is not sent to the server', entry);
+        return false;
+    }
+    if (running.reader.copiedEvent(item[1], item[3])) {
         return false;
     }
     await running.sender.append({ kind: 'log', replay: false, item }, { keep: true });

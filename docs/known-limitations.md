@@ -26,7 +26,7 @@ The server stores the game log from the lines a desktop sends over the device ch
 - **Replay differs from upstream.** Past plays in a replay are closed as sessions are, which upstream's start-up replay does not do: the rows are more complete than a desktop's.
 - **One game per device.** Lines from two VRChat processes on one PC are assumed not to interleave.
 - **An API world join outside the tolerance stays as a second row.** A world join the server wrote from VRChat's API is replaced by the log's only when it is stamped within the logged visit, widened by `VRCX_API_ROW_TOLERANCE_SECONDS`; one from a device clock that is further off is kept beside it. So is one whose visit the desktop never ends in its lines, such as a play whose context was dropped without a quit, a new file or a stop.
-- **A new desktop's older play.** A desktop the server has never seen replays at most the last 24 hours of its log.
+- **A new desktop's older play.** A desktop the server has never seen replays at most the last 24 hours of its log, and nothing older than the newest game-log row the server has stored from any desktop: play on a second PC that is older than the first PC's latest stored play is not recovered.
 - **Servers for different accounts.** VRChat's log does not say which account played, so a desktop that holds servers for two accounts can replay one account's play to the other's server the first time.
 - **Video title after a server restart.** A `nowplaying` line after a restart that followed its `video-play` line cannot set the title: the entry it updates was in the old process's memory.
 - **Duplicate suppression after a restart.** Upstream keeps the last video and resource URLs in memory, so a replay after a restart can store a row an uninterrupted run would have suppressed.
@@ -35,7 +35,8 @@ The server stores the game log from the lines a desktop sends over the device ch
 - **A crashed play, then a new game with no line yet.** If the previous play crashed and the desktop starts after a new game whose log has no parsed line yet, the session opens with the old play's instance, and the first live world change writes "left" rows for it at that line's time.
 - **Start and stop times inside a replayed span.** After an overflow or a stream restart, game started and stopped reports inside the replayed span are dropped, so those plays close at their file's last line.
 - **Time read by the game-running flow.** A few values upstream's game-running flow sets from the clock keep the server's time rather than the desktop's; the now-playing ticker uses the wall clock.
-- **Notifications before the server signs in.** A notification line, or one the desktop reads from its logs, reaches the server's notification source only while the server is signed in to VRChat; one that arrives before is acknowledged and not acted on.
+- **Notifications before the server signs in.** The server's notification source acts only while the server is signed in to VRChat, so a notification line, or one the desktop reads from its logs, waits in the desktop's outbox until then, and the game-log lines after it wait with it. A server that cannot sign in stores no more of that desktop's game log until it can.
+- **A server killed mid-line.** The line the server was running when it was killed runs again when the desktop resends it. Its rows are stored once, but what it does besides (a recovered invite's alert, for one) can happen twice.
 
 ### Upstream's self-updater is disabled
 

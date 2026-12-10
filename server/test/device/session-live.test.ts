@@ -96,6 +96,18 @@ describe('a session drives the server’s game state', () => {
         expect(device().replayContext).toMatchObject({ location: '', players: [], file: FILE });
     });
 
+    it('counts the avatar’s wear time to the stop’s time when the stop arrives after an outage', async () => {
+        world = await ingestWorld();
+        world.game.user.currentAvatar = 'avtr_worn';
+        const startedAt = Date.now() - 60 * 60 * 1000;
+        const stoppedAt = startedAt + 10 * 60 * 1000;
+        await world.send([state(true, new Date(startedAt).toJSON())]);
+        // The device was cut off for fifty minutes; its stop reaches the server now.
+        await world.send([state(false, new Date(stoppedAt).toJSON())]);
+        expect(world.game.wearTimes).toHaveLength(1);
+        expect(Math.abs(world.game.wearTimes[0] - (stoppedAt - startedAt))).toBeLessThan(1_000);
+    });
+
     it('stops an initial event’s stop at the session’s last line', async () => {
         world = await ingestWorld();
         await world.send([

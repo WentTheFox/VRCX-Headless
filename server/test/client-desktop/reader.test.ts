@@ -260,6 +260,17 @@ describe('the device reader', () => {
         expect(server.all()[3]).toMatchObject({ replay: false });
     });
 
+    it('remembers the event lines it copied, so upstream’s row for one is not forwarded again', async () => {
+        const { native, reader, server } = await setup({ cursor: at(0) });
+        await reader.started();
+        native.write([line(1, 'event', 'output_log_a.txt', 'Something happened')]);
+        native.pass();
+        await reader.tick();
+        await vi.waitFor(() => expect(summary(server.all())).toContain('Something happened'));
+        expect(reader.copiedEvent(at(1), 'Something happened')).toBe(true);
+        expect(reader.copiedEvent(at(1), 'VRChat crashed, attempting to rejoin last instance')).toBe(false);
+    });
+
     it('stores game-state changes with the device time, before and without sign-in', async () => {
         const { game, reader, server, setClock } = await setup({ cursor: at(0) });
         await reader.started();

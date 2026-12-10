@@ -50,6 +50,9 @@ const GET_BATCH = 1000;
 const START_BUFFER_MAX = 20_000;
 /** Live lines kept for upstream while it is signed out; it takes them at sign-in, as it would from the native queue. */
 const LIVE_BUFFER_MAX = 10_000;
+/** How many copied `event` lines the reader remembers, so upstream's row for one is not forwarded as a second line. */
+const COPIED_EVENTS_MAX = 1000;
+const eventKey = (at: string, text: string) => JSON.stringify([at, text]);
 const CURSORS_KEY = 'VRCX_DeviceReaderCursors';
 
 type Mark = { at: number; keys: Set<string> };
@@ -155,9 +158,18 @@ export function createDeviceReader(options: ReaderOptions) {
         await sender.append(event);
     }
 
+    /** The `event` lines copied lately, by time and text: upstream writes a row for each, which is not sent again. */
+    const copiedEvents = new Set<string>();
+
     async function copy(item: string[], replay: boolean) {
         if (isForwardedType(item[2])) {
             await append({ kind: 'log', replay, item });
+            if (item[2] === 'event') {
+                copiedEvents.add(eventKey(item[1], item[3] ?? ''));
+                if (copiedEvents.size > COPIED_EVENTS_MAX) {
+                    copiedEvents.delete(copiedEvents.values().next().value);
+                }
+            }
         }
     }
 
@@ -465,6 +477,10 @@ export function createDeviceReader(options: ReaderOptions) {
     }
 
     return {
+        /** Whether an `event` line with this time and text was copied to the outbox lately. */
+        copiedEvent(at: string, text: string): boolean {
+            return copiedEvents.has(eventKey(at, text));
+        },
         attach(next: Pick<DeviceSender, 'append' | 'gameStateChanged'>) {
             sender = next;
         },
