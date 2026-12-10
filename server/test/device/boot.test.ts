@@ -78,8 +78,12 @@ function friendsList(loadedAtStart: boolean): FriendsList & { load(): void } {
     };
 }
 
-/** Lets the rebuild a callback started finish. */
-const settled = () => new Promise((resolve) => setTimeout(resolve, 50));
+/**
+ * Waits for the device's turn: a rebuild a callback started runs in that turn, so once this returns any rebuild queued
+ * before it has finished.
+ */
+const settled = (channel: { inTurn: (id: string, fn: () => Promise<void>) => Promise<void> }) =>
+    channel.inTurn(world.device.deviceId, async () => {});
 
 describe('a session left open across a restart', () => {
     it('sets the game-running flag before sign-in, without the flow, and is detached', async () => {
@@ -176,17 +180,21 @@ describe('a restored session rebuilt before the friends list loaded', () => {
         world.game.friends.clear();
     };
 
-    it('is rebuilt again once the list loads, with its friends', async () => {
+    // Device requests are refused from the restore until the first rebuild, so no line runs before its instance is back.
+    it('is rebuilt again once the list loads, with its friends, holding device requests until the first rebuild', async () => {
         await inInstance();
         const { channel, sink } = restarted();
         const friends = friendsList(false);
         const boot = createBootRestore(channel, sink, friends);
+        expect(channel.held()).toBe(false);
         await boot.restoreAtBoot();
+        expect(channel.held()).toBe(true);
         await boot.rebuildAfterSignIn(false);
+        expect(channel.held()).toBe(false);
         expect(world.locationStore.lastLocation.friendList.size).toBe(0);
         world.game.friends.add('usr_f');
         friends.load();
-        await settled();
+        await settled(channel);
         expect([...world.locationStore.lastLocation.friendList.keys()]).toEqual(['usr_f']);
         expect(world.game.loadedCount).toBe(2);
     });
@@ -200,7 +208,7 @@ describe('a restored session rebuilt before the friends list loaded', () => {
         await boot.rebuildAfterSignIn(false);
         await channel.sessions.close(channel.seat.holder(), { why: 'game stopped', at: T9, seen: 'device' });
         friends.load();
-        await settled();
+        await settled(channel);
         expect(world.game.loadedCount).toBe(1);
     });
 
@@ -211,7 +219,7 @@ describe('a restored session rebuilt before the friends list loaded', () => {
         const boot = createBootRestore(channel, sink, friendsList(true));
         await boot.restoreAtBoot();
         await boot.rebuildAfterSignIn(true);
-        await settled();
+        await settled(channel);
         expect([...world.locationStore.lastLocation.friendList.keys()]).toEqual(['usr_f']);
         expect(world.game.loadedCount).toBe(1);
     });
