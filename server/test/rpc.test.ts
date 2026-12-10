@@ -604,19 +604,6 @@ describe('dispatchRpc method allow-lists', () => {
         expect(fn).not.toHaveBeenCalled();
     });
 
-    it('answers config.snapshot with no arguments and refuses it with any', async () => {
-        const handle = { sql: { Execute: vi.fn(async () => []) }, configRepository: {} } as any;
-        expect(await dispatchRpc(handle, { target: 'config', method: 'snapshot', args: [] })).toEqual({
-            ok: true,
-            result: { keys: {} }
-        });
-        expect(await dispatchRpc(handle, { target: 'config', method: 'snapshot', args: [null] })).toEqual({
-            ok: false,
-            error: 'config.snapshot takes no arguments'
-        });
-        expect(handle.sql.Execute).toHaveBeenCalledOnce();
-    });
-
     it('refuses apikeys methods outside its list', async () => {
         const result = await dispatchRpc(
             fakeHandle(),

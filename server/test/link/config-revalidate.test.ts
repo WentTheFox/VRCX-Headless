@@ -72,15 +72,6 @@ describe('revalidateConfigCache', () => {
         unregister();
     });
 
-    it('matches a registered pattern without letter case', async () => {
-        const handler = vi.fn();
-        const unregister = registerLiveSetting(/^VRCX_ThemeMode$/, handler);
-        mocks.repository.refreshSnapshot.mockResolvedValue([{ key: 'vrcx_thememode', removed: false, value: 'dark' }]);
-        await revalidateConfigCache();
-        expect(handler).toHaveBeenCalledWith('vrcx_thememode', 'dark', false);
-        unregister();
-    });
-
     it('fails when the snapshot cannot be taken, so the resync tries again', async () => {
         mocks.repository.refreshSnapshot.mockRejectedValue(new Error('offline'));
         await expect(revalidateConfigCache()).rejects.toThrow('offline');

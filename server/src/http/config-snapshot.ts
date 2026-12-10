@@ -30,9 +30,6 @@ const SNAPSHOT_QUERY =
     "SELECT substr(c.key, 8), c.value, COALESCE(v.version, 0) FROM configs c LEFT JOIN config_version v ON v.key = substr(c.key, 8) WHERE substr(c.key, 1, 7) = 'config:' " +
     "UNION ALL SELECT v.key, NULL, v.version FROM config_version v WHERE NOT EXISTS (SELECT 1 FROM configs c WHERE c.key = 'config:' || v.key)";
 
-/** For a handle opened without versions (read-only), which has no `config_version` table. */
-const UNVERSIONED_QUERY = "SELECT substr(key, 8), value, 0 FROM configs WHERE substr(key, 1, 7) = 'config:'";
-
 type SnapshotEntry = ConfigSnapshotType['keys'][string];
 
 /** A stored string as a client reads it with `getString`, or null when the client may not read the key. */
@@ -41,9 +38,6 @@ async function clientString(
     key: string,
     stored: string
 ): Promise<string | null> {
-    if (isServerOnlyKey(key)) {
-        return null;
-    }
     // The repository as it reads with this value stored, so the read rules apply to the value just read.
     const view = Object.create(configRepository, {
         getString: { value: async () => stored }
@@ -56,7 +50,7 @@ async function clientString(
 }
 
 export async function buildConfigSnapshot(handle: DatabaseHandle): Promise<ConfigSnapshotType> {
-    const rows = await handle.sql.Execute(handle.configVersions === undefined ? UNVERSIONED_QUERY : SNAPSHOT_QUERY);
+    const rows = await handle.sql.Execute(SNAPSHOT_QUERY);
     const keys: Record<string, SnapshotEntry> = Object.create(null);
     for (const [rawKey, rawValue, rawVersion] of rows) {
         const key = String(rawKey).toLowerCase();

@@ -24,40 +24,32 @@ const TOAST_ID = 'headless-config-changed';
 const TOAST_DEBOUNCE_MS = 400;
 
 const liveSettings: {
-    matches: (key: string) => boolean;
+    key: string;
     apply: (key: string, value: any, removed: boolean) => boolean | void;
 }[] = [];
 let toastTimer = null;
 let pendingReload = false;
 
 /**
- * Lets one setting (or a family) refresh itself when another client changes
- * it, instead of asking for a reload.
+ * Lets one setting refresh itself when another client changes it, instead of
+ * asking for a reload.
  *
  * After a resync the handler is given the key lowercased, and a value from
  * the snapshot: a stored JSON object or array parsed, anything else the
  * stored string. A key written with `setString` whose value is JSON therefore
  * arrives parsed, where its `config` message carries the string.
  *
- * @param keyOrPattern An exact config key, or a pattern; both match without letter case
+ * @param key A config key, matched without letter case
  * @param apply Return `false` to fall back to the
  *   reload prompt (e.g. the value was unusable)
  * @returns Unregister
  */
 export function registerLiveSetting(
-    keyOrPattern: string | RegExp,
+    key: string,
     apply: (key: string, value: any, removed: boolean) => boolean | void
 ): () => void {
-    // Compared without letter case: a snapshot names keys lowercased, as the server stores them.
-    const pattern =
-        keyOrPattern instanceof RegExp
-            ? new RegExp(keyOrPattern.source, `${keyOrPattern.flags.replace(/[gyi]/g, '')}i`)
-            : null;
-    const matches =
-        pattern !== null
-            ? (key: string) => pattern.test(key)
-            : (key: string) => key.toLowerCase() === (keyOrPattern as string).toLowerCase();
-    const entry = { matches, apply };
+    // Compared lowercased: a snapshot names keys lowercased, as the server stores them.
+    const entry = { key: key.toLowerCase(), apply };
     liveSettings.push(entry);
     return () => {
         const index = liveSettings.indexOf(entry);
@@ -134,7 +126,7 @@ function asMessageValue(stored: string | undefined): unknown {
 
 /** Runs the live settings registered for `key`; false when none handled it and the page needs a reload. */
 function applyLive(key: string, value: unknown, removed: boolean): boolean {
-    const live = liveSettings.filter((entry) => entry.matches(key));
+    const live = liveSettings.filter((entry) => entry.key === key.toLowerCase());
     let handled = live.length > 0;
     for (const entry of live) {
         try {
