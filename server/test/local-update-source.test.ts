@@ -104,13 +104,15 @@ describe('installLocalUpdateInfoHandler', () => {
             loaded: true,
             exports: { app: {}, BrowserWindow: function BrowserWindow() {}, ipcMain: { handle } }
         } as any;
+        const forkUpdaterPath = require.resolve('../../vrcx/src-electron/forkUpdater.js');
         try {
-            const forkUpdaterPath = require.resolve('../../vrcx/src-electron/forkUpdater.js');
             delete require.cache[forkUpdaterPath];
             require(forkUpdaterPath).install({});
             expect(handle).toHaveBeenCalledWith('vrcx-local-update-info', expect.any(Function));
         } finally {
+            // Both: forkUpdater.js was built against the stub app.
             delete require.cache[require.resolve('electron')];
+            delete require.cache[forkUpdaterPath];
         }
     });
 });
