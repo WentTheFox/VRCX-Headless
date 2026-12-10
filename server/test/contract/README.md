@@ -29,6 +29,7 @@ A contract test compares something the fork relies on with what upstream's code 
 | Auto-accept shim       | `temp-auto-accept-shim.test.ts`: the clients' replacements offer every export of the fork's temporary auto-accept module                                                                                                                       |
 | Relayed toasts         | `relayed-toasts.test.ts`: each toast the server relays as a notice (`server/src/commit/notices.ts`) still matches the text upstream raises                                                                                                     |
 | Game-running flow      | `game-running-flow.test.ts`: the ingest tests' stand-in for upstream's game-running flow follows its order                                                                                                                                     |
+| Game-log reads         | `gamelog-database-callers.test.ts`: upstream's player-list loader is the only caller of `getGamelogDatabase`, which the server answers with no rows                                                                                            |
 
 The two boot tests run in `pnpm run test:integration`; the rest in `pnpm run test:server`.
 
