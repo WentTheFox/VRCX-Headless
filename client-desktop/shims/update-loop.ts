@@ -111,7 +111,7 @@ export const useUpdateLoopStore = defineStore('UpdateLoop', () => {
             return;
         }
         started = true;
-        // Fork addition: starts the Current Instance snapshot publisher/sync.
+        // Fork addition: applies the Current Instance snapshot the server publishes.
         installCurrentInstanceSync();
         void localMachineLoop();
     }

@@ -22,7 +22,7 @@ otherwise terminate TLS in a reverse proxy.
 - **Read-only.** `GET` is accepted on `/api/v1/*`; `POST` only on routes that
   declare it (batch lookups whose id list is too long for a URL), and never
   mutates anything. Keys never reach
-  `/api/rpc`, the `/api/sync` or `/api/agent` WebSockets, or key management.
+  `/api/rpc`, the `/api/sync` WebSocket, the device routes, or key management.
 - **Local cache first.** Routes read `VRCX.sqlite3` and the already-logged-in
   user in memory. The one exception is `GET /api/v1/users/{userId}`, which may
   fetch a single unknown user from VRChat and cache it (see below); bulk routes
@@ -122,8 +122,8 @@ stayed); another player's presence is an `OnPlayerLeft` row in
 `gamelog_join_leave` (leave time, and `time` ms before it for the join). The
 interval is their intersection within one instance. Consequences: stays still
 in progress (no duration yet) are omitted; only stays that **start** inside the
-window are considered; it only covers data recorded by a desktop agent's
-game-log forwarding. Instance ids are deliberately not exposed.
+window are considered; it only covers data recorded from a desktop client's
+game log. Instance ids are deliberately not exposed.
 
 ### `GET /api/v1/users/{userId}`, `GET /api/v1/users?ids=a,b,c` and `POST /api/v1/users` (`users:read`)
 

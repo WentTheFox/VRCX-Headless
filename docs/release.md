@@ -59,10 +59,28 @@ Run once against tagged builds, not in the test suite. Before the release that m
 
 1. Run the server image and the desktop build of the new release, signed in, with the game running and a game session open on the server.
 2. Stop the server with events still in the desktop's outbox (cut the desktop's network for a minute while playing, so lines queue).
-3. Start the previous release's server image on the same database, and downgrade the desktop by hand to the previous release.
-4. Check: no game-log row twice and none missing (compare the session's rows with the VRChat log); the session flags the newer server left are ignored at boot; the older desktop discards the outbox of a stream the server does not know and replays from the server's cursor.
+3. Copy the database (`VRCX.sqlite3` with its `-wal`) while the server is stopped. Start the previous release's server image on the same database, and downgrade the desktop by hand to the previous release.
+4. Check: no game-log row twice and none missing (compare the session's rows with the VRChat log, and the queries below with the copy); the session flags the newer server left are ignored at boot; the older desktop discards the outbox of a stream the server does not know and replays from the server's cursor.
 5. Go forward again: the new server image on the same database, and the new desktop build.
 6. Check: no row twice and none missing; when the server answers `restart`, the desktop carries its state events and forwarded crash-relaunch lines into the new stream, sends `hello` again and replays from the server's cursor.
+
+The queries, with `pnpm run server -- query "…" --db=<database>`, on the copy and after each step: the counts may only grow by the lines played since, and the duplicate query must return nothing. It groups the tables' unique keys by the second, so the same line stored twice with its time written two ways shows too.
+
+```sql
+SELECT 'location', COUNT(*) FROM gamelog_location UNION ALL
+SELECT 'join_leave', COUNT(*) FROM gamelog_join_leave UNION ALL
+SELECT 'event', COUNT(*) FROM gamelog_event UNION ALL
+SELECT 'video_play', COUNT(*) FROM gamelog_video_play UNION ALL
+SELECT 'portal_spawn', COUNT(*) FROM gamelog_portal_spawn UNION ALL
+SELECT 'resource_load', COUNT(*) FROM gamelog_resource_load;
+
+SELECT 'location', substr(created_at, 1, 19) AS at, location, COUNT(*) FROM gamelog_location
+  GROUP BY at, location HAVING COUNT(*) > 1 UNION ALL
+SELECT 'join_leave', substr(created_at, 1, 19) AS at, type || ' ' || display_name, COUNT(*) FROM gamelog_join_leave
+  GROUP BY at, type, display_name HAVING COUNT(*) > 1 UNION ALL
+SELECT 'event', substr(created_at, 1, 19) AS at, data, COUNT(*) FROM gamelog_event
+  GROUP BY at, data HAVING COUNT(*) > 1;
+```
 
 Record the result in the release pull request.
 

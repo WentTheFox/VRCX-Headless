@@ -16,6 +16,7 @@ import { setServerTotp } from '../../src/http-auth.ts';
 import { EventLoopDelay } from '../../src/http/health.ts';
 import { createHttpServer } from '../../src/http-server.ts';
 import { createSyncHub } from '../../src/sync/hub.ts';
+import { stateChannel } from '../device/fixtures.ts';
 import { generateTotpCode, generateTotpSecret } from '../../src/totp.ts';
 
 describe('/api/health', () => {
@@ -40,7 +41,8 @@ describe('/api/health', () => {
             syncHub: hub,
             accountReady: () => true,
             signedIn: () => false,
-            serverVersion: '20261114.10'
+            serverVersion: '20261114.10',
+            deviceChannel: stateChannel(() => handle.sql, { sessionMinor: '20261114.10' })
         }));
         await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
         origin = `http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}`;

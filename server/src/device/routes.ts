@@ -20,7 +20,7 @@ import type { DeviceChannel } from './channel.ts';
 
 export const DEVICE_ROUTE_PREFIX = '/api/device/';
 
-export type RouteReply = { status: number; body: unknown; headers?: Record<string, string> };
+export type RouteReply = { status: number; body: unknown };
 
 export type DeviceRouteDeps = {
     handle: import('../db/database.ts').DatabaseHandle;

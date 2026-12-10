@@ -57,9 +57,7 @@ await client.stop();
 
 `server/test/scenarios/` holds S1 to S44 (S28 is a release-candidate checklist in `docs/release.md`, not a test), grouped by what they test: `access-control`, `database`, `sync`, `gate` and `device`. Each file calls `scenario(id, title, body)`; `setup.ts`'s `scenarioServer()` starts the file's fake, template and server when a scenario first asks, so a file whose scenarios are all skipped starts nothing.
 
-`status.ts` gives each scenario the feature it waits for and its state. A scenario whose feature is not built yet is `expected-failure`: its body asserts what the feature must do, and a step that needs the feature (the sync channel, `request.status`, `/api/health`, the device routes) throws until it exists, so the scenario stops fast. It counts as an expected failure only when it stops at one of those because the route or target is absent (`isNotBuiltYet` in `scenario.ts`: a 404, an upgrade cut without an answer, an unknown target); a route that refuses (401, 403, 500), or any other error, fails the test. `status.test.ts` checks every row is registered once, in one file.
-
-The pull request that completes a feature turns its scenarios: it flips their rows in `status.ts` to `passing` and carries the `scenarios:all` label, so the integration workflow runs every scenario. An expected failure whose body passes fails the test, so a feature that makes a scenario pass early is noticed. Scenarios that need a long wait use the feature's own times (close rule 1's 60 s); anything longer belongs in the soak or the benchmarks, not here.
+`status.ts` has a row for each scenario, marking the three that need the large database; those run nightly, the rest on every pull request. `status.test.ts` checks every row is registered once, in one file. A pull request labelled `scenarios:all` runs every scenario. Scenarios that need a long wait use the feature's own times (close rule 1's 60 s); anything longer belongs in the soak or the benchmarks, not here.
 
 ## The scripted device
 
@@ -84,7 +82,7 @@ await device.start({ carried }); // replayed lines, then the carried events (a s
 
 - Input lines are LogWatcher's own output: `fixtureLines(name)` reads a fixture's `.expected.json` (`tests/fixtures/vrchat-logs/`), and `readLogDump(file)` reads the output of `tests/dotnet/LogDump` for any log directory.
 - `queueLines` drops the types only the desktop needs (all but `vrc-quit`) before they take a number, as the reader does; `queueRawLines` queues lines exactly as given, for tests of what the server does with a device-only or malformed line.
-- `device.requests` lists every device request with its status and reply. A route that answers anything but a 200 with JSON throws a `DeviceRequestError`: until the server has the device routes, every call does, which is what the device scenarios' expected failures rely on.
+- `device.requests` lists every device request with its status and reply. A route that answers anything but a 200 with JSON throws a `DeviceRequestError`.
 - The message types are local (`device-types.ts`) until the protocol's shared schemas exist.
 
 ## The fake LogWatcher

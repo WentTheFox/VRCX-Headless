@@ -15,6 +15,13 @@
  * - `first ≤ lastN`, an overlap: a retry. The events already processed are skipped and the rest processed;
  * - `first > lastN + 1`, a gap, or a stream the server does not know: the server has lost state (a restore, an import),
  *   so it answers `restart` and the desktop replays from its log on a new stream.
+ *
+ * The device's record (`lastN`, the cursor, the replay context) is saved after
+ * each event, not once per batch: a server killed mid-batch would otherwise
+ * run every event before the kill a second time when the desktop resends them,
+ * and a live line is not checked against the cursor. A kill between an event's
+ * last statement and its save still runs that one event again; its rows are
+ * kept once by the tables' unique keys.
  */
 import type { DeviceBatchReplyType, DeviceBatchType } from '../../../shared/protocol/device.ts';
 import type { DeviceRegistry } from './registry.ts';
@@ -39,11 +46,6 @@ export class StreamQueue {
             }
         });
         return result;
-    }
-
-    /** Keys with a request running or waiting. */
-    get busy(): number {
-        return this.#tails.size;
     }
 }
 
@@ -95,27 +97,36 @@ export async function processBatch(batch: DeviceBatchType, deps: BatchDeps): Pro
         return { status: 200, body: { acked: device.lastN, wait: true } };
     }
     if (batch.events.length === 0) {
-        await deps.sink.keepAlive?.(device);
+        await deps.sink.keepAlive(device);
         await deps.registry.save(device);
         return { status: 200, body: { acked: device.lastN } };
     }
     let waiting = false;
+    /** Whether the record has changes not saved yet: the contact, or an event that did not finish */
+    let unsaved = true;
     try {
         for (const event of batch.events) {
             if (event.n <= device.lastN) {
                 continue;
             }
+            unsaved = true;
             // oxlint-disable-next-line eslint/no-await-in-loop -- events are processed in number order, one at a time
             if ((await deps.sink.handle(device, event)) === 'wait') {
                 waiting = true;
                 break;
             }
             device.lastN = event.n;
+            // oxlint-disable-next-line eslint/no-await-in-loop -- saved before the next event runs
+            await deps.registry.save(device);
+            unsaved = false;
         }
     } finally {
         // What was processed stays acknowledged even when a later event failed.
-        device.nextN = Math.max(device.nextN, device.lastN + 1);
-        await deps.registry.save(device);
+        const nextN = Math.max(device.nextN, device.lastN + 1);
+        if (unsaved || nextN !== device.nextN) {
+            device.nextN = nextN;
+            await deps.registry.save(device);
+        }
     }
     return { status: 200, body: waiting ? { acked: device.lastN, wait: true } : { acked: device.lastN } };
 }

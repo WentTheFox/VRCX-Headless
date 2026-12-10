@@ -14,14 +14,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadIdentity } from '../../../client-desktop/device/identity.ts';
 import { openOutbox, type DeviceEvent, type OutboxFiles } from '../../../client-desktop/device/outbox.ts';
 import {
-    READ_PASS_WAIT_MS,
     createDeviceReader,
     currentDeviceChannel,
     installDeviceReader
 } from '../../../client-desktop/device/reader.ts';
 import { INSERT_AHEAD_CHUNK, createDeviceSender, type DeviceSender } from '../../../client-desktop/device/sender.ts';
-import { createFakeLogWatcher, type FakeLogWatcher, type LogItem } from '../harness/fake-logwatcher.ts';
-import { KEY, eventually, fakeServer, settled, memoryFiles, memoryStorage, type FakeServer } from './doubles.ts';
+import { createFakeLogWatcher, type LogItem } from '../harness/fake-logwatcher.ts';
+import {
+    KEY,
+    eventually,
+    fakeServer,
+    guardPassRace,
+    settled,
+    memoryFiles,
+    memoryStorage,
+    type FakeServer
+} from './doubles.ts';
 
 const BASE = Date.UTC(2026, 11, 10, 10, 0, 0);
 const at = (second: number) => new Date(BASE + second * 1000).toISOString();
@@ -31,35 +39,6 @@ const line = (second: number, type = 'player-joined', file = 'output_log_a.txt',
     type,
     who
 ];
-
-/** Refuses a `Get()` that races the watcher thread's pass after `SetDateTill()` or `Reset()`. */
-function guardPassRace(native: FakeLogWatcher) {
-    const guard = { racing: false };
-    const { SetDateTill, Reset } = native;
-    native.SetDateTill = async (date) => {
-        guard.racing = true;
-        return SetDateTill(date);
-    };
-    native.Reset = async () => {
-        guard.racing = true;
-        return Reset();
-    };
-    const get = native.Get;
-    native.Get = async () => {
-        if (guard.racing) {
-            throw new Error("Get() raced the watcher thread's pass");
-        }
-        return get();
-    };
-    /** The reader's wait: long enough, and the watcher thread has made its pass. */
-    return async (ms: number) => {
-        native.calls.push({ method: 'sleep', args: [ms] });
-        if (ms >= READ_PASS_WAIT_MS) {
-            native.pass();
-            guard.racing = false;
-        }
-    };
-}
 
 const summary = (events: DeviceEvent[]) =>
     events.map((event) =>
@@ -204,6 +183,17 @@ describe('the device reader', () => {
         // A screenshot is the desktop's own; vrc-quit ends a past play, so it is forwarded.
         await eventually(() => expect(summary(server.all())).toEqual(['state:initial', 'p1', 'p2', 'p3']));
         expect(server.all()[3]).toMatchObject({ replay: false });
+    });
+
+    it('remembers the event lines it copied, so upstream’s row for one is not forwarded again', async () => {
+        const { native, reader, server } = await setup({ cursor: at(0) });
+        await reader.started();
+        native.write([line(1, 'event', 'output_log_a.txt', 'Something happened')]);
+        native.pass();
+        await reader.tick();
+        await vi.waitFor(() => expect(summary(server.all())).toContain('Something happened'));
+        expect(reader.copiedEvent(at(1), 'Something happened')).toBe(true);
+        expect(reader.copiedEvent(at(1), 'VRChat crashed, attempting to rejoin last instance')).toBe(false);
     });
 
     // A failed outbox write (a full disk, an I/O error) must not lose the line: it is stored at the next tick, in

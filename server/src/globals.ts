@@ -12,7 +12,7 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 
-import { DryRunWriteRefused, ShutdownError } from './db/gateway.ts';
+import { ShutdownError } from './db/gateway.ts';
 import { runInLane } from './db/scopes.ts';
 import { runAsCatchUp } from './ingest/catch-up-scope.ts';
 import { log } from './log.ts';
@@ -557,11 +557,9 @@ export function installAssetBundleManagerPolyfill() {
 /**
  * `src/stores/settings/notifications.js` calls `speechSynthesis.getVoices()`
  * at store-setup scope, and `.cancel()`/`.speak()` from its TTS actions.
- * This is CLAUDE.md §3.7's `speechSynthesis` entry ("phase 5: route to a
- * desktop agent") — real TTS output only ever makes sense coming out of a
- * speaker on someone's desktop, so this stays a stub through phase 2b
- * regardless; it exists only so eager store instantiation (step 5) doesn't
- * crash on the empty voice list, not as an attempt at the phase 5 routing.
+ * Real TTS output only makes sense from a speaker on someone's desktop, which
+ * speaks its own alerts, so this is a permanent stub; it exists only so eager
+ * store instantiation doesn't crash on the empty voice list.
  */
 export function installSpeechSynthesisPolyfill() {
     if (globalThis.speechSynthesis !== undefined) {
@@ -786,10 +784,6 @@ export function installUnhandledRejectionReporting() {
         // A statement refused because the database is closing: expected
         // until the process exits, from work that cannot be stopped.
         if (reason instanceof ShutdownError) {
-            return;
-        }
-        // Logged where it was refused, with its line.
-        if (reason instanceof DryRunWriteRefused) {
             return;
         }
         log.error('Unhandled rejection (server continuing)', reason);

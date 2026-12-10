@@ -247,7 +247,6 @@ describe('dispatchRpc db policy', () => {
     );
 
     it.each([
-        ['addNotificationToDatabase', { type: 'groupChange' }],
         ['addFriendLogHistory', { type: 'Friend' }],
         ['addFriendLogHistory', { type: 'DisplayName' }]
     ])('answers a %s the server derives itself ok, writing nothing', async (method, entry) => {
@@ -255,6 +254,18 @@ describe('dispatchRpc db policy', () => {
         handle.database[method] = async (...args) => calls.push([method, ...args]);
         const result = await dispatchRpc(handle, { target: 'db', method, args: [entry] });
         expect(result).toEqual({ ok: true, result: null });
+        expect(calls).toEqual([]);
+    });
+
+    it.each([
+        ['addNotificationToDatabase', { type: 'groupChange' }],
+        ['addNotificationToDatabase', { type: 'invite' }],
+        ['addGamelogLocationToDatabase', { created_at: '2026-12-10T10:00:00.000Z', location: 'wrld_1:1' }]
+    ])('refuses a %s a client sends: the server writes every such row itself', async (method, entry) => {
+        const { handle, calls } = recordingHandle();
+        handle.database[method] = async (...args) => calls.push([method, ...args]);
+        const result = await dispatchRpc(handle, { target: 'db', method, args: [entry] });
+        expect(result).toEqual({ ok: false, error: `database.${method} is committed by the server` });
         expect(calls).toEqual([]);
     });
 

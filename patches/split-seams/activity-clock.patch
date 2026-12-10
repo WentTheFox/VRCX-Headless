@@ -1,14 +1,15 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
 Date: Wed, 9 Dec 2026 00:00:00 +0000
-Subject: Activity "now" comes from a clock the server can freeze
+Subject: Activity "now" comes from a clock the server can bound
 
 "Now" for a still-open session comes from src/shared/utils/clock.js, which the
-server aliases to a clock frozen at the desktop agent's last disconnect. A
-24/7 server with no desktop client open treated the last joined world as
-ongoing forever, so the Activity overlap with any friend read about 100%.
-After changing this, `pnpm run server -- reset-activity-cache` rebuilds
-stored numbers.
+server aliases to a clock bounded by the desktops it knows: the wall clock
+while the desktop whose game session is open is in touch, otherwise that
+desktop's last contact. A 24/7 server with no desktop client open treated the
+last joined world as ongoing forever, so the Activity overlap with any friend
+read about 100%. After changing this, `pnpm run server -- reset-activity-cache`
+rebuilds stored numbers.
 
 Lines inside an upstream store; the clock module is what gets aliased.
 

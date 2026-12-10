@@ -199,30 +199,6 @@ describe('the device sender', () => {
         await eventually(() => expect(server.received('stream-1')).toHaveLength(4));
     });
 
-    // S18's case for the shipped sender: the server stored a batch and its reply was lost. The sender must learn
-    // from the next hello what was stored, and send nothing twice.
-    it('sends nothing twice when a batch was stored and its reply lost', async () => {
-        const { server, sender } = await setup();
-        sender.start();
-        await eventually(() => expect(server.received('stream-1')).toHaveLength(1));
-        server.dropReply = 1;
-        await sender.append(logLine(1));
-        await sender.append(logLine(2));
-        await eventually(() => expect(server.received('stream-1')).toHaveLength(4));
-        expect(server.failedAt).toHaveLength(1);
-        expect(summary(server.received('stream-1'))).toEqual([
-            '1:state:initial',
-            '2:location',
-            '3:location',
-            '4:state:initial'
-        ]);
-        // After the lost reply, nothing the server had stored was offered again.
-        const lost = server.failedAt[0];
-        const storedUpTo = Math.max(...numbers(server.requests[lost].body.events));
-        const later = server.requests.slice(lost + 1).filter((r) => r.route === 'events');
-        expect(later.flatMap((r) => numbers(r.body.events)).filter((n) => n <= storedUpTo)).toEqual([]);
-    });
-
     // An idle device tells the server it has caught up with an empty batch every 15 s, and only while it has
     // nothing to send.
     it('sends a keep-alive every 15 s, only while the outbox is empty', async () => {

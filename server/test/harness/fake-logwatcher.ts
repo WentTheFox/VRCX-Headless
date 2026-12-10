@@ -44,12 +44,12 @@ export type FakeLogWatcher = {
 };
 
 /**
- * A line's time in milliseconds. LogWatcher's ISO strings carry no zone; the
- * fake reads them all as UTC, which keeps the comparisons consistent.
+ * A line's time in milliseconds. LogWatcher writes UTC with its zone,
+ * `yyyy-MM-ddTHH:mm:ss.fffZ`; a time without one is refused, so a fixture
+ * cannot send a format the desktop never does.
  */
 export function itemTime(value: string): number {
-    const zoned = /(?:Z|[+-]\d\d:?\d\d)$/.test(value) ? value : `${value}Z`;
-    const time = Date.parse(zoned);
+    const time = /(?:Z|[+-]\d\d:?\d\d)$/.test(value) ? Date.parse(value) : Number.NaN;
     if (Number.isNaN(time)) {
         throw new Error(`Not a log time: ${value}`);
     }

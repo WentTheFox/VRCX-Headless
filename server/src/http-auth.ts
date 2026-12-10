@@ -444,7 +444,7 @@ export function readSessionCookie(cookieHeader: string | undefined): string | un
 }
 
 /**
- * Phase 5's desktop agent isn't same-origin, so it can't rely on the
+ * The desktop client isn't same-origin, so it can't rely on the
  * `HttpOnly` cookie the way the browser client does — it authenticates with
  * `Authorization: Bearer <token>` instead, using the same token
  * `/api/login`'s JSON response now also returns alongside the `Set-Cookie`

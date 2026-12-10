@@ -8,13 +8,14 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { installCommitGate, type GatePublish } from '../commit/gate.ts';
+import type { ChangedSet } from '../commit/changed.ts';
 import { applyCommittedSetting } from '../commit/settings-apply.ts';
 import type { ConfigMessageBody } from '../config-sync.ts';
 import { apiRowRecorder } from '../device/api-rows.ts';
-import { installDryRunCapture } from '../ingest/dry-run.ts';
 import { ensureDeviceTables } from '../device/tables.ts';
 import { loadDiscordIds } from '../discord-ids.ts';
 import { installEntityCacheBackfill } from '../entity-cache-backfill.ts';
+import { installServerPlayerListGuard } from '../device/server-player-list.ts';
 import { installFeedDedup } from '../feed-dedup.ts';
 import { installSeenAvatars } from '../seen-avatars.ts';
 import { repoRoot } from '../globals.ts';
@@ -74,6 +75,8 @@ export type DatabaseHandle = {
     configRepository: any;
     /** Each config key's version and stored string; absent for a read-only open */
     configVersions?: ConfigVersionReader;
+    /** Tells clients to re-read a set, once the current call's writes commit; absent for a read-only open */
+    publishChanged?: (set: ChangedSet) => void;
     /**
      * With a direct connection, closes it at once. With the worker: stops
      * accepting statements, waits for those queued (at most `deadlineMs`),
@@ -155,6 +158,7 @@ export async function openDatabase(
     // dependencies at resolution time.
     const { database, dbVars } = await import('../../../vrcx/src/services/database/index.js');
     const { default: configRepository } = await import('../../../vrcx/src/services/config.js');
+    let publishChanged: ((set: ChangedSet) => void) | undefined;
     if (options.readOnly !== true) {
         // Beneath `feed-dedup`, so a duplicate it collapses publishes nothing.
         // Installed without a sync channel too (`pipeline`), so the world joins
@@ -162,10 +166,9 @@ export async function openDatabase(
         const gate = installCommitGate(database, options.publish ?? (() => {}), {
             // A direct connection has stored each statement by the time it returns.
             afterCommit: gateway === null ? (fn) => fn() : (fn) => gateway.afterCommit(fn),
-            afterWrite: apiRowRecorder(sql)
+            afterWrite: apiRowRecorder(sql, () => dbVars.userId || null)
         });
-        // Above the gate, so a row a dry-run device line computes is never announced.
-        installDryRunCapture(database);
+        publishChanged = (set) => gate.publishChanged(set);
         const closeDatabase = close;
         close = (closeOptions) => {
             gate.stop();
@@ -183,6 +186,8 @@ export async function openDatabase(
         });
     }
     installFeedDedup(database, dbVars);
+    // The server rebuilds a session's instance itself; upstream's loader would read a narrower window.
+    installServerPlayerListGuard(database);
     // After the dedup wrapper, so a collapsed duplicate event still upserts once.
     installSeenAvatars(database, dbVars);
     installEntityCacheBackfill(database, dbVars);
@@ -201,6 +206,7 @@ export async function openDatabase(
         dbVars,
         configRepository,
         configVersions,
+        publishChanged,
         close
     };
 }

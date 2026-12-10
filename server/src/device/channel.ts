@@ -11,11 +11,10 @@ import type {
     ReleaseSeatReplyType
 } from '../../../shared/protocol/device.ts';
 import type { SQLiteContract } from '../db/database.ts';
-import { dryRunComparator, type DryRunCounts } from '../ingest/dry-run.ts';
 import { DeviceRegistry, type DeviceEntry } from './registry.ts';
 import { Seat } from './seat.ts';
 import { Sessions, type SessionClose, type SessionState } from './session.ts';
-import { createStateSink, type EventSink } from './sink.ts';
+import type { EventSink } from './sink.ts';
 import { processBatch, StreamQueue, type BatchResult } from './stream-queue.ts';
 
 export type DeadLetterSummary = { count: number; newestError: string | null; newestAt: number | null };
@@ -49,8 +48,8 @@ export type DeviceChannelOptions = {
     now?: () => number;
     /** The server's MAJOR.MINOR, stored with an open session. */
     sessionMinor?: string | null;
-    /** Replaces the sink that records game state only. */
-    sink?: (sessions: Sessions) => EventSink;
+    /** Where the device's events go, once the stream has put them in order. */
+    sink: (sessions: Sessions) => EventSink;
 };
 
 export type DeviceChannel = ReturnType<typeof createDeviceChannel>;
@@ -74,19 +73,42 @@ async function deadLetterSummary(sql: SQLiteContract): Promise<Map<string, Recor
 /**
  * @param sql The database, read when first needed
  */
-export function createDeviceChannel(sql: () => SQLiteContract, options: DeviceChannelOptions = {}) {
+export function createDeviceChannel(sql: () => SQLiteContract, options: DeviceChannelOptions) {
     const now = options.now ?? Date.now;
     const sessionMinor = options.sessionMinor ?? null;
     const registry = new DeviceRegistry(sql, { now, sessionMinor });
     const seat = new Seat(registry, { now, sessionMinor });
     const sessions = new Sessions(seat, { now });
-    const sink = options.sink?.(sessions) ?? createStateSink(sessions);
+    const sink = options.sink(sessions);
     const queue = new StreamQueue();
+    let holds = 0;
 
     return {
         registry,
         seat,
         sessions,
+
+        /**
+         * Refuses device requests until `until` settles: after a restart, the
+         * instance of a session left open is rebuilt before any line is processed.
+         */
+        holdUntil(until: Promise<unknown>) {
+            holds++;
+            const release = () => {
+                holds--;
+            };
+            until.then(release, release);
+        },
+
+        /** Runs `fn` in a device's turn, after any request of its in progress. */
+        inTurn<T>(deviceId: string, fn: () => Promise<T>): Promise<T> {
+            return queue.run(deviceId, fn);
+        },
+
+        /** Whether device requests are refused for now, to be asked again shortly. */
+        held(): boolean {
+            return holds > 0;
+        },
 
         /**
          * Closes a device's session in the device's turn, so it never lands in
@@ -105,6 +127,8 @@ export function createDeviceChannel(sql: () => SQLiteContract, options: DeviceCh
                 // The game-running state the device last said hello with is what the rule overruled: the keep-alive
                 // backstop must not reopen the session on it. The device's next hello and `initial` event can.
                 device.runningAtHello = false;
+                // Saved once the game has closed too, so a restart reopens from what the close left.
+                await registry.save(device);
                 return true;
             });
         },
@@ -136,11 +160,12 @@ export function createDeviceChannel(sql: () => SQLiteContract, options: DeviceCh
         releaseSeat(deviceId: string): Promise<ReleaseSeatReplyType> {
             return queue.run(deviceId, async () => {
                 await registry.load();
-                const released = await seat.release(deviceId);
                 const device = registry.get(deviceId);
+                const released = await sessions.release(device);
                 if (released && device !== undefined) {
                     // As for a close rule: the keep-alive backstop must not take the seat straight back.
                     device.runningAtHello = false;
+                    await registry.save(device);
                 }
                 return { released };
             });
@@ -150,14 +175,14 @@ export function createDeviceChannel(sql: () => SQLiteContract, options: DeviceCh
         forget(deviceId: string): Promise<ForgetDeviceReplyType> {
             return queue.run(deviceId, async () => {
                 await registry.load();
-                await seat.release(deviceId);
+                await sessions.release(registry.get(deviceId), 'device forgotten');
                 seat.forget(deviceId);
                 return { forgotten: await registry.forget(deviceId) };
             });
         },
 
         /** The devices and the seat as `/api/health` shows them. */
-        async health(): Promise<{ devices: DeviceHealth[]; seat: SeatHealth; dryRun: DryRunCounts | null }> {
+        async health(): Promise<{ devices: DeviceHealth[]; seat: SeatHealth }> {
             await registry.load();
             const at = now();
             const deadLetters = await deadLetterSummary(sql());
@@ -178,7 +203,7 @@ export function createDeviceChannel(sql: () => SQLiteContract, options: DeviceCh
                     gameRunning: device.gameRunning,
                     steamVRRunning: device.steamVRRunning,
                     deadLetters: deadLetters.get(device.id) ?? {},
-                    fault: sink.faultOf?.(device.id) ?? null
+                    fault: sink.faultOf(device.id)
                 })),
                 seat: {
                     holder: holder === null ? null : { id: holder.id, name: holder.name },
@@ -187,9 +212,7 @@ export function createDeviceChannel(sql: () => SQLiteContract, options: DeviceCh
                         name: nameOf(place.id),
                         sinceAgeMs: at - place.since
                     }))
-                },
-                // Rows computed from device lines against the desktop's, while ingest is a dry run.
-                dryRun: dryRunComparator() === null ? null : { ...dryRunComparator().counts }
+                }
             };
         }
     };

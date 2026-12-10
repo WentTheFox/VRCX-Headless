@@ -1,8 +1,8 @@
 /**
  * The commit gate on a scratch database with the writer worker: a stored row
  * is published once as `row`, a write a row cannot carry as `changed`, and
- * nothing is published for a write that was not stored, including a client's
- * write whose request record or `COMMIT` fails after the method returned.
+ * nothing is published for a write that was not stored. A client may not
+ * write a row the gate publishes: the server writes them all.
  */
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,9 +11,11 @@ import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { encodeRpcValue } from '../../shared/protocol/codec.ts';
+import { DB_MANIFEST } from '../../shared/protocol/db-manifest.ts';
 import { createChangedPublisher } from '../src/commit/changed.ts';
 import { changedBy, currentIngestContext, type GateMessage } from '../src/commit/gate.ts';
 import { migrate, openDatabase, type DatabaseHandle } from '../src/db/database.ts';
+import { isWrappedUserWrite } from '../src/db/user-writes.ts';
 import type { WriterClient } from '../src/db/writer-client.ts';
 import { runAsRpcClient } from '../src/rpc-caller.ts';
 import { dispatchRpc } from '../src/rpc.ts';
@@ -166,83 +168,39 @@ describe('row', () => {
 });
 
 describe("a client's write over RPC", () => {
-    it('publishes its row after the commit', async () => {
-        const entry = eventEntry('over rpc');
-        const reply = await rpc('addGamelogEventToDatabase', [entry]);
-        expect(reply).toEqual({ ok: true, result: { ...entry, rowId: expect.any(Number) } });
-        expect(rows()).toEqual([{ t: 'row', set: 'gamelog.event', rows: [reply.result] }]);
-    });
-
-    it('publishes only the columns the table stores, whatever else the client sent', async () => {
-        const entry = { ...eventEntry('extra keys'), type: 'Event', secret: 'for this client only' };
-        const reply = await rpc('addGamelogEventToDatabase', [entry]);
-        expect(reply.result.secret).toBe('for this client only');
-        expect(rows()).toEqual([
-            {
-                t: 'row',
-                set: 'gamelog.event',
-                rows: [{ created_at: entry.created_at, data: 'extra keys', type: 'Event', rowId: reply.result.rowId }]
-            }
-        ]);
-    });
-
-    it('publishes nothing, and stores nothing, when its request record fails', async () => {
-        const entry = eventEntry('record fails');
-        const reply = await rpc('addGamelogEventToDatabase', [entry], async () => {
-            throw new Error('the request record could not be stored');
-        });
-        expect(reply).toEqual({ ok: false, error: 'the request record could not be stored' });
+    it('is refused for a game-log row, which only the server writes, and publishes nothing', async () => {
+        const reply = await rpc('addGamelogEventToDatabase', [eventEntry('over rpc')]);
+        expect(reply).toEqual({ ok: false, error: 'database.addGamelogEventToDatabase is committed by the server' });
         await new Promise((resolve) => setTimeout(resolve, 50));
         expect(rows()).toEqual([]);
-        expect(await count(`SELECT count(*) FROM gamelog_event WHERE data = 'record fails'`)).toBe(0);
+        expect(await count(`SELECT count(*) FROM gamelog_event WHERE data = 'over rpc'`)).toBe(0);
     });
 
-    it('publishes nothing, and stores nothing, when its COMMIT fails', async () => {
-        await handle.sql.ExecuteNonQuery('PRAGMA foreign_keys = ON');
-        await handle.sql.ExecuteNonQuery(
-            'CREATE TABLE gate_child (parent INTEGER REFERENCES gamelog_event (id) DEFERRABLE INITIALLY DEFERRED)'
+    it('that runs in a transaction of its own publishes nothing: no such method has a row or a changed set', () => {
+        // A write announced after its call's COMMIT would need the commit tests again before it is added.
+        const publishing = Object.entries(DB_MANIFEST)
+            .filter(([method, entry]) => isWrappedUserWrite(method) && (entry.set || entry.changed))
+            .map(([method]) => method);
+        expect(publishing).toEqual([]);
+    });
+});
+
+describe("the server's own game-log write", () => {
+    it('publishes only the columns the table stores, whatever else the entry carries', async () => {
+        const entry = { ...eventEntry('extra keys'), type: 'Event', isFriend: false };
+        const row = await handle.database.addGamelogEventToDatabase(entry);
+        await vi.waitFor(() =>
+            expect(rows()).toEqual([
+                {
+                    t: 'row',
+                    set: 'gamelog.event',
+                    rows: [{ created_at: entry.created_at, data: 'extra keys', type: 'Event', rowId: row.rowId }]
+                }
+            ])
         );
-        // Checked only at the COMMIT: a deferred reference to a row that does not exist.
-        await handle.sql.ExecuteNonQuery(
-            "CREATE TRIGGER gate_commit_fails AFTER INSERT ON gamelog_event WHEN NEW.data = 'commit fails' " +
-                'BEGIN INSERT INTO gate_child (parent) VALUES (-1); END'
-        );
-        try {
-            const reply = await rpc('addGamelogEventToDatabase', [eventEntry('commit fails')]);
-            expect(reply).toEqual({ ok: false, error: expect.stringMatching(/FOREIGN KEY constraint failed/) });
-        } finally {
-            await handle.sql.ExecuteNonQuery('DROP TRIGGER gate_commit_fails');
-            await handle.sql.ExecuteNonQuery('DROP TABLE gate_child');
-            await handle.sql.ExecuteNonQuery('PRAGMA foreign_keys = OFF');
-        }
-        await new Promise((resolve) => setTimeout(resolve, 50));
-        expect(rows()).toEqual([]);
-        expect(await count(`SELECT count(*) FROM gamelog_event WHERE data = 'commit fails'`)).toBe(0);
     });
 
-    it('publishes nothing until the worker has answered its COMMIT', async () => {
-        const writer = opened.writer;
-        let release: () => void;
-        const held = new Promise<void>((resolve) => (release = resolve));
-        const post = writer.post.bind(writer);
-        const posted = vi.spyOn(writer, 'post').mockImplementation((call) =>
-            call.kind === 'statement' && call.sql === 'COMMIT'
-                ? post(call).then(async (reply) => {
-                      await held;
-                      return reply;
-                  })
-                : post(call)
-        );
-        const reply = rpc('addGamelogEventToDatabase', [eventEntry('held commit')]);
-        await vi.waitFor(() => expect(posted).toHaveBeenCalledWith(expect.objectContaining({ sql: 'COMMIT' })));
-        await new Promise((resolve) => setTimeout(resolve, 50));
-        expect(rows()).toEqual([]);
-        release();
-        expect((await reply).ok).toBe(true);
-        expect(rows()).toHaveLength(1);
-    });
-
-    it('publishes no changed for a write that rolls back, and one naming the client for a write that commits', async () => {
+    it('publishes changed with no client for a row updated by id', async () => {
         const row = await handle.database.addGamelogVideoPlayToDatabase({
             created_at: createdAt(),
             videoUrl: 'https://example.invalid/v',
@@ -253,18 +211,9 @@ describe("a client's write over RPC", () => {
             userId: USER_ID
         });
         await vi.waitFor(() => expect(rows()).toHaveLength(1));
-        published.length = 0;
-
-        const failed = await rpc('updateGamelogVideoPlayName', [row.rowId, 'rolled back'], async () => {
-            throw new Error('the request record could not be stored');
-        });
-        expect(failed.ok).toBe(false);
-        await new Promise((resolve) => setTimeout(resolve, 50));
-        expect(changes()).toEqual([]);
-
-        expect((await rpc('updateGamelogVideoPlayName', [row.rowId, 'stored'])).ok).toBe(true);
-        await vi.waitFor(() => expect(changes()).toEqual([{ t: 'changed', set: 'gamelog', by: CLIENT }]), {
-            timeout: 2000
+        await handle.database.updateGamelogVideoPlayName(row.rowId, 'stored');
+        await vi.waitFor(() => expect(changes()).toEqual([{ t: 'changed', set: 'gamelog', by: null }]), {
+            timeout: 3000
         });
     });
 });
@@ -354,7 +303,7 @@ describe('the caller a change is credited to', () => {
         expect(runAsRpcClient(CLIENT, () => changedBy())).toBe(CLIENT);
     });
 
-    it('has no ingest context while the server ingests no device lines', () => {
+    it('has no ingest context outside a device line', () => {
         expect(currentIngestContext()).toBeNull();
     });
 });

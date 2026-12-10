@@ -869,8 +869,12 @@ async function main() {
 
         const serverVersion = parseMajorMinor(buildServerVersion(readForkVersion(), readVersion())) ?? '0.0';
         const syncHub = createSyncHub({ serverVersion });
-        // Lines from desktops, run as a dry run beside the desktop's own writes.
-        const deviceIngest = startDeviceIngest(() => handle.sql, { sessionMinor: serverVersion, userRequest });
+        // Lines from desktops, whose game-log rows the server stores; their sessions drive the game state.
+        const deviceIngest = startDeviceIngest(() => handle.sql, {
+            sessionMinor: serverVersion,
+            userRequest,
+            gamelogChanged: () => handle.publishChanged?.('gamelog')
+        });
         // Wraps the User-Agent polyfill's constructor, before anything opens the pipeline.
         installPipelineTap(syncHub);
         void whenAccountInitialised();
@@ -963,6 +967,10 @@ async function main() {
             await installRestObservation(stores, (message) => syncHub.publish(message));
             // The close rules read the account's presence from here on.
             deviceIngest.watchAccount(stores.user);
+            await deviceIngest.publishCurrentInstance();
+            // Before the session is restored: a device session left open makes the game running again, so a world
+            // change the pipeline reports during start-up writes no world join of the server's own.
+            await deviceIngest.restoreAtBoot();
             attachSettingsStores(
                 {
                     ...bootstrapped.stores,
@@ -985,6 +993,8 @@ async function main() {
             stopSupervisor = superviseSession(stores, handle);
 
             const user = await restoreSession(stores).catch(() => null);
+            // Device requests wait for it; it waits for the friends list when signed in.
+            void deviceIngest.rebuildAfterSignIn(Boolean(user?.id));
             if (user?.id) {
                 await waitForPipelineConnected().catch((err) => {
                     log.warn('Pipeline did not connect', { message: err.message });

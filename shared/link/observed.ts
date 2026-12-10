@@ -39,8 +39,6 @@ export type ObservedActions = {
     currentUserId: () => string | null;
     /** Upstream's functions: a promise until they have loaded, then the functions themselves. */
     appliers: () => ObservedAppliers | Promise<ObservedAppliers>;
-    /** Runs `fn` with the client's notification writes answered empty: the server has written them. */
-    withServerWrittenNotifications: <T>(fn: () => T) => T;
     /** Mutes or unmutes alerts, as a resync does. */
     setResyncMute: (muted: boolean) => void;
 };
@@ -90,24 +88,15 @@ function applyCalls(
         case 'groupList':
             return [() => fns.handleGroupList({ json: items })];
         case 'notification':
-            return items.map(
-                (json) => () =>
-                    actions.withServerWrittenNotifications(() => fns.handleNotification(notificationArgs(json)))
-            );
+            return items.map((json) => () => fns.handleNotification(notificationArgs(json)));
         case 'hiddenFriendRequest':
             // Not `logPendingFriendRequestImport`, deliberately: it writes a friend-log row,
             // which the server wrote when it applied the same answer; a client sees it at its next load.
             return items.map(
-                (json) => () =>
-                    actions.withServerWrittenNotifications(() =>
-                        fns.handleNotification(notificationArgs({ ...json, type: 'ignoredFriendRequest' }))
-                    )
+                (json) => () => fns.handleNotification(notificationArgs({ ...json, type: 'ignoredFriendRequest' }))
             );
         case 'notificationV2':
-            return items.map(
-                (json) => () =>
-                    actions.withServerWrittenNotifications(() => fns.handleNotificationV2(notificationArgs(json)))
-            );
+            return items.map((json) => () => fns.handleNotificationV2(notificationArgs(json)));
         case 'groupInstances':
             return items.slice(0, 1).map((json) => () => fns.handleGroupUserInstances({ json }));
         default:

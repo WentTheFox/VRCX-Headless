@@ -1,14 +1,10 @@
 /**
  * Summarises the JUnit files of an integration run as a Markdown table: each
- * test with its state (passed, expected failure, skipped, failed). A test
- * named after a scenario takes its expected-failure state from `status.ts`,
- * since an expected failure that stopped at a missing feature passes.
+ * test with its state (passed, skipped, failed).
  *
  *     node server/test/scenarios/report.ts scenarios-*.xml >> "$GITHUB_STEP_SUMMARY"
  */
 import { readFileSync } from 'node:fs';
-
-import { SCENARIOS } from './status.ts';
 
 export type ReportRow = { file: string; name: string; state: string };
 
@@ -27,15 +23,11 @@ export function readJUnit(xml: string): ReportRow[] {
     const pattern = /<testcase\s+classname="([^"]*)"\s+name="([^"]*)"[^>]*?(?:\/>|>([\s\S]*?)<\/testcase>)/g;
     for (const [, file, rawName, inner = ''] of xml.matchAll(pattern)) {
         const name = decodeXml(rawName);
-        const scenarioId = /^(S\d+):/.exec(name)?.[1];
-        const expectedFailure = scenarioId !== undefined && SCENARIOS[scenarioId]?.state === 'expected-failure';
-        let state: string;
+        let state = 'passed';
         if (/<skipped\b/.test(inner)) {
             state = 'skipped';
         } else if (/<(failure|error)\b/.test(inner)) {
             state = 'failed';
-        } else {
-            state = expectedFailure ? 'expected failure' : 'passed';
         }
         rows.push({ file: decodeXml(file), name, state });
     }

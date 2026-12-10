@@ -3,7 +3,7 @@
  * stream's `lastN`: an overlap is a retry, a gap or an unknown stream is a
  * restart, and numbers that do not follow one another are refused.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { DeviceEntry } from '../../src/device/registry.ts';
 import type { EventSink } from '../../src/device/sink.ts';
@@ -37,8 +37,6 @@ describe('StreamQueue', () => {
         await expect(first).rejects.toThrow('boom');
         expect(await second).toBe(2);
         expect(order).toEqual(['first start', 'other key', 'first end', 'second']);
-        await Promise.resolve();
-        expect(queue.busy).toBe(0);
     });
 });
 
@@ -51,7 +49,9 @@ describe('a batch against the stream', () => {
             await gate;
             seen.push(event.n);
             return 'done';
-        }
+        },
+        keepAlive: async () => {},
+        faultOf: () => null
     };
 
     beforeEach(async () => {
@@ -70,6 +70,19 @@ describe('a batch against the stream', () => {
         const reply = await scratch.channel.events(batch(device, 1, [logEvent(1), logEvent(2)]));
         expect(reply).toEqual({ status: 200, body: { acked: 2 } });
         expect(seen).toEqual([1, 2]);
+    });
+
+    // Each event's place is saved once, before the next runs. Passing proves a batch writes the device's record once
+    // per event and no more, the last event's save included; an overlap that processes nothing still saves the contact.
+    it('saves the record once per event processed, and once for a batch that processes none', async () => {
+        const device = hello();
+        await scratch.channel.hello(device);
+        const save = vi.spyOn(scratch.channel.registry, 'save');
+        await scratch.channel.events(batch(device, 1, [logEvent(1), logEvent(2), logEvent(3)]));
+        expect(save).toHaveBeenCalledTimes(3);
+        save.mockClear();
+        await scratch.channel.events(batch(device, 2, [logEvent(2), logEvent(3)]));
+        expect(save).toHaveBeenCalledTimes(1);
     });
 
     it('acknowledges an overlap with the processed prefix skipped, not with restart', async () => {
@@ -136,7 +149,9 @@ describe('a batch against the stream', () => {
                         throw new Error('line failed');
                     }
                     return 'done';
-                }
+                },
+                keepAlive: async () => {},
+                faultOf: () => null
             })
         });
         try {

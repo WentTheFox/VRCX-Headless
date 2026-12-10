@@ -2,13 +2,11 @@
  * `client-web/shims/database-core.ts`: each method does what the database
  * manifest says a client may do with it. An `event` write sends nothing and
  * resolves to its empty value; by-argument methods follow the manifest's
- * rule; `server` methods reject; lookups and the client's own row-returning
- * writes are reported to the row router.
+ * rule; `server` methods reject; lookups are reported to the row router.
  */
 import { describe, expect, it, vi } from 'vitest';
 
 import { createDatabaseShim } from '../../../client-web/shims/database-core.ts';
-import { withServerWrittenNotifications } from '../../../client-web/shims/notification-write-scope.ts';
 import { DB_MANIFEST } from '../../../shared/protocol/db-manifest.ts';
 
 /** The filter arrays the two tables' stores hold, which their loaders pass. */
@@ -21,8 +19,6 @@ function setup(reply: (method: string, args: unknown[]) => unknown = () => 'repl
     const router = {
         lookupStarted: vi.fn(),
         lookupSettled: vi.fn(),
-        ownWriteStarted: vi.fn(),
-        ownWriteSettled: vi.fn(),
         noteDropped: vi.fn()
     };
     const overrides = { setMaxTableSize: vi.fn() };
@@ -38,7 +34,7 @@ describe('database shim', () => {
         for (const [method] of events) {
             const result = database[method]({ userId: 'usr_a' });
             expect(result, method).toBeInstanceOf(Promise);
-            expect(await result, method).toBeUndefined();
+            expect(await result, method).toEqual(DB_MANIFEST[method].empty === 'emptyArray' ? [] : undefined);
         }
         expect(rpcCall).not.toHaveBeenCalled();
     });
@@ -62,20 +58,18 @@ describe('database shim', () => {
     it('applies the by-argument rules: drops derived entries, sends the client ones, refuses unknown ones', async () => {
         const { database, rpcCall } = setup();
         expect(await database.addFriendLogHistory({ type: 'Friend' })).toBeUndefined();
-        expect(await database.addNotificationToDatabase({ type: 'groupChange' })).toBeUndefined();
         expect(rpcCall).not.toHaveBeenCalled();
         expect(await database.addFriendLogHistory({ type: 'FriendRequest' })).toBe('reply');
-        expect(await database.addNotificationToDatabase({ type: 'invite' })).toBe('reply');
-        expect(rpcCall).toHaveBeenCalledTimes(2);
+        expect(rpcCall).toHaveBeenCalledTimes(1);
         await expect(database.addFriendLogHistory({ type: 'Invented' })).rejects.toThrow(/may not make this call/);
     });
 
-    it('answers a notification the server already wrote without sending it', async () => {
+    it('answers a notification write without sending it: the server writes notifications', async () => {
         const { database, rpcCall } = setup();
-        const pending = withServerWrittenNotifications(() => [
+        const pending = [
             database.addNotificationToDatabase({ type: 'invite' }),
             database.recordNotificationDelivery({ id: 'not_1' })
-        ]);
+        ];
         expect(await Promise.all(pending)).toEqual([undefined, undefined]);
         expect(rpcCall).not.toHaveBeenCalled();
     });
@@ -87,10 +81,10 @@ describe('database shim', () => {
         expect(rpcCall).not.toHaveBeenCalled();
     });
 
-    it('resolves the bulk game-log writer to an empty array when the server answers it empty', async () => {
-        const { database } = setup((method) => (method === 'addGamelogJoinLeaveBulk' ? [] : null));
-        expect(await database.addGamelogJoinLeaveBulk([])).toEqual([]);
-        expect(DB_MANIFEST.addGamelogJoinLeaveBulk.empty).toBe('emptyArray');
+    it('answers the bulk game-log writer with an empty array, which its caller iterates, and sends nothing', async () => {
+        const { database, rpcCall } = setup();
+        expect(await database.addGamelogJoinLeaveBulk([{ type: 'OnPlayerLeft' }])).toEqual([]);
+        expect(rpcCall).not.toHaveBeenCalled();
     });
 
     it('tells the router of a lookup and hands it the reply, or null when it fails', async () => {
@@ -120,18 +114,11 @@ describe('database shim', () => {
         expect(router.lookupSettled).not.toHaveBeenCalled();
     });
 
-    it("tells the router of the client's own row-returning write and the key it returned", async () => {
-        const row = { rowId: 7, type: 'Location' };
-        const { database, router } = setup(() => row);
-        expect(await database.addGamelogLocationToDatabase({ location: 'wrld_x:1' })).toBe(row);
-        expect(router.ownWriteStarted).toHaveBeenCalledWith('gamelog.location');
-        expect(router.ownWriteSettled).toHaveBeenCalledWith('gamelog.location', row);
-
-        const failing = setup(() => {
-            throw new Error('down');
-        });
-        await expect(failing.database.addGamelogEventToDatabase({})).rejects.toThrow('down');
-        expect(failing.router.ownWriteSettled).toHaveBeenCalledWith('gamelog.event', null);
+    it('answers a game-log write empty, so upstream adds the row the server pushes rather than its own', async () => {
+        const { database, rpcCall } = setup(() => ({ rowId: 7 }));
+        expect(await database.addGamelogLocationToDatabase({ location: 'wrld_x:1' })).toBeUndefined();
+        expect(await database.addGamelogEventToDatabase({ data: 'x' })).toBeUndefined();
+        expect(rpcCall).not.toHaveBeenCalled();
     });
 
     it('uses its overrides first, and answers no symbol property', () => {

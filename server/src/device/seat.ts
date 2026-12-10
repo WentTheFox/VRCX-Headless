@@ -5,8 +5,8 @@
  * they stay in that device's outbox and it asks again. Once no session is
  * open, waiting devices are served in the order they first asked.
  *
- * A session here is the registry's flag only: it decides who is served, and
- * sets none of upstream's game state.
+ * The seat is the registry's flag only: it decides who is served. What an
+ * open or closed session does to upstream's game state is `session.ts`'s.
  */
 import { log } from '../log.ts';
 import type { DeviceEntry, DeviceRegistry } from './registry.ts';
@@ -78,11 +78,18 @@ export class Seat {
     }
 
     /**
-     * Opens a device's session, if the seat is free; the session is stored so it
-     * survives a restart. A device that finds another holding the seat gets a
-     * place in the queue, as one refused at admission does.
+     * Opens a device's session, if the seat is free. A device that finds
+     * another holding the seat gets a place in the queue, as one refused at
+     * admission does.
+     *
+     * The caller saves the record once the session's game has opened too: saved
+     * here, a server killed before the game opened would restore the session at
+     * boot without the game ever opening, and the resent event would find it
+     * open already.
+     *
+     * @param startedAt When the game started, by the device's clock; the server's time when not given
      */
-    async open(device: DeviceEntry): Promise<boolean> {
+    async open(device: DeviceEntry, startedAt?: string): Promise<boolean> {
         const holder = this.holder();
         if (holder !== null) {
             if (holder.id !== device.id) {
@@ -92,33 +99,20 @@ export class Seat {
         }
         device.sessionOpen = true;
         device.sessionMinor = this.#sessionMinor;
-        device.sessionChangedAt = this.#now();
+        device.sessionStartedAt = startedAt ?? new Date(this.#now()).toJSON();
         this.#leaveQueue(device.id);
-        await this.#registry.save(device);
         log.info('Device session opened', { deviceId: device.id, name: device.name });
         return true;
     }
 
-    /** Closes a device's session, if it has one. */
+    /** Closes a device's session, if it has one. The caller saves the record once the game has closed, as for `open`. */
     async close(device: DeviceEntry, why: string): Promise<boolean> {
         if (!device.sessionOpen) {
             return false;
         }
         device.sessionOpen = false;
-        device.sessionChangedAt = this.#now();
-        await this.#registry.save(device);
         log.info('Device session closed', { deviceId: device.id, name: device.name, why });
         return true;
-    }
-
-    /**
-     * Closes a device's session at the server's time, as "release seat" asks.
-     *
-     * @returns Whether it held the seat
-     */
-    async release(deviceId: string): Promise<boolean> {
-        const device = this.#registry.get(deviceId);
-        return device !== undefined && (await this.close(device, 'seat released'));
     }
 
     /** Takes a forgotten device out of the queue. */

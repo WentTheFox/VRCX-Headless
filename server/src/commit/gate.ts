@@ -3,11 +3,11 @@
  * clients must see is announced on the sync channel once it is stored.
  *
  * - A method the database manifest gives a `set` and `returnsRow` publishes the row it returns as `{t: 'row', set,
- *   rows}`, whatever its class: the game-log writers are still a client's own writes, and their rows are pushed all the
- *   same, so a browser's Game Log updates live. The bulk join/leave writer publishes its array as one message, and the
- *   single writes it makes on the way publish nothing of their own. Outside a transaction, one of those writes failing
- *   publishes nothing, though the others were stored: a client reaches the bulk writer only over RPC, inside its call's
- *   own transaction, where the write is all or nothing.
+ *   rows}`: the feed rows, and the game-log rows the server writes from a desktop's log lines, so every client's Game
+ *   Log updates live. The bulk join/leave writer publishes its array as one message, and the single writes it makes on
+ *   the way publish nothing of their own. One of those writes failing publishes nothing, though the others were stored:
+ *   device ingest then tries the line again, and an insert its unique key ignores returns no row, so nothing is
+ *   published twice.
  * - A method with a `changed` set feeds the `changed` coalescer (`changed.ts`): a friend-log entry, a game-log row
  *   updated by id.
  *
@@ -67,7 +67,8 @@ function isThenable(value: unknown): value is PromiseLike<unknown> {
  * @param afterCommit The gateway's `afterCommit`; with a direct connection,
  *   whose statements are stored as they run, a function that calls at once
  * @param afterWrite Sees each gated write's result first, as the call that made it
- * @returns `stop` drops `changed` messages still waiting for their window
+ * @returns `stop` drops `changed` messages still waiting for their window; `publishChanged` announces a set changed
+ *   by a write that is not a gated method
  */
 export function installCommitGate(
     database: Record<string, Function>,
@@ -77,7 +78,7 @@ export function installCommitGate(
         afterWrite,
         changedWindowMs
     }: { afterCommit: AfterCommit; afterWrite?: AfterWrite; changedWindowMs?: number }
-): { stop(): void } {
+): { stop(): void; publishChanged(set: ChangedSet): void } {
     const changed: ChangedPublisher = createChangedPublisher(publish, { windowMs: changedWindowMs });
 
     for (const [method, entry] of Object.entries(DB_MANIFEST)) {
@@ -122,5 +123,12 @@ export function installCommitGate(
         };
     }
 
-    return { stop: () => changed.stop() };
+    return {
+        stop: () => changed.stop(),
+        /** A change the server made outside a gated method (an API world join replaced), announced once committed. */
+        publishChanged(set) {
+            const by = changedBy();
+            afterCommit(() => changed.publishChanged(set, by));
+        }
+    };
 }

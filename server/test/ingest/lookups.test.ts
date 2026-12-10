@@ -47,7 +47,7 @@ afterEach(() => {
 
 const shim = () => new WebApiShim({ cookies: new CookieStore(), userAgent: 'VRCX test' });
 const get = (path: string) => ({ url: `${origin}/api/1/${path}`, method: 'GET', headers: {} });
-const line = (replay: boolean) => ({ deviceId: 'd', stream: 's', n: 1, replay, dryRun: true });
+const line = (replay: boolean) => ({ deviceId: 'd', stream: 's', n: 1, replay });
 
 describe('lookups caused by device lines', () => {
     it('answers a replayed line’s user and profile lookups locally, without a request', async () => {

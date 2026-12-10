@@ -7,9 +7,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { trackStatement } from '../../src/db/scopes.ts';
-import { hashLine, secondOf } from '../../src/ingest/device-ingest.ts';
-import { stateEvent } from '../device/fixtures.ts';
-import { FILE, ingestWorld, line, replayed } from './fixtures.ts';
+import { createDeviceChannel } from '../../src/device/channel.ts';
+import { createDeviceIngest, hashLine, secondOf } from '../../src/ingest/device-ingest.ts';
+import { batch, stateEvent } from '../device/fixtures.ts';
+import { fakeGame, FILE, ingestWorld, line, replayed } from './fixtures.ts';
 
 let world: Awaited<ReturnType<typeof ingestWorld>> | null = null;
 
@@ -22,6 +23,8 @@ const T = '2026-12-10T10:00:00.000Z';
 const T1 = '2026-12-10T10:00:01.000Z';
 
 describe('device ingest', () => {
+    // A line is acknowledged, and the desktop drops it, only once its writes are stored. Passing proves the reply and
+    // the device record's save wait for a statement the flow did not await.
     it('acknowledges a line only once every statement it caused has settled', async () => {
         let settle: () => void;
         const statement = new Promise<void>((resolve) => {
@@ -36,15 +39,27 @@ describe('device ingest', () => {
                     void trackStatement(statement);
                 },
                 locationStore: { lastLocation: { playerList: new Map() }, setLastLocation() {} },
-                runLastLocationResetFlow: async () => {}
+                runLastLocationResetFlow: async () => {},
+                game: fakeGame({ setString: async () => {} }, async () => {}),
+                gameLogDisabled: () => false,
+                handleGameLogNotification: () => {},
+                currentUserId: () => '',
+                notificationsReady: () => true,
+                saveMemory: () => () => {}
             })
         });
         const reply = world.send([line(T, 'event', 'x')]).then((result) => {
             acked = true;
             return result;
         });
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        // Several round trips through the writer behind the line: the device record's save, had it not waited for the
+        // statement, would have been stored by the end of them.
+        for (let i = 0; i < 5; i++) {
+            // oxlint-disable-next-line eslint/no-await-in-loop -- each waits for the writer's queue before it
+            await world.handle.sql.Execute('SELECT 1');
+        }
         expect(acked).toBe(false);
+        expect(await world.handle.sql.Execute('SELECT last_n FROM device')).toEqual([[0]]);
         settle();
         expect((await reply).body).toEqual({ acked: 1 });
     });
@@ -84,6 +99,51 @@ describe('device ingest', () => {
         expect(world.calls).toHaveLength(3);
     });
 
+    // A replay of identical lines interrupted by a restart: the copies the replay matched before it still count, so
+    // the third copy, which the server has not seen, is stored. Passing proves the matching survives a restart.
+    it('stores the new copy of a line when the server restarts in the middle of a replay of its copies', async () => {
+        world = await ingestWorld();
+        await world.send([line(T, 'event', 'same'), line(T, 'event', 'same')]);
+        const replay = { ...world.device, stream: 'stream-2' };
+        await world.channel.hello(replay);
+        const copy = (n: number) => batch(replay, n, [{ ...replayed(T, 'event', 'same'), n }]);
+        expect((await world.channel.events(copy(1))).body).toEqual({ acked: 1 });
+
+        // The server restarts; the device goes on with the same stream.
+        const channel = createDeviceChannel(() => world.handle.sql, {
+            sink: (sessions) => createDeviceIngest({ sessions, sql: () => world.handle.sql, upstream: world.upstream })
+        });
+        expect((await channel.hello(replay)).body).toMatchObject({ lastN: 1 });
+        expect((await channel.events(copy(2))).body).toEqual({ acked: 2 });
+        expect(world.calls).toHaveLength(2);
+        expect((await channel.events(copy(3))).body).toEqual({ acked: 3 });
+        expect(world.calls).toHaveLength(3);
+    });
+
+    // A desktop replays from the cursor after each hello, on the same stream when it only reconciles a gap, and ends
+    // each replay with its `initial` state event. Passing proves a second replay of the cursor's second, with a
+    // server restart before it, matches its lines afresh: both are dropped, rather than counted against the first
+    // replay's matches and run again, which would store the world join and the player's join a second time.
+    it('matches a later replay of the cursor second afresh, on the same stream and after a restart', async () => {
+        world = await ingestWorld();
+        const lines = [line(T, 'location', 'wrld_a:1', 'World A'), line(T, 'player-joined', 'Player 1', 'usr_1')];
+        const again = lines.map((event) => ({ ...event, replay: true }));
+        await world.send(lines);
+        const { n: _n, ...foundStopped } = { ...stateEvent(0, false, T1), initial: true };
+        await world.send([...again, foundStopped]);
+        expect(world.calls).toHaveLength(2);
+        const leftRows = () =>
+            world.handle.sql.Execute(
+                "SELECT created_at, display_name FROM gamelog_join_leave WHERE type = 'OnPlayerLeft'"
+            );
+        // The game found stopped ended the play at its last line: Player 1's one "left" row.
+        expect(await leftRows()).toEqual([[T, 'Player 1']]);
+        await world.restart();
+        await world.send(again);
+        expect(world.calls).toHaveLength(2);
+        expect(await leftRows()).toEqual([[T, 'Player 1']]);
+    });
+
     it('moves n but not the cursor for a state event', async () => {
         world = await ingestWorld();
         await world.send([line(T, 'event', 'a')]);
@@ -109,16 +169,60 @@ describe('device ingest', () => {
         expect(world.channel.registry.get(world.device.deviceId).cursorSecond).toBe(T1);
     });
 
-    it('reads device-only types without passing them on, and notifications without processing them', async () => {
+    it('reads device-only types without passing them on, and hands notifications to the notification source', async () => {
         world = await ingestWorld();
         const reply = await world.send([
             line(T, 'avatar-change', 'Player', 'Avatar'),
             line(T, 'vrc-quit'),
-            line(T, 'notification', '{}'),
-            { kind: 'notification-log', item: [FILE, T, 'notification', '{}'] } as any
+            line(T, 'notification', '{"id":"not_line"}'),
+            { kind: 'notification-log', item: [FILE, T1, 'notification', '{"id":"not_backfill"}'] } as any
         ]);
         expect(reply.body).toEqual({ acked: 4 });
         expect(world.calls).toEqual([]);
+        expect(world.notifications).toEqual([
+            { dt: T, json: '{"id":"not_line"}' },
+            { dt: T1, json: '{"id":"not_backfill"}' }
+        ]);
+        // Both were stored before they were acknowledged; only the line moved the cursor.
+        expect(await world.rows('notification_delivery')).toBe(2);
+        expect(world.channel.registry.get(world.device.deviceId).cursorSecond).toBe(T);
+    });
+
+    it('keeps a notification, and what follows it, waiting until the server has signed in', async () => {
+        world = await ingestWorld();
+        // The events from the notification on, numbered from 2, as the device sends them again.
+        const waiting = () =>
+            batch(world.device, 2, [
+                { ...line(T, 'notification', '{"id":"not_line"}'), n: 2 },
+                { ...line(T1, 'event', 'after'), n: 3 },
+                { kind: 'notification-log', n: 4, item: [FILE, T1, 'notification', '{"id":"not_backfill"}'] }
+            ]);
+        world.settings.signedIn = false;
+        const before = await world.send([
+            line(T, 'event', 'before'),
+            line(T, 'notification', '{"id":"not_line"}'),
+            line(T1, 'event', 'after')
+        ]);
+        expect(before.body).toEqual({ acked: 1, wait: true });
+        const backfill = await world.channel.events(waiting());
+        expect(backfill.body).toEqual({ acked: 1, wait: true });
+        expect(world.notifications).toEqual([]);
+
+        world.settings.signedIn = true;
+        const after = await world.channel.events(waiting());
+        expect(after.body).toEqual({ acked: 4 });
+        expect(world.notifications.map((entry) => entry.json)).toEqual(['{"id":"not_line"}', '{"id":"not_backfill"}']);
+        expect(await world.rows('gamelog_event')).toBe(2);
+    });
+
+    it('hands no notification line on with the game log disabled, but still a backfilled one', async () => {
+        world = await ingestWorld();
+        world.settings.gameLogDisabled = true;
+        await world.send([
+            line(T, 'notification', '{"id":"not_line"}'),
+            { kind: 'notification-log', item: [FILE, T1, 'notification', '{"id":"not_backfill"}'] } as any
+        ]);
+        expect(world.notifications.map((entry) => entry.json)).toEqual(['{"id":"not_backfill"}']);
     });
 
     it('carries the location from line to line in the device context, apart from the shared one', async () => {
@@ -148,7 +252,6 @@ describe('device ingest', () => {
         await world.send(events.slice(0, 1000));
         const reply = await world.send([...events.slice(1000), line(T1, 'event', 'next')]);
         expect(reply.body).toEqual({ acked: 1002 });
-        expect(world.ingest.deadLetters.overflow).toBe(1);
         expect(world.calls.filter((call) => call.type === 'event')).toHaveLength(1001);
         expect(world.channel.registry.get(world.device.deviceId).cursorSecond).toBe(T1);
         const health = await world.channel.health();
@@ -159,9 +262,8 @@ describe('device ingest', () => {
 });
 
 describe('secondOf', () => {
-    it('reads LogWatcher times and zone-less fixture times as UTC seconds', () => {
+    it('reads LogWatcher times as UTC seconds', () => {
         expect(secondOf('2026-02-21T14:30:12.345Z')).toBe('2026-02-21T14:30:12.000Z');
-        expect(secondOf('2026-02-21T14:30:12')).toBe('2026-02-21T14:30:12.000Z');
         expect(secondOf('not a time')).toBeNull();
         expect(secondOf('')).toBeNull();
     });

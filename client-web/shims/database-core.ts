@@ -9,13 +9,11 @@
  *   on it. By-argument methods apply the manifest's rule, which the server applies again.
  * - `server` methods (migrations, raw transactions) reject: the server has run them before any client connects.
  *
- * The row router hears of every table lookup and of this client's own
- * row-returning writes (the game-log writers), so it can hold the pushes
- * that race their replies.
+ * The row router hears of every table lookup, so it can hold the pushes that
+ * race their replies.
  */
 import { LOOKUP_GROUPS, type RowGroup, type RowRouter } from '../../shared/link/row-router.ts';
 import { classifyDbCall, dbManifestEntry, emptyDbValue } from '../../shared/protocol/db-manifest.ts';
-import { isServerWrittenNotificationCall } from './notification-write-scope.ts';
 
 /**
  * The filter argument of a lookup: the table loaders pass their store's own
@@ -32,10 +30,7 @@ export type IsTableFilter = (group: RowGroup, filter: unknown) => boolean;
 
 export type DbRpcCall = (target: 'db', method: string, args: unknown[]) => Promise<any>;
 
-export type ShimRouter = Pick<
-    RowRouter,
-    'lookupStarted' | 'lookupSettled' | 'ownWriteStarted' | 'ownWriteSettled' | 'noteDropped'
->;
+export type ShimRouter = Pick<RowRouter, 'lookupStarted' | 'lookupSettled' | 'noteDropped'>;
 
 export function createDatabaseShim<T extends object>({
     rpcCall,
@@ -83,9 +78,6 @@ export function createDatabaseShim<T extends object>({
                 return () => Promise.reject(new Error(`database.${name} is run by the server only`));
             case 'byArgument':
                 return (...args: unknown[]) => {
-                    if (isServerWrittenNotificationCall(name)) {
-                        return Promise.resolve(emptyDbValue(name));
-                    }
                     const decision = classifyDbCall(name, args);
                     if (decision === 'drop') {
                         return Promise.resolve(emptyDbValue(name));
@@ -98,25 +90,7 @@ export function createDatabaseShim<T extends object>({
             default:
                 break;
         }
-        if (entry?.set && entry.returnsRow) {
-            const set = entry.set;
-            return (...args: unknown[]) => {
-                router.ownWriteStarted(set);
-                return rpcCall('db', name, args).then(
-                    (result) => {
-                        router.ownWriteSettled(set, result);
-                        return result;
-                    },
-                    (err) => {
-                        router.ownWriteSettled(set, null);
-                        throw err;
-                    }
-                );
-            };
-        }
-        return (...args: unknown[]) =>
-            // Checked at call time: the server has written it when an observed notification is applied.
-            isServerWrittenNotificationCall(name) ? Promise.resolve(undefined) : rpcCall('db', name, args);
+        return (...args: unknown[]) => rpcCall('db', name, args);
     }
 
     return new Proxy(overrides, {

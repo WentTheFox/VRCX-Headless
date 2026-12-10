@@ -34,6 +34,7 @@ const SAVED_CREDENTIALS_KEY = normalizeConfigKey('savedCredentials');
 export const PUBLISHED_SERVER_KEYS: readonly string[] = [
     'isGameNoVR',
     'VRCX_lastGameSessionMs',
+    'VRCX_lastGameOfflineAt',
     'VRCX_friendNumber_*',
     'VRCX_lastStoreTime_*',
     'VRCX_failedFreeListingIds_*',

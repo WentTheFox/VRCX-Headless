@@ -100,22 +100,6 @@ describe('row router', () => {
         expect(actions.addFeedEntry).toHaveBeenCalledTimes(1);
     });
 
-    it('own-write race: holds the push of the row the client is writing, then skips it', async () => {
-        const { actions, router } = setup();
-        router.ownWriteStarted('gamelog.location');
-        router.applyRow({ set: 'gamelog.location', rows: [{ rowId: 9, type: 'Location' }] });
-        router.ownWriteSettled('gamelog.location', { rowId: 9, type: 'Location' });
-        await vi.advanceTimersByTimeAsync(0);
-        expect(actions.addGameLog).not.toHaveBeenCalled();
-        // The bulk writer returns an array.
-        router.ownWriteStarted('gamelog.joinLeave');
-        router.applyRow({ set: 'gamelog.joinLeave', rows: [{ rowId: 1 }, { rowId: 2 }, { rowId: 3 }] });
-        router.ownWriteSettled('gamelog.joinLeave', [{ rowId: 1 }, { rowId: 2 }]);
-        await vi.advanceTimersByTimeAsync(0);
-        expect(actions.addGameLog).toHaveBeenCalledTimes(1);
-        expect(actions.addGameLog).toHaveBeenCalledWith({ rowId: 3 });
-    });
-
     it('a burst of more than 200 rows for one table within a second is dropped, and the table reloaded once', async () => {
         const { actions, router } = setup();
         for (let id = 1; id <= ROW_ROUTER_LIMITS.burstRows + 50; id++) {

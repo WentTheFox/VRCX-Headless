@@ -29,32 +29,6 @@ export type RpcTarget =
     | 'request'
     | 'tempAutoAccept';
 
-/**
- * How a scripted step reports that it needs a feature the server has not
- * built yet, rather than a failure of what is built.
- */
-export class NotBuiltYet extends Error {
-    constructor(what: string) {
-        super(`Not built yet: ${what}`);
-        this.name = 'NotBuiltYet';
-    }
-}
-
-/**
- * Sync message types the server has no publisher for yet. A wait for one
- * that times out is a feature not built; take a type out when the server
- * starts sending it.
- */
-export const UNSENT_SYNC_TYPES = new Set(['row', 'changed', 'notification', 'notice']);
-
-/**
- * Observations the server does not publish yet, each with how to recognise
- * one. A wait for one of these that times out with none of its kind received
- * is a feature not built. Empty: the server publishes every kind it observes,
- * and tags its own catch-up.
- */
-export const UNSENT_OBSERVATIONS = new Map<string, (message: SyncMessage) => boolean>();
-
 /** The sync channel's protocol number a scripted client asks for. */
 export const SYNC_PROTOCOL = PROTOCOL;
 
@@ -74,7 +48,7 @@ export type SyncStream = {
         predicate?: (message: SyncMessage) => boolean,
         timeoutMs?: number
     ) => Promise<SyncMessage>;
-    /** Waits for an `observed` message; `what` names it in {@link UNSENT_OBSERVATIONS}. */
+    /** Waits for an `observed` message; `what` names it in the error when none comes. */
     waitForObserved: (
         what: string,
         predicate: (message: SyncMessage) => boolean,
@@ -351,29 +325,17 @@ export async function connect(
                 closed,
                 async waitForMessage(t, predicate = () => true, timeoutMs = 10_000) {
                     let found: SyncMessage | undefined;
-                    try {
-                        await waitFor(() => {
-                            found = messages.find((message) => message?.t === t && predicate(message));
-                            return found !== undefined;
-                        }, timeoutMs);
-                    } catch (err) {
-                        if (UNSENT_SYNC_TYPES.has(t)) {
-                            throw new NotBuiltYet(`the server does not send \`${t}\` messages`);
-                        }
-                        throw err;
-                    }
+                    await waitFor(() => {
+                        found = messages.find((message) => message?.t === t && predicate(message));
+                        return found !== undefined;
+                    }, timeoutMs);
                     return found;
                 },
                 async waitForObserved(what, predicate, timeoutMs = 10_000) {
                     try {
                         return await handle.waitForMessage('observed', predicate, timeoutMs);
                     } catch (err) {
-                        // Only when none of the kind came at all: one that came but did not match is a real failure.
-                        const ofKind = UNSENT_OBSERVATIONS.get(what);
-                        if (ofKind && !messages.some((message) => message?.t === 'observed' && ofKind(message))) {
-                            throw new NotBuiltYet(`the server does not publish \`${what}\` observations`);
-                        }
-                        throw err;
+                        throw new Error(`No \`${what}\` observation came`, { cause: err });
                     }
                 },
                 close: () =>

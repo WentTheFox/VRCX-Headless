@@ -47,6 +47,9 @@ Everything here is on top of upstream VRCX, which keeps working as before. This 
 - **Seen-avatars index** (`seen_avatars`), shown on a user's Avatars tab ahead of the external avatar database.
 - **avtrDB lookups** done server-side with a compliant User-Agent (`AVTRDB_CONTACT`), with readable errors when the provider blocks a request.
 - **Game log as a second notification source**, so notifications still arrive when the VRChat pipeline is down.
+- **Game-log data survives a server or client restart**: the server stores the game log from the desktop's VRChat log, and the desktop keeps what the server has not stored yet and re-reads VRChat's log after any gap, so each line is stored once, whichever side restarted.
+- **Live Game Log in the browser**: every row the server stores appears at once in the Game Log of every connected client.
+- **Auto Change Status works with the headless server**: the desktop reports when the game runs, so the server follows your current instance and can change your status as it empties and fills.
 - **Automatic VRChat settings backup**, taken by the desktop that has VRChat's settings, stored on the server and shared.
 - **Automatic database safety backups**: before `serve` opens `VRCX.sqlite3` and runs migrations, it writes a gzip-compressed copy to `backups/` next to the database and keeps the newest few (`VRCX_DB_BACKUPS`, default 5, `0` disables). The HTTP listener comes up first and holds requests until the database is ready, so a restart does not refuse connections during the copy.
 - **Fork update checker**: Settings shows the upstream VRCX version the fork is based on, and the server operator can set the repository to update from (`VRCX_UPDATE_REPO`).
@@ -66,7 +69,7 @@ Everything here is on top of upstream VRCX, which keeps working as before. This 
 
 ### UI and behaviour changes
 
-- **Current Instance view** (Tools, optionally added to the sidebar): everyone in your current instance, shown on any connected device. People who leave stay listed, faded, after everyone still there, with the time they spent in the instance. After the game closes it keeps showing the last instance you were in, with every timer frozen.
+- **Current Instance view** (Tools, optionally added to the sidebar): everyone in your current instance, shown on any connected device. The server keeps it from your desktop's game log, so it stays right with the desktop app closed. People who leave stay listed, faded, after everyone still there, with the time they spent in the instance. After the game closes it keeps showing the last instance you were in, with every timer frozen.
 - Headless server status indicator in the status bar, with a server switcher, a **Log out** that keeps the server saved so you can sign in to it again, a **Sign in** entry for a server you logged out of, and which desktop's game the server follows, with a **Release seat** button in the desktop app.
 - Option to show a friend's status instead of "Private" in the sidebar.
 - DeepL as a third bio translation provider.

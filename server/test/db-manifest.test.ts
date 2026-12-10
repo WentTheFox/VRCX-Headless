@@ -161,10 +161,47 @@ describe('rows', () => {
         ).toEqual(['addGamelogJoinLeaveBulk']);
     });
 
-    it('gives every event entry that returns a row a set', () => {
+    it('gives every event entry that returns a row a set: the five feed writers and the eight game-log writers', () => {
         const events = Object.entries(DB_MANIFEST).filter(([, entry]) => entry.class === 'event' && entry.returnsRow);
-        expect(events.length).toBe(5);
+        expect(events.length).toBe(13);
         expect(events.filter(([, entry]) => !entry.set)).toEqual([]);
+    });
+});
+
+describe('the writes a line of the game log reaches', () => {
+    // Every row the server now writes from a desktop's device channel: a client may not write them.
+    const LINE_WRITERS = [
+        'addGamelogLocationToDatabase',
+        'addGamelogJoinLeaveToDatabase',
+        'addGamelogJoinLeaveBulk',
+        'addGamelogPortalSpawnToDatabase',
+        'addGamelogVideoPlayToDatabase',
+        'addGamelogResourceLoadToDatabase',
+        'addGamelogEventToDatabase',
+        'addGamelogExternalToDatabase',
+        'updateGamelogLocationTimeToDatabase',
+        'updateGamelogVideoPlayName',
+        'addAvatarTimeSpent',
+        'recordNotificationDelivery',
+        'addNotificationToDatabase'
+    ];
+
+    it.each(LINE_WRITERS)('classes %s as event, refused from a client', (method) => {
+        expect(DB_MANIFEST[method].class).toBe('event');
+        expect(classifyDbCall(method, [{ type: 'invite' }])).toBe('refuse');
+        expect(DB_CLIENT_METHODS).not.toContain(method);
+    });
+
+    it('forwards only the crash-relaunch writer as a line of the device channel', () => {
+        expect(
+            Object.entries(DB_MANIFEST)
+                .filter(([, entry]) => entry.forwardAsLine)
+                .map(([method]) => method)
+        ).toEqual(['addGamelogEventToDatabase']);
+    });
+
+    it('keeps the bulk join/leave writer answering an empty list', () => {
+        expect(DB_MANIFEST.addGamelogJoinLeaveBulk.empty).toBe('emptyArray');
     });
 });
 
@@ -184,11 +221,6 @@ describe('classifyDbCall', () => {
         }
     );
 
-    it('drops a client groupChange notification, and writes any other', () => {
-        expect(classifyDbCall('addNotificationToDatabase', [{ type: 'groupChange' }])).toBe('drop');
-        expect(classifyDbCall('addNotificationToDatabase', [{ type: 'invite' }])).toBe('call');
-    });
-
     it('refuses event and server calls and unknown names, and runs the rest', () => {
         expect(classifyDbCall('setUserProfile', [{}])).toBe('refuse');
         expect(classifyDbCall('addGPSToDatabase', [{}])).toBe('refuse');
@@ -205,7 +237,7 @@ describe('classifyDbCall', () => {
         expect(DB_CLIENT_METHODS).not.toContain('addGPSToDatabase');
         expect(DB_CLIENT_METHODS).not.toContain('begin');
         expect(DB_CLIENT_METHODS).toContain('addFriendLogHistory');
-        expect(DB_CLIENT_METHODS).toContain('addGamelogLocationToDatabase');
+        expect(DB_CLIENT_METHODS).not.toContain('addGamelogLocationToDatabase');
     });
 });
 
@@ -219,7 +251,7 @@ describe('the gateway wraps user writes from the manifest', () => {
         }
         expect(isWrappedUserWrite('addFriendToLocalFavorites')).toBe(true);
         expect(isWrappedUserWrite('initUserTables')).toBe(true);
-        expect(isWrappedUserWrite('addGamelogLocationToDatabase')).toBe(true);
+        expect(isWrappedUserWrite('addGamelogLocationToDatabase')).toBe(false);
         expect(isWrappedUserWrite('getFriendLogCurrent')).toBe(false);
         expect(isWrappedUserWrite('notAMethod')).toBe(false);
     });

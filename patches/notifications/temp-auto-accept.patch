@@ -22,7 +22,7 @@ Patch-Name: temp-auto-accept
  6 files changed, 50 insertions(+), 4 deletions(-)
 
 diff --git a/src-electron/main.js b/src-electron/main.js
-index 4b602d3d06dbe0255603937bbed686cdc41e21f8..95bbf00a831c65dbddfdd01c82d404c46d47329d 100644
+index e8fedf1c4586a4afbd253f8dbe353b0b32ae2f3c..3353ccdb4b36bff65350160ed65db36874f53b91 100644
 --- a/src-electron/main.js
 +++ b/src-electron/main.js
 @@ -16,6 +16,7 @@ const { spawn, spawnSync } = require('child_process');
@@ -33,7 +33,7 @@ index 4b602d3d06dbe0255603937bbed686cdc41e21f8..95bbf00a831c65dbddfdd01c82d404c4
  const { verifyWithCustomCa } = require('./customCaTrust');
  const { assertUpdateDownloadAllowed } = require('./updateDownloadGuard');
  const { scheduleForceExitFallback } = require('./forceExitFallback');
-@@ -429,6 +430,16 @@ ipcMain.handle('app:updateVr', (_event, active, hmdOverlay, wristOverlay, _menuB
+@@ -428,6 +429,16 @@ ipcMain.handle('app:updateVr', (_event, active, hmdOverlay, wristOverlay, _menuB
      }
  });
  
@@ -50,7 +50,7 @@ index 4b602d3d06dbe0255603937bbed686cdc41e21f8..95bbf00a831c65dbddfdd01c82d404c4
  ipcMain.handle('app:getArch', () => {
      return process.arch.toString();
  });
-@@ -607,6 +618,8 @@ function createWindow() {
+@@ -606,6 +617,8 @@ function createWindow() {
      // Pinning it here, rather than editing that upstream file, keeps this
      // purely a fork-side concern.
      mainWindow.on('page-title-updated', (titleEvent) => titleEvent.preventDefault());
@@ -58,7 +58,7 @@ index 4b602d3d06dbe0255603937bbed686cdc41e21f8..95bbf00a831c65dbddfdd01c82d404c4
 +    mainWindow.on('session-end', () => tempAutoAcceptStore.clear());
      applyWindowState();
  
-     // Phase 5: gate on an already-connected, still-valid server session
+     // Fork: gate on an already-connected, still-valid server session
 diff --git a/src-electron/preload.js b/src-electron/preload.js
 index 80a6c317e195d50769cb359c2857fef980a502f3..644e282fd995a64dc42465f33c491f49359bd99b 100644
 --- a/src-electron/preload.js

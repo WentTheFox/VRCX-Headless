@@ -2,7 +2,8 @@
  * The server is killed while a client's request runs, then restarted on the
  * same database, and the client repeats the request with the same id.
  *
- * - A user write the gateway wraps is stored once, whether the kill came before or after it committed.
+ * - A user write the gateway wraps is stored once, whether the kill came before or after it committed: an additive one,
+ *   so a second run would show as a second row.
  * - A change sent to VRChat is never sent again: the repeat is told the outcome is unknown.
  */
 import { randomUUID } from 'node:crypto';
@@ -21,9 +22,8 @@ import {
     type ServerUnderTest,
     type Template
 } from '../harness/index.ts';
-import { seedAvatarHistory } from './setup.ts';
-
-const AVATAR = 'avtr_00000000-0000-4000-8000-000000000020';
+const FRIEND = 'usr_00000000-0000-4000-8000-000000000020';
+const entry = (at: string) => ({ created_at: at, type: 'Friend', userId: FRIEND, displayName: 'Player 020' });
 
 let fake: FakeVRChat;
 let template: Template;
@@ -55,7 +55,7 @@ async function signedInClient(server: ServerUnderTest): Promise<ScriptedClient> 
     const client = await connect(server);
     await waitFor(async () => {
         try {
-            await client.rpc('db', 'getAvatarTimeSpent', [AVATAR]);
+            await client.rpc('db', 'getFriendLogHistoryForUserId', [FRIEND]);
             return true;
         } catch {
             return false;
@@ -64,40 +64,42 @@ async function signedInClient(server: ServerUnderTest): Promise<ScriptedClient> 
     return client;
 }
 
-async function timeSpent(client: ScriptedClient): Promise<number> {
-    return Number((await client.rpc('db', 'getAvatarTimeSpent', [AVATAR])).timeSpent);
+/** The friend-log rows for the one friend: the write inserts a row each time it runs. */
+async function rows(client: ScriptedClient): Promise<number> {
+    return (await client.rpc('db', 'getFriendLogHistoryForUserId', [FRIEND])).length;
 }
 
 test('the server is killed during a wrapped write, and the client repeats it', async () => {
     let server = await start();
     let client = await signedInClient(server);
-    seedAvatarHistory(server, fake, AVATAR);
-    expect(await timeSpent(client)).toBe(0);
+    expect(await rows(client)).toBe(0);
 
     // Killed as soon as the request is written: before or after it commits.
     const during = randomUUID();
-    await client.rpcAttempt('db', 'addAvatarTimeSpent', [AVATAR, 1000], during, { dropReply: true });
+    const first = [[entry('2026-12-10T10:00:00.000Z')]];
+    await client.rpcAttempt('db', 'addFriendLogHistoryArray', first, during, { dropReply: true });
     await server.kill();
     server = await start(server);
     client = await signedInClient(server);
-    const afterKill = await client.rpcAttempt('db', 'addAvatarTimeSpent', [AVATAR, 1000], during);
+    const afterKill = await client.rpcAttempt('db', 'addFriendLogHistoryArray', first, during);
     expect(afterKill).toEqual({ status: 200, body: { ok: true, result: null } });
-    expect(await timeSpent(client)).toBe(1000);
+    expect(await rows(client)).toBe(1);
 
     // Killed once it has committed and its reply was lost: the repeat is answered from the record.
     const committed = randomUUID();
-    expect(await client.rpcAttempt('db', 'addAvatarTimeSpent', [AVATAR, 500], committed)).toEqual({
+    const second = [[entry('2026-12-10T10:01:00.000Z')]];
+    expect(await client.rpcAttempt('db', 'addFriendLogHistoryArray', second, committed)).toEqual({
         status: 200,
         body: { ok: true, result: null }
     });
     await server.kill();
     server = await start(server);
     client = await signedInClient(server);
-    expect(await client.rpcAttempt('db', 'addAvatarTimeSpent', [AVATAR, 500], committed)).toEqual({
+    expect(await client.rpcAttempt('db', 'addFriendLogHistoryArray', second, committed)).toEqual({
         status: 200,
         body: { ok: true, result: null }
     });
-    expect(await timeSpent(client)).toBe(1500);
+    expect(await rows(client)).toBe(2);
     await client.close();
 });
 

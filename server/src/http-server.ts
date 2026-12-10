@@ -20,7 +20,6 @@ import path from 'node:path';
 
 import { WebSocketServer } from 'ws';
 
-import { desktopAgent } from './agent.ts';
 import { API_KEYS_PAGE } from './api-keys-page.ts';
 import { createApiKey, listApiKeys, revokeApiKey, SCOPES } from './api-keys.ts';
 import { ImportError, receiveImport } from './db/import.ts';
@@ -34,7 +33,6 @@ import {
     onSessionRevoked,
     readBearerToken,
     refreshSession,
-    readSessionClaims,
     readSessionToken,
     SESSION_COOKIE_NAME,
     SESSION_TTL_MS,
@@ -55,7 +53,7 @@ import { handlePublicApi } from './public-api.ts';
 import { normalizeClientId } from './config-sync.ts';
 import { rpcReplacer } from '../../shared/protocol/codec.ts';
 import { Gateway } from './db/gateway.ts';
-import { createDeviceChannel, type DeviceChannel } from './device/channel.ts';
+import type { DeviceChannel } from './device/channel.ts';
 import { handleDeviceRoute, isDeviceRoute } from './device/routes.ts';
 import { collectHealth, EventLoopDelay, healthLogFields } from './http/health.ts';
 import { RpcReliability } from './http/rpc-reliability.ts';
@@ -344,7 +342,7 @@ function expiredSessionCookieHeader(secure: boolean): string {
  * cookie-only `/api/web/*` mirrors below.
  *
  * @param includeToken Whether the raw token also rides in the
- *   JSON body. `true` for the desktop agent — not same-origin, so it can't
+ *   JSON body. `true` for the desktop client — not same-origin, so it can't
  *   rely on the cookie at all and needs the raw value to send back as
  *   `Authorization: Bearer <token>`. `false` for the browser's `/api/web/*`
  *   routes: the whole point of those is that the token _never_ reaches
@@ -563,7 +561,7 @@ export interface HttpServerOptions {
     serverVersion?: string;
     /** Whether the server is signed in to VRChat, for `/api/health`. */
     signedIn?: () => boolean;
-    /** The desktops' channel (`/api/device/*`); made over this database when not given. */
+    /** The desktops' channel (`/api/device/*`); without it the device routes answer 404. */
     deviceChannel?: DeviceChannel;
     oidc?: any;
     [key: string]: any;
@@ -610,8 +608,7 @@ export async function createHttpServer(
     const reliability = new RpcReliability(handle);
     const eventLoop = new EventLoopDelay();
     eventLoop.start();
-    const deviceChannel =
-        options.deviceChannel ?? createDeviceChannel(() => handle.sql, { sessionMinor: options.serverVersion ?? null });
+    const deviceChannel = options.deviceChannel ?? null;
     const health = () =>
         collectHealth({
             loop: eventLoop,
@@ -621,7 +618,7 @@ export async function createHttpServer(
             signedIn: options.signedIn,
             configRepository: handle.configRepository,
             serverVersion: options.serverVersion ?? '0.0',
-            devices: () => deviceChannel.health()
+            devices: deviceChannel === null ? undefined : () => deviceChannel.health()
         });
     const requestOptions = {
         ...options,
@@ -688,9 +685,10 @@ export async function createHttpServer(
             sendJson(res, 503, { ok: false, code: 'notStarted', error: 'The server is starting or stopping' });
             return;
         }
-        // A desktop's events are not processed before the stores are restored; it retries, as for any failure.
+        // A desktop's events are not processed before the stores are restored, nor before the instance of a session
+        // left open is rebuilt; it retries, as for any failure.
         if (
-            (gateState !== 'ready' || shuttingDown) &&
+            (gateState !== 'ready' || shuttingDown || deviceChannel?.held()) &&
             isDeviceRoute(new URL(req.url ?? '/', 'http://localhost').pathname)
         ) {
             sendJson(res, 503, { ok: false, error: 'The server is starting or stopping' }, { 'Retry-After': '5' });
@@ -720,7 +718,6 @@ export async function createHttpServer(
     server.requestTimeout = IMPORT_REQUEST_TIMEOUT_MS;
     server.on('close', () => eventLoop.stop());
 
-    const wss = new WebSocketServer({ noServer: true });
     // Sync clients only receive; nothing they may send (pongs, a close) comes near this, so a larger frame is an error.
     const syncWss = new WebSocketServer({ noServer: true, maxPayload: SYNC_MAX_PAYLOAD_BYTES });
 
@@ -771,56 +768,15 @@ export async function createHttpServer(
             });
             return;
         }
-        // `/api/stream` was the clients' relay before `/api/sync`; like any other path, it is not upgraded.
-        if (url.pathname !== '/api/agent') {
-            socket.destroy();
-            return;
-        }
-        const refused = refuseCookieRequest(req, originContext(req));
-        if (refused) {
-            log.warn('Cross-origin socket refused', { path: url.pathname, reason: refused });
-            socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
-            socket.destroy();
-            return;
-        }
-        // The desktop agent (phase 5) isn't same-origin, so it authenticates
-        // with `Authorization: Bearer <token>` instead of the cookie the
-        // browser client relies on — readSessionToken accepts either.
-        const claims = await readSessionClaims(handle, readSessionToken(req));
-        if (!claims) {
-            socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
-            socket.destroy();
-            return;
-        }
-        wss.handleUpgrade(req, socket, head, (ws) => {
-            // The session this socket lives and dies with; see the listeners below.
-            ws.sessionJti = claims.jti;
-            ws.sessionExp = claims.exp;
-            desktopAgent.attach(ws);
-        });
+        // The stream relay and the agent channel were sockets of earlier releases; like any other path, not upgraded.
+        socket.destroy();
     }
 
-    /**
-     * Closes every upgraded socket (sync clients and the desktop agent).
-     * `server.close()` never ends these: Node detaches an upgraded socket from
-     * the HTTP server, so `closeAllConnections()` can't reach them either.
-     *
-     * @param [force] Terminate instead of sending a close frame
-     */
-    /** Closes the sockets of a session that has ended, so they stop receiving its data. */
-    const closeSessionSockets = (matches: (client: import('ws').WebSocket) => boolean) => {
-        for (const client of wss.clients) {
-            if (matches(client)) {
-                client.close(SESSION_ENDED_CLOSE_CODE, 'Session ended');
-            }
-        }
-    };
     const stopRevokedListener = onSessionRevoked((jti) => {
-        closeSessionSockets((client) => client.sessionJti === jti);
         options.syncHub?.closeWhere((session) => jtiOf(session) === jti, SESSION_ENDED_CLOSE_CODE, 'Session ended');
     });
     const stopReplacedListener = onSessionReplaced((oldJti, next) => {
-        for (const client of [...wss.clients, ...syncWss.clients]) {
+        for (const client of syncWss.clients) {
             if (client.sessionJti === oldJti) {
                 client.sessionJti = next.jti;
                 client.sessionExp = next.exp;
@@ -831,7 +787,6 @@ export async function createHttpServer(
     // setTimeout's range.
     const expirySweep = setInterval(() => {
         const now = Date.now();
-        closeSessionSockets((client) => typeof client.sessionExp === 'number' && client.sessionExp <= now);
         options.syncHub?.closeWhere(
             (session) => {
                 const exp = (session.socket as any).sessionExp;
@@ -843,6 +798,13 @@ export async function createHttpServer(
     }, SESSION_EXPIRY_SWEEP_MS);
     expirySweep.unref();
 
+    /**
+     * Closes every sync socket. `server.close()` never ends these: Node
+     * detaches an upgraded socket from the HTTP server, so
+     * `closeAllConnections()` can't reach them either.
+     *
+     * @param [force] Terminate instead of sending a close frame
+     */
     const closeSockets = (force: boolean = false) => {
         clearInterval(expirySweep);
         stopRevokedListener();
@@ -854,14 +816,6 @@ export async function createHttpServer(
         } else {
             // A sync client reconnects with back-off and resumes or rebuilds; 4003 says why it was closed.
             options.syncHub?.closeAll(CLOSE_CODES.shuttingDown, 'Server shutting down');
-        }
-        for (const client of wss.clients) {
-            if (force) {
-                client.terminate();
-            } else {
-                // 1012 (Service Restart): the desktop agent reconnects.
-                client.close(1012, 'Server restarting');
-            }
         }
     };
 
@@ -1010,7 +964,7 @@ async function handleRequest(
     // Cookie-only mirror of /api/login, for the browser client
     // (client-web/bootstrap.ts) — identical check, but the response never
     // carries the raw token (see sendNewSession's own doc comment). The
-    // desktop agent keeps using the bearer route above; it isn't
+    // desktop client keeps using the bearer route above; it isn't
     // same-origin, so an HttpOnly cookie wouldn't help it anyway.
     if (req.method === 'POST' && url.pathname === '/api/web/login') {
         const body = await readJsonBody(req);
@@ -1165,7 +1119,7 @@ async function handleRequest(
             channel: options.deviceChannel,
             readBody: () => readJsonBody(req)
         });
-        sendJson(res, reply.status, reply.body, reply.headers);
+        sendJson(res, reply.status, reply.body);
         return;
     }
 

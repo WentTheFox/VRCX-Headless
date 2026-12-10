@@ -25,8 +25,17 @@ import {
 } from '../src/rpc-access.ts';
 import { PASSWORD_PLACEHOLDER } from '../src/saved-credentials.ts';
 
-/** Keys the server writes that clients may also read and write. */
-const SHARED_SERVER_WRITTEN_KEYS = ['lastUserLoggedIn', 'VRCX_databaseVersion'];
+/**
+ * Keys the server writes that clients may also read. The last game session's
+ * length and end are upstream's game state, which a desktop's session sets on
+ * the server, measured to the device's time; a client's own write is dropped.
+ */
+const SHARED_SERVER_WRITTEN_KEYS = [
+    'lastUserLoggedIn',
+    'VRCX_databaseVersion',
+    'VRCX_lastGameSessionMs',
+    'VRCX_lastGameOfflineAt'
+];
 
 const ENDPOINT = { endpointDomain: 'https://api.vrchat.cloud/api/1' };
 
@@ -281,7 +290,11 @@ describe('config keys only the server writes', () => {
         `VRCX_currentUserGroups_${USER}`,
         `Vrcx_CurrentUserGroups_${USER}`,
         `VRCX_friendNumber_${USER}`,
-        `vrcx_FRIENDNUMBER_${USER}`
+        `vrcx_FRIENDNUMBER_${USER}`,
+        // The game state a desktop's session sets, which the server writes from its device channel.
+        'isGameNoVR',
+        'VRCX_lastGameSessionMs',
+        'vrcx_LASTGAMEOFFLINEAT'
     ];
 
     function repository(initial: Record<string, unknown>) {

@@ -16,7 +16,6 @@ import {
     CALLER_RECORDER,
     currentUserBody,
     fakeFriend,
-    NotBuiltYet,
     readCallerRecord,
     waitFor,
     type FakeFriend,
@@ -87,17 +86,16 @@ async function signedInClients(server: ServerUnderTest, count: number): Promise<
 }
 
 /**
- * The server keeps the settings it read at start: a client's change reaches
- * other clients but not the server's own stores. Waits for something the
- * server does only with the new value, and reports a server that did nothing
- * as that feature not built; anything else it did wrong still fails.
+ * Waits for something the server does only with a setting's new value: a
+ * client's change must reach the server's own stores, not only other
+ * clients. A server that sent VRChat nothing but reads is named as such.
  */
 async function untilServerActsOnSetting(fake: FakeVRChat, mark: number, acted: () => boolean) {
     try {
         await waitFor(acted, 30_000);
     } catch (err) {
         if (fake.requests.slice(mark).every((r) => r.method === 'GET' || r.method === 'UPGRADE')) {
-            throw new NotBuiltYet('the server applying a setting a client changes');
+            throw new Error('The server did not apply the setting a client changed', { cause: err });
         }
         throw err;
     }
@@ -207,13 +205,13 @@ scenario('S3', 'A client calls an event method over RPC', async () => {
             groupName: ''
         }
     ]);
-    // Accepted and written: the server does not refuse event methods yet.
+    // Accepted and written would be a server that does not refuse event methods.
     const written = await call.then(
         () => rowsFor(server, fake, 'feed_gps', DAVE.id) === before + 1,
         () => false
     );
     if (written) {
-        throw new NotBuiltYet('the server refusing event methods over RPC');
+        throw new Error('The server wrote a row for an event method a client called over RPC');
     }
     await expect(call).rejects.toThrow(/addGPSToDatabase/);
     expect(rowsFor(server, fake, 'feed_gps', DAVE.id)).toBe(before);
@@ -367,9 +365,6 @@ scenario('S34', 'Clients change the same whole-value setting from stale copies',
     // Each client's base is the version its read reply gave it.
     const readA = await a.rpc('config', 'getString', [key, '[]']);
     const readB = await b.rpc('config', 'getString', [key, '[]']);
-    if (typeof readA === 'string') {
-        throw new NotBuiltYet('versioned settings: a read answers the bare value');
-    }
     expect(readA).toMatchObject({ version: expect.any(Number) });
     // A value no earlier run left stored, so A's write is a real change.
     const written = JSON.stringify([`grp_s34_${Date.now()}`]);

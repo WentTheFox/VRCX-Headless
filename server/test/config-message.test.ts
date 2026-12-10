@@ -91,7 +91,14 @@ describe('configMessage', () => {
     });
 
     it("publishes the server's own write of a setting or a key clients read", async () => {
-        for (const key of ['VRCX_autoAcceptInviteRequests', 'isGameNoVR', 'VRCX_friendNumber_usr_1']) {
+        for (const key of [
+            'VRCX_autoAcceptInviteRequests',
+            'isGameNoVR',
+            // The last game session, which a desktop's session sets on the server.
+            'VRCX_lastGameSessionMs',
+            'VRCX_lastGameOfflineAt',
+            'VRCX_friendNumber_usr_1'
+        ]) {
             expect(
                 await configMessage(committed('setString', key, 'v', { fromClient: false }), repository),
                 key

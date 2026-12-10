@@ -24,8 +24,6 @@ export type DeviceEntry = DeviceRecord & {
     steamVRRunning: boolean;
     /** The device's time of the last state event it sent, as it gave it. */
     stateAt: string | null;
-    /** When the session last opened or closed, by the server's clock. */
-    sessionChangedAt: number | null;
     /** Whether the device's last `hello` reported its game running */
     runningAtHello: boolean;
     /** How the instance was chosen when the device's session last opened */
@@ -42,22 +40,13 @@ function entryOf(record: DeviceRecord): DeviceEntry {
         gameRunning: false,
         steamVRRunning: false,
         stateAt: null,
-        sessionChangedAt: null,
         runningAtHello: false,
         seed: null
     };
 }
 
 function recordOf(entry: DeviceEntry): DeviceRecord {
-    const {
-        gameRunning: _g,
-        steamVRRunning: _s,
-        stateAt: _a,
-        sessionChangedAt: _c,
-        runningAtHello: _h,
-        seed: _seed,
-        ...record
-    } = entry;
+    const { gameRunning: _g, steamVRRunning: _s, stateAt: _a, runningAtHello: _h, seed: _seed, ...record } = entry;
     return record;
 }
 
@@ -109,6 +98,7 @@ export class DeviceRegistry {
                     storedBy: record.sessionMinor
                 });
                 record.sessionOpen = false;
+                record.sessionStartedAt = null;
             }
             this.#devices.set(record.id, entryOf(record));
         }
@@ -154,11 +144,12 @@ export class DeviceRegistry {
                 lastN: 0,
                 nextN: 1,
                 cursorSecond: null,
-                cursorPositions: null,
                 cursorHashes: null,
+                replayMatched: null,
                 replayContext: null,
                 sessionOpen: false,
-                sessionMinor: null
+                sessionMinor: null,
+                sessionStartedAt: null
             });
             this.#devices.set(device.id, device);
         }
