@@ -21,7 +21,7 @@ const FILE = 'output_log_fixture_full_instance.txt';
 const LOCATION = 'wrld_00000000-0000-4000-8000-0000000000f1:40001~region(eu)';
 
 function format(ms: number): string {
-    return new Date(ms).toISOString().slice(0, 19);
+    return new Date(ms).toISOString();
 }
 
 const playerId = (n: number) => `usr_00000000-0000-4000-c000-${String(n).padStart(12, '0')}`;

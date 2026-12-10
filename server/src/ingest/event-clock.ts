@@ -9,12 +9,12 @@ import type { DeviceEventType } from '../../../shared/protocol/device.ts';
 
 let eventTime: number | null = null;
 
-/** A device time as epoch ms; LogWatcher's times carry a zone, the fixtures' do not. */
+/** A device time as epoch ms: LogWatcher writes UTC with its zone, `yyyy-MM-ddTHH:mm:ss.fffZ`. */
 export function deviceTimeMs(dt: unknown): number | null {
     if (typeof dt !== 'string' || dt === '') {
         return null;
     }
-    const ms = Date.parse(/(?:Z|[+-]\d\d:?\d\d)$/.test(dt) ? dt : `${dt}Z`);
+    const ms = Date.parse(dt);
     return Number.isNaN(ms) ? null : ms;
 }
 

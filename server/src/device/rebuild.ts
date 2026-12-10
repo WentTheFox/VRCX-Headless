@@ -43,8 +43,8 @@ export type SessionRows = {
 
 /**
  * SQL that holds for a row stamped before the end of the cursor's second.
- * The rows' times and the cursor's are compared as times, since a log's carry
- * no zone and the cursor's do.
+ * The rows' times and the cursor's are compared as times, not as text: a row
+ * keeps its line's milliseconds, and an API row the server's own.
  */
 export const BEFORE_CURSOR_END = 'julianday(created_at) < julianday(@cursor) + 1.0 / 86400';
 

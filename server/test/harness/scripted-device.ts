@@ -182,17 +182,21 @@ export function readLogDump(file: string): DeviceLine[] {
         .map((line) => JSON.parse(line) as DeviceLine);
 }
 
-/** A recorded fixture's LogWatcher output, from `tests/fixtures/vrchat-logs/<name>.expected.json`. */
+/**
+ * A recorded fixture's LogWatcher output, from `tests/fixtures/vrchat-logs/<name>.expected.json`, in the format
+ * LogWatcher sends it. The recording holds the log's wall-clock times without a zone, so the C# test passes on any
+ * machine; they are given here as LogWatcher on a machine on UTC writes them, `yyyy-MM-ddTHH:mm:ss.fffZ`.
+ */
 export function fixtureLines(name: string): DeviceLine[] {
     const base = name.replace(/\.(txt|expected\.json)$/, '');
     const file = path.join(repoRoot, 'tests', 'fixtures', 'vrchat-logs', `${base}.expected.json`);
-    return JSON.parse(readFileSync(file, 'utf8')) as DeviceLine[];
+    const lines = JSON.parse(readFileSync(file, 'utf8')) as DeviceLine[];
+    return lines.map((line) => line.with(1, `${line[1]}.000Z`));
 }
 
-/** A log line's time as milliseconds; the lines carry no zone and are read as UTC, as the fake LogWatcher does. */
+/** A log line's time as milliseconds. */
 function lineTime(line: DeviceLine): number {
-    const value = line[1];
-    return Date.parse(/(?:Z|[+-]\d\d:?\d\d)$/.test(value) ? value : `${value}Z`);
+    return Date.parse(line[1]);
 }
 
 type SendResult = { status: number; body: string; retryAfter?: string | string[] | null } | null;

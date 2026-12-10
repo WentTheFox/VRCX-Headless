@@ -39,13 +39,13 @@ const RUNNING = { state: { gameRunning: true, steamVRRunning: false } };
 const CLOSE_RULE_1_MS = 60_000;
 
 function format(ms: number): string {
-    return new Date(ms).toISOString().slice(0, 19);
+    return new Date(ms).toISOString();
 }
 
-/** The lines moved so the last is at `endAt`, keeping their spacing; their times carry no zone, as LogWatcher's. */
+/** The lines moved so the last is at `endAt`, keeping their spacing; in LogWatcher's format. */
 function movedTo(lines: DeviceLine[], endAt = Date.now() - 60_000): DeviceLine[] {
-    const last = Date.parse(`${lines.at(-1)[1]}Z`);
-    return lines.map((line) => [line[0], format(Date.parse(`${line[1]}Z`) - last + endAt), ...line.slice(2)]);
+    const last = Date.parse(lines.at(-1)[1]);
+    return lines.map((line) => [line[0], format(Date.parse(line[1]) - last + endAt), ...line.slice(2)]);
 }
 
 /** The game-log table each line type is stored in. */
@@ -359,7 +359,7 @@ scenario('S23', "A second device posts a past session while the first device's s
         name: 'Second PC'
     });
     await second.hello({ initial: false });
-    const earlier = format(Date.parse(`${past[0][1]}Z`) - 60 * 60 * 1000);
+    const earlier = format(Date.parse(past[0][1]) - 60 * 60 * 1000);
     second.queueLines([[past[0][0], earlier, 'event', 'Earlier play on the second PC (fixture S23)']], {
         replay: true
     });
@@ -397,7 +397,7 @@ scenario(
             ...movedTo(fixtureLines('output_log_2026-02-17_21-03-40'), now - 60_000)
         ];
         // Another device already stored the most recent session.
-        const recent = twoDays.filter((line) => Date.parse(`${line[1]}Z`) > now - 2 * 60 * 60 * 1000);
+        const recent = twoDays.filter((line) => Date.parse(line[1]) > now - 2 * 60 * 60 * 1000);
         const empty = gameLogTotals(server);
         await startedDevice(server, recent, { deviceId: '00000000-0000-4000-8000-000000000001' });
         const before = gameLogTotals(server);
@@ -407,9 +407,9 @@ scenario(
         await startedDevice(server, twoDays, { deviceId: '00000000-0000-4000-8000-000000000004' });
         await settle(2_000);
         // Lines after max(now − 24 h, the newest stored row): none, since the newest stored row is the latest line.
-        const cursor = Math.max(now - 24 * 60 * 60 * 1000, Date.parse(`${recent.at(-1)[1]}Z`));
+        const cursor = Math.max(now - 24 * 60 * 60 * 1000, Date.parse(recent.at(-1)[1]));
         const expected = expectedRows(
-            twoDays.filter((line) => Date.parse(`${line[1]}Z`) > cursor),
+            twoDays.filter((line) => Date.parse(line[1]) > cursor),
             { closeAtEnd: true }
         );
         expect(added(gameLogTotals(server), before)).toEqual(expected);
@@ -572,7 +572,7 @@ scenario('S31', 'A device the server has not seen connects for the first time wi
             .prepare(
                 `INSERT INTO gamelog_location (created_at, location, world_id, world_name, time, group_name) VALUES (?, ?, ?, ?, 0, '')`
             )
-            .run(`${location[1]}.000Z`, location[3], location[3].split(':')[0], location[4]);
+            .run(location[1], location[3], location[3].split(':')[0], location[4]);
     } finally {
         local.close();
     }

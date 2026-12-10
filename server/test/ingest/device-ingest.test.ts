@@ -234,9 +234,8 @@ describe('device ingest', () => {
 });
 
 describe('secondOf', () => {
-    it('reads LogWatcher times and zone-less fixture times as UTC seconds', () => {
+    it('reads LogWatcher times as UTC seconds', () => {
         expect(secondOf('2026-02-21T14:30:12.345Z')).toBe('2026-02-21T14:30:12.000Z');
-        expect(secondOf('2026-02-21T14:30:12')).toBe('2026-02-21T14:30:12.000Z');
         expect(secondOf('not a time')).toBeNull();
         expect(secondOf('')).toBeNull();
     });

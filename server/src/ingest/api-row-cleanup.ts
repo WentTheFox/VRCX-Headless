@@ -34,16 +34,11 @@ export function apiRowToleranceMs(env: NodeJS.ProcessEnv = process.env): number 
     return (Number.isFinite(value) && value >= 0 ? value : DEFAULT_API_ROW_TOLERANCE_SECONDS) * 1000;
 }
 
-/** A log line's time in ms; LogWatcher's times carry a zone, the fixtures' do not and are read as UTC. */
-function timeOf(dt: string): number {
-    return Date.parse(/(?:Z|[+-]\d\d:?\d\d)$/.test(dt) ? dt : `${dt}Z`);
-}
-
 /**
  * Matches an API world join to the visit: its id is recorded as the API's,
  * for the same row (ids can be reused) and the same account, and it is at the
  * visit's location within the widened span. Times are compared as times,
- * since a log's may carry no zone.
+ * since a row's and a log line's are written differently.
  */
 const MATCH =
     'location = @location AND julianday(created_at) BETWEEN julianday(@from) AND julianday(@to) ' +
@@ -68,8 +63,8 @@ export async function removeApiJoinsInVisit(
     toleranceMs: number,
     userId: string
 ): Promise<{ rows: number; records: number }> {
-    const start = timeOf(visit.from);
-    const end = timeOf(to);
+    const start = Date.parse(visit.from);
+    const end = Date.parse(to);
     if (!visit.location || !userId || !Number.isFinite(start) || !Number.isFinite(end)) {
         return { rows: 0, records: 0 };
     }
