@@ -10,6 +10,8 @@ import path from 'node:path';
 import { installCommitGate, type GatePublish } from '../commit/gate.ts';
 import { applyCommittedSetting } from '../commit/settings-apply.ts';
 import type { ConfigMessageBody } from '../config-sync.ts';
+import { apiRowRecorder } from '../device/api-rows.ts';
+import { ensureDeviceTables } from '../device/tables.ts';
 import { loadDiscordIds } from '../discord-ids.ts';
 import { installEntityCacheBackfill } from '../entity-cache-backfill.ts';
 import { installFeedDedup } from '../feed-dedup.ts';
@@ -156,7 +158,8 @@ export async function openDatabase(
         // Beneath `feed-dedup`, so a duplicate it collapses publishes nothing.
         const gate = installCommitGate(database, options.publish, {
             // A direct connection has stored each statement by the time it returns.
-            afterCommit: gateway === null ? (fn) => fn() : (fn) => gateway.afterCommit(fn)
+            afterCommit: gateway === null ? (fn) => fn() : (fn) => gateway.afterCommit(fn),
+            afterWrite: apiRowRecorder(sql)
         });
         const closeDatabase = close;
         close = (closeOptions) => {
@@ -167,6 +170,7 @@ export async function openDatabase(
     let configVersions: ConfigVersionReader | undefined;
     if (options.readOnly !== true) {
         await createConfigVersionTable(sql);
+        await ensureDeviceTables(sql);
         configVersions = installConfigVersions(configRepository, {
             sql,
             publish: options.publish,

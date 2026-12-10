@@ -30,6 +30,7 @@ import {
     shutdownDatabase
 } from './db/database.ts';
 import { assertSqliteVersion } from './db/sqlite-version.ts';
+import { startDevicePruning } from './device/store.ts';
 import { buildServerVersion, buildUserAgent, readForkVersion, readVersion } from './globals.ts';
 import {
     createFavouritesRefresh,
@@ -793,6 +794,7 @@ async function main() {
         let stores: Awaited<ReturnType<typeof bootstrapSession>>['stores'] = null;
         // What keeps writing on its own, stopped before the database closes.
         let stopSupervisor: () => void = noop;
+        let stopDevicePruning: () => void = noop;
         let stoppingRetries: Promise<() => void> = Promise.resolve(noop);
         // `PUT /api/import` (db/import.ts) stages a database and stops the
         // server so the next start swaps it in.
@@ -904,6 +906,7 @@ async function main() {
                     publish: syncHub.publish
                 })
             );
+            stopDevicePruning = startDevicePruning(handle.sql);
             await warnIgnoredUpdateRepo(handle.configRepository);
             await warnPrimaryPasswordStored(handle.configRepository);
             // Before the stores load: a change to how sessions are counted
@@ -1036,6 +1039,7 @@ async function main() {
         // no stop; from here its statements are refused, quietly.
         closeWebSocket();
         stopSupervisor();
+        stopDevicePruning();
         (await stoppingRetries)();
         quietShutdownErrors();
         // Writes what is still queued, for at most a few seconds, unless the
