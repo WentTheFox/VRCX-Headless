@@ -38,8 +38,8 @@
  * failure names the seed that reproduces it. Every run checks
  * `VRCX_PROPERTY_RUNS` (default 40) seeds from `VRCX_PROPERTY_SEED`, and 10
  * more drawn fresh from the clock, named in the test so a failure can be
- * rerun. A separate test checks that the fixed seeds reach the cases this
- * header names, every interruption point on a game started and on a game
+ * rerun, and the seeds that once failed. A separate test checks that the
+ * fixed seeds reach the cases this header names, every interruption point on a game started and on a game
  * stopped included (a failed write but on a start, which writes nothing).
  */
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -61,6 +61,13 @@ const FIRST_SEED = Number(process.env.VRCX_PROPERTY_SEED) || 194;
 /** Seeds no earlier run has tried, so the property is checked beyond the fixed ones */
 const FRESH = 10;
 const FRESH_SEED = Date.now() % 0x7fffffff;
+
+/**
+ * Seeds that once failed, checked on every run. 1630673288: a player leaves, rejoins and leaves in one second, and the
+ * server restarts cleanly before the game stops. Upstream's unique key keeps one "left" row of the two, so a rebuild
+ * from the rows put the player back, and the stop wrote a "left" row the uninterrupted run does not.
+ */
+const REGRESSIONS = [1630673288];
 
 const FILES = ['output_log_2026-12-10_09-00-00.txt', 'output_log_2026-12-10_09-40-00.txt'];
 
@@ -535,6 +542,8 @@ describe('device ingest processes a resent prefix once', () => {
     it.each(fixed)('seed %i', checkSeed);
 
     it.each(fresh)('fresh seed %i', checkSeed);
+
+    it.each(REGRESSIONS)('regression seed %i', checkSeed);
 
     // The fixed seeds are the cases every run is sure to check: this fails if a change to the generator leaves the
     // header's cases unreached by them.
