@@ -19,7 +19,7 @@ import {
     SKIPPED_MISSING,
     SKIPPED_REPLAYED
 } from '../../src/ingest/lookup-budget.ts';
-import { WebApiShim } from '../../src/shims/webapi.ts';
+import { SKIPPED_IN_TRANSACTION, WebApiShim } from '../../src/shims/webapi.ts';
 
 let server: import('node:http').Server;
 let origin: string;
@@ -111,6 +111,26 @@ describe('lookups caused by device lines', () => {
         now += 24 * 60 * 60 * 1000;
         expect((await run()).Item1).toBe(404);
         expect(requests).toHaveLength(2);
+    });
+
+    it('sends nothing outside the VRChat API while a line’s transaction is open', async () => {
+        const debug = (globalThis as any).$debug;
+        (globalThis as any).$debug = { endpointDomain: `${origin}/api/1` };
+        try {
+            const api = shim();
+            const elsewhere = { url: 'http://127.0.0.2:9/youtube/v3/videos?id=x', method: 'GET', headers: {} };
+            const open = { ...line(false), inTransaction: true };
+            // Awaited by upstream, it would hold every other writer on the network.
+            expect(await runInIngestContext(open, () => api.Execute(elsewhere))).toEqual({
+                Item1: -1,
+                Item2: SKIPPED_IN_TRANSACTION
+            });
+            // The VRChat requests a line makes are started without waiting, and go ahead.
+            expect((await runInIngestContext(open, () => api.Execute(get('worlds/wrld_a')))).Item1).toBe(200);
+            expect(requests).toEqual(['/api/1/worlds/wrld_a']);
+        } finally {
+            (globalThis as any).$debug = debug;
+        }
     });
 
     it('reads which user a request looks up', () => {

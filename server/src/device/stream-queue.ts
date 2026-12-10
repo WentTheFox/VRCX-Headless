@@ -19,9 +19,10 @@
  * The device's record (`lastN`, the cursor, the replay context) is saved after
  * each event, not once per batch: a server killed mid-batch would otherwise
  * run every event before the kill a second time when the desktop resends them,
- * and a live line is not checked against the cursor. A kill between an event's
- * last statement and its save still runs that one event again; its rows are
- * kept once by the tables' unique keys.
+ * and a live line is not checked against the cursor. Device ingest saves a
+ * line's record in the transaction that stores the line itself, so a kill
+ * never leaves one without the other; the save here covers the events that
+ * write nothing.
  */
 import type { DeviceBatchReplyType, DeviceBatchType } from '../../../shared/protocol/device.ts';
 import type { DeviceRegistry } from './registry.ts';

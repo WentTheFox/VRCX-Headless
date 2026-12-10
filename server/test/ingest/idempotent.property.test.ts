@@ -4,11 +4,19 @@
  * identical lines in one second, `vrc-quit`, a new log file, the game
  * started and stopped), any prefix of it sent twice stores the same game-log
  * rows as the prefix sent once, and runs the same flows, with the server
- * restarting cleanly at one point and killed at another, between a line's
- * statements and the save of the stream's `lastN` and cursor. A resend on the
+ * restarting cleanly at one point and killed at another. A resend on the
  * same stream is skipped by the stream's last number, a resend as a replay on
- * a new stream by the cursor. Only the line the kill interrupted may run a
- * second time; its rows are kept once by the tables' unique keys.
+ * a new stream by the cursor.
+ *
+ * Each server is a process of its own over the database file, and a kill
+ * closes it without waiting, rolling back a transaction it left open. The
+ * kill lands on a line either after its statements and before the save of the
+ * stream's `lastN` and cursor, which are one transaction with them, or once
+ * that transaction has committed. Killed before the commit, nothing of the
+ * line was stored and the next server runs it in full; what the killed server
+ * did for it in memory died with it, so its flow calls for that line are
+ * dropped. Killed after, the line is never run again. Either way no flow call
+ * repeats.
  *
  * Rows alone cannot show a line processed twice: the inserts ignore a row
  * already there. So the flows' calls are compared too.
@@ -17,13 +25,18 @@
  * names the seed that reproduces it. `VRCX_PROPERTY_RUNS` (default 20) and
  * `VRCX_PROPERTY_SEED` set how many run and where the seeds start.
  */
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
 import { afterEach, describe, expect, it } from 'vitest';
 
 import type { DeviceEventType } from '../../../shared/protocol/device.ts';
+import { migrate, openDatabase } from '../../src/db/database.ts';
 import { createDeviceChannel, type DeviceChannel } from '../../src/device/channel.ts';
 import { createDeviceIngest, type DeviceIngest } from '../../src/ingest/device-ingest.ts';
 import { batch, hello } from '../device/fixtures.ts';
-import { fakeGameLog, fakeLocationStore, workerDatabase, type Calls } from './fixtures.ts';
+import { fakeGameLog, fakeLocationStore, type Calls } from './fixtures.ts';
 
 const RUNS = Math.max(1, Number(process.env.VRCX_PROPERTY_RUNS) || 20);
 const FIRST_SEED = Number(process.env.VRCX_PROPERTY_SEED) || 0x1d3;
@@ -117,28 +130,96 @@ function recordedStream(random: ReturnType<typeof generator>, sessions: boolean)
     return events;
 }
 
-/** A server process over the database: its channel and ingest, with upstream's in-memory state as a fresh one has it. */
-async function startServer(handle: any, { killAt = null }: { killAt?: number | null } = {}) {
+/** Where a kill lands on its line: inside the line's transaction, before the commit, or once it has committed. */
+type KillPoint = 'before-commit' | 'after-commit';
+
+/**
+ * The database as one server process opens it. Each process's statements go
+ * through its own writer, and the next process opens the same file.
+ */
+async function openProcessDatabase(dir: string) {
+    const handle: any = await openDatabase({
+        databasePath: path.join(dir, 'VRCX.sqlite3'),
+        create: true,
+        connection: 'worker'
+    });
+    await migrate(handle);
+    return handle;
+}
+
+/**
+ * `sql` with the save of a device record numbered `killAt` never sent: the
+ * process dies there. In a line's transaction, that is after its statements
+ * and before its commit. The save fails once the database has closed, so the
+ * dead process lets go of the turn every device's lines share in this one.
+ */
+function killingSave(sql: any, killAt: number, kill: () => Promise<void>) {
+    return new Proxy(sql, {
+        get(target, prop) {
+            const value = Reflect.get(target, prop, target);
+            if (prop !== 'ExecuteNonQuery') {
+                return typeof value === 'function' ? value.bind(target) : value;
+            }
+            return (statement: string, args: Record<string, unknown> | null) => {
+                if (statement.startsWith('INSERT OR REPLACE INTO device (') && args?.['@lastN'] === killAt) {
+                    return kill().then(() => {
+                        throw new Error('The server process died');
+                    });
+                }
+                return value.call(target, statement, args);
+            };
+        }
+    });
+}
+
+/**
+ * A server process over the database file: its channel and ingest, with upstream's in-memory state as a fresh one
+ * has it. `kill` stops it at `killAt`, then closes its database at once, as the process's death would.
+ */
+async function startServer(
+    dir: string,
+    { killAt = null, killPoint = 'after-commit' }: { killAt?: number | null; killPoint?: KillPoint } = {}
+) {
+    const handle = await openProcessDatabase(dir);
     const locationStore = fakeLocationStore();
     const calls: Calls = [];
     const fake = fakeGameLog(handle, locationStore, calls);
+    /** How many calls the server had made when the killed line started */
+    let callsBefore = 0;
+    let died: Promise<void> | null = null;
+    /** Closes the database at once, as the process's death would: an open transaction is rolled back. */
+    const kill = () => {
+        if (died === null) {
+            if (killPoint === 'before-commit') {
+                // Uncommitted: nothing the line did outlives the process.
+                calls.length = callsBefore;
+            }
+            died = handle.close({ deadlineMs: 0 });
+            killed.resolve();
+        }
+        return died;
+    };
     const killed = Promise.withResolvers<void>();
+    const sql = killAt !== null && killPoint === 'before-commit' ? killingSave(handle.sql, killAt, kill) : handle.sql;
     let ingest: DeviceIngest;
-    const channel = createDeviceChannel(() => handle.sql, {
+    const channel = createDeviceChannel(() => sql, {
         sink: (sessions) => {
             ingest = createDeviceIngest({
                 sessions,
-                sql: () => handle.sql,
+                sql: () => sql,
                 upstream: () => ({ ...fake, locationStore }),
                 retryDelaysMs: [0, 0, 0, 0, 0]
             });
             return {
                 ...ingest,
                 async handle(device, event) {
-                    const result = await ingest.handle(device, event);
                     if (event.n === killAt) {
-                        // Killed: the line's statements are stored, the stream's record is not saved.
-                        killed.resolve();
+                        callsBefore = calls.length;
+                    }
+                    const result = await ingest.handle(device, event);
+                    if (event.n === killAt && killPoint === 'after-commit') {
+                        // Killed once the line's transaction has committed, before the stream's queue goes on.
+                        await kill();
                         await new Promise(() => {});
                     }
                     return result;
@@ -151,7 +232,15 @@ async function startServer(handle: any, { killAt = null }: { killAt?: number | n
     if (restored !== null) {
         await channel.inTurn(restored.id, () => ingest.rebuildSession(restored));
     }
-    return { channel, calls, flows: fake.game.flowCalls, killed: killed.promise };
+    return {
+        channel,
+        handle,
+        calls,
+        flows: fake.game.flowCalls,
+        /** Resolves once the server has died, its open transaction rolled back */
+        killed: killed.promise.then(() => died),
+        stop: () => handle.close()
+    };
 }
 
 const ROWS: Record<string, string> = {
@@ -196,18 +285,35 @@ function extraCalls(base: Calls, more: Calls): string[] {
     return [...left].flatMap(([key, count]) => Array.from({ length: count }, () => key));
 }
 
-type Db = Awaited<ReturnType<typeof workerDatabase>>;
-
-const open: Db[] = [];
+const cleanups: (() => Promise<void> | void)[] = [];
 
 afterEach(async () => {
-    await Promise.all(open.splice(0).map((db) => db.close()));
+    for (const cleanup of cleanups.splice(0).toReversed()) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each process's database closes before its files go
+        await cleanup();
+    }
 });
 
-async function scratch(): Promise<Db> {
-    const db = await workerDatabase();
-    open.push(db);
-    return db;
+/** A directory for one database file, removed after the test. */
+function scratchDir(): string {
+    const dir = mkdtempSync(path.join(tmpdir(), 'vrcx-idempotent-'));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    return dir;
+}
+
+/** Starts a server and closes its database after the test, unless it was killed. */
+async function startProcess(dir: string, options: Parameters<typeof startServer>[1] = {}) {
+    const server = await startServer(dir, options);
+    let dead = false;
+    void server.killed.then(() => {
+        dead = true;
+    });
+    cleanups.push(async () => {
+        if (!dead) {
+            await server.stop();
+        }
+    });
+    return server;
 }
 
 /** Sends events in batches, as a device does, and expects each acknowledged. */
@@ -233,35 +339,39 @@ describe('device ingest processes a resent prefix once', () => {
         // The kill lands on a line after the clean restart, inside a batch where it can.
         const lines = prefix.filter((event) => event.kind === 'log' && event.n > restartAt);
         const killAt = lines.length === 0 ? null : lines[random.below(lines.length)].n;
+        const killPoint: KillPoint = random.below(2) === 0 ? 'before-commit' : 'after-commit';
         const device = hello({ deviceId: '00000000-0000-4000-8000-0000000000d1' });
-        const label = `seed ${seed}, ${sessions ? 'sessions, ' : ''}${prefix.length} events, restart at ${restartAt}, kill at ${killAt}`;
+        const label = `seed ${seed}, ${sessions ? 'sessions, ' : ''}${prefix.length} events, restart at ${restartAt}, kill ${killPoint} at ${killAt}`;
 
         // Once.
-        const once = await scratch();
-        const reference = await startServer(once.handle);
+        const onceDir = scratchDir();
+        const reference = await startProcess(onceDir);
         await reference.channel.hello(device);
         await send(reference.channel, device, prefix);
-        const expected = await storedRows(once.handle);
+        const expected = await storedRows(reference.handle);
+        await reference.stop();
 
         // Twice: part of the prefix, a clean restart, the whole prefix again on the same stream (its numbers) with the
         // server killed inside it, a restart, the whole prefix again, then its lines again as a replay on a new stream.
-        const twice = await scratch();
-        const servers = [await startServer(twice.handle)];
+        const twiceDir = scratchDir();
+        const servers = [await startProcess(twiceDir)];
         await servers[0].channel.hello(device);
         await send(servers[0].channel, device, prefix.slice(0, restartAt));
-        servers.push(await startServer(twice.handle, { killAt }));
+        await servers[0].stop();
+        servers.push(await startProcess(twiceDir, { killAt, killPoint }));
         expect(await servers[1].channel.hello(device)).toMatchObject({ status: 200, body: { lastN: restartAt } });
         if (killAt !== null) {
             void send(servers[1].channel, device, prefix).catch(() => {});
             await servers[1].killed;
-            servers.push(await startServer(twice.handle));
+            servers.push(await startProcess(twiceDir));
             await servers[2].channel.hello(device);
         }
-        await send(servers.at(-1).channel, device, prefix);
+        const last = servers.at(-1);
+        await send(last.channel, device, prefix);
         const replay = { ...device, stream: 'stream-replay' };
-        await servers.at(-1).channel.hello(replay);
+        await last.channel.hello(replay);
         await send(
-            servers.at(-1).channel,
+            last.channel,
             replay,
             numbered(
                 prefix.filter((event) => event.kind === 'log'),
@@ -269,19 +379,13 @@ describe('device ingest processes a resent prefix once', () => {
             )
         );
 
-        expect(await storedRows(twice.handle), label).toEqual(expected);
+        expect(await storedRows(last.handle), label).toEqual(expected);
         const extra = extraCalls(
             reference.calls,
             servers.flatMap((server) => server.calls)
         );
-        const killed = prefix.find((event) => event.n === killAt);
-        const rerun = killed?.kind === 'log' ? `${killed.item[2]} ${killed.item[1]} ` : null;
-        // Only the line the kill interrupted ran again, if it reached the flow at all.
-        expect(extra.length, `${label}: ${extra.join('; ')}`).toBeLessThanOrEqual(1);
-        expect(
-            extra.every((key) => rerun !== null && key.startsWith(rerun)),
-            `${label}: ${extra.join('; ')}`
-        ).toBe(true);
+        // No line ran twice, the one the kill interrupted included.
+        expect(extra, label).toEqual([]);
         expect(
             servers.flatMap((server) => server.flows),
             label

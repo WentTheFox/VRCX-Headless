@@ -45,6 +45,26 @@ describe('ingest failures', () => {
         expect(health.devices[0].deadLetters.threw.count).toBe(1);
     });
 
+    it('rolls back what a line that throws wrote, and stores its dead letter with its place in the stream', async () => {
+        world = await ingestWorld();
+        const { database } = world.handle;
+        world.settings.during = async (gameLog) => {
+            if (gameLog.event === 'half') {
+                await database.addGamelogEventToDatabase({ created_at: gameLog.dt, type: 'Event', data: 'half' });
+                throw new Error('Upstream threw after a write');
+            }
+        };
+        const reply = await world.send([line(T, 'event', 'before'), line(T1, 'event', 'half')]);
+        expect(reply.body).toEqual({ acked: 2 });
+        expect(await world.handle.sql.Execute('SELECT data FROM gamelog_event ORDER BY id')).toEqual([['before']]);
+        expect((await deadLetters()).map((letter) => letter.slice(0, 2))).toEqual([['threw', 2]]);
+        const [[lastN, cursorSecond]] = await world.handle.sql.Execute(
+            'SELECT last_n, cursor_second FROM device WHERE id = @id',
+            { '@id': world.device.deviceId }
+        );
+        expect([lastN, cursorSecond]).toEqual([2, T1]);
+    });
+
     it('tries a line whose write fails five more times, then stores it as a storage dead letter', async () => {
         world = await ingestWorld();
         await world.handle.sql.ExecuteNonQuery('DROP TABLE gamelog_event');

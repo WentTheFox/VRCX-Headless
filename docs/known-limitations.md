@@ -37,7 +37,7 @@ The server stores the game log from the lines a desktop sends over the device ch
 - **Start and stop times inside a replayed span.** After an overflow or a stream restart, game started and stopped reports inside the replayed span are dropped, so those plays close at their file's last line.
 - **Time read by the game-running flow.** A few values upstream's game-running flow sets from the clock keep the server's time rather than the desktop's; the now-playing ticker uses the wall clock.
 - **Notifications before the server signs in.** The server's notification source acts only while the server is signed in to VRChat, so a notification line, or one the desktop reads from its logs, waits in the desktop's outbox until then, and the game-log lines after it wait with it. A server that cannot sign in stores no more of that desktop's game log until it can.
-- **A server killed mid-line.** The line the server was running when it was killed runs again when the desktop resends it. Its rows are stored once, but what it does besides (a recovered invite's alert, for one) can happen twice.
+- **YouTube titles for the desktop's video lines.** A line's rows and its place in the stream are stored in one transaction, which every other write waits for, so a line sends no request it would have to wait on: upstream's YouTube title lookup (with a YouTube API key set) is refused for the desktop's lines, and their videos are stored without a title. VRChat lookups of players are started without waiting, and still made.
 
 ### Upstream's self-updater is disabled
 

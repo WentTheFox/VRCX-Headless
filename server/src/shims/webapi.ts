@@ -45,6 +45,15 @@ import { vrchatApiOrigin } from '../vrchat-origin.ts';
 
 type ExecuteResult = { Item1: number; Item2: string };
 
+/** The local failure a device line's request outside the VRChat API gets while its transaction is open. */
+export const SKIPPED_IN_TRANSACTION = 'skipped: a device line sends no request outside the VRChat API';
+
+/** Whether a request goes to the VRChat API origin the server uses. */
+function toVrchatApi(options: Record<string, any> | null | undefined): boolean {
+    const origin = vrchatApiOrigin();
+    return origin !== null && URL.parse(String(options?.url ?? ''))?.origin === origin;
+}
+
 /**
  * What `#send` learnt about the request it made: the URL of the last hop, and
  * whether every hop went to the VRChat API origin.
@@ -244,8 +253,14 @@ export class WebApiShim {
      *   saved-password placeholder
      */
     async Execute(options: Record<string, any>, rpcPolicy?: ExecutePolicy): Promise<ExecuteResult> {
+        const ingest = rpcPolicy === undefined ? currentIngestContext() : null;
+        if (ingest?.inTransaction === true && !toVrchatApi(options)) {
+            // Every VRChat request a line makes is started without waiting; a request elsewhere, such as upstream's
+            // YouTube title lookup, is awaited, and would hold the line's transaction, and every other writer, on it.
+            return { Item1: -1, Item2: SKIPPED_IN_TRANSACTION };
+        }
         const budget = rpcPolicy === undefined ? lookupBudget() : null;
-        if (budget !== null && currentIngestContext() !== null && lookedUpUser(options) !== null) {
+        if (budget !== null && ingest !== null && lookedUpUser(options) !== null) {
             // A lookup a device line caused: skipped for a replayed line, and bounded for a live one.
             const skipped = budget.check(options);
             if (skipped !== null) {

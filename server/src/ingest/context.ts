@@ -5,7 +5,8 @@
  * - The commit gate: a world-join row written outside it was stamped with the server's own clock by the API path, and is
  *   recorded so a replay of the same visit from a desktop's log can find and replace it
  *   (`server/src/device/api-rows.ts`).
- * - The request layer (`lookup-budget.ts`): a user lookup a `replay` line causes is skipped.
+ * - The request layer (`lookup-budget.ts`): a user lookup a `replay` line causes is skipped, and while the line's
+ *   transaction is open it sends nothing outside the VRChat API (`server/src/shims/webapi.ts`).
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 
@@ -22,6 +23,12 @@ export type IngestContext = {
      * server's, so an unseen device's cursor skips them.
      */
     serverClose?: boolean;
+    /**
+     * Set while the line's statements and its saved stream position are one
+     * open transaction, which every other writer waits for: a request the line
+     * awaited would hold them all for as long as the network took.
+     */
+    inTransaction?: boolean;
 };
 
 const storage = new AsyncLocalStorage<IngestContext>();
