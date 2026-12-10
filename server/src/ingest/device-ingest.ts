@@ -63,7 +63,13 @@ import type { DeviceEventType } from '../../../shared/protocol/device.ts';
 import type { SQLiteContract } from '../db/database.ts';
 import { runInScope, Scope, settled } from '../db/scopes.ts';
 import type { DeviceEntry } from '../device/registry.ts';
-import { contextFromRows, readSessionRows, type PlayerResolver, type SessionRows } from '../device/rebuild.ts';
+import {
+    contextFromRows,
+    contextFromSaved,
+    readSessionRows,
+    type PlayerResolver,
+    type SessionRows
+} from '../device/rebuild.ts';
 import type { DeviceRegistry } from '../device/registry.ts';
 import { decideSeed } from '../device/seed.ts';
 import type { SessionClose, SessionOpen, Sessions } from '../device/session.ts';
@@ -745,23 +751,24 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
     };
 
     /**
-     * Installs the instance rebuilt from the stored rows as `lastLocation`, and does what upstream's loader does.
+     * Installs the instance rebuilt from the stored rows, or from the saved context, as `lastLocation`, and does what
+     * upstream's loader does.
      *
      * @param rows The rows already read for the seed decision; read here when not given
+     * @param saved The device's saved context, taken over the rows when it holds its player list
      * @returns The visit the rebuilt instance is, or null
      */
     const installRebuilt = async (
         device: DeviceEntry,
         loaded: UpstreamIngest,
         file: string | null,
-        rows?: SessionRows
+        rows?: SessionRows,
+        saved?: ReplayContext
     ) => {
         const { players } = loaded.game;
-        const rebuilt = contextFromRows(
-            rows ?? (await readSessionRows(options.sql(), device.cursorSecond)),
-            players,
-            file
-        );
+        const rebuilt =
+            contextFromSaved(saved, players, file) ??
+            contextFromRows(rows ?? (await readSessionRows(options.sql(), device.cursorSecond)), players, file);
         if (rebuilt === null) {
             return null;
         }
@@ -954,8 +961,11 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
                     // The saved context says whether the session was in an instance at its last processed line. One
                     // that was not (it opened with no instance, or its play ended) has none to rebuild: the newest
                     // stored location is an earlier play's, whose "left" rows a close stamped after the cursor.
+                    // Its player list, saved with the cursor, is the instance as the last processed line left it: the
+                    // stored rows cannot always say, since upstream's unique key drops a second "left" row of one
+                    // player in one second, so a leave, rejoin and leave in that second reads as still there.
                     if (device.replayContext?.location) {
-                        visit = await installRebuilt(device, loaded, file);
+                        visit = await installRebuilt(device, loaded, file, undefined, device.replayContext);
                     }
                     // The game started when the session did, not when the server came back.
                     const startedAt = Date.parse(device.sessionStartedAt ?? '');

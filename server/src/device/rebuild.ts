@@ -21,6 +21,17 @@
  *   the server stored them) can be ahead of the lines the server has reached, and a line rebuilt from a row and then
  *   processed again would end its own instance.
  *
+ * A session the server was following when it stopped does not need the
+ * rows: its device's saved context, written with the cursor in one
+ * statement, holds the player list as the last processed line left it
+ * (`contextFromSaved`). The rows cannot always say: upstream's unique key
+ * (`created_at`, `type`, `display_name`) drops a second "left" row of one
+ * player in one second, so a leave, a rejoin and a leave in that second read
+ * as a player still there, whom the instance's end would give a "left" row an
+ * uninterrupted run does not write. The rows serve a session opened from a
+ * start the database already holds, whose saved context is another play's,
+ * and a context saved before it held a visit.
+ *
  * The player list is then what `tryLoadPlayerList` makes of those rows
  * (`src/coordinators/gameLogCoordinator.js`): a join adds the player, with
  * the user id found by display name when the row has none, a leave removes
@@ -117,5 +128,36 @@ export function contextFromRows(
         friends: list.filter((player) => resolver.isFriend(player.userId)).map((player) => player.userId),
         // The visit is still running: an API world join to it is matched once it ends.
         visit: { location: rows.location.location, from: rows.location.createdAt }
+    };
+}
+
+/**
+ * The instance a session's saved context holds, with who is a friend read again, or null when the context cannot
+ * serve: it holds no instance, or was saved before contexts held a visit.
+ */
+export function contextFromSaved(
+    saved: ReplayContext | null | undefined,
+    resolver: PlayerResolver,
+    file: string | null = null
+): ReplayContext | null {
+    if (!saved?.location || saved.visit === undefined || !Array.isArray(saved.players)) {
+        return null;
+    }
+    const players = (
+        saved.players as { displayName?: string; userId?: string; joinTime?: number; lastAvatar?: string }[]
+    ).map((player) => ({
+        displayName: player.displayName ?? '',
+        userId: player.userId ?? '',
+        joinTime: player.joinTime ?? 0,
+        lastAvatar: player.lastAvatar ?? ''
+    }));
+    return {
+        location: saved.location,
+        name: saved.name ?? '',
+        date: saved.date ?? null,
+        file,
+        players,
+        friends: players.filter((player) => resolver.isFriend(player.userId)).map((player) => player.userId),
+        visit: saved.visit
     };
 }
