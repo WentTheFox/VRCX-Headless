@@ -126,7 +126,8 @@ export function installConfigVersions(
         const message = publish === undefined ? null : await configMessage(write, configRepository);
         const pending = pendingSettingsApplies.getStore();
         afterCommit(() => {
-            // Applied before it is announced, and never from the server's own writes, which its stores made.
+            // Both follow the commit. The apply starts in this turn but runs a microtask later and may await, so the
+            // message can leave first. Never applied from the server's own writes, which its stores made.
             if (write.fromClient && apply !== undefined) {
                 const applied = Promise.resolve()
                     .then(() => apply(write))

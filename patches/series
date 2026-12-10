@@ -74,7 +74,7 @@ split-seams/desktop-server-logout-wiring.patch
 split-seams/unavailable-entity-notice.patch
 security/parameterise-user-queries.patch
 split-seams/logwatcher-update-lock.patch
-split-seams/logwatcher-line-positions.patch
 fork-hooks/resync-alert-mute.patch
 fork-hooks/resync-request-toasts.patch
 fork-hooks/old-print-cleanup-on-server.patch
+split-seams/logwatcher-whole-lines.patch

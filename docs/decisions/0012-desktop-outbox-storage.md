@@ -8,7 +8,7 @@ decision-makers: owner
 
 ## Context and Problem Statement
 
-The desktop reader stores the events it has not yet sent to the server in an outbox on disk ([06 §3](../specs/single-owner-sync/06-device-channel.md), "Outbox"). Most of them can be read again from the VRChat log, but the non-replayable ones cannot: a game start or stop with its exact time, and the crash-relaunch row. The spec first stored the outbox in IndexedDB in the desktop renderer, written with strict durability, and named a fallback, an append-only file written through the main process (the spike list in [09 §6](../specs/single-owner-sync/09-tests.md)).
+The desktop reader stores the events it has not yet sent to the server in an outbox on disk ([device channel](../architecture/device-channel.md#outbox-files), "Outbox files"). Most of them can be read again from the VRChat log, but the non-replayable ones cannot: a game start or stop with its exact time, and the crash-relaunch row. The spec first stored the outbox in IndexedDB in the desktop renderer, written with strict durability, and named a fallback, an append-only file written through the main process (the spike list in [testing](../architecture/testing.md)).
 
 Where does the outbox live so that it survives restarts and updates of the client, and a cleaner emptying a cache folder?
 

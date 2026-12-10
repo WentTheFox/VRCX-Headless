@@ -38,7 +38,6 @@ async function connected(overrides: Record<string, any> = {}) {
         setResyncing: (on: boolean) => {
             steps.push(`setResyncing(${on})`);
         },
-        waitForOutbox: record('waitForOutbox'),
         rereadConfig: record('rereadConfig'),
         reloadCurrentUser: record('reloadCurrentUser'),
         runInitFriendsListFlow: record('runInitFriendsListFlow'),
@@ -84,7 +83,6 @@ describe('the resync', () => {
         await vi.advanceTimersByTimeAsync(0);
         expect(steps).toEqual([
             'setResyncing(true)',
-            'waitForOutbox',
             'rereadConfig(epoch-1)',
             'reloadCurrentUser',
             'runInitFriendsListFlow',
@@ -102,7 +100,7 @@ describe('the resync', () => {
         const { steps, actions, link } = await connected({ isGameRunning: async () => true });
         link.requestResync();
         await vi.advanceTimersByTimeAsync(0);
-        expect(steps.slice(3, 7)).toEqual([
+        expect(steps.slice(2, 6)).toEqual([
             'reloadCurrentUser',
             'refreshFriends',
             'runFriendsListLaterSteps',
@@ -137,7 +135,7 @@ describe('the resync', () => {
         transport.send(observed(12));
         transport.send(config(13, 'early'));
         await vi.advanceTimersByTimeAsync(0);
-        expect(steps).toEqual(['setResyncing(true)', 'waitForOutbox', 'rereadConfig(epoch-1)']);
+        expect(steps).toEqual(['setResyncing(true)', 'rereadConfig(epoch-1)']);
         // After it: delivered.
         transport.send({ t: 'vrc', seq: 14, raw: 'after' });
         transport.send(observed(15));
@@ -371,6 +369,6 @@ describe('the resync', () => {
         link.requestResync();
         await vi.advanceTimersByTimeAsync(0);
         link.stop();
-        expect(steps).toEqual(['setResyncing(true)', 'waitForOutbox', 'setResyncing(false)']);
+        expect(steps).toEqual(['setResyncing(true)', 'setResyncing(false)']);
     });
 });

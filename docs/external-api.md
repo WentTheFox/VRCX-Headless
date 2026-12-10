@@ -66,7 +66,7 @@ the spec is generated from it, so they cannot describe different things.
 - `friends:read`: `GET /api/v1/friends`
 - `notes:read`: adds `note` to user and friend entries; unlocks no route on its own
 
-New endpoint = add its scope to `SCOPES` in `server/src/api-keys.ts` if it needs a new one, add a route entry in `public-api-routes.js`, then `pnpm run openapi`.
+New endpoint = add its scope to `SCOPES` in `server/src/api-keys.ts` if it needs a new one, add a route entry in `public-api-routes.ts`, then `pnpm run openapi`.
 
 ## Endpoints
 
@@ -209,7 +209,9 @@ server version it manages and there is no second copy to keep in sync.
   signed in to the web client.
 - **Web client:** status bar > **Headless** > **Manage API keys**, the same
   indicator and popover as the desktop app (see below). The dialog frames the
-  page same-origin, so it uses the session cookie.
+  page same-origin, so it uses the session cookie. Like every cookie request
+  that changes something, creating or revoking a key must come from the
+  server's own pages and send JSON ([`architecture/access-control.md`](architecture/access-control.md)).
 - **Desktop app:** status bar > **Headless** > **Manage API keys**. The app's
   page is `file://` and holds no cookie (the login is a token in the main
   process), so the framed page runs in **bridge mode** (`?bridge=1`): it sends

@@ -3,7 +3,7 @@
  * stores a reply over 64 KiB only for a minute; a repeat after that learns
  * the change was done but not its reply (`bodyUnavailable`), so the link
  * re-reads with the twin instead of failing a change that was saved
- * (docs/specs/single-owner-sync/03-guarantees.md).
+ * (docs/architecture/sync-channel.md).
  *
  * A status change is the common case: it answers with the current user,
  * which passes 64 KiB at about 750 friends.

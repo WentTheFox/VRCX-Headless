@@ -1,5 +1,5 @@
 /**
- * The `/api/sync` upgrade (docs/specs/single-owner-sync/04-sync-channel.md):
+ * The `/api/sync` upgrade (docs/architecture/sync-channel.md):
  * who may connect, and what a refusal looks like.
  *
  * Refusals before the upgrade are plain HTTP answers, so the link can tell

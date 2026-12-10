@@ -6,9 +6,9 @@
  *
  * The figure the database worker is accepted on is the time from a frame's
  * arrival at the server's socket to the start of its handler: under 100 ms,
- * even during the 2 s statement (docs/specs/single-owner-sync/09-tests.md,
- * "Measures"). The server has no hook that reports those two moments yet, so
- * this records the nearest thing it can see from outside: the time from the
+ * even during the 2 s statement (docs/architecture/testing.md). The server has no
+ * hook that reports those two moments yet, so this records the nearest thing
+ * it can see from outside: the time from the
  * fake sending a frame to a client receiving it from the server's stream. The
  * server relays a frame from the same socket event its handler runs from, so
  * a busy event loop delays both alike. It is the baseline the hook's figures

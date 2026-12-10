@@ -8,7 +8,7 @@ decision-makers: owner
 
 ## Context and Problem Statement
 
-Several upstream database methods build SQL text from their arguments, and a client can call them over RPC, so a signed-in client could inject SQL. Should the value sites become bound parameters, or should the RPC side only validate the arguments? ([13 §4.4](../specs/single-owner-sync/13-access-control.md), decision D14 in [10 §8](../specs/single-owner-sync/10-delivery-plan.md))
+Several upstream database methods build SQL text from their arguments, and a client can call them over RPC, so a signed-in client could inject SQL. Should the value sites become bound parameters, or should the RPC side only validate the arguments? ([access control](../architecture/access-control.md), decision D14 in the spec's delivery plan)
 
 ## Considered Options
 
@@ -17,7 +17,7 @@ Several upstream database methods build SQL text from their arguments, and a cli
 
 ## Decision Outcome
 
-Chosen option: bound parameters, in `patches/security/parameterise-user-queries.patch`, offered upstream. The RPC-side type checks stay as a second layer, and the table prefix, which cannot be bound, is guarded on the RPC side ([10 §6.1](../specs/single-owner-sync/10-delivery-plan.md)).
+Chosen option: bound parameters, in `patches/security/parameterise-user-queries.patch`, offered upstream. The RPC-side type checks stay as a second layer, and the table prefix, which cannot be bound, is guarded on the RPC side (the spec's delivery plan).
 
 ### Consequences
 

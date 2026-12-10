@@ -101,7 +101,7 @@ A scenario or benchmark gets it with `largeDatabase()`, which returns the file i
 
 ## Benchmarks
 
-`server/test/benchmarks/*.bench.ts` measure what the database path costs the server's event loop: the longest single block of each heavy operation against the large database (`event-loop-blocks`), and how long pipeline frames wait while one statement runs for about 2 s (`frame-delay`). They are not tests and fail on nothing; the `Benchmarks` workflow runs each three times, weekly or on demand, and uploads the JSON. Locally:
+`server/test/benchmarks/*.bench.ts` measure what the database path costs the server's event loop: the longest single block of each heavy operation against the large database (`event-loop-blocks`), and how long pipeline frames wait while one statement runs for about 2 s (`frame-delay`). They are not tests and fail on nothing; the `Benchmarks` workflow runs each three times when started by hand, and uploads the JSON. Locally:
 
 ```sh
 node --import ./server/register-hooks.mts server/test/benchmarks/event-loop-blocks.bench.ts [--db=<large database>] --out=blocks.json

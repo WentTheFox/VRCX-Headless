@@ -8,7 +8,7 @@ decision-makers: owner
 
 ## Context and Problem Statement
 
-The sync channel's message schemas are used by the server and by both clients. Should `server` become a workspace package and a `shared/` folder be added? ([08 §2](../specs/single-owner-sync/08-structure-and-tooling.md), decision D7 in [10 §8](../specs/single-owner-sync/10-delivery-plan.md))
+The sync channel's message schemas are used by the server and by both clients. Should `server` become a workspace package and a `shared/` folder be added? ([the architecture overview](../architecture/README.md), decision D7 in the spec's delivery plan)
 
 ## Considered Options
 
@@ -17,7 +17,7 @@ The sync channel's message schemas are used by the server and by both clients. S
 
 ## Decision Outcome
 
-Chosen option: a workspace package and `shared/`, because it keeps one copy of each shared module and touches no upstream file ([10 §6.1](../specs/single-owner-sync/10-delivery-plan.md)). The workspace package is done on `main`; `shared/` is added with the sync channel, and the check that each shared package exists once comes first.
+Chosen option: a workspace package and `shared/`, because it keeps one copy of each shared module and touches no upstream file (the spec's delivery plan). The workspace package is done on `main`; `shared/` is added with the sync channel, and the check that each shared package exists once comes first.
 
 ### Consequences
 

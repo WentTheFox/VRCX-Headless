@@ -1,7 +1,7 @@
 /**
  * Which VRChat pipeline frames the server relays to clients as they arrived
  * (`vrc` messages), and which it will instead turn into messages of its own
- * once it handles them itself (docs/specs/single-owner-sync/05-commit-gate.md).
+ * once it handles them itself (docs/architecture/commit-gate.md).
  *
  * Every `case` label of upstream's `handlePipeline` is on exactly one list;
  * `server/test/contract/relay-policy.test.ts` fails when upstream adds,

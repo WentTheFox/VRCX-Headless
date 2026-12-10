@@ -1,6 +1,6 @@
 /**
  * What the link asks of the client it runs in. The link imports nothing
- * from upstream (docs/specs/single-owner-sync/08-structure-and-tooling.md):
+ * from upstream (docs/architecture/README.md):
  * every call into upstream's stores is one of these actions, built by the
  * client's seam shims (`client-web/`, `client-desktop/`) and passed in.
  */
@@ -13,7 +13,7 @@ import type {
     RowType
 } from '../protocol/messages.ts';
 
-export type LinkState = 'connecting' | 'connected' | 'reconnecting' | 'resyncing' | 'versionMismatch' | 'stopped';
+export type LinkState = 'connecting' | 'connected' | 'reconnecting' | 'versionMismatch' | 'stopped';
 
 export type ToastLevel = 'info' | 'success' | 'warning' | 'error';
 
@@ -48,8 +48,6 @@ export type LinkActions = {
     untilSignInSettled: (signal: AbortSignal) => Promise<void>;
     /** Mutes alerts and request-error toasts while set. */
     setResyncing: (resyncing: boolean) => void;
-    /** Waits for this device's outbox to reach the server; at once until devices have one. */
-    waitForOutbox: () => Promise<void>;
     /**
      * Takes the settings snapshot again and applies each difference, as a `config` message would.
      *
@@ -99,7 +97,6 @@ export function inertLinkActions(): LinkActions {
         onStateChange: noop,
         untilSignInSettled: resolved,
         setResyncing: noop,
-        waitForOutbox: resolved,
         rereadConfig: resolved,
         isGameRunning: async () => false,
         isFriendsLoaded: () => false,

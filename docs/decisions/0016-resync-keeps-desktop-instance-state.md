@@ -8,9 +8,9 @@ decision-makers: owner
 
 ## Context and Problem Statement
 
-A client that has missed part of the sync stream rebuilds its state with the resync procedure ([04 §7](../specs/single-owner-sync/04-sync-channel.md)). That procedure drives upstream state in a way upstream itself does only at login. The **desktop form** is meant for a desktop whose game is running: it reloads friends with `watchState.isFriendsLoaded` left `true`, so that `tryLoadPlayerList` never replaces the instance state the desktop built from its own log. The **full form** is used everywhere else and runs `runInitFriendsListFlow` with `AppDebug.dontLogMeOut` set.
+A client that has missed part of the sync stream rebuilds its state with the resync procedure ([sync channel](../architecture/sync-channel.md#resync)). That procedure drives upstream state in a way upstream itself does only at login. The **desktop form** is meant for a desktop whose game is running: it reloads friends with `watchState.isFriendsLoaded` left `true`, so that `tryLoadPlayerList` never replaces the instance state the desktop built from its own log. The **full form** is used everywhere else and runs `runInitFriendsListFlow` with `AppDebug.dontLogMeOut` set.
 
-Is the procedure safe on a session that has been running for hours, including on a desktop mid-game? It passes if, after the desktop form, the desktop's player list, `photonLobby` and each player's `lastAvatar` are unchanged, and neither form logs a client out. If it fails, the fallback is to reload the page on resync, as a full sign-in ([09 §6](../specs/single-owner-sync/09-tests.md), the resync spike).
+Is the procedure safe on a session that has been running for hours, including on a desktop mid-game? It passes if, after the desktop form, the desktop's player list, `photonLobby` and each player's `lastAvatar` are unchanged, and neither form logs a client out. If it fails, the fallback is to reload the page on resync, as a full sign-in (the resync spike, in the spec's testing plan).
 
 ## Considered Options
 

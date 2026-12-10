@@ -1,5 +1,5 @@
 /**
- * The client's end of the sync channel (docs/specs/single-owner-sync/04-sync-channel.md):
+ * The client's end of the sync channel (docs/architecture/sync-channel.md):
  * one connection to `/api/sync` that resumes after a short drop, notices a
  * gap itself, and hands each message to the action that applies it. Both
  * clients use it, each with its own transport and actions.

@@ -1,8 +1,7 @@
 /**
- * The link's RPC (docs/specs/single-owner-sync/04-sync-channel.md and
- * 03-guarantees.md): every call carries a random request id in
- * `X-Vrcx-Request`, kept across its retries, so the server runs a repeated
- * write once and answers the repeat from its record.
+ * The link's RPC (docs/architecture/sync-channel.md): every call carries a random
+ * request id in `X-Vrcx-Request`, kept across its retries, so the server
+ * runs a repeated write once and answers the repeat from its record.
  *
  * A call is retried on a lost or refused request, a timeout or a 5xx, for
  * a minute. When the minute is up, a change no attempt can have reached

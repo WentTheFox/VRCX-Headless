@@ -5,10 +5,10 @@ using System.Text;
 namespace VRCX
 {
     /// <summary>
-    /// Fork-only. Reads a VRChat log line by line as StreamReader.ReadLine() does, and also knows the byte offset just
-    /// after the last line it returned. StreamReader cannot say where a line ended: its stream position is wherever its
-    /// buffer stopped. The desktop reader keeps that offset as its cursor, so a replay can restart exactly after the
-    /// last line the server has, with no timestamps involved.
+    /// Fork-only. Reads a VRChat log line by line as StreamReader.ReadLine() does, except that a last line with no
+    /// ending yet is held back: VRChat may still be writing it, and StreamReader would return it cut in two, its first
+    /// half parsed on its own and its rest read later as a separate line. Position says where the next read must
+    /// resume, which StreamReader cannot: its stream position is wherever its buffer stopped.
     /// </summary>
     public sealed class LogLineReader
     {
@@ -27,20 +27,14 @@ namespace VRCX
         }
 
         /// <summary>
-        /// The byte offset in the file just after the last line returned, its line ending included. After ReadLine()
-        /// returns null it is where reading should resume.
+        /// The byte offset just after the last line returned, its ending included. Once ReadLine() has returned null
+        /// it is where the next pass resumes: the start of a held-back line, or the end of the file.
         /// </summary>
         public long Position { get; private set; }
 
         /// <summary>
-        /// The byte offset at which the last line returned starts.
-        /// </summary>
-        public long LineStart { get; private set; }
-
-        /// <summary>
-        /// The next line without its ending, or null at the end of the file. A line ends at "\n", "\r\n" or a lone
-        /// "\r", as for StreamReader. Unlike StreamReader, a last line with no ending yet is held back, with Position
-        /// left at its start: VRChat may be writing it, and reading it now would cut it in two.
+        /// The next line without its ending, or null when no whole line is left. A line ends at "\n", "\r\n" or a lone
+        /// "\r", as for StreamReader.
         /// </summary>
         public string ReadLine()
         {
@@ -48,12 +42,12 @@ namespace VRCX
             if (_start == _end && !Fill())
                 return null;
 
-            LineStart = Position;
+            var lineStart = Position;
             while (true)
             {
                 if (_start == _end && !Fill())
                 {
-                    Position = LineStart;
+                    Position = lineStart;
                     return null;
                 }
 
@@ -76,7 +70,7 @@ namespace VRCX
                     Position++;
                 }
 
-                return Decode();
+                return Encoding.UTF8.GetString(_line.GetBuffer(), 0, (int)_line.Length);
             }
         }
 
@@ -97,7 +91,5 @@ namespace VRCX
 
             return _start < _end;
         }
-
-        private string Decode() => Encoding.UTF8.GetString(_line.GetBuffer(), 0, (int)_line.Length);
     }
 }

@@ -8,7 +8,7 @@ decision-makers: owner
 
 ## Context and Problem Statement
 
-Upstream deletes old prints when it logs in and when a print's `created` frame arrives. With several clients and the server all running it, the deletion runs more than once. Where should it run? ([05 §7.3](../specs/single-owner-sync/05-commit-gate.md), decision D9 in [10 §8](../specs/single-owner-sync/10-delivery-plan.md))
+Upstream deletes old prints when it logs in and when a print's `created` frame arrives. With several clients and the server all running it, the deletion runs more than once. Where should it run? ([commit gate](../architecture/commit-gate.md), decision D9 in the spec's delivery plan)
 
 ## Considered Options
 

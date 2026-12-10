@@ -8,7 +8,7 @@ decision-makers: owner
 
 ## Context and Problem Statement
 
-The server runs upstream's stores against its own code. If the two get different copies of `vue`, `pinia` or another package they share, the server has two reactivity systems or two store registries, and nothing fails loudly: a store set up through one copy is invisible to code holding the other. The developer install (pnpm's store, linked) and the image (`pnpm install --config.node-linker=hoisted` in `server/Dockerfile`) lay packages out differently. Do both give one copy of each shared package? (The question is set in the spec's [tests](../specs/single-owner-sync/09-tests.md) and left open in its [structure and tooling](../specs/single-owner-sync/08-structure-and-tooling.md).)
+The server runs upstream's stores against its own code. If the two get different copies of `vue`, `pinia` or another package they share, the server has two reactivity systems or two store registries, and nothing fails loudly: a store set up through one copy is invisible to code holding the other. The developer install (pnpm's store, linked) and the image (`pnpm install --config.node-linker=hoisted` in `server/Dockerfile`) lay packages out differently. Do both give one copy of each shared package? (The question is set in the spec's testing plan and left open in its architecture overview.)
 
 ## Method
 

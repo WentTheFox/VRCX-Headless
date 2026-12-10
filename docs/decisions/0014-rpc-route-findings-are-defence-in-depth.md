@@ -8,7 +8,7 @@ decision-makers: owner
 
 ## Context and Problem Statement
 
-Reviews two and three found RPC routes through which a client could read or change what it should not. How severe are they, and does that change when they are fixed? ([13 §1](../specs/single-owner-sync/13-access-control.md), [11 §11](../specs/single-owner-sync/11-review.md), decision D15 in [10 §8](../specs/single-owner-sync/10-delivery-plan.md))
+Reviews two and three found RPC routes through which a client could read or change what it should not. How severe are they, and does that change when they are fixed? ([access control](../architecture/access-control.md), the spec's review, decision D15 in the spec's delivery plan)
 
 ## Considered Options
 

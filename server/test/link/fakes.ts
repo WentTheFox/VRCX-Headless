@@ -84,7 +84,6 @@ export function fakeActions(overrides: Partial<LinkActions> = {}): Record<keyof 
         onStateChange: vi.fn(),
         untilSignInSettled: vi.fn(async () => {}),
         setResyncing: vi.fn(),
-        waitForOutbox: vi.fn(async () => {}),
         rereadConfig: vi.fn(async () => {}),
         isGameRunning: vi.fn(async () => false),
         isFriendsLoaded: vi.fn(() => true),
