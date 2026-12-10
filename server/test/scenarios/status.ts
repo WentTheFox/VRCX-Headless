@@ -65,13 +65,15 @@ export const SCENARIOS = {
     S24: expected('device-ingest'),
     // Passes: the desktop that has VRChat's settings takes the backup; the server never does.
     S25: passing('device-ingest-dry-run'),
-    S26: expected('device-ingest-dry-run'),
+    // Passes: a backlog is processed only by the server it was sent to, as a dry run that reports what it computed.
+    S26: passing('device-ingest-dry-run'),
     S27: { ...passing('database-worker'), largeDatabase: true },
     S29: passing('sync-channel'),
     S30: { ...expected('device-ingest'), largeDatabase: true },
     S31: expected('device-ingest'),
     S32: expected('device-ingest'),
-    S33: expected('device-ingest-dry-run'),
+    // Passes: the line that throws is stored as a dead letter and acknowledged, and ingest goes on.
+    S33: passing('device-ingest-dry-run'),
     S34: passing('commit-gate'),
     S35: passing('sync-channel'),
     S36: passing('access-control'),

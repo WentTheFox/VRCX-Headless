@@ -38,6 +38,7 @@ import {
     loadFavouritesLoaders
 } from './ingest/favourites-refresh.ts';
 import { loadRestApplyFunctions } from './ingest/rest-apply.ts';
+import { startDeviceIngest } from './ingest/serve-ingest.ts';
 import { installRestObserver } from './ingest/rest-observer.ts';
 import { setServerTotp } from './http-auth.ts';
 import { createHttpServer } from './http-server.ts';
@@ -826,6 +827,8 @@ async function main() {
 
         const serverVersion = parseMajorMinor(buildServerVersion(readForkVersion(), readVersion())) ?? '0.0';
         const syncHub = createSyncHub({ serverVersion });
+        // Lines from desktops, run as a dry run beside the desktop's own writes.
+        const deviceIngest = startDeviceIngest(() => handle.sql, { sessionMinor: serverVersion, userRequest });
         // Wraps the User-Agent polyfill's constructor, before anything opens the pipeline.
         installPipelineTap(syncHub);
         void whenAccountInitialised();
@@ -845,6 +848,7 @@ async function main() {
             } = await createHttpServer(handle, {
                 tls,
                 syncHub,
+                deviceChannel: deviceIngest.channel,
                 accountReady,
                 signedIn: isSignedIn,
                 serverVersion,
@@ -1040,6 +1044,7 @@ async function main() {
         closeWebSocket();
         stopSupervisor();
         stopDevicePruning();
+        deviceIngest.stop();
         (await stoppingRetries)();
         quietShutdownErrors();
         // Writes what is still queued, for at most a few seconds, unless the

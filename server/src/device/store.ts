@@ -15,9 +15,15 @@ import { runAsSeparateCaller } from '../db/scopes.ts';
 /** Where the next replay of a device's log picks up its parse context. */
 export type ReplayContext = {
     location?: string | null;
+    /** The world name, as upstream's `lastLocation.name` */
+    name?: string | null;
+    /** When the location was entered, in ms, as upstream's `lastLocation.date` */
+    date?: number | null;
     /** The log file the context came from */
     file?: string | null;
     players?: unknown[];
+    /** The user ids of the players who are friends */
+    friends?: string[];
 };
 
 export type DeviceRecord = {
@@ -33,6 +39,8 @@ export type DeviceRecord = {
     cursorSecond: string | null;
     /** Log file name to the byte offset just after the last line the server has */
     cursorPositions: Record<string, number> | null;
+    /** How many times each line, by hash, was processed in the cursor's second */
+    cursorHashes: Record<string, number> | null;
     replayContext: ReplayContext | null;
     sessionOpen: boolean;
     /** The server MINOR that last wrote `sessionOpen` */
@@ -64,7 +72,7 @@ export const PRUNE_INTERVAL_MS = 60 * 60 * 1000;
 
 const COLUMNS =
     'id, name, platform, last_contact, stream, last_n, next_n, cursor_second, cursor_positions, ' +
-    'replay_context, session_open, session_minor';
+    'replay_context, session_open, session_minor, cursor_hashes';
 
 /** A stored JSON column, or null when it is empty or unreadable. */
 function parseJson(text: unknown): any {
@@ -91,7 +99,8 @@ function toRecord(row: any[]): DeviceRecord {
         cursorPositions: parseJson(row[8]),
         replayContext: parseJson(row[9]),
         sessionOpen: row[10] === 1,
-        sessionMinor: row[11] ?? null
+        sessionMinor: row[11] ?? null,
+        cursorHashes: parseJson(row[12])
     };
 }
 
@@ -109,7 +118,7 @@ export async function listDevices(sql: SQLiteContract): Promise<DeviceRecord[]> 
 export async function putDevice(sql: SQLiteContract, device: DeviceRecord): Promise<void> {
     await sql.ExecuteNonQuery(
         `INSERT OR REPLACE INTO device (${COLUMNS}) VALUES (@id, @name, @platform, @lastContact, @stream, ` +
-            '@lastN, @nextN, @cursorSecond, @cursorPositions, @replayContext, @sessionOpen, @sessionMinor)',
+            '@lastN, @nextN, @cursorSecond, @cursorPositions, @replayContext, @sessionOpen, @sessionMinor, @cursorHashes)',
         {
             '@id': device.id,
             '@name': device.name,
@@ -122,7 +131,8 @@ export async function putDevice(sql: SQLiteContract, device: DeviceRecord): Prom
             '@cursorPositions': device.cursorPositions === null ? null : JSON.stringify(device.cursorPositions),
             '@replayContext': device.replayContext === null ? null : JSON.stringify(device.replayContext),
             '@sessionOpen': device.sessionOpen ? 1 : 0,
-            '@sessionMinor': device.sessionMinor
+            '@sessionMinor': device.sessionMinor,
+            '@cursorHashes': device.cursorHashes === null ? null : JSON.stringify(device.cursorHashes)
         }
     );
 }

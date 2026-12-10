@@ -4,10 +4,11 @@
  * event's number is acknowledged when the call answers `done`; when it answers
  * `wait`, the batch stops before that event, which the device sends again.
  *
- * Until the server processes game-log lines itself, the sink records only the
- * game state: a `state` event updates the registry and opens or closes the
- * device's session, and log and notification lines are acknowledged unread,
- * without moving the device's log cursor.
+ * `createStateSink` records only the game state: a `state` event updates the
+ * registry and opens or closes the device's session, and log and notification
+ * lines are acknowledged unread, without moving the device's log cursor.
+ * `serve` uses device ingest (`server/src/ingest/device-ingest.ts`), which
+ * processes the lines and uses this sink for `state` events.
  */
 import type { DeviceEventType } from '../../../shared/protocol/device.ts';
 import type { DeviceEntry } from './registry.ts';
@@ -15,6 +16,8 @@ import type { Seat } from './seat.ts';
 
 export interface EventSink {
     handle(device: DeviceEntry, event: DeviceEventType): Promise<'done' | 'wait'>;
+    /** Why the device's events are refused, for health; none by default. */
+    faultOf?(deviceId: string): string | null;
 }
 
 export function createStateSink(seat: Seat): EventSink {

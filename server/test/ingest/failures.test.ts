@@ -1,0 +1,73 @@
+/**
+ * What ingest does with a line it cannot process: one that throws is stored
+ * as a dead letter and passed; one whose write fails is tried again, then
+ * stored as a dead letter; and if even the dead letter cannot be stored,
+ * ingest stops and acknowledges nothing more.
+ */
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { IngestStopped } from '../../src/ingest/device-ingest.ts';
+import { ingestWorld, line } from './fixtures.ts';
+
+let world: Awaited<ReturnType<typeof ingestWorld>> | null = null;
+
+afterEach(async () => {
+    await world?.close();
+    world = null;
+});
+
+const T = '2026-12-10T10:00:00.000Z';
+const T1 = '2026-12-10T10:00:01.000Z';
+const T2 = '2026-12-10T10:00:02.000Z';
+
+async function deadLetters() {
+    return world.handle.sql.Execute('SELECT kind, n, attempts, line FROM device_dead_letter ORDER BY id');
+}
+
+describe('ingest failures', () => {
+    it('stores a line that throws as a dead letter, acknowledges it, and goes on from the context before it', async () => {
+        world = await ingestWorld();
+        const reply = await world.send([
+            line(T, 'location', 'wrld_a:1', 'World A'),
+            line(T1, 'video-play', 'https://example.invalid/%E0%A4%A', 'Player 1'),
+            line(T2, 'event', 'after')
+        ]);
+        expect(reply.body).toEqual({ acked: 3 });
+        const letters = await deadLetters();
+        expect(letters).toHaveLength(1);
+        expect(letters[0].slice(0, 3)).toEqual(['threw', 2, 1]);
+        expect(JSON.parse(letters[0][3])[2]).toBe('video-play');
+        expect(world.ingest.deadLetters.threw).toBe(1);
+        // The next line ran in the context the location line left.
+        expect(world.calls.at(-1)).toMatchObject({ type: 'event', location: 'wrld_a:1' });
+        expect(world.channel.registry.get(world.device.deviceId).cursorSecond).toBe(T2);
+        const health = await world.channel.health();
+        expect(health.devices[0].deadLetters.threw.count).toBe(1);
+    });
+
+    it('tries a line whose write fails five more times, then stores it as a storage dead letter', async () => {
+        world = await ingestWorld();
+        await world.handle.sql.ExecuteNonQuery('DROP TABLE gamelog_event');
+        const reply = await world.send([line(T, 'event', 'unstorable'), line(T1, 'player-joined', 'P', 'usr_1')]);
+        expect(reply.body).toEqual({ acked: 2 });
+        expect(world.calls.filter((call) => call.type === 'event')).toHaveLength(6);
+        const letters = await deadLetters();
+        expect(letters.map((letter) => letter.slice(0, 3))).toEqual([['storage', 1, 6]]);
+        expect(world.ingest.deadLetters.storage).toBe(1);
+        expect(await world.rows('gamelog_join_leave')).toBe(1);
+    });
+
+    it('stops, acknowledging nothing more, when the dead letter cannot be stored', async () => {
+        world = await ingestWorld();
+        await world.send([line(T, 'event', 'stored')]);
+        await world.handle.sql.ExecuteNonQuery('DROP TABLE gamelog_event');
+        await world.handle.sql.ExecuteNonQuery('DROP TABLE device_dead_letter');
+        await expect(world.send([line(T1, 'event', 'lost'), line(T2, 'event', 'next')])).rejects.toBeInstanceOf(
+            IngestStopped
+        );
+        const device = world.channel.registry.get(world.device.deviceId);
+        expect(device.lastN).toBe(1);
+        expect(device.cursorSecond).toBe(T);
+        expect(world.ingest.faultOf(world.device.deviceId)).toMatch(/dead letter could not be stored/);
+    });
+});

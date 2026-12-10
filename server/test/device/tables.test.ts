@@ -48,6 +48,7 @@ function device(overrides: Partial<DeviceRecord> = {}): DeviceRecord {
         nextN: 42,
         cursorSecond: iso(NOW - HOUR),
         cursorPositions: { 'output_log_2026-06-10_10-00-00.txt': 4024 },
+        cursorHashes: { '0123456789abcdef': 2 },
         replayContext: { location: 'wrld_a:1', file: 'output_log_2026-06-10_10-00-00.txt', players: ['A', 'B'] },
         sessionOpen: true,
         sessionMinor: '2026.06.10.3',
@@ -103,6 +104,7 @@ describe('a device row', () => {
             nextN: 1,
             cursorSecond: null,
             cursorPositions: null,
+            cursorHashes: null,
             replayContext: null,
             sessionOpen: false,
             sessionMinor: null

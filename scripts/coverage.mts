@@ -86,6 +86,8 @@ const suites = [
             { folder: 'server/src/commit/', lines: 80, branches: 80 },
             // The device channel: a gap here is a desktop's game log lost or stored twice.
             { folder: 'server/src/device/', lines: 80, branches: 80 },
+            // Device ingest and REST observation: a gap here is a row computed wrong, or a line lost.
+            { folder: 'server/src/ingest/', lines: 80, branches: 80 },
             // The wire contract: both clients and the server depend on every line of it.
             { folder: 'shared/protocol/', lines: 90, branches: 90 }
         ]

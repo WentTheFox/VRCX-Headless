@@ -30,6 +30,8 @@
  * fetch per page. There is no cache beyond that; an answer is never reused
  * once it has arrived, so it cannot be stale after a write.
  */
+import { currentIngestContext, outsideIngestContext } from '../ingest/context.ts';
+import { lookedUpUser, lookupBudget } from '../ingest/lookup-budget.ts';
 import { recordFromResponseBody } from '../discord-ids.ts';
 import { recordFromResponse as recordEntityFromResponse } from '../entity-cache.ts';
 import { recordFromResponse as recordUserFromResponse } from '../user-cache.ts';
@@ -242,6 +244,21 @@ export class WebApiShim {
      *   saved-password placeholder
      */
     async Execute(options: Record<string, any>, rpcPolicy?: ExecutePolicy): Promise<ExecuteResult> {
+        const budget = rpcPolicy === undefined ? lookupBudget() : null;
+        if (budget !== null && currentIngestContext() !== null && lookedUpUser(options) !== null) {
+            // A lookup a device line caused: skipped for a replayed line, and bounded for a live one.
+            const skipped = budget.check(options);
+            if (skipped !== null) {
+                return { Item1: -1, Item2: skipped };
+            }
+            const result = await outsideIngestContext(() => this.#executeShared(options, rpcPolicy));
+            budget.noteResult(options, result.Item1);
+            return result;
+        }
+        return this.#executeShared(options, rpcPolicy);
+    }
+
+    async #executeShared(options: Record<string, any>, rpcPolicy?: ExecutePolicy): Promise<ExecuteResult> {
         const key = sharedRequestKey(options ?? {});
         if (key === null) {
             return this.#execute(options, rpcPolicy);

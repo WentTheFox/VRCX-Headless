@@ -134,6 +134,10 @@ Desktops send their game-log lines and game state to `serve` over four routes, e
 
 They take a desktop's session as `Authorization: Bearer <token>` only. A request with the browser's session cookie and no such header gets 403 before its body is read, so a web page can see the desktops and the seat in `/api/health` but cannot register one, release the seat or send events. Until `serve` has restored its stores they answer 503 with `Retry-After: 5`. Limits: 16 desktops per server (a new one beyond that gets 409 until one is forgotten), and 8 places in the queue for the seat; one desktop's requests are processed one at a time.
 
+**Dry run.** For now the server runs each line through the same game-log flow the desktop runs but stores no game-log row: the desktop still writes its own. Every row the server would have written is compared with the desktop's for the same line (by the table's unique key, within two minutes, or when the play ends at a `vrc-quit` line, a new log file or the game stopping). `/api/health`'s `dryRun` counts them: `matched`, `serverOnly`, `desktopOnly`, `differs`, `explained` (rows the desktop is not expected to write) and `refusedWrites` (a config or other write a line tried to make, which the server refuses; the desktop makes its own). Each difference is logged at `warn` as `ingest dry-run difference`, with its kind, table, key, the line, its file and number, and both rows. The counters start at zero after each restart; the log lines are the record. A line the server cannot process is kept 30 days as a dead letter (`/api/health`'s per-device `deadLetters`), and a device whose events are refused shows why in its `fault`.
+
+Lookups of unknown players that device lines cause are skipped for lines read again from the log, and bounded for live ones: `VRCX_INGEST_LOOKUPS_PER_MINUTE` (default 30) a minute, and a user VRChat reported missing is not asked for again for `VRCX_INGEST_MISSING_USER_HOURS` (default 24).
+
 `serve` serves the web client at `/` (same-origin, no CORS): the updater-installed bundle if there is one, else `build/html-web` (from `pnpm run prod-web`, always present in the image). Without either it is API-only.
 
 Desktop client: [`client-desktop/README.md`](../client-desktop/README.md).
@@ -184,6 +188,7 @@ Sessions from either flow are the same signed tokens as TOTP ones. Routes: `GET 
 - `VRCX_ENTITY_CACHE_FRESH_TTL`: seconds a stored world/avatar is served cache-first (default `60`)
 - `AVTRDB_CONTACT`: your contact (email, Discord or URL) for avtrDB; required for avatar-database lookups, see below
 - `VRCX_LOG_LEVEL`: `debug` | `info` | `warn` | `error` (default `info`)
+- `VRCX_INGEST_LOOKUPS_PER_MINUTE`, `VRCX_INGEST_MISSING_USER_HOURS`: lookups of unknown players that live device lines may cause each minute (default `30`), and how long a user VRChat reported missing is not looked up again (default `24`), see "Device channel"
 - `VRCHAT_PASSWORD`, `VRCHAT_2FA_CODE`: non-interactive `login`
 - `VRCHAT_2FA_SECRET`: base32 secret of the VRChat account's authenticator, so unattended re-logins can pass a TOTP challenge
 - `VRCX_SERVER_TOTP_SECRET`: base32 TOTP secret for `serve`, instead of `setup-totp`

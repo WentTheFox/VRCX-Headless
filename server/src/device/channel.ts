@@ -11,6 +11,7 @@ import type {
     ReleaseSeatReplyType
 } from '../../../shared/protocol/device.ts';
 import type { SQLiteContract } from '../db/database.ts';
+import { dryRunComparator, type DryRunCounts } from '../ingest/dry-run.ts';
 import { DeviceRegistry } from './registry.ts';
 import { Seat } from './seat.ts';
 import { createStateSink, type EventSink } from './sink.ts';
@@ -34,6 +35,8 @@ export type DeviceHealth = {
     gameRunning: boolean;
     steamVRRunning: boolean;
     deadLetters: Record<string, DeadLetterSummary>;
+    /** Why this device's events are refused, or null */
+    fault: string | null;
 };
 
 export type SeatHealth = {
@@ -123,7 +126,7 @@ export function createDeviceChannel(sql: () => SQLiteContract, options: DeviceCh
         },
 
         /** The devices and the seat as `/api/health` shows them. */
-        async health(): Promise<{ devices: DeviceHealth[]; seat: SeatHealth }> {
+        async health(): Promise<{ devices: DeviceHealth[]; seat: SeatHealth; dryRun: DryRunCounts | null }> {
             await registry.load();
             const at = now();
             const deadLetters = await deadLetterSummary(sql());
@@ -143,7 +146,8 @@ export function createDeviceChannel(sql: () => SQLiteContract, options: DeviceCh
                     holdsSeat: holder?.id === device.id,
                     gameRunning: device.gameRunning,
                     steamVRRunning: device.steamVRRunning,
-                    deadLetters: deadLetters.get(device.id) ?? {}
+                    deadLetters: deadLetters.get(device.id) ?? {},
+                    fault: sink.faultOf?.(device.id) ?? null
                 })),
                 seat: {
                     holder: holder === null ? null : { id: holder.id, name: holder.name },
@@ -152,7 +156,9 @@ export function createDeviceChannel(sql: () => SQLiteContract, options: DeviceCh
                         name: nameOf(place.id),
                         sinceAgeMs: at - place.since
                     }))
-                }
+                },
+                // Rows computed from device lines against the desktop's, while ingest is a dry run.
+                dryRun: dryRunComparator() === null ? null : { ...dryRunComparator().counts }
             };
         }
     };

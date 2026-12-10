@@ -119,6 +119,7 @@ export class DeviceRegistry {
                 nextN: 1,
                 cursorSecond: null,
                 cursorPositions: null,
+                cursorHashes: null,
                 replayContext: null,
                 sessionOpen: false,
                 sessionMinor: null

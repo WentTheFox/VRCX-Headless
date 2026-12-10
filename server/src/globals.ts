@@ -12,7 +12,7 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 
-import { ShutdownError } from './db/gateway.ts';
+import { DryRunWriteRefused, ShutdownError } from './db/gateway.ts';
 import { runInLane } from './db/scopes.ts';
 import { runAsCatchUp } from './ingest/catch-up-scope.ts';
 import { log } from './log.ts';
@@ -167,6 +167,41 @@ export function observePipelineFrames(observer: ((timing: PipelineFrameTiming) =
     pipelineFrameObserver = observer;
 }
 
+let frameHolds = 0;
+const heldFrames: (() => unknown)[] = [];
+
+/**
+ * Holds the pipeline's incoming frames, in order, until every hold is
+ * released. Device ingest holds them while it runs a line with no session
+ * open, whose replay context is installed in place of the shared location: a
+ * `user-location` frame handled then would write into the replay's context.
+ */
+export function holdIncomingFrames(): void {
+    frameHolds++;
+}
+
+/** Releases one hold; the last delivers the frames held, in the order they arrived. */
+export function releaseIncomingFrames(): void {
+    frameHolds = Math.max(0, frameHolds - 1);
+    if (frameHolds > 0) {
+        return;
+    }
+    // A frame's handler cannot hold frames again synchronously: ingest holds them only around its own lines.
+    while (heldFrames.length > 0) {
+        const deliver = heldFrames.shift();
+        try {
+            void deliver?.();
+        } catch (err) {
+            log.error('A held pipeline frame failed', err);
+        }
+    }
+}
+
+/** Frames waiting for a hold to be released. */
+export function heldFrameCount(): number {
+    return heldFrames.length;
+}
+
 /**
  * Also runs each message handler in the database's interactive lane
  * (`db/scopes.ts`), so a pipeline frame's statements go ahead of background
@@ -216,9 +251,16 @@ export function installWebSocketUserAgentPolyfill() {
             }
             // oxlint-disable-next-line unicorn/prefer-add-event-listener -- upstream assigns onmessage; this setter is what wraps it
             super.onmessage = (event: MessageEvent) => {
-                const startedAt = performance.now();
-                pipelineFrameObserver?.({ arrivedAt: event.timeStamp, startedAt });
-                return runInLane('interactive', () => handler.call(this, event));
+                const deliver = () => {
+                    const startedAt = performance.now();
+                    pipelineFrameObserver?.({ arrivedAt: event.timeStamp, startedAt });
+                    return runInLane('interactive', () => handler.call(this, event));
+                };
+                if (frameHolds > 0 || heldFrames.length > 0) {
+                    heldFrames.push(deliver);
+                    return undefined;
+                }
+                return deliver();
             };
         }
     }
@@ -735,6 +777,10 @@ export function installUnhandledRejectionReporting() {
         // A statement refused because the database is closing: expected
         // until the process exits, from work that cannot be stopped.
         if (reason instanceof ShutdownError) {
+            return;
+        }
+        // Logged where it was refused, with its line.
+        if (reason instanceof DryRunWriteRefused) {
             return;
         }
         log.error('Unhandled rejection (server continuing)', reason);

@@ -146,7 +146,8 @@ describe('/api/health', () => {
                 holdsSeat: false,
                 gameRunning: true,
                 steamVRRunning: false,
-                deadLetters: { threw: { count: 2, newestError: 'second', newestAt: 2 } }
+                deadLetters: { threw: { count: 2, newestError: 'second', newestAt: 2 } },
+                fault: null
             }
         ]);
         expect(result.seat).toEqual({ holder: null, waiting: [] });
