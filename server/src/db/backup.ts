@@ -10,7 +10,7 @@
  * what happened since the last restart".
  *
  * Why a SQLite snapshot rather than a plain file copy: the database runs in
- * WAL mode (`server/src/shims/sqlite.ts`), so `.sqlite3` on its own can be
+ * WAL mode (`server/src/db/connection.ts`), so `.sqlite3` on its own can be
  * missing everything written since the last checkpoint - exactly the recent
  * data a safety copy is most valuable for. `VACUUM INTO` reads through the
  * WAL and writes one consistent, already-compacted file, without an app-level
@@ -18,7 +18,12 @@
  * cannot open or read the source at all (a corrupt database, or one another
  * process is mid-write), the snapshot fails and this falls back to a raw file
  * copy - including the `-wal` sidecar - which is still better as forensic
- * evidence than no backup. `serve` takes the database write lock before
+ * evidence than no backup. A snapshot has its request record (`rpc_request`)
+ * emptied; a raw copy cannot, so it may hold the replies of the last 24 hours
+ * of client requests. Credentials are never among them (do-not-store replies
+ * are recorded without a body), but the copy should be treated like the
+ * database itself. A snapshot whose record cannot be emptied is discarded
+ * for a raw copy too, rather than leaving no backup. `serve` takes the database write lock before
  * calling this, so no other `serve`/`pipeline` can be writing to it during
  * the copy.
  *
@@ -51,11 +56,12 @@ import {
     statSync
 } from 'node:fs';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { pipeline } from 'node:stream/promises';
 import { createGzip } from 'node:zlib';
 
-import { log } from './log.ts';
-import { SQLiteShim } from './shims/sqlite.ts';
+import { log } from '../log.ts';
+import { SQLiteShim } from './connection.ts';
 
 /** Default snapshots to keep, when neither the flag nor the env var is set. */
 export const DEFAULT_BACKUP_COUNT = 5;
@@ -77,7 +83,7 @@ const BACKUP_MAIN = /^VRCX-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.sqlite3\.
 /** Raw-copy fallback sidecar for a `-wal` that could not be snapshotted. */
 const BACKUP_WAL = /^VRCX-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.sqlite3-wal\.gz$/;
 /** Interrupted `VACUUM INTO` target, stashed WAL, or gzip output, cleaned on the next run. */
-const BACKUP_INTERMEDIATE = /^VRCX-.*\.(work|work-wal|part)$/;
+const BACKUP_INTERMEDIATE = /^VRCX-.*\.(work|work-wal|work-shm|stash-wal|part)$/;
 
 /**
  * `--db-backups=N` on `serve`, else `VRCX_DB_BACKUPS`, else
@@ -133,11 +139,17 @@ export async function backupDatabaseBeforeStartup(
     // Stash the WAL before SQLite touches the database: opening a corrupt
     // database can make SQLite discard a WAL it considers mismatched, which
     // would lose the one sidecar the raw-copy fallback needs.
-    const walStash = `${destination}.work-wal`;
+    // Not `.work-wal`: that is the snapshot's own WAL name, which SQLite deletes when it closes the snapshot.
+    const walStash = `${destination}.stash-wal`;
     const hasStashedWal = stashWal(databasePath, walStash);
 
     const snapshotPath = `${destination}.work`;
-    if (writeSqliteSnapshot(databasePath, snapshotPath)) {
+    const snapshot = writeSqliteSnapshot(databasePath, snapshotPath);
+    if (snapshot === 'notEmptied') {
+        // Its stored replies must not stay in a snapshot; the raw copy below is the fallback, as for a failed one.
+        rmSync(snapshotPath, { force: true });
+    }
+    if (snapshot === 'written') {
         const snapshotBytes = statSync(snapshotPath).size;
         rmSync(walStash, { force: true });
         try {
@@ -158,7 +170,8 @@ export async function backupDatabaseBeforeStartup(
         }
         log.warn(
             `Wrote a raw gzip copy of ${databasePath} to ${destination}, because a consistent ` +
-                'SQLite snapshot was not possible. The copy may be missing recent WAL data.'
+                'SQLite snapshot was not possible. The copy may be missing recent WAL data, and may hold ' +
+                "the last day's request record (rpc_request): treat it like the database itself."
         );
     }
 
@@ -190,9 +203,12 @@ async function gzipFile(source: string, destination: string): Promise<void> {
 }
 
 /**
- * @returns Whether the snapshot was written
+ * @returns `written`; `failed` when SQLite could not snapshot the database
+ *   (nothing is left at `destination`); `notEmptied` when the snapshot was
+ *   written but its request record could not be emptied (it is still there,
+ *   for the caller to delete before falling back to a raw copy)
  */
-function writeSqliteSnapshot(databasePath: string, destination: string): boolean {
+function writeSqliteSnapshot(databasePath: string, destination: string): 'written' | 'failed' | 'notEmptied' {
     let sqlite: SQLiteShim | undefined;
     try {
         // Read-write, not read-only: opening read-write lets SQLite recover a
@@ -202,7 +218,6 @@ function writeSqliteSnapshot(databasePath: string, destination: string): boolean
         sqlite = new SQLiteShim();
         sqlite.open(databasePath);
         sqlite.ExecuteNonQuery(`VACUUM INTO '${destination.replaceAll("'", "''")}'`);
-        return true;
     } catch (err) {
         log.warn('Could not snapshot the database with SQLite', {
             message: err instanceof Error ? err.message : String(err)
@@ -211,9 +226,37 @@ function writeSqliteSnapshot(databasePath: string, destination: string): boolean
         // is not something `VACUUM` should leave, but make sure a failed
         // attempt cannot be mistaken for an older, valid backup.
         rmSync(destination, { force: true });
-        return false;
+        return 'failed';
     } finally {
         sqlite?.close();
+    }
+    try {
+        emptyRequestRecord(destination);
+    } catch (err) {
+        log.warn('Could not empty the request record in the startup backup', {
+            message: err instanceof Error ? err.message : String(err)
+        });
+        return 'notEmptied';
+    }
+    return 'written';
+}
+
+/**
+ * Empties the request record in a snapshot: a restored backup must not answer
+ * a client's repeat with a reply from before the restore, and the replies
+ * should not sit in a file kept for days. Overwritten, not just freed.
+ */
+function emptyRequestRecord(snapshotPath: string): void {
+    // A plain connection: the shim would turn the snapshot's journal to WAL.
+    const db = new DatabaseSync(snapshotPath);
+    try {
+        const exists = db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'rpc_request'").get();
+        if (exists !== undefined) {
+            db.exec('PRAGMA secure_delete = ON');
+            db.exec('DELETE FROM rpc_request');
+        }
+    } finally {
+        db.close();
     }
 }
 
@@ -294,7 +337,7 @@ export const BACKUP_ANCHOR_AGE_MS = 24 * 60 * 60 * 1000;
 function rotateBackups(directory: string, keep: number, now: Date) {
     const names = readdirSync(directory)
         .filter((name) => BACKUP_MAIN.test(name))
-        .sort();
+        .toSorted();
     const kept: Set<string> = new Set();
     if (keep >= 2 && names.length > keep) {
         const cutoff = now.getTime() - BACKUP_ANCHOR_AGE_MS;
