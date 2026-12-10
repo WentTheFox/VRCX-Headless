@@ -137,7 +137,6 @@ export function buildResyncActions(): Pick<
     LinkActions,
     | 'untilSignInSettled'
     | 'setResyncing'
-    | 'waitForOutbox'
     | 'rereadConfig'
     | 'isGameRunning'
     | 'isFriendsLoaded'
@@ -154,8 +153,6 @@ export function buildResyncActions(): Pick<
     return {
         untilSignInSettled,
         setResyncing: (resyncing) => setMute('resync', resyncing),
-        // Devices have no outbox until they write through the server.
-        waitForOutbox: async () => {},
         rereadConfig: async (epoch) => {
             await revalidateConfigCache(epoch);
         },

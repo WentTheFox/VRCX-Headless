@@ -250,7 +250,6 @@ export function createResync({
             await actions.rereadConfig(position().epoch);
             return null;
         }
-        await actions.waitForOutbox();
         await actions.rereadConfig(position().epoch);
         const form: ResyncForm = (await actions.isGameRunning()) ? 'desktop' : 'full';
         const reloadSeq = position().seq;

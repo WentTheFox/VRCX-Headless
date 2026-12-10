@@ -48,8 +48,6 @@ export type LinkActions = {
     untilSignInSettled: (signal: AbortSignal) => Promise<void>;
     /** Mutes alerts and request-error toasts while set. */
     setResyncing: (resyncing: boolean) => void;
-    /** Waits for this device's outbox to reach the server; at once until devices have one. */
-    waitForOutbox: () => Promise<void>;
     /**
      * Takes the settings snapshot again and applies each difference, as a `config` message would.
      *
@@ -99,7 +97,6 @@ export function inertLinkActions(): LinkActions {
         onStateChange: noop,
         untilSignInSettled: resolved,
         setResyncing: noop,
-        waitForOutbox: resolved,
         rereadConfig: resolved,
         isGameRunning: async () => false,
         isFriendsLoaded: () => false,
