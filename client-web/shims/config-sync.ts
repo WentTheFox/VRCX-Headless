@@ -34,7 +34,12 @@ let pendingReload = false;
  * Lets one setting (or a family) refresh itself when another client changes
  * it, instead of asking for a reload.
  *
- * @param keyOrPattern An exact config key, or a pattern
+ * After a resync the handler is given the key lowercased, and a value from
+ * the snapshot: a stored JSON object or array parsed, anything else the
+ * stored string. A key written with `setString` whose value is JSON therefore
+ * arrives parsed, where its `config` message carries the string.
+ *
+ * @param keyOrPattern An exact config key, or a pattern; both match without letter case
  * @param apply Return `false` to fall back to the
  *   reload prompt (e.g. the value was unusable)
  * @returns Unregister
@@ -43,11 +48,15 @@ export function registerLiveSetting(
     keyOrPattern: string | RegExp,
     apply: (key: string, value: any, removed: boolean) => boolean | void
 ): () => void {
-    // Compared lowercased: a snapshot names keys as the server stores them.
-    const matches =
+    // Compared without letter case: a snapshot names keys lowercased, as the server stores them.
+    const pattern =
         keyOrPattern instanceof RegExp
-            ? (key: string) => keyOrPattern.test(key)
-            : (key: string) => key.toLowerCase() === keyOrPattern.toLowerCase();
+            ? new RegExp(keyOrPattern.source, `${keyOrPattern.flags.replace(/[gyi]/g, '')}i`)
+            : null;
+    const matches =
+        pattern !== null
+            ? (key: string) => pattern.test(key)
+            : (key: string) => key.toLowerCase() === (keyOrPattern as string).toLowerCase();
     const entry = { matches, apply };
     liveSettings.push(entry);
     return () => {

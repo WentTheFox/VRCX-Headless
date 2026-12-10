@@ -199,7 +199,9 @@ export class ConfigCache {
         }
         const before = held ?? (this.#complete ? MISSING : undefined);
         this.#entries.set(key, next);
-        if (before !== undefined && !sameValue(before, next)) {
+        // A value this client never held (read over RPC, known only by version) has not changed at the same version.
+        const unknownBefore = before?.kind === 'remote' && before.version === next.version;
+        if (before !== undefined && !unknownBefore && !sameValue(before, next)) {
             changes.push(
                 next.kind === 'present'
                     ? { key, removed: false, value: next.stored ?? '' }
