@@ -6,7 +6,7 @@
 pnpm run vrcx:apply          # vrcx/ = the pin + every patch (branch fork/patched) + overlay/
 pnpm run vrcx:status         # pin, patch count, whether vrcx/ is up to date
 pnpm run vrcx:which <path>   # the patches that touch an upstream path, e.g. src-electron/main.js
-pnpm run vrcx:export         # vrcx/'s commits -> patches/, edited overlay copies -> overlay/
+pnpm run vrcx:export         # vrcx/'s commits -> patches/, overlay edits synced (either side)
 pnpm run vrcx:check          # what CI runs: the pin is upstream, the queue applies, patches/ is canonical
 pnpm run vrcx:bump <ref>     # move the pin (AGENTS.md §6)
 ```
@@ -35,6 +35,7 @@ All of it happens in `vrcx/`, on `fork/patched`, with ordinary git; `export` tur
 - **Change a patch:** edit the file in `vrcx/`, `git -C vrcx commit --fixup=<the patch's commit>` (find it with `git -C vrcx log --grep "Patch-Name: <name>"`), then `GIT_SEQUENCE_EDITOR=: git -C vrcx rebase -i --autosquash <pin>` and `vrcx:export`. When a change alters what a patch is for, reword its message too.
 - **Add a patch:** commit in `vrcx/` with a message in the shape above, then `vrcx:export`. Pick the topic below whose line fits _why_ the edit exists, not which file it touches. If none fits, add a folder and a line here; don't let `other-features` grow. Prefer a one-line hook that imports a fork module from `overlay/` over a large inline edit (`fork-hooks`).
 - **Add a fork file inside upstream's tree:** create it in `overlay/<path>` (or in `vrcx/` and let `export` copy it back: `export` fails on new files in `vrcx/` until they are moved to `overlay/`). It needs no patch. An overlay file may not replace an upstream file; change those with a patch.
+- **Edit an overlay file:** edit it in `overlay/` or its copy in `vrcx/`, not both. `apply` records what it copied in (in `vrcx/.git`), so `export` copies a `vrcx/` edit back to `overlay/` and an `overlay/` edit into `vrcx/`, and `apply` copies an `overlay/` edit in as usual. When both sides changed, `export` and `apply` refuse and name the file: keep one edit and make the other side match it.
 - **Reorder or drop:** reorder or drop the commits in `vrcx/` (an interactive rebase onto the pin), then `vrcx:export`.
 - **A patch no longer applies** (after a pull, or `vrcx:bump`): `vrcx:apply` stops at it and names it. Resolve the conflict in `vrcx/` (the patch's message says what it is for), `git -C vrcx add`, `git -C vrcx am --continue`, then `vrcx:apply --resume` and `vrcx:export`. To give up: `vrcx:apply --force`.
 
