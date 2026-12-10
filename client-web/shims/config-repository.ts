@@ -28,6 +28,7 @@
  * client connects.
  */
 import { ConfigCache, normalizeConfigKey, type ConfigChange } from '../../shared/link/config-cache.ts';
+import { isIgnoredConfigWrite } from '../../shared/protocol/access.ts';
 import { storedFormOf } from '../../shared/protocol/config-stored-form.ts';
 import { SETTINGS_KEYS_BY_KEY } from '../../shared/protocol/settings-keys.ts';
 
@@ -35,11 +36,14 @@ import { SETTINGS_KEYS_BY_KEY } from '../../shared/protocol/settings-keys.ts';
 export type ConfigRpc = (method: string, args: any[], extra?: { base?: number }) => Promise<any>;
 
 /**
- * Keys whose stored value the server does not take from a client's write: it
- * ignores writes to them, or merges saved logins into its own copy. A write
- * to one leaves the cache as it was, so a read returns what the server kept.
+ * Whether the server does not take a client's write of `key` as sent: it
+ * ignores it (the server's own rule, shared with it), or merges saved logins
+ * into its own copy. A write to one leaves the cache as it was, so a read
+ * returns what the server kept.
  */
-const SERVER_KEPT_KEYS = new Set(['vrcx_databaseversion', 'enableprimarypassword', 'savedcredentials']);
+function isServerKept(key: string): boolean {
+    return isIgnoredConfigWrite(key) || key === 'savedcredentials';
+}
 
 const normalize = normalizeConfigKey;
 
@@ -288,7 +292,7 @@ export class SharedClientConfigRepository {
         }
         const base = isWholeValue(key) ? this.#cache.versionOf(key) : undefined;
         const send = () => this.#rpc(method, args, base === undefined ? undefined : { base });
-        if (SERVER_KEPT_KEYS.has(normalized)) {
+        if (isServerKept(normalized)) {
             const version = replyVersion(await send());
             if (version !== null) {
                 this.#cache.noteVersion(key, version);

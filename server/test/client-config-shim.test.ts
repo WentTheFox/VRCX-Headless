@@ -14,7 +14,9 @@ vi.mock('../../client-desktop/shims/agent-rpc.ts', () => ({ rpcCall }));
 import { ClientConfigRepository as DesktopConfigRepository } from '../../client-desktop/shims/config.ts';
 import { ClientConfigRepository as WebConfigRepository } from '../../client-web/shims/config.ts';
 import { setStaleBaseHandler } from '../../client-web/shims/config-repository.ts';
+import { IGNORED_CONFIG_WRITE_KEYS, SERVER_WRITTEN_CONFIG_PREFIXES } from '../../shared/protocol/access.ts';
 import type { ConfigSnapshotType } from '../../shared/protocol/messages.ts';
+import { checkConfigWrite } from '../src/rpc-access.ts';
 
 type Keys = ConfigSnapshotType['keys'];
 
@@ -145,14 +147,19 @@ describe.each([
         expect(rpcCall).toHaveBeenLastCalledWith('config', 'getString', ['VRCX_forkUpdateRepo', '']);
     });
 
-    it.each(['enablePrimaryPassword', 'VRCX_databaseVersion'])(
+    // The server answers a write to these ok and stores nothing; the client must go on reading what the server
+    // kept, not the value it sent. The keys come from the server's own rule, so a key the server starts ignoring
+    // is covered here too.
+    it.each([...IGNORED_CONFIG_WRITE_KEYS, ...SERVER_WRITTEN_CONFIG_PREFIXES.map((prefix) => `${prefix}usr_a`)])(
         'keeps the server value of %s after a write, which the server ignores',
         async (key) => {
+            expect(checkConfigWrite('setString', key)).toBe('ignore');
             const config = new Repository();
-            serve({ [key.toLowerCase()]: { value: 'false', version: 0 } }, () => ({ version: 0 }));
-            await config.setBool(key, true);
-            expect(await config.getBool(key, true)).toBe(false);
-            expect(calls('getBool')).toHaveLength(0);
+            serve({ [key.toLowerCase()]: { value: 'kept', version: 4 } }, () => ({ version: 4 }));
+            expect(await config.getString(key, '')).toBe('kept');
+            await config.setString(key, 'sent');
+            expect(await config.getString(key, '')).toBe('kept');
+            expect(calls('getString')).toHaveLength(0);
         }
     );
 

@@ -141,39 +141,10 @@ export function isServerOnlyKey(key: unknown): boolean {
     return SERVER_ONLY.has(normalizeConfigKey(key));
 }
 
-export const DATABASE_VERSION_KEY = 'VRCX_databaseVersion';
 export const PRIMARY_PASSWORD_KEY = 'enablePrimaryPassword';
 
-/**
- * Keys a client writes in the ordinary course of upstream's code but must not
- * change: the schema version (written after a client-side migration, which the
- * server refuses) and the primary-password flag (the server cannot prompt for
- * one, so it reads as off). Upstream writes the flag without awaiting it, so
- * an error reply would surface as an unhandled rejection: the write is
- * answered ok and dropped instead.
- */
-const IGNORED_WRITE_KEYS = new Set([DATABASE_VERSION_KEY, PRIMARY_PASSWORD_KEY].map(normalizeConfigKey));
-
-/**
- * Keys only the server writes, matched by lowercased prefix: the friend-log
- * set-up marker, the friend-order marker, the friend-number counter and the
- * saved group list the `groupChange` rows are derived against. A client that
- * signed in first could otherwise mark set-up done that the server never did,
- * or move a baseline; a stale client's own increment of the counter could give
- * two friends the same number.
- * Clients still read them; their writes are answered ok and dropped.
- */
-export const SERVER_WRITTEN_CONFIG_PREFIXES: readonly string[] = [
-    'friendloginit_',
-    'vrcx_laststoretime_',
-    'vrcx_currentusergroups_',
-    'vrcx_friendnumber_'
-];
-
-export function isServerWrittenKey(key: unknown): boolean {
-    const normalized = normalizeConfigKey(key);
-    return SERVER_WRITTEN_CONFIG_PREFIXES.some((prefix) => normalized.startsWith(prefix));
-}
+export const SERVER_WRITTEN_CONFIG_PREFIXES: readonly string[] = access.SERVER_WRITTEN_CONFIG_PREFIXES;
+export const isServerWrittenKey = access.isServerWrittenKey;
 
 export const SAVED_CREDENTIALS_KEY = 'savedCredentials';
 const SAVED_CREDENTIALS = normalizeConfigKey(SAVED_CREDENTIALS_KEY);
@@ -266,7 +237,7 @@ export function checkConfigWrite(method: string, key: unknown): ConfigWriteDecis
         // merges into its copy; any other write could drop the passwords.
         return 'refuse';
     }
-    return IGNORED_WRITE_KEYS.has(normalized) || isServerWrittenKey(key) ? 'ignore' : 'allow';
+    return access.isIgnoredConfigWrite(key) ? 'ignore' : 'allow';
 }
 
 /** Property names a stored JSON value may not hold at any depth: assigned into a store, they could reach a prototype. */

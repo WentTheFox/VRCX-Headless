@@ -29,6 +29,48 @@ export const CONFIG_METHODS = ['init', 'remove', 'snapshot', ...CONFIG_GETTERS, 
 /** The `config` calls that only read: the server keeps no record of them, and the link reports no lost change. */
 export const CONFIG_READS: readonly string[] = ['snapshot', ...CONFIG_GETTERS];
 
+/**
+ * Keys a client writes in the ordinary course of upstream's code but must not
+ * change: the schema version (written after a client-side migration, which the
+ * server refuses) and the primary-password flag (the server cannot prompt for
+ * one, so it reads as off). Upstream writes the flag without awaiting it, so
+ * an error reply would surface as an unhandled rejection: the write is
+ * answered ok and dropped instead.
+ */
+export const IGNORED_CONFIG_WRITE_KEYS: readonly string[] = ['VRCX_databaseVersion', 'enablePrimaryPassword'];
+
+/**
+ * Keys only the server writes, matched by lowercased prefix: the friend-log
+ * set-up marker, the friend-order marker, the friend-number counter and the
+ * saved group list the `groupChange` rows are derived against. A client that
+ * signed in first could otherwise mark set-up done that the server never did,
+ * or move a baseline; a stale client's own increment of the counter could give
+ * two friends the same number. Clients still read them; their writes are
+ * answered ok and dropped.
+ */
+export const SERVER_WRITTEN_CONFIG_PREFIXES: readonly string[] = [
+    'friendloginit_',
+    'vrcx_laststoretime_',
+    'vrcx_currentusergroups_',
+    'vrcx_friendnumber_'
+];
+
+const IGNORED_WRITES = new Set(IGNORED_CONFIG_WRITE_KEYS.map((key) => key.toLowerCase()));
+
+export function isServerWrittenKey(key: unknown): boolean {
+    const normalized = String(key).toLowerCase();
+    return SERVER_WRITTEN_CONFIG_PREFIXES.some((prefix) => normalized.startsWith(prefix));
+}
+
+/**
+ * Whether the server answers a client's write of `key` ok and stores nothing.
+ * The server applies it, and the client shims read it so as not to cache a
+ * value the server never stored.
+ */
+export function isIgnoredConfigWrite(key: unknown): boolean {
+    return IGNORED_WRITES.has(String(key).toLowerCase()) || isServerWrittenKey(key);
+}
+
 export const UPDATE_METHODS = ['getUpdateInfo'] as const;
 export const USERCACHE_METHODS = ['get'] as const;
 export const ENTITYCACHE_METHODS = ['get', 'getFresh'] as const;
