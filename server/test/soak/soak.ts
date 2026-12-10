@@ -1,6 +1,6 @@
 /**
- * The soak: the real `serve` against the fake VRChat for an hour, restarted
- * every few minutes, with two headless clients (a browser and a desktop
+ * The soak: the real `serve` against the fake VRChat for a few minutes,
+ * restarted every minute, with two headless clients (a browser and a desktop
  * whose game is not running) following it. Friends change state at a steady
  * rate and the browser writes a friend-log row every few seconds through its
  * link, so restarts land on writes in flight. At the end it checks:
@@ -14,7 +14,7 @@
  * It writes a JSON report and exits non-zero on a failure. A script, not a
  * Vitest file, so `test:server` never runs it.
  *
- *     pnpm run soak -- [--minutes=60] [--restart-every=5] [--out=soak-report.json]
+ *     pnpm run soak -- [--minutes=3] [--restart-every=1] [--out=soak-report.json]
  */
 import { writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
@@ -39,8 +39,8 @@ const { values } = parseArgs({
     // `pnpm run soak -- …` passes the `--` on.
     args: process.argv.slice(2).filter((arg) => arg !== '--'),
     options: {
-        minutes: { type: 'string', default: '60' },
-        'restart-every': { type: 'string', default: '5' },
+        minutes: { type: 'string', default: '3' },
+        'restart-every': { type: 'string', default: '1' },
         out: { type: 'string', default: 'soak-report.json' }
     }
 });

@@ -28,8 +28,8 @@ Upstream declines UI PRs (`.github/CONTRIBUTING.md`), so **everything we diverge
                     │  • updateLoop daemon + bg coordinators    │
                     │  • HTTP RPC + sync hub (/api/sync), auth  │
                     └──────────────────────────────────────────┘
-                        ▲  client channel        ▲  agent channel
-                        │  (RPC + state stream)  │  (logs up, commands down)
+                        ▲  client channel        ▲  agent channel (logs up, commands down)
+                        │  (RPC + state stream)  │  + device channel (events up, acknowledged)
         ┌───────────────┴──────────┐   ┌─────────┴───────────────────────┐
         │ Browser client           │   │ Desktop client (Electron)       │
         │ PLATFORM=web             │   │ PLATFORM=linux                  │
@@ -83,7 +83,7 @@ This is headless mode. The Electron client also has a **local mode** (`VRCX_Desk
 | Game log, VR overlay, registry, screenshots, game launch | **desktop client** | Run on the desktop; the server's native stand-ins give fixed answers (§3.7) |
 | Discord RPC, automatic VRChat settings backup | **desktop client** | Driven by the desktop itself (`client-desktop/shims/update-loop.ts`); the backup is stored in the shared settings |
 | `VRCXStorage` (`VRCX.json`) | **desktop client** | Machine-local (window geometry etc.) |
-| Device channel (`/api/device/*`), bearer-only | **desktop client** | Game-log lines and game state, numbered and acknowledged; the server keeps the registry and the game seat (`server/src/device/`). A browser's cookie is refused |
+| Device channel (`/api/device/*`), bearer-only | **desktop client** | Game-log lines and game state, numbered and acknowledged; the server keeps the registry and the game seat (`server/src/device/`). A browser's cookie is refused. Unsent events wait in an outbox of files under VRCX's data folder, one folder per server (`client-desktop/device/`, `src-electron/deviceOutbox.js`) |
 | Request record (`rpc_request`) | **server** | A repeat of an `/api/rpc` request with the same `X-Vrcx-Request` id is answered from the record instead of running twice; kept 24 hours (`server/src/http/rpc-reliability.ts`) |
 
 **Language:** the fork's own code in `server/`, `shared/`, `client-web/`, `client-desktop/` and `scripts/` is TypeScript (`.ts`, `.mts` for the entry scripts that run outside a `"type": "module"` package). Node runs it by type stripping and Vite bundles it, so nothing emits JS: use only erasable syntax (no `enum`, `namespace` or parameter properties; `erasableSyntaxOnly` enforces it), `import type` for types, and write the `.ts` extension on relative imports of fork files. Imports of upstream's `.js` keep `.js`. Typing is deliberately loose (`strict` off); `pnpm run typecheck` runs `tsc -p .` over it in CI, and `tsc -p tsconfig.protocol.json` over `shared/protocol` with every strict flag on, since both clients and the server depend on it. `overlay/` stays JavaScript: its files are copied into upstream's tree, where Electron's main process and upstream's tooling expect `.js`.
@@ -224,6 +224,7 @@ Where the split happens; inspect these on every upstream sync.
 | Daemon | `src/stores/updateLoop.js` | VRChat-API polling runs here only | no-op, `client-web/shims/update-loop.ts` | in headless mode `client-desktop/shims/update-loop.ts` (via `update-loop-dispatch.js`; local mode keeps upstream's loop) runs only the local checks upstream gates on `LINUX` (game/SteamVR running, `LogWatcher.GetLogLines`, `vrInit`) |
 | Native globals | `src/plugins/interopApi.js` | n/a | `WEB` branch calls `installWebGlobals()` (`client-web/shims/install-globals.ts`) | Electron branch calls `installDesktopGlobals()` (`client-desktop/shims/install-globals.ts`): in headless mode RPC `WebApi`, no `SQLite`, the sync link; in local mode nothing, upstream's lines stand; `AppApi` etc. stay native |
 | Game-log lines | `src/coordinators/gameLogCoordinator.js` (`addGameLogEntry`) | `server/src/ingest/device-ingest.ts`, a dry run beside the desktop's own writes for now (`server/src/ingest/dry-run.ts`) | n/a | the device reader sends them over the device channel |
+| Temporary auto-accept list | `src/shared/utils/tempAutoAccept.js` (fork overlay module) | its refs, driven by `server/src/features/temp-auto-accept.ts`, which keeps the list in the server-only key `VRCXHeadless_TempAutoAccept`, ends it after the `VRCXHeadless_tempAutoAcceptHours` setting and serves the `tempAutoAccept` RPC target; `handlePipelineNotification` reads it, and its replies run only here (`server/src/sync/notification-relay.ts` sends clients each handled notification) | `client-web/shims/temp-auto-accept.ts`, reloaded on connect and on `changed: tempAutoAccept` | headless mode the same over IPC, via `temp-auto-accept-dispatch.ts`; local mode keeps the overlay module and its main-process list |
 | Native capabilities → server | `Dotnet/AppApi/**`, `LogWatcher.cs`, `Discord.cs`, `AssetBundleManager.cs` | `Proxy` polyfills with fixed answers, nothing forwarded (§3.7) | n/a | `server/src/agent.ts` ↔ `/api/agent` WS, whose connection only bounds the activity clock |
 
 ### Alias map (`server/aliases.ts`)
@@ -314,6 +315,7 @@ These break the split *without* a patch conflict. Check every one. Run them in `
 - [ ] **New browser global at module or store-setup scope?** Fails at import time in Node (§3.7), which fails the boot test.
 - [ ] **A `database.*` method takes or returns a `Map`/`Set`, or a call passes `undefined` before another argument?** `shared/protocol/codec.ts` tags these three (`server/test/rpc-seam-contract.test.ts`). Anything else JSON loses (a `Date`, binary, class instances) needs a decision.
 - [ ] **A new `${…}` in `src/services/database/` that reaches SQL text** fails `server/test/db-interpolation-contract.test.ts`: bind it in `patches/security/parameterise-user-queries.patch`, or, for a value the method escapes itself and no client can pass unchecked, add a reviewed entry. When upstream takes the patch, the sync drops it and the server's RPC argument checks stay.
+- [ ] **`tryDeleteOldPrints` or its callers changed?** Re-read `patches/fork-hooks/old-print-cleanup-on-server.patch` even if it applies: an app attached to a server must refresh its prints and delete none. A reworded toast for something the server does on the user's behalf fails `server/test/contract/relayed-toasts.test.ts`; a new automatic non-`GET` a client reaches fails `server/test/contract/automatic-requests.test.ts`.
 - [ ] **Row router test failed?** A new row-returning `event` method or lookup `type`: add its set or map row in `shared/protocol/row-sets.ts`.
 - [ ] **Regenerate `UPSTREAM_CHANGELOG.md`** with `pnpm run upstream-changelog` (set `GITHUB_TOKEN`) and commit it with the sync, or the Change Log dialog lacks the new upstream release.
 - [ ] **`Version` changed?** Nothing to do: the release planner restarts at `<new Version>.1.0` itself (§10).

@@ -43,6 +43,9 @@ describe('installLink', () => {
         const before = globalThis.WebSocket;
         installLink({ WebSocketImpl: FakeSocket as any });
         expect(AppDebug.websocketDomain).toBe(STAND_IN_SENTINEL);
+        // A sign-in sets the address from its login parameters; the stand-in keeps it.
+        AppDebug.websocketDomain = 'wss://pipeline.example.test';
+        expect(AppDebug.websocketDomain).toBe(STAND_IN_SENTINEL);
         expect(globalThis.WebSocket).not.toBe(before);
         const pipeline: any = new globalThis.WebSocket(`${AppDebug.websocketDomain}/?auth=headless`);
         expect(pipeline).not.toBeInstanceOf(FakeSocket);

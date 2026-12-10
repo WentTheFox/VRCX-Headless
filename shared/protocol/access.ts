@@ -30,6 +30,8 @@ export const UPDATE_METHODS = ['getUpdateInfo'] as const;
 export const USERCACHE_METHODS = ['get'] as const;
 export const ENTITYCACHE_METHODS = ['get', 'getFresh'] as const;
 export const APIKEYS_METHODS = ['list', 'create', 'revoke'] as const;
+/** The temporary auto-accept list the server holds. */
+export const TEMP_AUTO_ACCEPT_METHODS = ['get', 'setEnabled', 'setUserIds'] as const;
 
 /** Asks the server what became of an earlier request; served once requests are recorded. */
 export const REQUEST_METHODS = ['status'] as const;

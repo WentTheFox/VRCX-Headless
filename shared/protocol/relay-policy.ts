@@ -42,11 +42,11 @@ export const RAW_TYPES = [
 export const DERIVED_TYPES = ['notification'] as const;
 
 /**
- * Derived types still relayed raw: until the server answers invites and
- * requests itself, each client keeps upstream's handler for them and with
- * it the automatic replies. Emptied when the server builds their messages.
+ * Derived types still relayed raw while the server does not yet build their
+ * messages. Empty: the server answers invites and requests itself and sends
+ * each client the notification it handled (`server/src/sync/notification-relay.ts`).
  */
-export const DERIVED_STILL_RAW: readonly string[] = ['notification'];
+export const DERIVED_STILL_RAW: readonly string[] = [];
 
 export type RelayPolicy = 'raw' | 'derived' | 'unknown';
 

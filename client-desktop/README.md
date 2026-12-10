@@ -46,6 +46,16 @@ Sessions survive `serve` restarts and are refreshed at every launch, so this scr
 
 When several servers are known, the screen lists them all: clicking one reuses its stored session, and **Set default** chooses which one the next launch connects to. A self-signed server certificate can be imported from this screen.
 
+## Device outbox (headless mode)
+
+The desktop sends its game-log lines and game state to the server over the device channel (`/api/device/*`, its bearer session only; `client-desktop/device/`). Events wait in an outbox on disk until the server acknowledges them, so a game start or stop, with its exact time, survives the server being down and the app or the machine restarting.
+
+- **Where:** under VRCX's own data folder, one folder per server: `%APPDATA%\VRCX\device-outbox\<server>\` on Windows, `~/.config/VRCX/device-outbox/<server>/` on Linux. Not the Electron profile, which Linux keeps in `~/.cache`. Switching servers leaves the other server's outbox on disk; it is sent when the desktop next uses that server.
+- **Format:** numbered segment files (`00000001.seg`, …), append-only, one record per line, each line with a CRC-32 of its JSON. A line torn by a crash is skipped on the next start. A segment is deleted whole once everything in it is acknowledged; files are never rewritten.
+- **Durability:** game-state events and forwarded crash-relaunch lines are fsynced before they count as stored; log lines, which can be read again from VRChat's log, are fsynced in batches about every 500 ms.
+- **Caps:** 100,000 events or 50 MiB. When full, the log lines are dropped (the log is replayed from the server's cursor instead); game-state events and crash-relaunch lines never are.
+- The stream id and the device id are kept in `VRCX.json` (`VRCX_DeviceStreams`, `VRCX_DeviceId`). Deleting a server's outbox folder loses only the unsent game-state events; the log is replayed.
+
 ## Troubleshooting (Linux)
 
 **Opens to the setup screen although it was paired.** The _default_ server (★) is probably the unreachable one, e.g. an old test server. Pick another entry, and use **Set default**.

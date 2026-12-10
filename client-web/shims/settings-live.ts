@@ -125,13 +125,20 @@ export function createSettingsLive(deps: {
     };
 }
 
-/** This page's stores, as `createGlobalStores()` names them, with the tray-dot rules. */
+/** This page's stores, as `createGlobalStores()` names them, with the fork's own settings stores. */
 async function pageStores(): Promise<LiveStores> {
-    const [{ createGlobalStores }, { useTrayDotSettingsStore }] = await Promise.all([
-        import('../../vrcx/src/stores/index.js'),
-        import('../../vrcx/src/stores/settings/trayDot.js')
-    ]);
-    return { ...createGlobalStores(), trayDotSettings: useTrayDotSettingsStore() } as LiveStores;
+    const [{ createGlobalStores }, { useTrayDotSettingsStore }, { useTempAutoAcceptSettingsStore }] = await Promise.all(
+        [
+            import('../../vrcx/src/stores/index.js'),
+            import('../../vrcx/src/stores/settings/trayDot.js'),
+            import('../../vrcx/src/stores/settings/tempAutoAccept.js')
+        ]
+    );
+    return {
+        ...createGlobalStores(),
+        trayDotSettings: useTrayDotSettingsStore(),
+        tempAutoAcceptSettings: useTempAutoAcceptSettingsStore()
+    } as LiveStores;
 }
 
 /** The live settings of this page, reading through its own config repository. */

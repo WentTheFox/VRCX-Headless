@@ -121,13 +121,16 @@
         },
         "temp_auto_accept": {
             "header": "Auto-accept invite requests from specific friends",
-            "hint": "Pick friends whose invite requests are accepted automatically. Turns off again when the computer restarts.",
+            "hint": "Pick friends whose invite requests are accepted automatically. Switches itself off again later.",
             "open": "Choose friends…",
             "description": "While this is on, an invite request from any of these friends is accepted right away (you invite them to your current instance), whatever the settings above say. Useful if you might fall asleep and still want them to be able to join you. This app has to stay open for it to work.",
             "enable": "Auto-accept for these friends",
             "friends": "Friends",
             "friends_placeholder": "Choose friends",
-            "reset_hint": "This survives restarting or updating the app, but switches off and clears the list when the computer restarts. In a browser it lasts until the tab is closed."
+            "reset_hint": "This survives restarting or updating the app, but switches off and clears the list when the computer restarts. In a browser it lasts until the tab is closed.",
+            "description_server": "While this is on, an invite request from any of these friends is accepted right away (you invite them to your current instance), whatever the settings above say. Useful if you might fall asleep and still want them to be able to join you. Your VRCX server answers the requests, so it works with every app closed.",
+            "hours": "Switch off after (hours)",
+            "reset_hint_server": "Your VRCX server keeps this list, and it survives a server restart. It switches itself off {hours} hours after you turn it on."
         },
         "avatar": {
             "performance": {

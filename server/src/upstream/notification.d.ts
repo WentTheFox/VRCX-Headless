@@ -22,6 +22,14 @@ export type HandleNotification = (args: { json: object }) => unknown;
 export type HandleNotificationV2 = (args: { json: object }) => unknown;
 
 /**
+ * A pipeline notification's automatic replies. Upstream annotates only `@param args`.
+ *
+ * @upstream stores/notification/index.js useNotificationStore().handlePipelineNotification
+ * @contract existence-only
+ */
+export type HandlePipelineNotification = (args: { json: any; params?: unknown }) => unknown;
+
+/**
  * A `notification` game-log line. The fork's overlay module, hooked into the
  * store by a patch.
  *

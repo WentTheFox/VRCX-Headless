@@ -10,6 +10,7 @@ import {
     CONFIG_METHODS,
     ENTITYCACHE_METHODS,
     REQUEST_METHODS,
+    TEMP_AUTO_ACCEPT_METHODS,
     UPDATE_METHODS,
     USERCACHE_METHODS,
     WEBAPI_METHODS
@@ -35,6 +36,7 @@ export const RpcRequest = z.discriminatedUnion('target', [
     call('entitycache', ENTITYCACHE_METHODS),
     // Only with VRCX_API_ENABLED.
     call('apikeys', APIKEYS_METHODS),
+    call('tempAutoAccept', TEMP_AUTO_ACCEPT_METHODS),
     call('request', REQUEST_METHODS)
 ]);
 

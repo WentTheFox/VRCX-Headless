@@ -7,12 +7,13 @@
  */
 import type { LinkActions } from '../../shared/link/actions.ts';
 import { createLink, type Link } from '../../shared/link/link.ts';
-import { createPipelineStandIn, STAND_IN_SENTINEL } from '../../shared/link/stand-in.ts';
+import { createPipelineStandIn, pinPipelineAddress } from '../../shared/link/stand-in.ts';
 import { createBrowserTransport } from '../../shared/link/transport-browser.ts';
 import { AppDebug } from '../../vrcx/src/services/appConfig.js';
 import { rowRouter } from './database.ts';
 import { buildWebLinkActions, loadGroupInstancesOnSignIn, setPipelineConnected } from './link-actions.ts';
 import { clientId, setRpcLink } from './rpc-client.ts';
+import { serverTempAutoAccept } from './temp-auto-accept.ts';
 
 /** A reload at most this often on a protocol mismatch, so a server serving a stale bundle cannot loop the page. */
 const MISMATCH_RELOAD_INTERVAL_MS = 60_000;
@@ -48,6 +49,7 @@ export function installLink({
         buildWebLinkActions({
             standIn,
             rowRouter,
+            tempAutoAccept: serverTempAutoAccept,
             // The server serves the bundle of its own version, so a reload loads a matching client.
             onProtocolMismatch: reloadForNewBundle,
             // As a refused session does at start-up: the page asks for a code again.
@@ -64,7 +66,7 @@ export function installLink({
     loadGroupInstancesOnSignIn(() => actions.loadGroupInstances());
     setRpcLink(link);
     globalThis.WebSocket = standIn.WebSocket as unknown as typeof WebSocket;
-    AppDebug.websocketDomain = STAND_IN_SENTINEL;
+    pinPipelineAddress(AppDebug);
     globalThis.addEventListener?.('online', () => link.nudge());
     return link;
 }

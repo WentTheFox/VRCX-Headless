@@ -277,7 +277,7 @@ This is the PR that makes the server the only committer. It is large because the
 
 ### P3-06 Automatic replies and the temporary auto-accept list on the server
 
-**Tasks:** 3.4 (derived `notification`, automatic replies, `tempAutoAccept` target, notices for the two replies). **Depends on:** P3-05, decision **D4** taken.
+**Tasks:** 3.4 (derived `notification`, automatic replies, `tempAutoAccept` target, notices for the two replies). **Depends on:** P3-05, decision **D4** (taken by the owner on 10 December 2026).
 
 The list moves in the same PR as the replies: moved first, every client would answer with the server's list; moved after, nobody would answer in between.
 
@@ -285,7 +285,7 @@ The list moves in the same PR as the replies: moved first, every client would an
 
 - Server pipeline tap (2.5's relay, `server/src/sync/` or `server/src/ingest/`): for `notification` frames, publish `{ t: 'notification', json: content }` after the server's own `handlePipeline` has run, instead of the raw `vrc` frame ([05 §7.2](../05-commit-gate.md#72-automatic-replies)). The message comes from a wrapper around the server's `notificationStore.handlePipelineNotification`, installed in `server/src/app.ts` after the stores exist (no upstream edit), so it follows the server's handling and its automatic reply. Until this PR, phase 2 relays `notification` raw, as P2-Q1 recommends ([05 §6](../05-commit-gate.md#6-relay-policy)); here `shared/protocol/relay-policy.ts`'s list of derived types still relayed raw (`DERIVED_FROM_3_4` in the phase-2 plan) is emptied, so `notification` is derived. If P2-Q1 chose derived in phase 2, the message already exists and this bullet only checks it.
 - `shared/link/`: on `notification`, call `actions.applyNotification(json)`, which the client seam shims now wire to `notificationStore.handleNotification({ json, params: { notificationId: json.id } })` only, never `handlePipelineNotification`, so a client makes no automatic reply.
-- `server/src/features/temp-auto-accept.ts` (new): the `tempAutoAccept` RPC target, `get()` → `{ enabled, userIds }`, `setEnabled(enabled)`, `setUserIds(userIds)`. It drives the overlay module's refs in the server process (`vrcx/src/shared/utils/tempAutoAccept.js`, through a facade in `server/src/upstream/`), so the server's `handlePipelineNotification` reads them (`vrcx/src/stores/notification/index.js:304`). It persists per D4's answer (the recommendation: across restarts, ending 12 hours after it was turned on) in a new server-only config key, `VRCXHeadless_TempAutoAccept` (`{ enabled, userIds, enabledAt }`), added to `rpc-access.ts`'s server-only list so no client reads or writes it directly. Each change publishes `changed: tempAutoAccept`.
+- `server/src/features/temp-auto-accept.ts` (new): the `tempAutoAccept` RPC target, `get()` → `{ enabled, userIds }`, `setEnabled(enabled)`, `setUserIds(userIds)`. It drives the overlay module's refs in the server process (`vrcx/src/shared/utils/tempAutoAccept.js`, through a facade in `server/src/upstream/`), so the server's `handlePipelineNotification` reads them (`vrcx/src/stores/notification/index.js:304`). It persists per D4, as the owner decided on 10 December 2026 (across server restarts, switching itself off a configurable number of hours after it was turned on: a shared setting, `VRCXHeadless_tempAutoAcceptHours`, 12 by default, 1 to 72, shown in the Auto Change Status dialog's list), in a new server-only config key, `VRCXHeadless_TempAutoAccept` (`{ enabled, userIds, enabledAt }`), added to `rpc-access.ts`'s server-only list so no client reads or writes it directly. Each change publishes `changed: tempAutoAccept`.
 - `server/src/rpc.ts` (or its `http/` successor): register the target; `shared/protocol/access.ts`: its method list ([13 §4.4.1](../13-access-control.md#441-targets-added-by-the-plan)).
 - `client-web/shims/temp-auto-accept.ts` (new): the same exports as the overlay module (`tempAutoAcceptEnabled`, `tempAutoAcceptUserIds`, `isTempAutoAcceptSender`, `setTempAutoAcceptEnabled`, `setTempAutoAcceptUserIds`, `restoreTempAutoAccept`). The refs mirror the server's list: loaded at start and on `changed: tempAutoAccept`; the setters call the RPC and then apply the reply.
 - `client-web/aliases.ts`: `'vrcx/src/shared/utils/tempAutoAccept.js': 'client-web/shims/temp-auto-accept.ts'`.
@@ -295,7 +295,7 @@ The list moves in the same PR as the replies: moved first, every client would an
 
 **Tests**
 
-- `server/test/temp-auto-accept.test.ts` (new): target methods; persistence across a reopen; expiry per D4; the key is refused to a client's `config` target; `changed` is published.
+- `server/test/temp-auto-accept.test.ts` (new): target methods; persistence across a reopen; expiry after the configured hours; the key is refused to a client's `config` target; `changed` is published.
 - `server/test/contracts/temp-auto-accept-shim.test.ts` (new): the shim has every export of `vrcx/src/shared/utils/tempAutoAccept.js`.
 - `client-web/shims/temp-auto-accept.test.ts` (new): refs follow `changed`; setters call the RPC.
 - `server/test/notices.test.ts` (new): a matching toast publishes one notice; a non-matching one only logs.
@@ -304,8 +304,8 @@ The list moves in the same PR as the replies: moved first, every client would an
 
 **Docs**
 
-- README "What this fork adds", desktop features, the temporary auto-accept bullet: kept on the server and works with every client closed; how long it lasts per D4.
-- `server/README.md`: the list is held by the server; operators see it in nothing new, but a redeploy keeps it (if D4 says so).
+- README "What this fork adds", desktop features, the temporary auto-accept bullet: kept on the server and works with every client closed; switches itself off after the configured hours (12 by default); a list on before the upgrade must be turned on again.
+- `server/README.md`: the list is held by the server; operators see it in nothing new, but a redeploy keeps it.
 - AGENTS.md §4 seam table: a row for the `tempAutoAccept` target. §7 "Credentials are stored as upstream stores them": unchanged.
 - Header comment of `overlay/src/shared/utils/tempAutoAccept.js` ("The headless server runs this same file but never has the list turned on") is rewritten: the server's copy is the one that answers. This edits an overlay file only.
 
@@ -558,7 +558,7 @@ everything ──> P3-13
 
 ## Risks and open questions
 
-- **D4 must be decided before P3-06** (owner). The plan assumes the recommendation: kept across server restarts, ends 12 hours after it was turned on. If the owner chooses "ends at a server restart", drop the stored key and keep the list in memory.
+- **D4, decided by the owner on 10 December 2026.** The list is kept across server restarts and switches itself off a set time after it was turned on. Beyond the recommendation, the time is a shared setting: 12 hours by default, 1 to 72, with no "never".
 - **D2 stays open.** P3-05 adds the R7 counter; P3-13 records the figure. Nothing in this plan ties alerts to rows.
 - **Phase-2 names.** This plan names modules phase 2 creates (hub `publish`, the injected action object, the per-table reload, the resync flag). If the phase-2 plan names them differently, use its names. If 2.2 did not refuse connects before the account is initialised, P3-01 adds it.
 - **`notification` between 2.5 and P3-06.** The spec now says phase 2 relays pipeline `notification` frames raw, so clients keep answering until P3-06 ([05 §6](../05-commit-gate.md#6-relay-policy)); that is open question P2-Q1's recommendation ([10 §8](../10-delivery-plan.md#8-decisions)). If the owner chooses derived in phase 2, the message already exists and P3-06 only removes the clients' replies.
@@ -579,7 +579,7 @@ Every item this plan reported is fixed in the spec, 9 December 2026, and the PRs
 5. **The facade's method list.** Fixed in the spec, 9 December 2026: the manifest test reads the facade as `openDatabase` leaves it, fork methods such as `getSeenAvatarsByOwner` included ([05 §1](../05-commit-gate.md#1-database-manifest); [appendix A §1.1](../appendix-a-database-methods.md#11-methods-the-fork-adds)). P3-01.
 6. **Facades missing from 08 §3.** Fixed in the spec, 9 December 2026: [08 §3](../08-structure-and-tooling.md#3-the-upstream-contract) lists `logPendingFriendRequestImport`, the two dialog refs, the `tempAutoAccept` setters and `updateLocalFavoriteFriends`. P3-02, P3-06, P3-07, P3-10.
 7. **Where the key-to-field table lives.** Fixed in the spec, 9 December 2026: `shared/protocol/settings-keys.ts`, with the apply code on each side ([05 §8.1](../05-commit-gate.md#81-to-the-server-the-key-to-field-table), [08 §1](../08-structure-and-tooling.md#1-layout)). P3-08, P3-10.
-8. **Where the server keeps the temporary auto-accept list.** Fixed in the spec, 9 December 2026: a server-only config key, `VRCXHeadless_TempAutoAccept`, holding `{enabled, userIds, enabledAt}` ([05 §7.4](../05-commit-gate.md#74-the-temporary-auto-accept-list); [10 §2](../10-delivery-plan.md#phase-3-commit-gate) item 3.4). How long it lasts is still D4. P3-06. See 13 below.
+8. **Where the server keeps the temporary auto-accept list.** Fixed in the spec, 9 December 2026: a server-only config key, `VRCXHeadless_TempAutoAccept`, holding `{enabled, userIds, enabledAt}` ([05 §7.4](../05-commit-gate.md#74-the-temporary-auto-accept-list); [10 §2](../10-delivery-plan.md#phase-3-commit-gate) item 3.4). How long it lasts is D4, decided by the owner on 10 December 2026: a configurable number of hours, 12 by default. P3-06. See 13 below.
 9. **`notification` between 2.5 and 3.4.** Fixed in the spec, 9 December 2026: 2.5 relays it raw and lists it as derived from 3.4, as open question P2-Q1 recommends ([05 §6](../05-commit-gate.md#6-relay-policy)). P3-06 builds the derived message.
 10. **`VRCX_trustColor` as a whole-value setting.** Fixed in the spec, 9 December 2026: it is not on the whole-value list; its row is a single value marked "reset at start", and the settings-table test expects the reset ([05 §8.4](../05-commit-gate.md#84-concurrent-writes-to-whole-value-keys)). P3-10.
 11. **Gate and `feed-dedup` order.** Fixed in the spec, 9 December 2026: the gate sits beneath `feed-dedup` ([05 §3.1](../05-commit-gate.md#31-on-the-server); [10 §2](../10-delivery-plan.md#phase-3-commit-gate) item 3.2). P3-04.

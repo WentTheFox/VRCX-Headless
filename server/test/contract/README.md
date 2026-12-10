@@ -20,6 +20,14 @@ A contract test compares something the fork relies on with what upstream's code 
 | Manifest               | `../db-manifest.test.ts`: every facade method the server runs has one class in `shared/protocol/db-manifest.ts`; `../rpc-client-calls.test.ts`: every upstream `database.*` call is in it                                                      |
 | Friend-log types       | `friend-log-types.test.ts`: the types upstream passes to `addFriendLogHistory`, and `addFriendLogHistoryArray`'s one caller                                                                                                                    |
 | REST observation       | `rest-observation.test.ts`: every upstream call of an `apply…` function, and of the handlers the server applies answers with, is observed (with its argument as written), exempt or not observed                                               |
+| Row router             | `row-router.test.ts`: every database writer that returns a row has a set in `shared/protocol/row-sets.ts`, and every `type` upstream's feed and game-log lookups produce maps to its table                                                     |
+| Automatic requests     | `automatic-requests.test.ts`: no client sends a mutating request to VRChat that nobody clicked for                                                                                                                                             |
+| Alert sinks            | `alert-sinks.test.ts`: every alarm, window flash, speech call and toast or overlay notification goes through the calls the resync mutes                                                                                                        |
+| Settings table         | `settings-table.test.ts`: `shared/protocol/settings-keys.ts` against upstream's settings initialisers                                                                                                                                          |
+| Settings watchers      | `settings-watchers.test.ts`: every `watch` on a settings store has a decision                                                                                                                                                                  |
+| Config keys            | `config-keys.test.ts`: every config key the server writes has a decided fate on the sync channel                                                                                                                                               |
+| Auto-accept shim       | `temp-auto-accept-shim.test.ts`: the clients' replacements offer every export of the fork's temporary auto-accept module                                                                                                                       |
+| Relayed toasts         | `relayed-toasts.test.ts`: each toast the server relays as a notice (`server/src/commit/notices.ts`) still matches the text upstream raises                                                                                                     |
 
 The two boot tests run in `pnpm run test:integration`; the rest in `pnpm run test:server`.
 
@@ -27,10 +35,4 @@ The two boot tests run in `pnpm run test:integration`; the rest in `pnpm run tes
 
 Each is added with the feature whose table it checks:
 
-- with the row router: **Row router**;
-- with the pipeline relay: **Automatic requests**;
-- with server-side game-log ingest: **Game-log types**, **Ingest location**;
-- with the resync: **Alert sinks**;
-- with shared settings: **Settings table**, **Settings watchers**, **Config keys**;
-- with the temporary auto-accept list: **Auto-accept shim**;
-- with relayed toasts: **Relayed toasts**.
+- with server-side game-log ingest: **Game-log types**, **Ingest location**.

@@ -88,6 +88,8 @@ const suites = [
             { folder: 'server/src/device/', lines: 80, branches: 80 },
             // Device ingest and REST observation: a gap here is a row computed wrong, or a line lost.
             { folder: 'server/src/ingest/', lines: 80, branches: 80 },
+            // The desktop's side of it: its outbox holds the only copy of a game start or stop.
+            { folder: 'client-desktop/device/', lines: 80, branches: 80 },
             // The wire contract: both clients and the server depend on every line of it.
             { folder: 'shared/protocol/', lines: 90, branches: 90 }
         ]
