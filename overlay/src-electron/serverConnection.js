@@ -10,6 +10,10 @@
 const { app, ipcMain, shell } = require('electron');
 const { WebSocket: WsClient } = require('ws');
 const { refreshWithRetry, isTransientStatus } = require('./sessionRetry');
+const fsPromises = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { createOutboxFiles, serverKey, vrcxDataPath } = require('./deviceOutbox');
 
 /**
  * What `main.js` owns and this module uses, set by `install()` before any
@@ -1269,6 +1273,126 @@ ipcMain.handle('vrcx-rpc', async (_event, body, headers, options) => {
         return { transportError: kind, error: describeFetchError(err) };
     }
 });
+
+// #region | Device channel: the desktop's game-log events and game state, and the outbox behind them
+
+/** A batch of 500 events may wait on the server's storage retries, so allow it time. */
+const DEVICE_TIMEOUT_MS = 60_000;
+
+/** @type {ReturnType<typeof createOutboxFiles> | null} */
+let outboxFiles = null;
+
+/** The outbox files live under VRCX's data folder, never the Electron profile, which Linux keeps in a cache folder. */
+function getOutboxFiles() {
+    outboxFiles ??= createOutboxFiles({ root: path.join(vrcxDataPath(), 'device-outbox'), fs: fsPromises });
+    return outboxFiles;
+}
+
+/**
+ * The active server's outbox key; the renderer may write only there, so a
+ * page left over from before a server switch cannot touch the new one's.
+ *
+ * @param {unknown} key
+ * @returns {string}
+ */
+function activeOutboxKey(key) {
+    if (!serverUrl || key !== serverKey(serverUrl)) {
+        throw new Error("Not the active server's outbox");
+    }
+    return key;
+}
+
+ipcMain.handle('vrcx-outbox-read', async () => {
+    if (!serverUrl) {
+        throw new Error('Not connected to a server');
+    }
+    const key = serverKey(serverUrl);
+    return { key, ...(await getOutboxFiles().read(key)) };
+});
+ipcMain.handle('vrcx-outbox-append', (_event, key, records, durable) =>
+    getOutboxFiles().append(activeOutboxKey(key), records, durable === true)
+);
+ipcMain.handle('vrcx-outbox-trim', (_event, key, seqs) => getOutboxFiles().trim(activeOutboxKey(key), seqs));
+
+/** @returns {'windows' | 'linux' | 'macos'} */
+function devicePlatform() {
+    if (process.platform === 'win32') {
+        return 'windows';
+    }
+    return process.platform === 'darwin' ? 'macos' : 'linux';
+}
+
+/**
+ * Posts to one of the server's `/api/device/*` routes with the bearer
+ * token, which those routes require: they refuse a cookie session, and this
+ * process never sends one. Answers `{ httpStatus, body, retryAfter }`, or
+ * `{ transportError, error }` when no reply came.
+ *
+ * @param {string} route
+ * @param {unknown} body
+ */
+async function postDevice(route, body) {
+    if (!serverUrl || !serverToken) {
+        return { transportError: 'refused', error: 'Not connected to a server' };
+    }
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+        return { transportError: 'refused', error: 'A device request body must be an object' };
+    }
+    try {
+        const response = await fetch(`${serverUrl}/api/device/${route}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${serverToken}` },
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(DEVICE_TIMEOUT_MS)
+        });
+        setServerReachable(true);
+        let reply = null;
+        try {
+            reply = await response.json();
+        } catch {
+            // Not JSON: the status says enough.
+        }
+        const retryAfter = Number(response.headers.get('retry-after'));
+        return {
+            httpStatus: response.status,
+            body: reply,
+            retryAfter: Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : null
+        };
+    } catch (err) {
+        setServerReachable(false);
+        return { transportError: classifyRpcFailure(err), error: describeFetchError(err) };
+    }
+}
+
+// The main process names the device: the renderer cannot read the host name.
+ipcMain.handle('vrcx-device-hello', (_event, body) =>
+    postDevice(
+        'hello',
+        typeof body === 'object' && body !== null
+            ? { ...body, name: os.hostname().slice(0, 64), platform: devicePlatform() }
+            : body
+    )
+);
+ipcMain.handle('vrcx-device-events', (_event, body) => postDevice('events', body));
+ipcMain.handle('vrcx-device-release-seat', (_event, body) => postDevice('release-seat', body));
+ipcMain.handle('vrcx-device-forget', (_event, body) => postDevice('forget', body));
+
+/** The server's `/api/health`, for the seat line in the status bar; null when it cannot be read. */
+ipcMain.handle('vrcx-server-health', async () => {
+    if (!serverUrl || !serverToken) {
+        return null;
+    }
+    try {
+        const { status, body } = await fetchJson(`${serverUrl}/api/health`, {
+            headers: { Authorization: `Bearer ${serverToken}` }
+        });
+        return status === 200 && body?.ok ? body.result : null;
+    } catch {
+        return null;
+    }
+});
+
+// #endregion
 
 /**
  * The server's `GET /api/update-info`, unauthenticated and without an RPC,

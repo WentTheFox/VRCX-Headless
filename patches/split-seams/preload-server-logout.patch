@@ -18,10 +18,10 @@ Patch-Name: preload-server-logout
  1 file changed, 3 insertions(+)
 
 diff --git a/src-electron/preload.js b/src-electron/preload.js
-index afa31ccfc7d6a4d80b07114d9b4cd6f4df09d877..08e2114bdce3d28e242b63d7c2e3f25e9e458acc 100644
+index 2908e2290f1ca17217fda0d4b4ede7b8beb2c210..180d879b5447593ca1d64379e785fdbf6b8f486d 100644
 --- a/src-electron/preload.js
 +++ b/src-electron/preload.js
-@@ -75,6 +75,9 @@ contextBridge.exposeInMainWorld('vrcxDesktopAgent', {
+@@ -85,6 +85,9 @@ contextBridge.exposeInMainWorld('vrcxDesktopAgent', {
      listServers: () => ipcRenderer.invoke('vrcx-list-servers'),
      switchServer: (url) => ipcRenderer.invoke('vrcx-switch-server', url),
      removeServer: (url) => ipcRenderer.invoke('vrcx-remove-server', url),

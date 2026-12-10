@@ -509,7 +509,11 @@
         busy.value = true;
         seatError.value = '';
         try {
-            await agent.releaseSeat({ deviceId });
+            // The main process relays it with this desktop's bearer session: `{ httpStatus, body }`.
+            const reply = await agent.releaseSeat({ deviceId });
+            if (reply?.httpStatus !== 200) {
+                seatError.value = t('status_bar.headless_release_seat_failed');
+            }
         } catch {
             seatError.value = t('status_bar.headless_release_seat_failed');
         } finally {

@@ -1,0 +1,355 @@
+/**
+ * The desktop's stored outbox for one server: the device-channel events it
+ * has numbered and not yet seen acknowledged, kept on disk so that a game
+ * start or stop, with its exact time, and a forwarded crash-relaunch line
+ * survive a restart of the app or the machine. Log lines can be read again
+ * from VRChat's log; those events cannot, so they are the _kept_ events.
+ *
+ * The bytes live in segment files the main process writes
+ * (`src-electron/deviceOutbox.js`, one folder per server under VRCX's data
+ * folder); this module decides what the records mean. A record is one of:
+ *
+ * - `s`: a new stream. Every earlier event is gone, except the kept ones it carries, which wait unnumbered until the log
+ *   has been replayed after it.
+ * - `e`: one numbered event of the current stream.
+ * - `c`: a kept event that arrived while the carried ones wait; it waits too.
+ * - `p`: the carried events, now numbered after the replay, in one line so they are placed exactly once.
+ *
+ * Files are never rewritten: a segment is deleted whole once it holds no
+ * unacknowledged event and nothing still waiting. The newest segment with a
+ * record stays, so the stream and its highest number outlive acknowledgement
+ * and a restart never reuses a number the server has taken.
+ */
+import type { DeviceEventType } from '../../shared/protocol/device.ts';
+
+export const OUTBOX_MAX_EVENTS = 100_000;
+export const OUTBOX_MAX_BYTES = 50 * 1024 * 1024;
+
+export type DeviceEvent = DeviceEventType;
+type Unnumbered<T> = T extends unknown ? Omit<T, 'n'> : never;
+export type UnnumberedEvent = Unnumbered<DeviceEvent>;
+
+/** A stored event. `keep` marks a log line that cannot be read again (a forwarded crash-relaunch line). */
+export type OutboxEntry = { event: DeviceEvent; keep: boolean };
+export type CarriedEntry = { event: UnnumberedEvent; keep: boolean };
+
+type StreamRecord = { t: 's'; s: string; carry: CarriedEntry[]; replay: boolean };
+type EventRecord = { t: 'e'; s: string; e: DeviceEvent; k?: true };
+type CarryRecord = { t: 'c'; s: string; e: UnnumberedEvent; k?: true };
+type PlacedRecord = { t: 'p'; s: string; events: { e: DeviceEvent; k?: true }[] };
+type OutboxRecord = StreamRecord | EventRecord | CarryRecord | PlacedRecord;
+
+/** The main process's side (`vrcx-outbox-read`, `-append`, `-trim`). */
+export type OutboxFiles = {
+    /** Reads the current server's outbox; later appends go to a new segment. */
+    read(): Promise<{ key: string; segments: { seq: number; bytes: number; records: unknown[]; skipped: number }[] }>;
+    append(key: string, records: unknown[], durable: boolean): Promise<{ seq: number; bytes: number }>;
+    trim(key: string, seqs: number[]): Promise<void>;
+};
+
+export type AppendResult = 'stored' | 'full';
+
+export type Outbox = {
+    /** The folder key of the server this outbox belongs to. */
+    readonly key: string;
+    /** The current stream, or null before the first one. */
+    stream(): string | null;
+    /** Starts the first stream of an outbox that has none. */
+    useStream(stream: string): Promise<void>;
+    /**
+     * Stores a numbered event of the current stream. Kept events are on disk
+     * when this resolves; others within about half a second. A replayable
+     * event is refused with `full` when the caps are reached.
+     */
+    append(event: DeviceEvent, options?: { keep?: boolean }): Promise<AppendResult>;
+    /** Up to `maxEvents` unacknowledged events, oldest first. */
+    peek(maxEvents: number): DeviceEvent[];
+    /** Forgets events at or below `n` and deletes the segments that held only those. */
+    ackThrough(n: number): Promise<void>;
+    /**
+     * Discards every replayable event and moves the kept ones to `stream`,
+     * where they wait for the replay of the log (`placeCarried`). `initial`
+     * state events are not carried: the new stream gets its own.
+     */
+    dropReplayable(stream: string): Promise<void>;
+    /** Adds a kept event to those waiting for the replay. */
+    carry(event: UnnumberedEvent, options?: { keep?: boolean }): Promise<void>;
+    /** Whether the current stream still waits for its replay. */
+    replayPending(): boolean;
+    /** The kept events waiting for the replay, in order. */
+    carried(): CarriedEntry[];
+    /** Ends the wait: the carried events, numbered by the caller, are stored after the replayed lines. */
+    placeCarried(events: OutboxEntry[]): Promise<void>;
+    /** Every kept event: those waiting for the replay, then unacknowledged ones. */
+    nonReplayable(): CarriedEntry[];
+    /** The highest number this stream has given an event, acknowledged or not; 0 for none. */
+    highestN(): number;
+    /** The oldest unacknowledged `log` event, or null. */
+    oldestLogEvent(): DeviceEvent | null;
+    size(): { events: number; bytes: number };
+};
+
+const isKept = (entry: { event: { kind: string }; keep: boolean }) => entry.event.kind === 'state' || entry.keep;
+const keepFlag = (keep: boolean): { k?: true } => (keep ? { k: true } : {});
+
+type Segment = { seq: number; bytes: number; maxN: number; holdsCarry: boolean; holdsRecord: boolean };
+
+export async function openOutbox(
+    files: OutboxFiles,
+    caps: { maxEvents?: number; maxBytes?: number } = {}
+): Promise<Outbox> {
+    const maxEvents = caps.maxEvents ?? OUTBOX_MAX_EVENTS;
+    const maxBytes = caps.maxBytes ?? OUTBOX_MAX_BYTES;
+    const { key, segments: stored } = await files.read();
+
+    let stream: string | null = null;
+    let entries: OutboxEntry[] = [];
+    let carry: CarriedEntry[] = [];
+    let replay = false;
+    let highest = 0;
+    let acked = 0;
+    const segments = new Map<number, Segment>();
+
+    function segment(seq: number): Segment {
+        let found = segments.get(seq);
+        if (!found) {
+            found = { seq, bytes: 0, maxN: 0, holdsCarry: false, holdsRecord: false };
+            segments.set(seq, found);
+        }
+        return found;
+    }
+
+    /** A new stream makes every earlier event and carried event obsolete, in its own segment too. */
+    function forgetEarlierEvents() {
+        for (const other of segments.values()) {
+            other.maxN = 0;
+            other.holdsCarry = false;
+        }
+    }
+
+    function addEvent(seq: number, event: DeviceEvent, keep: boolean) {
+        entries.push({ event, keep });
+        highest = Math.max(highest, event.n);
+        const into = segment(seq);
+        into.maxN = Math.max(into.maxN, event.n);
+    }
+
+    function apply(seq: number, record: OutboxRecord) {
+        segment(seq).holdsRecord = true;
+        if (record.t !== 's' && record.s !== stream) {
+            // Only an `s` record changes the stream; a record of another is left from an old one.
+            if (stream !== null) {
+                return;
+            }
+            stream = record.s;
+        }
+        switch (record.t) {
+            case 's':
+                stream = record.s;
+                entries = [];
+                carry = record.carry.map((entry) => ({ event: entry.event, keep: entry.keep }));
+                replay = record.replay;
+                highest = 0;
+                forgetEarlierEvents();
+                segment(seq).holdsCarry = carry.length > 0 || replay;
+                break;
+            case 'e':
+                addEvent(seq, record.e, record.k === true);
+                break;
+            case 'c':
+                carry.push({ event: record.e, keep: record.k === true });
+                segment(seq).holdsCarry = true;
+                break;
+            case 'p':
+                carry = [];
+                replay = false;
+                for (const other of segments.values()) {
+                    other.holdsCarry = false;
+                }
+                for (const placed of record.events) {
+                    addEvent(seq, placed.e, placed.k === true);
+                }
+                break;
+        }
+    }
+
+    for (const { seq, bytes, records } of stored) {
+        segment(seq).bytes = bytes;
+        for (const record of records) {
+            if (isRecord(record)) {
+                apply(seq, record);
+            }
+        }
+    }
+
+    // Serialises writes, so records reach the files in the order they were made.
+    let chain: Promise<unknown> = Promise.resolve();
+    function serial<T>(task: () => Promise<T>): Promise<T> {
+        const run = chain.then(task, task);
+        chain = run.catch(() => undefined);
+        return run;
+    }
+
+    async function write(records: OutboxRecord[], durable: boolean) {
+        const { seq, bytes } = await files.append(key, records, durable);
+        const into = segment(seq);
+        into.bytes = bytes;
+        for (const record of records) {
+            apply(seq, record);
+        }
+        return seq;
+    }
+
+    function totalBytes() {
+        let total = 0;
+        for (const one of segments.values()) {
+            total += one.bytes;
+        }
+        return total;
+    }
+
+    /** Segments with nothing left in them, except the newest one that holds a record. */
+    function deadSegments(): number[] {
+        const withRecords = [...segments.values()].filter((one) => one.holdsRecord).map((one) => one.seq);
+        const newest = withRecords.length > 0 ? Math.max(...withRecords) : 0;
+        return [...segments.values()]
+            .filter((one) => one.seq < newest && !one.holdsCarry && one.maxN <= acked)
+            .map((one) => one.seq);
+    }
+
+    async function trimDead() {
+        const dead = deadSegments();
+        if (dead.length === 0) {
+            return;
+        }
+        await files.trim(key, dead);
+        for (const seq of dead) {
+            segments.delete(seq);
+        }
+    }
+
+    async function startStream(next: string, kept: CarriedEntry[], replayNeeded: boolean) {
+        const record: StreamRecord = {
+            t: 's',
+            s: next,
+            carry: kept.map((entry) => ({ event: entry.event, keep: entry.keep })),
+            replay: replayNeeded
+        };
+        await write([record], true);
+        acked = 0;
+        await trimDead();
+    }
+
+    return {
+        key,
+        stream: () => stream,
+        useStream: (next) =>
+            serial(async () => {
+                if (stream !== null) {
+                    throw new Error('The outbox already has a stream');
+                }
+                await startStream(next, [], false);
+            }),
+        append: (event, options = {}) =>
+            serial(async () => {
+                if (stream === null) {
+                    throw new Error('The outbox has no stream yet');
+                }
+                const keep = options.keep === true;
+                const kept = isKept({ event, keep });
+                if (!kept && (entries.length + carry.length >= maxEvents || totalBytes() >= maxBytes)) {
+                    return 'full';
+                }
+                await write([{ t: 'e', s: stream, e: event, ...keepFlag(keep) }], kept);
+                return 'stored';
+            }),
+        peek: (limit) => entries.slice(0, Math.max(0, limit)).map((entry) => entry.event),
+        ackThrough: (n) =>
+            serial(async () => {
+                if (n <= acked) {
+                    return;
+                }
+                acked = n;
+                entries = entries.filter((entry) => entry.event.n > n);
+                await trimDead();
+            }),
+        dropReplayable: (next) =>
+            serial(() =>
+                startStream(
+                    next,
+                    // An `initial` event only restates the state at a hello; the new stream gets its own.
+                    [...carry, ...entries.filter(isKept).map(unnumber)].filter(
+                        (entry) => !(entry.event.kind === 'state' && entry.event.initial)
+                    ),
+                    true
+                )
+            ),
+        carry: (event, options = {}) =>
+            serial(async () => {
+                if (stream === null) {
+                    throw new Error('The outbox has no stream yet');
+                }
+                await write([{ t: 'c', s: stream, e: event, ...keepFlag(options.keep === true) }], true);
+            }),
+        replayPending: () => replay,
+        carried: () => carry.slice(),
+        placeCarried: (events) =>
+            serial(async () => {
+                if (stream === null) {
+                    throw new Error('The outbox has no stream yet');
+                }
+                await write(
+                    [
+                        {
+                            t: 'p',
+                            s: stream,
+                            events: events.map((entry) => ({ e: entry.event, ...keepFlag(entry.keep) }))
+                        }
+                    ],
+                    true
+                );
+            }),
+        nonReplayable: () => [...carry, ...entries.filter(isKept).map(unnumber)],
+        highestN: () => highest,
+        oldestLogEvent: () => entries.find((entry) => entry.event.kind === 'log')?.event ?? null,
+        size: () => ({ events: entries.length + carry.length, bytes: totalBytes() })
+    };
+}
+
+function unnumber(entry: OutboxEntry): CarriedEntry {
+    const { n: _n, ...event } = entry.event;
+    return { event, keep: entry.keep };
+}
+
+function isRecord(value: unknown): value is OutboxRecord {
+    if (typeof value !== 'object' || value === null) {
+        return false;
+    }
+    const record = value as Record<string, unknown>;
+    if (typeof record.s !== 'string') {
+        return false;
+    }
+    switch (record.t) {
+        case 's':
+            return Array.isArray(record.carry) && typeof record.replay === 'boolean';
+        case 'e':
+            return isEvent(record.e, true);
+        case 'c':
+            return isEvent(record.e, false);
+        case 'p':
+            return Array.isArray(record.events) && record.events.every((placed) => isEvent(placed?.e, true));
+        default:
+            return false;
+    }
+}
+
+function isEvent(value: unknown, numbered: boolean): boolean {
+    if (typeof value !== 'object' || value === null) {
+        return false;
+    }
+    const event = value as Record<string, unknown>;
+    if (numbered && !(Number.isInteger(event.n) && (event.n as number) > 0)) {
+        return false;
+    }
+    return event.kind === 'log' || event.kind === 'notification-log' || event.kind === 'state';
+}
