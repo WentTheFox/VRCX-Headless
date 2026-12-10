@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ref } from 'vue';
+import { ref, toRaw } from 'vue';
 
 const mocks = vi.hoisted(() => ({
     database: {
@@ -143,6 +143,25 @@ describe('useGameLogNotifications', () => {
             expect(store.notificationTable.value.data).toEqual([recovered]);
             expect(store.unseenNotifications.value).toEqual(['not_1']);
             expect(store.uiStore.notifyMenu).toHaveBeenCalledWith('notification', 'invite');
+        });
+
+        // The server takes back what a line added when the line's writes fail, and only that, so a notification
+        // that arrived another way meanwhile stays. Passing proves the handler names the one it added, by either
+        // path, and nothing when it added none.
+        it('answers the notification it added, and nothing when it added none', async () => {
+            vi.spyOn(console, 'warn').mockImplementation(() => {});
+            const { store, handleGameLogNotification } = setup();
+            store.handleNotification.mockImplementation((args) => {
+                store.notificationTable.value.data.push({ ...args.json, live: true });
+            });
+            await expect(handleGameLogNotification(logEntry(invite, 30 * 1000))).resolves.toEqual({
+                ...invite,
+                live: true
+            });
+            const quiet = await handleGameLogNotification(logEntry({ ...invite, id: 'not_3' }, 10 * MINUTE));
+            expect(quiet).toBe(toRaw(store.notificationTable.value.data)[1]);
+            mocks.database.hasNotification.mockResolvedValue(true);
+            await expect(handleGameLogNotification(logEntry({ ...invite, id: 'not_2' }))).resolves.toBeUndefined();
         });
 
         it('does not mark it unseen twice', async () => {

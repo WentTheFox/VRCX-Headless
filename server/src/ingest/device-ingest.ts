@@ -139,8 +139,8 @@ export type UpstreamIngest = {
     notificationsReady: () => boolean;
     /**
      * Saves upstream's in-memory state a line may change besides `lastLocation` (the video now playing, the last
-     * media URLs, the notifications it holds): the returned function puts it back when a write of the line failed, so
-     * the retry does not take the line's video or notification for one already stored
+     * media URLs, the notifications the line recovers): the returned function puts back what the attempt changed when
+     * a write of the line failed, so the retry does not take the line's video or notification for one already stored
      */
     saveMemory: () => () => void;
 };

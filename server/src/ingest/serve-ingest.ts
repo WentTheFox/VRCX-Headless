@@ -16,7 +16,7 @@ import { apiRowToleranceMs } from './api-row-cleanup.ts';
 import { createBootRestore } from './boot-restore.ts';
 import { createDeviceIngest, type DeviceIngest, type UpstreamIngest } from './device-ingest.ts';
 import { eventNow } from './event-clock.ts';
-import { saveLineMemory } from './line-memory.ts';
+import { createLineMemory } from './line-memory.ts';
 import { guardIngestLookups, installLookupBudget, LookupBudget } from './lookup-budget.ts';
 
 /**
@@ -71,10 +71,11 @@ async function loadUpstreamIngest(userRequest: Record<string, any>): Promise<Ups
     const vrStore = useVrStore();
     const notificationStore = useNotificationStore();
     const gameLogStore = useGameLogStore();
+    const memory = createLineMemory(gameLogStore, notificationStore);
     return {
-        saveMemory: () => saveLineMemory(gameLogStore, notificationStore),
+        saveMemory: () => memory.save(),
         gameLogDisabled: () => advancedSettings.gameLogDisabled === true,
-        handleGameLogNotification: (gameLog) => notificationStore.handleGameLogNotification(gameLog),
+        handleGameLogNotification: (gameLog) => memory.handleGameLogNotification(gameLog),
         notificationsReady: () => watchState.isLoggedIn === true,
         addGameLogEntry,
         runLastLocationResetFlow,

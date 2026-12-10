@@ -3,38 +3,111 @@
  * game-log and notification stores. A line whose write failed is run again,
  * and upstream skips a video, resource or notification it already holds in
  * memory: without that memory put back as it was before the attempt, the
- * retry would store nothing.
+ * retry would store nothing. What changed meanwhile from elsewhere (the
+ * pipeline, a client) must survive the rollback.
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { database } from '../../../vrcx/src/services/database/index.js';
+import { watchState } from '../../../vrcx/src/services/watchState.js';
 import { mountHeadlessApp } from '../../src/app.ts';
-import { saveLineMemory } from '../../src/ingest/line-memory.ts';
+import { createLineMemory } from '../../src/ingest/line-memory.ts';
+
+// Signed in from the start, as the notification source requires. Signing in later would run upstream's sign-in
+// watchers, one of which empties the notification table, and its sign-in flow, which signs out again offline.
+vi.mock('../../../vrcx/src/services/watchState.js', async (importOriginal) => {
+    const actual: any = await importOriginal();
+    actual.watchState.isLoggedIn = true;
+    return actual;
+});
 
 // The server's own app: the stores as `serve` builds them.
 const { stores } = await mountHeadlessApp();
 
+/** An invite as the game writes it to its log, received `ageMs` ago. */
+function inviteLine(id: string, ageMs: number) {
+    const at = new Date(Date.now() - ageMs);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const created = `${pad(at.getUTCMonth() + 1)}/${pad(at.getUTCDate())}/${at.getUTCFullYear()} ${at.toISOString().slice(11, 19)}`;
+    return {
+        dt: at.toISOString(),
+        json:
+            `Notification from username:Friend, sender user id:usr_00000000-0000-0000-0000-00000000000f to ` +
+            `usr_00000000-0000-0000-0000-000000000001 of type: invite, id: ${id}, created at: ${created} UTC, ` +
+            `details: {{worldId=wrld_00000000-0000-0000-0000-000000000001:1, worldName=A World}}, type:invite, ` +
+            `m seen:False, message: ""`
+    };
+}
+
+const ids = (rows: { id: string }[]) => rows.map((row) => row.id);
+
+beforeEach(() => {
+    stores.user.currentUser.id = 'usr_00000000-0000-0000-0000-000000000001';
+    vi.spyOn(database, 'recordNotificationDelivery').mockResolvedValue(undefined);
+    vi.spyOn(database, 'hasNotification').mockResolvedValue(false);
+    vi.spyOn(database, 'addNotificationToDatabase').mockImplementation(() => undefined);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    stores.notification.notificationTable.data.splice(0);
+    stores.notification.unseenNotifications.splice(0);
+});
+
+afterEach(() => {
+    vi.restoreAllMocks();
+});
+
 describe("a device line's memory", () => {
     // Passing proves each value upstream reads to skip a repeat is put back on the real stores, through their own
-    // setters and refs, and that what the attempt added is gone.
-    it('puts back what an attempt changed in the real stores', () => {
+    // setters and refs, and that the notification the attempt recovered, through upstream's own handler, is gone.
+    it('puts back what an attempt changed in the real stores', async () => {
         const { gameLog, notification: notifications } = stores;
         gameLog.setLastVideoUrl('https://example.invalid/before');
         notifications.notificationTable.data.push({ id: 'not_before' });
-        const restore = saveLineMemory(gameLog, notifications);
+        const memory = createLineMemory(gameLog, notifications);
+        const restore = memory.save();
 
         // What upstream's handlers change for a video, a resource load and a recovered notification.
         gameLog.setLastVideoUrl('https://example.invalid/attempt');
         gameLog.setLastResourceloadUrl('https://example.invalid/image.png');
         gameLog.nowPlaying = { ...gameLog.nowPlaying, url: 'https://example.invalid/attempt', playing: true };
-        notifications.notificationTable.data.push({ id: 'not_attempt' });
-        notifications.unseenNotifications.push('not_attempt');
+        await memory.handleGameLogNotification(inviteLine('not_attempt', 10 * 60_000));
+        expect(watchState.isLoggedIn).toBe(true);
+        expect(ids(notifications.notificationTable.data)).toEqual(['not_before', 'not_attempt']);
         restore();
 
         expect(gameLog.lastVideoUrl).toBe('https://example.invalid/before');
         expect(gameLog.lastResourceloadUrl).toBe('');
         expect(gameLog.nowPlaying.url).toBe('');
         expect(gameLog.nowPlaying.playing).toBe(false);
-        expect(notifications.notificationTable.data.map((row: { id: string }) => row.id)).toEqual(['not_before']);
+        expect(ids(notifications.notificationTable.data)).toEqual(['not_before']);
         expect(notifications.unseenNotifications).toEqual([]);
+
+        // The retry recovers it again: nothing in memory says it is known.
+        const retry = memory.save();
+        await memory.handleGameLogNotification(inviteLine('not_attempt', 10 * 60_000));
+        expect(ids(notifications.notificationTable.data)).toEqual(['not_before', 'not_attempt']);
+        void retry;
+    });
+
+    // Live lines do not hold the pipeline's frames, and clients mark notifications seen while a line awaits its
+    // writes. Passing proves a failed attempt's rollback takes back only the notification the attempt added: one the
+    // pipeline delivered meanwhile stays, and one marked seen meanwhile stays seen.
+    it('keeps the notification changes made elsewhere while the attempt ran', async () => {
+        const { gameLog, notification: notifications } = stores;
+        notifications.notificationTable.data.push({ id: 'not_waiting' });
+        notifications.unseenNotifications.push('not_waiting');
+        const memory = createLineMemory(gameLog, notifications);
+        const restore = memory.save();
+
+        // The attempt recovers a notification from the game log, by upstream's live path.
+        await memory.handleGameLogNotification(inviteLine('not_attempt', 30_000));
+        expect(ids(notifications.notificationTable.data)).toEqual(['not_waiting', 'not_attempt']);
+        // Meanwhile the pipeline delivers one, and a client marks the waiting one seen.
+        notifications.notificationTable.data.push({ id: 'not_pipeline' });
+        notifications.unseenNotifications.push('not_pipeline');
+        notifications.unseenNotifications.splice(notifications.unseenNotifications.indexOf('not_waiting'), 1);
+        restore();
+
+        expect(ids(notifications.notificationTable.data)).toEqual(['not_waiting', 'not_pipeline']);
+        expect(notifications.unseenNotifications).toEqual(['not_pipeline']);
     });
 });
