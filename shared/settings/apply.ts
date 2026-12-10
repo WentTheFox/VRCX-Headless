@@ -178,7 +178,9 @@ const RULES: Record<string, Rule> = {
     vrcx_searchlimit: (value, _raw, { helpers }) =>
         Math.min(helpers.searchLimitMax, Math.max(helpers.searchLimitMin, value)),
     vrcx_traydotrules: (_value, raw, { helpers }) => helpers.normalizeTrayDotRules(raw),
-    vrcxheadless_tempautoaccepthours: (value) => clampInt(value, 1, 72)
+    // As the store's clampTempAutoAcceptHours: anything that is not a number reads as the default.
+    vrcxheadless_tempautoaccepthours: (value) =>
+        Number.isNaN(parseInt(String(value), 10)) ? 12 : clampInt(value, 1, 72)
 };
 
 type FieldSet = (store: Record<string, any>, value: any) => void;

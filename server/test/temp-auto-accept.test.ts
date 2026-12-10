@@ -50,16 +50,23 @@ function setUp({ stored = new Map<string, string>(), hours = 12 } = {}) {
     };
     /** Moves the clock and runs the timers that are due. */
     async function advance(ms: number) {
-        clock.now += ms;
-        for (const timer of pending.splice(0)) {
-            if (timer.cleared) continue;
-            if (timer.at <= clock.now) timer.fn();
-            else pending.push(timer);
+        const target = clock.now + ms;
+        for (;;) {
+            const due = pending
+                .filter((timer) => !timer.cleared && timer.at <= target)
+                .toSorted((a, b) => a.at - b.at)[0];
+            if (due === undefined) break;
+            pending.splice(pending.indexOf(due), 1);
+            clock.now = Math.max(clock.now, due.at);
+            due.fn();
+            // The microtasks a timer starts, without a macrotask per minute of a twelve-hour wait.
+            for (let i = 0; i < 20; i++) await Promise.resolve();
         }
+        clock.now = target;
         await new Promise((resolve) => setTimeout(resolve, 0));
     }
     const list = createTempAutoAccept(deps);
-    return { list, deps, refs, stored, settings, advance, clock };
+    return { list, deps, refs, stored, settings, advance, clock, pending };
 }
 
 describe('the temporary auto-accept list on the server', () => {
@@ -169,6 +176,36 @@ describe('the temporary auto-accept list on the server', () => {
         await runAsRpcClient('client-one', () => list.target.setEnabled(true));
         expect(deps.publish).toHaveBeenCalledTimes(2);
         expect(deps.publish).toHaveBeenCalledWith({ t: 'changed', set: 'tempAutoAccept', by: 'client-one' });
+    });
+
+    it('keeps both of two changes made at once', async () => {
+        const { list, refs } = setUp();
+        await list.load();
+        const [, enabled] = await Promise.all([list.target.setUserIds(['usr_a']), list.target.setEnabled(true)]);
+        expect(enabled).toEqual({ enabled: true, userIds: ['usr_a'], endsAt: START + 12 * HOUR });
+        await Promise.all([list.target.setUserIds(['usr_a', 'usr_b']), list.target.setEnabled(true)]);
+        expect(await list.target.get()).toMatchObject({ enabled: true, userIds: ['usr_a', 'usr_b'] });
+        expect(refs).toEqual({ enabled: true, userIds: ['usr_a', 'usr_b'] });
+    });
+
+    it('answers off once its end has passed, even when its timer has not run', async () => {
+        const { list, refs, clock } = setUp();
+        await list.load();
+        await list.target.setUserIds(['usr_a']);
+        await list.target.setEnabled(true);
+        // A forward clock jump, or a host that slept: no timer has fired.
+        clock.now += 13 * HOUR;
+        expect(await list.target.get()).toEqual({ enabled: false, userIds: ['usr_a'], endsAt: null });
+        expect(refs.enabled).toBe(false);
+    });
+
+    it('looks at the clock at least once a minute while on', async () => {
+        const { list, pending } = setUp();
+        await list.load();
+        await list.target.setEnabled(true);
+        const armed = pending.filter((timer) => !timer.cleared);
+        expect(armed).toHaveLength(1);
+        expect(armed[0].at - START).toBeLessThanOrEqual(60_000);
     });
 
     it('is out of reach of the config target', async () => {

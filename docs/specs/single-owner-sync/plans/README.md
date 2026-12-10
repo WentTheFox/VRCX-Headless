@@ -73,7 +73,7 @@ The list in [10 §8](../10-delivery-plan.md) is the record; this table maps each
 | P2-Q2    | What happens to a request with no `X-Vrcx-Request`?                                                                | P2-10                    | dispatched, not recorded, not retried                                                    |
 | P2-Q3    | `@tsconfig/strictest`, or inline flags? The package would be new software.                                         | P2-01                    | inline flags                                                                             |
 | P2-Q4    | Do duplicate rows that phase 3's gate removes count against phase 2's soak?                                        | phase 2 acceptance       | run the soak early; if they appear, name them as known                                   |
-| D4       | How long does the temporary auto-accept list last? It needs a server-only key or table.                            | P3-06                    | 12 hours, kept across restarts                                                           |
+| D4       | How long does the temporary auto-accept list last? It needs a server-only key or table.                            | P3-06                    | decided (owner, 10 December 2026): kept across restarts, ends after a configurable 12 h  |
 | P4-Q1    | Add an in-session dry run between P4-09 and P4-10?                                                                 | P4-10                    | yes, at least three sessions                                                             |
 | P4-Q2    | Who may forget a device?                                                                                           | P4-02                    | a bearer-authenticated desktop session only                                              |
 | P4-Q3    | The live-lookup budget and the known-missing cache's lifetime                                                      | P4-05                    | 30 a minute and 24 hours, each an environment variable                                   |
@@ -97,7 +97,7 @@ The ones that changed a design, all folded in:
 - **10 §2 release kinds.** Tooling items are classed as server releases by today's planner until 0.14; 0.11b is MINOR.
 - **Phase 3 order.** The gate switches on only after REST observation (3.3), or S38 and S39 regress. The `event` refusal ships with the client shim (10 §2 phase 3 "Order").
 - **Live Game Log in phase 3.** Rows from `user` game-log writers are pushed too (05 §3.1).
-- **The temporary auto-accept list** is kept in a server-only key (D4, open on its length).
+- **The temporary auto-accept list** is kept in a server-only key (D4, decided by the owner on 10 December 2026: it ends a configurable number of hours after it was turned on, 12 by default).
 - **Group instances after a resync.** The resync fetches them (04).
 - **Release A, the dry run.** Capture, comparison and the refused config writes from device lines are specified (06 §4.1, 10 release A); the in-session path is decision P4-Q1.
 - **The settings snapshot** and removed keys: decision P5-D1.

@@ -107,6 +107,9 @@ describe('applySetting', () => {
         expect(stores.tempAutoAcceptSettings.hours).toBe(1);
         await apply('VRCXHeadless_tempAutoAcceptHours', null);
         expect(stores.tempAutoAcceptSettings.hours).toBe(12);
+        await apply('VRCXHeadless_tempAutoAcceptHours', '6');
+        await apply('VRCXHeadless_tempAutoAcceptHours', 'soon');
+        expect(stores.tempAutoAcceptSettings.hours).toBe(12);
     });
 
     it('sets every field of a field set: VRCX_sidebarSortMethods sets four refs', async () => {

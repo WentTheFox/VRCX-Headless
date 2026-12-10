@@ -27,6 +27,8 @@ export const TEMP_AUTO_ACCEPT_KEY = 'VRCXHeadless_TempAutoAccept';
 const MAX_USER_IDS = 1000;
 const MAX_USER_ID_LENGTH = 64;
 const HOUR_MS = 60 * 60 * 1000;
+/** The longest the expiry timer sleeps before it looks at the clock again. */
+const MAX_TIMER_MS = 60 * 1000;
 
 /** What `get` answers. `endsAt` is when the list switches itself off, in epoch milliseconds, or null when off. */
 export type TempAutoAcceptState = { enabled: boolean; userIds: string[]; endsAt: number | null };
@@ -109,6 +111,13 @@ export function createTempAutoAccept(deps: TempAutoAcceptDeps) {
         deps.setEnabled(state.enabled);
     }
 
+    /** Runs `step` after every earlier change, so each builds on the state the one before it left. */
+    function queue<T>(step: () => Promise<T>): Promise<T> {
+        const run = writes.then(step);
+        writes = run.catch(() => {});
+        return run;
+    }
+
     async function store(updated: Stored, by: string | null): Promise<TempAutoAcceptState> {
         await deps.config.setString(TEMP_AUTO_ACCEPT_KEY, JSON.stringify(updated));
         state = updated;
@@ -118,20 +127,43 @@ export function createTempAutoAccept(deps: TempAutoAcceptDeps) {
         return snapshot();
     }
 
-    function change(updated: Stored, by: string | null): Promise<TempAutoAcceptState> {
-        const run = writes.then(() => store(updated, by));
-        writes = run.catch(() => {});
-        return run;
+    /**
+     * Switches the list off when its end has passed. Run in the queue before
+     * every answer, so a clock that jumped or a host that slept past the end
+     * never answers with a list that should be off.
+     */
+    async function settleExpiry(): Promise<void> {
+        const end = endsAt();
+        if (end !== null && end <= now()) {
+            log.info('Temporary auto-accept list switched itself off', { hours: deps.hours() });
+            await store({ ...state, enabled: false, enabledAt: null }, null);
+        }
+    }
+
+    /**
+     * Applies `update` to the state as it is when the change's turn comes, not
+     * when it was asked for, so concurrent changes do not undo each other.
+     * `update` returns null for no change.
+     */
+    function change(update: (current: Stored) => Stored | null, by: string | null): Promise<TempAutoAcceptState> {
+        return queue(async () => {
+            await settleExpiry();
+            const updated = update(state);
+            return updated === null ? snapshot() : store(updated, by);
+        });
     }
 
     function expire() {
-        log.info('Temporary auto-accept list switched itself off', { hours: deps.hours() });
-        void change({ ...state, enabled: false, enabledAt: null }, null).catch((err) =>
+        void queue(settleExpiry).catch((err) =>
             log.error('Could not switch the temporary auto-accept list off', { message: String(err?.message ?? err) })
         );
     }
 
-    /** Sets the timer for the list's end, or switches it off now when the end has passed. */
+    /**
+     * Sets the timer for the list's end, or switches it off now when the end
+     * has passed. The timer wakes at least once a minute to look again: a
+     * timer alone runs late after a suspended host or a forward clock jump.
+     */
     function arm() {
         if (expiryTimer !== null) {
             timers.clearTimeout(expiryTimer);
@@ -146,10 +178,13 @@ export function createTempAutoAccept(deps: TempAutoAcceptDeps) {
             expire();
             return;
         }
-        expiryTimer = timers.setTimeout(() => {
-            expiryTimer = null;
-            arm();
-        }, remaining);
+        expiryTimer = timers.setTimeout(
+            () => {
+                expiryTimer = null;
+                arm();
+            },
+            Math.min(remaining, MAX_TIMER_MS)
+        );
     }
 
     return {
@@ -174,21 +209,22 @@ export function createTempAutoAccept(deps: TempAutoAcceptDeps) {
 
         /** The RPC target. */
         target: {
-            async get(): Promise<TempAutoAcceptState> {
-                await writes;
-                return snapshot();
+            get(): Promise<TempAutoAcceptState> {
+                return queue(async () => {
+                    await settleExpiry();
+                    return snapshot();
+                });
             },
             async setEnabled(enabled: unknown): Promise<TempAutoAcceptState> {
                 if (typeof enabled !== 'boolean') {
                     throw new TypeError('tempAutoAccept.setEnabled takes true or false');
                 }
-                const by = changedBy();
-                await writes;
-                if (enabled === state.enabled) {
-                    return snapshot();
-                }
                 // Turning it on starts its time; turning it off forgets it.
-                return change({ ...state, enabled, enabledAt: enabled ? now() : null }, by);
+                return change(
+                    (current) =>
+                        enabled === current.enabled ? null : { ...current, enabled, enabledAt: enabled ? now() : null },
+                    changedBy()
+                );
             },
             async setUserIds(userIds: unknown): Promise<TempAutoAcceptState> {
                 if (
@@ -200,9 +236,8 @@ export function createTempAutoAccept(deps: TempAutoAcceptDeps) {
                         `tempAutoAccept.setUserIds takes at most ${MAX_USER_IDS} user ids of at most ${MAX_USER_ID_LENGTH} characters`
                     );
                 }
-                const by = changedBy();
-                await writes;
-                return change({ ...state, userIds: normaliseUserIds(userIds) }, by);
+                const ids = normaliseUserIds(userIds);
+                return change((current) => ({ ...current, userIds: ids }), changedBy());
             }
         }
     };
