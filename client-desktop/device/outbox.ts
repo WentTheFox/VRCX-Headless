@@ -28,6 +28,14 @@
 import type { DeviceEventType } from '../../shared/protocol/device.ts';
 
 export const OUTBOX_MAX_EVENTS = 100_000;
+
+/** As `src-electron/deviceOutbox.js` starts the message of an append written to the file whose fsync failed. */
+export const WRITTEN_NOT_SYNCED = 'Device outbox record written but not synced';
+
+/** Whether a failed append may still be in the file, and be read back after a restart. */
+export function mayBeWritten(err: unknown): boolean {
+    return err instanceof Error && err.message.includes(WRITTEN_NOT_SYNCED);
+}
 export const OUTBOX_MAX_BYTES = 50 * 1024 * 1024;
 
 export type DeviceEvent = DeviceEventType;

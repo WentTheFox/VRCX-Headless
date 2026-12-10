@@ -272,6 +272,35 @@ describe('the device reader', () => {
         expect(server.all()[1]).toMatchObject({ at: new Date(BASE + 100_000).toISOString() });
     });
 
+    // While a state change waits after a failed write, lines read after it must wait too: otherwise a stop would be
+    // stored after the next play's lines, and the server would apply it to the wrong play.
+    it('stores no later line ahead of a game-state change whose append failed', async () => {
+        const inner = memoryFiles();
+        let failNext = false;
+        const files: OutboxFiles = {
+            ...inner,
+            append: async (key, record, durable) => {
+                if (failNext && (record as { t: string }).t === 'e') {
+                    failNext = false;
+                    throw new Error('disk full');
+                }
+                return inner.append(key, record, durable);
+            }
+        };
+        const { native, game, reader, server, setClock, online } = await setup({ files, cursor: at(0) });
+        await online();
+        failNext = true;
+        setClock(BASE + 100_000);
+        game.running = true;
+        native.write([line(150)]);
+        native.pass();
+        await reader.tick();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(summary(server.all())).toEqual(['state:initial']);
+        await reader.tick();
+        await eventually(() => expect(summary(server.all())).toEqual(['state:initial', 'state:run', 'p150']));
+    });
+
     // A notification line whose write failed is not marked as stored, so upstream's next read stores it, once.
     it('stores a notification line whose append failed at the next read, once', async () => {
         const inner = memoryFiles();

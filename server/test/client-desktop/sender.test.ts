@@ -4,6 +4,12 @@
  * sender makes (the keep-alive, the retry while told to wait, the back-off
  * and `Retry-After`) is measured, not only its order.
  */
+import { mkdtempSync, rmSync } from 'node:fs';
+import fsPromises from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { loadIdentity } from '../../../client-desktop/device/identity.ts';
@@ -472,6 +478,57 @@ describe('the device sender', () => {
         await eventually(() => expect(server.received('stream-1')).toHaveLength(1));
         expect(server.helloCount()).toBe(3);
         expect(sender.state().failures).toBe(0);
+    });
+});
+
+// A durable write whose bytes reached the file but whose fsync failed may be read back after a restart. Its number
+// must stay used: reused, a reopen would find two records with one number, and the server would skip the second.
+describe('a write that reached the file but was not synced', () => {
+    it('keeps its number used, so a reopen finds no two records with one number', async () => {
+        const { createOutboxFiles, serverKey } = createRequire(import.meta.url)(
+            '../../../overlay/src-electron/deviceOutbox.js'
+        );
+        const root = mkdtempSync(path.join(os.tmpdir(), 'unsynced-'));
+        const key = serverKey('https://vrcx.example');
+        let failSync = false;
+        const fs = {
+            ...fsPromises,
+            open: async (...args: Parameters<typeof fsPromises.open>) => {
+                const handle = await fsPromises.open(...args);
+                handle.sync = async () => {
+                    if (failSync) {
+                        failSync = false;
+                        throw new Error('EIO');
+                    }
+                };
+                return handle;
+            }
+        };
+        const run = () => {
+            const files = createOutboxFiles({ root, fs, platform: 'win32' });
+            return {
+                files,
+                bridge: {
+                    read: async () => ({ key, ...(await files.read(key)) }),
+                    append: (k: string, record: unknown, durable: boolean) => files.append(k, record, durable),
+                    trim: (k: string, seqs: number[]) => files.trim(k, seqs)
+                }
+            };
+        };
+        try {
+            const first = run();
+            const { sender } = await setup({ files: first.bridge as never });
+            await sender.append(logLine(1));
+            failSync = true;
+            await expect(sender.append(stateAt('2026-12-10T10:00:01.000Z', true))).rejects.toThrow('not synced');
+            await sender.append(stateAt('2026-12-10T10:00:02.000Z', false));
+            await first.files.read(key);
+
+            const reopened = await openOutbox(run().bridge);
+            expect(numbers(reopened.peek(10))).toEqual([1, 2, 3]);
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
     });
 });
 

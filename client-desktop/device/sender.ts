@@ -21,7 +21,7 @@ import {
     type DeviceHelloType
 } from '../../shared/protocol/device.ts';
 import type { DeviceIdentity } from './identity.ts';
-import type { CarriedEntry, Outbox, OutboxEntry, UnnumberedEvent } from './outbox.ts';
+import { mayBeWritten, type CarriedEntry, type Outbox, type OutboxEntry, type UnnumberedEvent } from './outbox.ts';
 
 /** What the reader sends at most per request; the server accepts up to 1,000, leaving room for a later reader. */
 export const SENDER_BATCH_MAX = 500;
@@ -187,16 +187,21 @@ export function createDeviceSender(options: SenderOptions): DeviceSender {
     }
 
     /**
-     * Runs a write that numbers events, giving the numbers back if it fails:
-     * a number the outbox never stored must not be skipped, or the server
-     * would see a gap and answer `restart`.
+     * Runs a write that numbers events, giving the numbers back if it fails
+     * before reaching the file: a number never stored must not be skipped, or
+     * the server would see a gap and answer `restart`. A record written but
+     * not synced may be read back after a restart, so its numbers stay used:
+     * reusing them would give two records one number, and the server would
+     * skip the second. The gap costs one `restart` and replay instead.
      */
     async function numbering<T>(write: () => Promise<T>): Promise<T> {
         const before = nextNumber;
         try {
             return await write();
         } catch (err) {
-            nextNumber = before;
+            if (!mayBeWritten(err)) {
+                nextNumber = before;
+            }
             throw err;
         }
     }

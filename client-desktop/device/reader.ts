@@ -547,6 +547,10 @@ export function createDeviceReader(options: ReaderOptions) {
 
     /** A failed append leaves the lines waiting for the next tick; upstream still gets them now. */
     async function storeQueuedOrWait() {
+        // A game-state change still unstored goes first: a stop must not land after the next play's lines.
+        if (unstoredStates.length > 0) {
+            return;
+        }
         try {
             await storeUnstored();
         } catch (err) {

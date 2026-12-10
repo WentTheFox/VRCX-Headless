@@ -32,6 +32,13 @@ const RECORD_TYPES = new Set(['s', 'e', 'c', 'p', 'g']);
 const SEGMENT_NAME = /^(\d{8})\.seg$/;
 const SERVER_KEY = /^[a-z0-9.-]{1,80}-[0-9a-f]{16}$/;
 const LINE = /^([0-9a-f]{8}) (.*)$/;
+/**
+ * Starts the message of an append whose bytes reached the file but whose
+ * fsync failed: the record may be read back after a restart, so the renderer
+ * must not reuse what it numbered (`client-desktop/device/outbox.ts` reads
+ * this text, as an error's other fields do not cross IPC).
+ */
+const WRITTEN_NOT_SYNCED = 'Device outbox record written but not synced';
 
 /**
  * @param {string} text
@@ -334,7 +341,13 @@ function createOutboxFiles({
             state.bytes += buffer.length;
             state.dirty = true;
             if (durable) {
-                await syncActive(state);
+                try {
+                    await syncActive(state);
+                } catch (err) {
+                    // The bytes are in the file: later lines go to a new segment, and the caller keeps its number.
+                    await abandonSegment(key, state);
+                    throw new Error(`${WRITTEN_NOT_SYNCED}: ${err?.message ?? err}`);
+                }
             } else if (!state.timer) {
                 const current = state;
                 current.timer = setTimeout(() => {
@@ -406,5 +419,6 @@ module.exports = {
     decodeLine,
     SEGMENT_MAX_BYTES,
     FLUSH_DELAY_MS,
-    APPEND_MAX_BYTES
+    APPEND_MAX_BYTES,
+    WRITTEN_NOT_SYNCED
 };
