@@ -256,11 +256,12 @@ scenario('S15', 'A table lookup and a row push are forced into each order', asyn
         ).length;
 
     // The lookup's reply is computed before the push and reaches the table after it. The sign-in may
-    // still be loading the table too, so the action's lookup can be one of two held.
+    // still be loading the table too, so wait for the action's own lookup: one more than were held.
     const first = `${WORLD}:400`;
     await app.holdRpc('lookupFeedDatabase');
+    const heldBefore = await app.heldRpc('lookupFeedDatabase');
     const lookup = app.callAction('feed', 'feedTableLookup');
-    await waitFor(async () => (await app.heldRpc('lookupFeedDatabase')) >= 1, 30_000);
+    await waitFor(async () => (await app.heldRpc('lookupFeedDatabase')) > heldBefore, 30_000);
     fake.pushFrame(friendLocation(BOB, first));
     await stream.waitForMessage('row', (m) => JSON.stringify(m.rows).includes(first), 30_000);
     await settle(1_000);
@@ -275,8 +276,9 @@ scenario('S15', 'A table lookup and a row push are forced into each order', asyn
     await stream.waitForMessage('row', (m) => JSON.stringify(m.rows).includes(second), 30_000);
     await app.waitForState('stores.feed.feedTableData', (rows: any[]) => rows.some((r) => r.location === second));
     await app.holdRpc('lookupFeedDatabase');
+    const heldAgain = await app.heldRpc('lookupFeedDatabase');
     const again = app.callAction('feed', 'feedTableLookup');
-    await waitFor(async () => (await app.heldRpc('lookupFeedDatabase')) >= 1, 30_000);
+    await waitFor(async () => (await app.heldRpc('lookupFeedDatabase')) > heldAgain, 30_000);
     await app.releaseRpc('lookupFeedDatabase');
     await again;
     await settle(1_000);

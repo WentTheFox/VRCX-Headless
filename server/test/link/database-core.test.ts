@@ -11,6 +11,11 @@ import { createDatabaseShim } from '../../../client-web/shims/database-core.ts';
 import { withServerWrittenNotifications } from '../../../client-web/shims/notification-write-scope.ts';
 import { DB_MANIFEST } from '../../../shared/protocol/db-manifest.ts';
 
+/** The filter arrays the two tables' stores hold, which their loaders pass. */
+const FEED_FILTER: string[] = [];
+const GAME_LOG_FILTER: string[] = [];
+const isTableFilter = (group: string, filter: unknown) => filter === (group === 'feed' ? FEED_FILTER : GAME_LOG_FILTER);
+
 function setup(reply: (method: string, args: unknown[]) => unknown = () => 'reply') {
     const rpcCall = vi.fn(async (_target: 'db', method: string, args: unknown[]) => reply(method, args));
     const router = {
@@ -21,7 +26,7 @@ function setup(reply: (method: string, args: unknown[]) => unknown = () => 'repl
         noteDropped: vi.fn()
     };
     const overrides = { setMaxTableSize: vi.fn() };
-    const database = createDatabaseShim({ rpcCall, router, overrides });
+    const database = createDatabaseShim({ rpcCall, router, isTableFilter, overrides });
     return { database, rpcCall, router, overrides };
 }
 
@@ -91,24 +96,26 @@ describe('database shim', () => {
     it('tells the router of a lookup and hands it the reply, or null when it fails', async () => {
         const rows = [{ rowId: 1, type: 'GPS' }];
         const { database, router } = setup(() => rows);
-        expect(await database.lookupFeedDatabase([], [])).toBe(rows);
+        expect(await database.lookupFeedDatabase(FEED_FILTER, [])).toBe(rows);
         expect(router.lookupStarted).toHaveBeenCalledWith('feed');
         expect(router.lookupSettled).toHaveBeenCalledWith('feed', rows);
-        await database.searchGameLogDatabase('x', [], [], 10);
+        await database.searchGameLogDatabase('x', GAME_LOG_FILTER, [], 10);
         expect(router.lookupStarted).toHaveBeenLastCalledWith('gamelog');
 
         const failing = setup(() => {
             throw new Error('down');
         });
-        await expect(failing.database.lookupGameLogDatabase([], [])).rejects.toThrow('down');
+        await expect(failing.database.lookupGameLogDatabase(GAME_LOG_FILTER, [])).rejects.toThrow('down');
         expect(failing.router.lookupSettled).toHaveBeenCalledWith('gamelog', null);
     });
 
-    it('leaves out lookups that pass a row limit, which do not fill a table', async () => {
+    it("leaves out lookups that are not the table's loader, with or without a row limit", async () => {
         const { database, router, rpcCall } = setup(() => []);
+        // The dashboard's game-log widget: no limit, but its own filter.
+        await database.lookupGameLogDatabase([], []);
         await database.lookupFeedDatabase(['GPS'], [], 20);
-        await database.lookupGameLogDatabase(['Location'], [], 1);
-        expect(rpcCall).toHaveBeenCalledTimes(2);
+        await database.searchFeedDatabase('x', ['GPS'], [], 10);
+        expect(rpcCall).toHaveBeenCalledTimes(3);
         expect(router.lookupStarted).not.toHaveBeenCalled();
         expect(router.lookupSettled).not.toHaveBeenCalled();
     });

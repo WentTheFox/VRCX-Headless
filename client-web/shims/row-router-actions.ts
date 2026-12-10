@@ -6,11 +6,11 @@
  * actions run synchronously, so a row lands in the order the router chose,
  * not after a lookup that replied meanwhile.
  */
-import type { RowRouterActions } from '../../shared/link/row-router.ts';
+import type { RowGroup, RowRouterActions } from '../../shared/link/row-router.ts';
 
 type Stores = {
-    feed: () => { addFeedEntry: (row: unknown) => void };
-    gameLog: () => { addGameLog: (row: unknown) => void };
+    feed: () => { addFeedEntry: (row: unknown) => void; feedTable: { filter: unknown } };
+    gameLog: () => { addGameLog: (row: unknown) => void; gameLogTable: { filter: unknown } };
     notification: () => { queueFeedNoty: (row: unknown) => void };
     sharedFeed: () => { addEntry: (row: unknown) => unknown };
     friend: () => { initFriendLogHistoryTable: () => unknown };
@@ -50,6 +50,21 @@ function load(): Promise<Stores> {
 /** Runs `fn` with the stores: at once when they are loaded, else once they are. */
 function withStores<T>(fn: (loaded: Stores) => T): T | Promise<T> {
     return stores ? fn(stores) : load().then(fn);
+}
+
+/**
+ * Whether `filter` is the filter array a table's store holds: the loaders
+ * (`feedTableLookup`, `gameLogTableLookup`, `table-reload.ts`) pass that very
+ * array. Until the stores are loaded every lookup counts, and the stores load.
+ */
+export function isTableFilter(group: RowGroup, filter: unknown): boolean {
+    if (!stores) {
+        void load().catch(() => {});
+        return true;
+    }
+    return group === 'feed'
+        ? stores.feed().feedTable.filter === filter
+        : stores.gameLog().gameLogTable.filter === filter;
 }
 
 export function buildRowRouterActions(): RowRouterActions {

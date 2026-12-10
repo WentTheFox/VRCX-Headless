@@ -13,19 +13,22 @@
  * row-returning writes (the game-log writers), so it can hold the pushes
  * that race their replies.
  */
-import { LOOKUP_GROUPS, type RowRouter } from '../../shared/link/row-router.ts';
+import { LOOKUP_GROUPS, type RowGroup, type RowRouter } from '../../shared/link/row-router.ts';
 import { classifyDbCall, dbManifestEntry, emptyDbValue } from '../../shared/protocol/db-manifest.ts';
 import { isServerWrittenNotificationCall } from './notification-write-scope.ts';
 
 /**
- * Whether a lookup fills the Feed or Game Log table. The tables' loaders
- * leave the row limit to the table's size; the other readers (the wrist
- * feed, the location coordinator) pass one, and their replies say nothing
- * about what the table shows.
+ * The filter argument of a lookup: the table loaders pass their store's own
+ * filter array, which is how a lookup that fills the table is told from the
+ * other readers (the wrist feed, the dashboard's game-log widget, the
+ * location coordinator), whose replies say nothing about what the table shows.
  */
-export function isTableLookup(method: string, args: readonly unknown[]): boolean {
-    return method.startsWith('search') || args[2] === undefined;
+export function lookupFilterArgument(method: string, args: readonly unknown[]): unknown {
+    return method.startsWith('search') ? args[1] : args[0];
 }
+
+/** Whether `filter` is the filter array of `group`'s table, as its store holds it now. */
+export type IsTableFilter = (group: RowGroup, filter: unknown) => boolean;
 
 export type DbRpcCall = (target: 'db', method: string, args: unknown[]) => Promise<any>;
 
@@ -37,10 +40,13 @@ export type ShimRouter = Pick<
 export function createDatabaseShim<T extends object>({
     rpcCall,
     router,
+    isTableFilter,
     overrides
 }: {
     rpcCall: DbRpcCall;
     router: ShimRouter;
+    /** Tells the tables' own loaders (the two stores' and `table-reload.ts`) from other lookups. */
+    isTableFilter: IsTableFilter;
     /** Methods the client answers itself, looked up first. */
     overrides: T;
 }): T & Record<string, (...args: any[]) => Promise<any>> {
@@ -49,7 +55,7 @@ export function createDatabaseShim<T extends object>({
         const group = Object.hasOwn(LOOKUP_GROUPS, name) ? LOOKUP_GROUPS[name] : undefined;
         if (group) {
             return (...args: unknown[]) => {
-                if (!isTableLookup(name, args)) {
+                if (!isTableFilter(group, lookupFilterArgument(name, args))) {
                     return rpcCall('db', name, args);
                 }
                 router.lookupStarted(group);
