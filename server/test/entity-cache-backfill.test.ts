@@ -6,11 +6,12 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { migrate, openDatabase } from '../src/db.ts';
+import { migrate, openDatabase } from '../src/db/database.ts';
 import { backfillEntityCache, candidate, groupIdOf, mergeCandidate, worldIdOf } from '../src/entity-cache-backfill.ts';
 import { getFreshEntity, getStoredEntity, writeEntities } from '../src/entity-cache.ts';
+import { recordStatementScopes } from './helpers/statement-scopes.ts';
 
 const USER_ID = 'usr_12345678-1234-1234-1234-123456789abc';
 const PREFIX = 'usr12345678123412341234123456789abc';
@@ -82,14 +83,34 @@ describe('backfillEntityCache', () => {
         await backfillEntityCache(PREFIX);
     });
 
-    afterAll(() => {
-        handle?.close();
+    afterAll(async () => {
+        await handle?.close();
         rmSync(dir, { recursive: true, force: true });
     });
 
     beforeEach(() => {
         run('DELETE FROM entity_cache');
         run('DELETE FROM entity_cache_meta');
+    });
+
+    it('runs the login backfill as a caller of its own, outside the initUserTables call', async () => {
+        const recorded = recordStatementScopes();
+        try {
+            await handle.database.initUserTables(USER_ID);
+            await vi.waitFor(() =>
+                expect(recorded.statements.some(({ sql }) => /entity_cache_meta/.test(sql))).toBe(true)
+            );
+        } finally {
+            recorded.restore();
+        }
+        const login = recorded.statements[0].scope;
+        expect(login).toBeDefined();
+        const backfillScopes = recorded.statements
+            .filter(({ sql }) => /entity_cache_meta/.test(sql))
+            .map(({ scope }) => scope);
+        expect(backfillScopes.every((scope) => scope !== undefined && scope !== login)).toBe(true);
+        // Let that run finish before the next test empties its tables.
+        await backfillEntityCache(PREFIX);
     });
 
     it('fills worlds, groups and avatars from every source', async () => {

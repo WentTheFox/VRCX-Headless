@@ -27,6 +27,8 @@
  * Server-owned and additive, like `seen_avatars`.
  */
 import sqliteService from '../../vrcx/src/services/sqlite.js';
+import { ShutdownError } from './db/gateway.ts';
+import { runAsSeparateCaller } from './db/scopes.ts';
 import { ensureTable, isValidId } from './entity-cache.ts';
 import { log } from './log.ts';
 
@@ -103,7 +105,7 @@ export function candidate(
     if (Object.keys(kept).length === 0) {
         return null;
     }
-    return { type, id: id as string, at: new Date(time).toISOString(), fields: kept };
+    return { type, id, at: new Date(time).toISOString(), fields: kept };
 }
 
 function cacheTableMap(type: EntityType): Source['map'] {
@@ -260,6 +262,7 @@ async function apply(batch: Map<string, Candidate>): Promise<number> {
     let written = 0;
     for (const [type, items] of byType) {
         const stored: Map<string, { data: Record<string, any>; fetchedAt: string }> = new Map();
+        // oxlint-disable-next-line eslint/no-await-in-loop -- batches run in turn so the server stays responsive
         await sqliteService.execute(
             (row) => {
                 try {
@@ -279,6 +282,7 @@ async function apply(batch: Map<string, Candidate>): Promise<number> {
             }
         }
         if (rows.length > 0) {
+            // oxlint-disable-next-line eslint/no-await-in-loop -- batches run in turn so the server stays responsive
             await sqliteService.executeNonQuery(UPSERT_BATCH, { '@type': type, '@rows': JSON.stringify(rows) });
             written += rows.length;
         }
@@ -319,6 +323,7 @@ async function backfillSource(source: Source): Promise<{ scanned: number; writte
         const batch: Map<string, Candidate> = new Map();
         let lastRowid = cursor;
         let count = 0;
+        // oxlint-disable-next-line eslint/no-await-in-loop -- batches run in turn so the server stays responsive
         await sqliteService.execute(
             (row) => {
                 lastRowid = row[0];
@@ -336,15 +341,18 @@ async function backfillSource(source: Source): Promise<{ scanned: number; writte
             break;
         }
         if (batch.size > 0) {
+            // oxlint-disable-next-line eslint/no-await-in-loop -- batches run in turn so the server stays responsive
             written += await apply(batch);
         }
         cursor = lastRowid;
         scanned += count;
+        // oxlint-disable-next-line eslint/no-await-in-loop -- batches run in turn so the server stays responsive
         await sqliteService.executeNonQuery(
             'INSERT INTO entity_cache_meta (key, value) VALUES (@key, @value) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
             { '@key': key, '@value': String(cursor) }
         );
         // A real yield: timers and sockets get a turn before the next batch.
+        // oxlint-disable-next-line eslint/no-await-in-loop -- yields between batches
         await new Promise((resolve) => setImmediate(resolve));
     }
     return { scanned, written };
@@ -367,9 +375,11 @@ export function backfillEntityCache(userPrefix: string | undefined): Promise<voi
             let scanned = 0;
             let written = 0;
             for (const source of sources(userPrefix)) {
+                // oxlint-disable-next-line eslint/no-await-in-loop -- one source at a time, for the same reason as the batches
                 if (!(await tableExists(source.table))) {
                     continue;
                 }
+                // oxlint-disable-next-line eslint/no-await-in-loop -- one source at a time, for the same reason as the batches
                 const result = await backfillSource(source);
                 scanned += result.scanned;
                 written += result.written;
@@ -387,6 +397,19 @@ export function backfillEntityCache(userPrefix: string | undefined): Promise<voi
 }
 
 /**
+ * A backfill cut short by shutdown resumes from its cursor at the next start,
+ * so that is not worth a warning, as with the other work shutdown refuses.
+ */
+function logBackfillFailure(table: string, err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (err instanceof ShutdownError) {
+        log.debug(`${table} backfill stopped by shutdown: ${message}`);
+        return;
+    }
+    log.warn(`${table} backfill failed: ${message}`);
+}
+
+/**
  * Runs the backfill in the background after each login, when the user's
  * table prefix is known (same hook as `seen-avatars.ts`).
  *
@@ -396,9 +419,10 @@ export function installEntityCacheBackfill(database: Record<string, Function>, d
     const originalInit = database.initUserTables.bind(database);
     database.initUserTables = async function entityCacheBackfillInit(userId) {
         const result = await originalInit(userId);
-        // Background, not awaited: a large history must not delay login.
-        backfillEntityCache(dbVars.userPrefix).catch((err) =>
-            log.warn(`entity_cache backfill failed: ${err instanceof Error ? err.message : String(err)}`)
+        // Background, not awaited: a large history must not delay login. A
+        // caller of its own, so its statements are not counted as the login call's.
+        runAsSeparateCaller(() => backfillEntityCache(dbVars.userPrefix)).catch((err) =>
+            logBackfillFailure('entity_cache', err)
         );
         return result;
     };

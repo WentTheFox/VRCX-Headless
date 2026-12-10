@@ -3,10 +3,14 @@
  * contract. Each case pins a behaviour of Dotnet/SQLite.cs that the unmodified
  * `src/services/**` data layer depends on.
  */
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { PacedSQLite } from '../src/shims/sqlite-pacer.ts';
-import { fenceSQLite, resetSQLiteFence, SQLiteShim } from '../src/shims/sqlite.ts';
+import { fenceSQLite, resetSQLiteFence, SQLiteShim } from '../src/db/connection.ts';
+import { FENCE_MESSAGE, fenceFlag, isFenced, setFence } from '../src/db/fence.ts';
 
 describe('SQLiteShim', () => {
     let sqlite: SQLiteShim;
@@ -113,25 +117,64 @@ describe('ExecuteInsert', () => {
     });
 });
 
+describe('PRAGMA synchronous', () => {
+    let dir: string;
+
+    beforeEach(() => {
+        dir = mkdtempSync(path.join(tmpdir(), 'vrcx-sqlite-sync-'));
+    });
+
+    afterEach(() => {
+        rmSync(dir, { recursive: true, force: true });
+    });
+
+    it('is FULL on a file database and on a read-only open', () => {
+        const file = path.join(dir, 'VRCX.sqlite3');
+        const writer = new SQLiteShim().open(file);
+        writer.ExecuteNonQuery('CREATE TABLE t (v INTEGER)');
+        expect(writer.Execute('PRAGMA synchronous')).toEqual([[2]]);
+        writer.close();
+
+        const reader = new SQLiteShim().open(file, { readOnly: true });
+        expect(reader.Execute('PRAGMA synchronous')).toEqual([[2]]);
+        reader.close();
+    });
+});
+
 describe('fenceSQLite', () => {
     afterEach(() => resetSQLiteFence());
 
-    it('stops every statement, a queued one included, and any new connection', async () => {
+    it('stops every statement and any new connection', () => {
         const shim = new SQLiteShim().open(':memory:');
         shim.ExecuteNonQuery('CREATE TABLE t (v INTEGER)');
-        const paced = new PacedSQLite(shim, { budgetMs: 0, now: () => 0 });
-        paced.ExecuteNonQuery('SELECT 1'); // uses up the turn
-        const queued = paced.ExecuteNonQuery('INSERT INTO t (v) VALUES (1)');
-        expect(queued).toBeInstanceOf(Promise);
 
         const reason = new Error('lock lost');
         fenceSQLite(reason);
-        await expect(queued).rejects.toBe(reason);
         expect(() => shim.ExecuteNonQuery('INSERT INTO t (v) VALUES (2)')).toThrow(reason);
         expect(() => new SQLiteShim().open(':memory:')).toThrow(reason);
 
         resetSQLiteFence();
         expect(shim.Execute('SELECT COUNT(*) FROM t')[0][0]).toBe(0);
         shim.close();
+    });
+
+    it('sets the shared fence flag the writer worker and the heartbeat thread see', () => {
+        expect(isFenced()).toBe(false);
+        fenceSQLite(new Error('lock lost'));
+        expect(Atomics.load(fenceFlag, 0)).toBe(1);
+        resetSQLiteFence();
+        expect(isFenced()).toBe(false);
+    });
+
+    it('stops this connection too when only the shared flag is set', () => {
+        const shim = new SQLiteShim().open(':memory:');
+        setFence();
+        try {
+            expect(() => shim.Execute('SELECT 1')).toThrow(FENCE_MESSAGE);
+            expect(() => new SQLiteShim().open(':memory:')).toThrow(FENCE_MESSAGE);
+        } finally {
+            resetSQLiteFence();
+            shim.close();
+        }
     });
 });
