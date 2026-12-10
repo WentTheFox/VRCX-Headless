@@ -6,7 +6,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { contextFromRows, readSessionRows, type PlayerResolver } from '../../src/device/rebuild.ts';
+import { contextFromRows, contextFromSaved, readSessionRows, type PlayerResolver } from '../../src/device/rebuild.ts';
 import { installServerPlayerListGuard } from '../../src/device/server-player-list.ts';
 import { recordApiRow } from '../../src/device/store.ts';
 import { runAsRpcClient } from '../../src/rpc-caller.ts';
@@ -127,6 +127,34 @@ describe('rebuilding a session’s instance', () => {
             friends: [],
             visit: { location: 'wrld_a:1', from: at(0) }
         });
+    });
+});
+
+// A session the server was following takes the player list saved with its cursor, which the rows cannot always give
+// (a second "left" row of one player in one second is not stored). Passing proves the saved list is taken with friends
+// read again, and that a context with no instance, or one saved before contexts held a visit, leaves it to the rows.
+describe('rebuilding from a saved context', () => {
+    const saved = {
+        location: 'wrld_a:1',
+        name: 'World A',
+        date: START,
+        file: 'old.txt',
+        players: [{ displayName: 'Player 1', userId: 'usr_1', joinTime: START + 1_000, lastAvatar: 'avtr_1' }],
+        friends: [],
+        visit: { location: 'wrld_a:1', from: at(0) }
+    };
+
+    it('takes its player list, marking friends as the server knows them now', () => {
+        expect(
+            contextFromSaved(saved, { isFriend: (id) => id === 'usr_1', userIdByName: () => '' }, 'new.txt')
+        ).toEqual({ ...saved, file: 'new.txt', friends: ['usr_1'] });
+    });
+
+    it('serves no context without an instance, a visit or a player list', () => {
+        expect(contextFromSaved(null, NEVER)).toBeNull();
+        expect(contextFromSaved({ ...saved, location: '' }, NEVER)).toBeNull();
+        expect(contextFromSaved({ ...saved, visit: undefined }, NEVER)).toBeNull();
+        expect(contextFromSaved({ ...saved, players: undefined }, NEVER)).toBeNull();
     });
 });
 

@@ -119,7 +119,7 @@ describe('a session left open across a restart', () => {
         expect(world.game.gameStore.isGameRunning).toBe(false);
     });
 
-    it('rebuilds the instance from the stored rows', async () => {
+    it('rebuilds the instance the session was in', async () => {
         world = await ingestWorld();
         await world.send([
             state(true, T),
@@ -140,6 +140,40 @@ describe('a session left open across a restart', () => {
         expect(world.locationStore.lastLocation.location).toBe('wrld_a:1');
         expect([...world.locationStore.lastLocation.playerList.keys()]).toEqual(['usr_1']);
         expect(world.game.loadedCount).toBe(1);
+    });
+
+    // A player who leaves, rejoins and leaves in one second has one "left" row stored, as upstream's unique key keeps
+    // one: the rows read join, left, join. Passing proves the rebuild takes the player list saved with the cursor, so
+    // the player is not put back, and the session's end writes no "left" row an uninterrupted run would not.
+    it('keeps out a player who left twice in one second', async () => {
+        world = await ingestWorld();
+        const line = (dt: string, type: string, ...args: string[]) => ({
+            kind: 'log' as const,
+            replay: false,
+            item: ['output_log.txt', dt, type, ...args]
+        });
+        await world.send([
+            state(true, T),
+            line(T, 'location', 'wrld_a:1', 'World A'),
+            line(T, 'player-joined', 'Player 1', 'usr_1'),
+            line(T1, 'player-left', 'Player 1', 'usr_1'),
+            line(T1, 'player-joined', 'Player 1', 'usr_1'),
+            line(T1, 'player-left', 'Player 1', 'usr_1')
+        ]);
+        expect(await world.rows('gamelog_join_leave')).toBe(3);
+        newProcess();
+        world.locationStore.setLastLocation({
+            date: null,
+            location: '',
+            name: '',
+            playerList: new Map(),
+            friendList: new Map()
+        });
+        const { channel, ingest } = restarted();
+        const device = await ingest.restoreAtBoot(channel.registry);
+        await channel.inTurn(device.id, () => ingest.rebuildSession(device));
+        expect(world.locationStore.lastLocation.location).toBe('wrld_a:1');
+        expect([...world.locationStore.lastLocation.playerList.keys()]).toEqual([]);
     });
 });
 
