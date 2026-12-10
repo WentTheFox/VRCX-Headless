@@ -10,7 +10,9 @@ import { vi } from 'vitest';
 import { DeviceBatch, type DeviceBatchType } from '../../../shared/protocol/device.ts';
 import type { IdentityStorage } from '../../../client-desktop/device/identity.ts';
 import type { DeviceEvent, OutboxFiles } from '../../../client-desktop/device/outbox.ts';
+import { READ_PASS_WAIT_MS } from '../../../client-desktop/device/reader.ts';
 import type { DeviceReply, HelloBody } from '../../../client-desktop/device/sender.ts';
+import type { FakeLogWatcher } from '../harness/fake-logwatcher.ts';
 
 export const DEVICE = '0f8e6c0a-3a4b-4c5d-8e9f-0a1b2c3d4e5f';
 export const KEY = 'server-0000000000000000';
@@ -194,4 +196,33 @@ export async function settled<T>(promise: Promise<T>, { step = 50, within = 120_
         await vi.advanceTimersByTimeAsync(step);
     }
     return watched;
+}
+
+/** Refuses a `Get()` that races the watcher thread's pass after `SetDateTill()` or `Reset()`. */
+export function guardPassRace(native: FakeLogWatcher) {
+    const guard = { racing: false };
+    const { SetDateTill, Reset } = native;
+    native.SetDateTill = async (date) => {
+        guard.racing = true;
+        return SetDateTill(date);
+    };
+    native.Reset = async () => {
+        guard.racing = true;
+        return Reset();
+    };
+    const get = native.Get;
+    native.Get = async () => {
+        if (guard.racing) {
+            throw new Error("Get() raced the watcher thread's pass");
+        }
+        return get();
+    };
+    /** The reader's wait: long enough, and the watcher thread has made its pass. */
+    return async (ms: number) => {
+        native.calls.push({ method: 'sleep', args: [ms] });
+        if (ms >= READ_PASS_WAIT_MS) {
+            native.pass();
+            guard.racing = false;
+        }
+    };
 }

@@ -14,14 +14,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadIdentity } from '../../../client-desktop/device/identity.ts';
 import { openOutbox, type DeviceEvent, type OutboxFiles } from '../../../client-desktop/device/outbox.ts';
 import {
-    READ_PASS_WAIT_MS,
     createDeviceReader,
     currentDeviceChannel,
     installDeviceReader
 } from '../../../client-desktop/device/reader.ts';
 import { INSERT_AHEAD_CHUNK, createDeviceSender, type DeviceSender } from '../../../client-desktop/device/sender.ts';
-import { createFakeLogWatcher, type FakeLogWatcher, type LogItem } from '../harness/fake-logwatcher.ts';
-import { KEY, eventually, fakeServer, settled, memoryFiles, memoryStorage, type FakeServer } from './doubles.ts';
+import { createFakeLogWatcher, type LogItem } from '../harness/fake-logwatcher.ts';
+import {
+    KEY,
+    eventually,
+    fakeServer,
+    guardPassRace,
+    settled,
+    memoryFiles,
+    memoryStorage,
+    type FakeServer
+} from './doubles.ts';
 
 const BASE = Date.UTC(2026, 11, 10, 10, 0, 0);
 const at = (second: number) => new Date(BASE + second * 1000).toISOString();
@@ -31,35 +39,6 @@ const line = (second: number, type = 'player-joined', file = 'output_log_a.txt',
     type,
     who
 ];
-
-/** Refuses a `Get()` that races the watcher thread's pass after `SetDateTill()` or `Reset()`. */
-function guardPassRace(native: FakeLogWatcher) {
-    const guard = { racing: false };
-    const { SetDateTill, Reset } = native;
-    native.SetDateTill = async (date) => {
-        guard.racing = true;
-        return SetDateTill(date);
-    };
-    native.Reset = async () => {
-        guard.racing = true;
-        return Reset();
-    };
-    const get = native.Get;
-    native.Get = async () => {
-        if (guard.racing) {
-            throw new Error("Get() raced the watcher thread's pass");
-        }
-        return get();
-    };
-    /** The reader's wait: long enough, and the watcher thread has made its pass. */
-    return async (ms: number) => {
-        native.calls.push({ method: 'sleep', args: [ms] });
-        if (ms >= READ_PASS_WAIT_MS) {
-            native.pass();
-            guard.racing = false;
-        }
-    };
-}
 
 const summary = (events: DeviceEvent[]) =>
     events.map((event) =>
