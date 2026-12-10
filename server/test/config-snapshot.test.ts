@@ -10,11 +10,12 @@ import path from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { TYPED_READS } from '../../shared/link/config-cache.ts';
 import { ConfigSnapshot, MAX_INLINE_VALUE_BYTES, MAX_SNAPSHOT_KEY_LENGTH } from '../../shared/protocol/messages.ts';
 import { migrate, openDatabase, type DatabaseHandle } from '../src/db/database.ts';
 import { buildConfigSnapshot } from '../src/http/config-snapshot.ts';
 import { log } from '../src/log.ts';
-import { readConfigForClient } from '../src/rpc-access.ts';
+import { readConfigForClient, SERVER_ONLY_CONFIG_KEYS } from '../src/rpc-access.ts';
 import { dispatchRpc } from '../src/rpc.ts';
 import { PASSWORD_PLACEHOLDER } from '../src/saved-credentials.ts';
 
@@ -37,8 +38,14 @@ async function storeUnversioned(key: string, value: string | null) {
     });
 }
 
+/**
+ * The snapshot's keys as the server sends them. Checked against the schema, but not taken from the parse, which
+ * would strip a field an entry should not have carried.
+ */
 async function snapshot() {
-    return ConfigSnapshot.parse(await buildConfigSnapshot(handle)).keys;
+    const reply = await buildConfigSnapshot(handle);
+    ConfigSnapshot.parse(reply);
+    return reply.keys;
 }
 
 beforeAll(async () => {
@@ -70,13 +77,20 @@ describe('buildConfigSnapshot', () => {
         expect((await snapshot()).vrcx_snapshotunversioned).toEqual({ value: 'old', version: 0 });
     });
 
-    it('leaves a server-only key out, whatever its letter case', async () => {
-        await storeUnversioned('vrcx_servertotpsecret', 'secret');
-        await handle.configRepository.setString('VRCX_ServerSessionSecret', 'secret too');
+    // A server secret in the snapshot would reach every client at connect. A row stored in another letter case
+    // (by another tool: upstream lowercases every key) must be kept back too.
+    it('leaves every server-only key out, whatever its letter case', async () => {
+        for (const [index, key] of SERVER_ONLY_CONFIG_KEYS.entries()) {
+            // oxlint-disable-next-line no-await-in-loop -- one row after another
+            await handle.configRepository.setString(key, `server-only-${index}`);
+            // oxlint-disable-next-line no-await-in-loop -- as above
+            await storeUnversioned(key.toUpperCase(), `server-only-upper-${index}`);
+        }
         const keys = await snapshot();
-        expect(keys).not.toHaveProperty('vrcx_servertotpsecret');
-        expect(keys).not.toHaveProperty('vrcx_serversessionsecret');
-        expect(JSON.stringify(keys)).not.toContain('secret');
+        for (const key of SERVER_ONLY_CONFIG_KEYS) {
+            expect(keys).not.toHaveProperty(key.toLowerCase());
+        }
+        expect(JSON.stringify(keys)).not.toContain('server-only');
     });
 
     it('gives the saved logins exactly as the getter reads them, redacted', async () => {
@@ -122,6 +136,33 @@ describe('buildConfigSnapshot', () => {
         expect(keys.vrcx_snapshotplain).toEqual({ value: 'second', version: 2 });
         expect(warn).toHaveBeenCalledWith(expect.stringMatching(/longer than the snapshot allows/), expect.anything());
         warn.mockRestore();
+    });
+
+    // Every config read path must go through the one read function, so a rule added to it (a new secret, a new
+    // override) applies to the snapshot without a case of its own here. Runs last, over every row the tests
+    // above stored: what a client reads from the snapshot equals what the getter would answer it.
+    it('gives, for every stored key, what the getter gives a client', async () => {
+        const rows = await handle.sql.Execute("SELECT substr(key, 8) FROM configs WHERE substr(key, 1, 7) = 'config:'");
+        expect(rows.length).toBeGreaterThan(SERVER_ONLY_CONFIG_KEYS.length);
+        const keys = await snapshot();
+        const OVER_RPC = 'read over RPC';
+        const fromSnapshot: Record<string, unknown> = {};
+        const fromGetter: Record<string, unknown> = {};
+        for (const [rawKey] of rows) {
+            const key = String(rawKey);
+            const entry = keys[key.toLowerCase()] as { value?: string; removed?: true } | undefined;
+            const long = key.length > MAX_SNAPSHOT_KEY_LENGTH;
+            fromSnapshot[key] =
+                long || (entry !== undefined && !entry.removed && entry.value === undefined)
+                    ? OVER_RPC
+                    : TYPED_READS.getString(entry?.value ?? null, null);
+            // oxlint-disable-next-line no-await-in-loop -- one key after another
+            const getter = await readConfigForClient(handle.configRepository, 'getString', key, null);
+            const stored = typeof getter === 'string' ? getter : getter === null ? null : JSON.stringify(getter);
+            fromGetter[key] =
+                long || (stored !== null && Buffer.byteLength(stored) > MAX_INLINE_VALUE_BYTES) ? OVER_RPC : stored;
+        }
+        expect(fromSnapshot).toEqual(fromGetter);
     });
 
     it('answers config.snapshot over RPC, with no arguments only', async () => {

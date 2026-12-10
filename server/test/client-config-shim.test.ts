@@ -8,8 +8,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const rpcCall = vi.hoisted(() => vi.fn());
+const desktopRpcCall = vi.hoisted(() => vi.fn());
 vi.mock('../../client-web/shims/rpc-client.ts', () => ({ rpcCall }));
-vi.mock('../../client-desktop/shims/agent-rpc.ts', () => ({ rpcCall }));
+vi.mock('../../client-desktop/shims/agent-rpc.ts', () => ({ rpcCall: desktopRpcCall }));
 
 import { ClientConfigRepository as DesktopConfigRepository } from '../../client-desktop/shims/config.ts';
 import { ClientConfigRepository as WebConfigRepository } from '../../client-web/shims/config.ts';
@@ -31,12 +32,14 @@ const calls = (method: string) => rpcCall.mock.calls.filter(([, called]) => call
 
 beforeEach(() => {
     rpcCall.mockReset();
+    desktopRpcCall.mockReset();
 });
 
-describe.each([
-    ['web', WebConfigRepository],
-    ['desktop', DesktopConfigRepository]
-])('%s config shim', (_name, Repository) => {
+// The two clients' repositories share one implementation and differ only in the transport they send through, so
+// the behaviour is tested once, on the web client's, and the desktop's wiring below.
+const Repository = WebConfigRepository;
+
+describe('config shim', () => {
     it('makes one snapshot call for any number of concurrent reads, and no per-key call', async () => {
         const config = new Repository();
         serve({ vrcx_a: { value: 'x', version: 1 }, vrcx_b: { value: 'true', version: 2 } });
@@ -294,6 +297,22 @@ describe.each([
     });
 });
 
+describe('desktop config shim', () => {
+    it("sends through the desktop app's own transport, with a write's base", async () => {
+        const config = new DesktopConfigRepository();
+        desktopRpcCall.mockImplementation(async (_target, method) =>
+            method === 'snapshot' ? { keys: { sharedfeedfilters: { value: '{}', version: 3 } } } : { version: 4 }
+        );
+        expect(await config.getString('sharedFeedFilters', '')).toBe('{}');
+        await config.setString('sharedFeedFilters', '{"a":1}');
+        expect(desktopRpcCall).toHaveBeenCalledWith('config', 'snapshot', []);
+        expect(desktopRpcCall).toHaveBeenLastCalledWith('config', 'setString', ['sharedFeedFilters', '{"a":1}'], {
+            base: 3
+        });
+        expect(rpcCall).not.toHaveBeenCalled();
+    });
+});
+
 describe('desktop config dispatch', () => {
     async function dispatched(mode: string) {
         vi.resetModules();
@@ -308,9 +327,9 @@ describe('desktop config dispatch', () => {
     it('uses the snapshot-backed repository in headless mode', async () => {
         const { default: repository, ClientConfigRepository } = await dispatched('headless');
         expect(repository).toBeInstanceOf(ClientConfigRepository);
-        serve({ vrcx_a: { value: 'x', version: 1 } });
+        desktopRpcCall.mockImplementation(async () => ({ keys: { vrcx_a: { value: 'x', version: 1 } } }));
         expect(await repository.getString('VRCX_a', '')).toBe('x');
-        expect(rpcCall).toHaveBeenCalledWith('config', 'snapshot', []);
+        expect(desktopRpcCall).toHaveBeenCalledWith('config', 'snapshot', []);
     });
 
     it("keeps upstream's repository in local mode", async () => {

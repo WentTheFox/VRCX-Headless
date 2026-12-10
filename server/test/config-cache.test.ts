@@ -1,9 +1,9 @@
 /**
  * The clients' config cache (`shared/link/config-cache.ts`): its typed reads
  * give what upstream's `ConfigRepository` gives for the same stored string,
- * and every change to it obeys the version rule. The parity property fails at
- * an upstream sync that changes a getter's rule. Seeded, so a failure
- * reproduces.
+ * what it stores for a write is what upstream's setter stores, and every
+ * change to it obeys the version rule. The parity checks run upstream's own
+ * getters and setters, so they fail at an upstream sync that changes either.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -15,7 +15,12 @@ vi.mock('../../vrcx/src/services/sqlite.js', () => ({
                 callback([stored.get(args['@key'])]);
             }
         },
-        async executeNonQuery() {}
+        // Upstream's setters store through here: kept, so a test can compare what they stored.
+        async executeNonQuery(sql: string, args: Record<string, string>) {
+            if (sql.startsWith('INSERT OR REPLACE INTO configs')) {
+                stored.set(args['@key'], args['@value']);
+            }
+        }
     }
 }));
 
@@ -23,18 +28,7 @@ import { ConfigRepository } from '../../vrcx/src/services/config.js';
 import { ConfigCache, TYPED_READS } from '../../shared/link/config-cache.ts';
 import { storedFormOf } from '../../shared/protocol/config-stored-form.ts';
 
-function random(seed: number): () => number {
-    let state = seed >>> 0;
-    return () => {
-        state = (state + 0x6d2b79f5) >>> 0;
-        let t = state;
-        t = Math.imul(t ^ (t >>> 15), t | 1);
-        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    };
-}
-
-/** Stored strings that sit on each getter's edges, and random ones beside them. */
+/** Stored strings that sit on each getter's edges. */
 const EDGES: (string | null)[] = [
     null,
     'undefined',
@@ -66,44 +60,35 @@ const EDGES: (string | null)[] = [
 
 const DEFAULTS: unknown[] = [null, '', 'fallback', 0, 3.5, false, true, [], ['d'], {}, { d: 1 }];
 
-const CHARS = 'ab01.-e{}[]",: tfrueln';
-
-function randomStored(next: () => number): string | null {
-    if (next() < 0.6) {
-        return EDGES[Math.floor(next() * EDGES.length)];
-    }
-    const length = Math.floor(next() * 12);
-    let text = '';
-    for (let i = 0; i < length; i += 1) {
-        text += CHARS[Math.floor(next() * CHARS.length)];
-    }
-    return text;
-}
-
-const CASES = 1500;
-
+// Every getter, edge and default: a getter rule that depends on the default's type for one stored form is
+// reached. Fails at an upstream sync that changes a getter's rule.
 describe('typed reads', () => {
     beforeEach(() => stored.clear());
 
-    it(`give what upstream's ConfigRepository gives, over ${CASES} seeded cases`, async () => {
+    it("give what upstream's ConfigRepository gives, for every edge, default and getter", async () => {
         const upstream = new ConfigRepository();
-        const next = random(20261210);
-        const methods = Object.keys(TYPED_READS);
-        for (let i = 0; i < CASES; i += 1) {
-            const value = randomStored(next);
-            const defaultValue = DEFAULTS[Math.floor(next() * DEFAULTS.length)];
-            const method = methods[Math.floor(next() * methods.length)];
-            stored.set('config:k', value);
-            // oxlint-disable-next-line no-await-in-loop -- one case at a time, against the one stored value
-            const expected = await upstream[method]('k', defaultValue);
-            const cache = new ConfigCache();
-            cache.loadSnapshot({ keys: value === null ? {} : { k: { value, version: 1 } } });
-            const actual = cache.read(method, 'K', defaultValue);
-            expect(actual, `${method}(${JSON.stringify(value)}, ${JSON.stringify(defaultValue)})`).toEqual({
-                hit: true,
-                value: expected
-            });
+        let cases = 0;
+        for (const method of Object.keys(TYPED_READS)) {
+            for (const value of EDGES) {
+                const cache = new ConfigCache();
+                cache.loadSnapshot({ keys: value === null ? {} : { k: { value, version: 1 } } });
+                stored.clear();
+                if (value !== null) {
+                    stored.set('config:k', value);
+                }
+                for (const defaultValue of DEFAULTS) {
+                    // oxlint-disable-next-line no-await-in-loop -- one case at a time, against the one stored value
+                    const expected = await upstream[method]('k', defaultValue);
+                    const actual = cache.read(method, 'K', defaultValue);
+                    expect(actual, `${method}(${JSON.stringify(value)}, ${JSON.stringify(defaultValue)})`).toEqual({
+                        hit: true,
+                        value: expected
+                    });
+                    cases += 1;
+                }
+            }
         }
+        expect(cases).toBe(6 * EDGES.length * DEFAULTS.length);
     });
 });
 
@@ -210,23 +195,38 @@ describe('a snapshot that replaces', () => {
 });
 
 describe('recordWrite', () => {
+    // The server stores every client write as `storedFormOf` gives it, over upstream's setString, and the
+    // clients' cache holds the same string; upstream's other setters never run. This runs them: if a sync changes
+    // what a setter stores, the fork's table must change with it.
     it.each([
-        ['setString', 'text', 'getString', 'text'],
-        ['setBool', true, 'getString', 'true'],
-        ['setBool', 0, 'getString', 'false'],
-        ['setInt', 5, 'getString', '5'],
-        ['setFloat', 0.25, 'getFloat', 0.25],
-        ['setObject', { a: [1] }, 'getString', '{"a":[1]}'],
-        ['setArray', ['x'], 'getArray', ['x']]
-    ])('stores what %s(%j) would store', async (setter, value, getter, expected) => {
+        ['setString', 'text'],
+        ['setString', 12],
+        ['setString', null],
+        ['setString', undefined],
+        ['setBool', true],
+        ['setBool', 0],
+        ['setBool', 'false'],
+        ['setInt', 5],
+        ['setInt', 1.7],
+        ['setInt', '08'],
+        ['setFloat', 0.25],
+        ['setFloat', Number.NaN],
+        ['setObject', { a: [1] }],
+        ['setObject', null],
+        ['setObject', undefined],
+        ['setArray', ['x']],
+        ['setArray', []]
+    ])("stores what upstream's %s(%j) stores", async (setter, value) => {
         stored.clear();
         const upstream = new ConfigRepository();
+        await upstream[setter]('VRCX_X', value);
+        expect(storedFormOf(setter, value)).toBe(stored.get('config:vrcx_x'));
         const cache = new ConfigCache();
-        const form = storedFormOf(setter, value);
-        cache.recordWrite('VRCX_X', form, 1);
-        stored.set('config:vrcx_x', form);
-        expect(cache.read(getter, 'vrcx_x', null)).toEqual({ hit: true, value: expected });
-        expect(await upstream[getter]('vrcx_x', null)).toEqual(expected);
+        cache.recordWrite('VRCX_X', storedFormOf(setter, value), 1);
+        expect(cache.read('getString', 'vrcx_x', null)).toEqual({
+            hit: true,
+            value: await upstream.getString('vrcx_x', null)
+        });
     });
 
     it('is read back under another letter case', () => {
