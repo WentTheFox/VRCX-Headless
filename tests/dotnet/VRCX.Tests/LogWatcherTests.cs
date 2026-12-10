@@ -130,6 +130,30 @@ namespace VRCX.Tests
             Assert.Empty(_watcher.GetLogLines());
         }
 
+        /// <summary>
+        /// VRChat writes a line while the game runs, so a pass can reach the end of the file halfway through one. That
+        /// half is held back, and the line is emitted once, whole, after VRChat finishes it, not parsed in two pieces.
+        /// </summary>
+        [Fact]
+        public void A_half_written_last_line_is_read_once_whole_after_it_is_finished()
+        {
+            var now = DateTime.Now;
+            var log = Path.Combine(_logDirectory, "output_log_unfinished.txt");
+            var joined = LogLine(now.AddMinutes(-2), "[Behaviour] OnPlayerJoined Player 002 (usr_00000000-0000-4000-8000-000000000002)");
+            var cut = joined.IndexOf(" (usr_", StringComparison.Ordinal);
+            File.WriteAllText(log, LogLine(now.AddMinutes(-3), "[Behaviour] OnPlayerJoined Player 001") + joined[..cut]);
+            StartWithoutThread(now.AddMinutes(-10).ToString("o", CultureInfo.InvariantCulture));
+
+            Assert.Equal("Player 001", Assert.Single(Drain())[3]);
+
+            File.AppendAllText(log, joined[cut..]);
+            var item = Assert.Single(Drain());
+
+            Assert.Equal("player-joined", item[2]);
+            Assert.Equal("Player 002", item[3]);
+            Assert.Equal("usr_00000000-0000-4000-8000-000000000002", item[4]);
+        }
+
         [Fact]
         public void File_change_is_followed()
         {

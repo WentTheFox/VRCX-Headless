@@ -25,6 +25,7 @@
     <Compile Include="..\..\..\vrcx\Dotnet\Overlay\Electron\GLTextureWriter.cs" Link="Linked\GLTextureWriter.cs" />
     <Compile Include="..\..\..\vrcx\Dotnet\Overlay\OpenVR\openvr_api.cs" Link="Linked\openvr_api.cs" />
     <Compile Include="..\..\..\vrcx\Dotnet\LogWatcher.cs" Link="Linked\LogWatcher.cs" />
+    <Compile Include="..\..\..\vrcx\Dotnet\LogLineReader.cs" Link="Linked\LogLineReader.cs" />
     <Compile Include="..\Shared\ProgramStub.cs" Link="Shared\ProgramStub.cs" />
   </ItemGroup>
 
