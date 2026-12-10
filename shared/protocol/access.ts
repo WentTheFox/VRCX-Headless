@@ -3,7 +3,9 @@
  * request schema (`rpc.ts`) and the server's enforcement
  * (`server/src/rpc-access.ts`) read the same arrays and cannot drift.
  *
- * The `db` target's list comes from the database manifest (`db-manifest.ts`).
+ * The `db` target's list comes from the database manifest (`db-manifest.ts`)
+ * and only the server reads it: the request schema takes any `db` method name,
+ * so a client naming one the manifest lacks gets the server's own error.
  */
 import { DB_MANIFEST } from './db-manifest.ts';
 

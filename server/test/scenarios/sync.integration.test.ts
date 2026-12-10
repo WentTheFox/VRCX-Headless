@@ -239,9 +239,9 @@ scenario('S22', 'The server stays unreachable past the retry window', async () =
     await pending;
     current = await world.restart(current);
     await waitFor(() => statusAsked(lostReply), 90_000);
-    expect(await (await world.client(current)).rpc('config', 'getString', ['VRCX_autoAcceptInviteRequests', ''])).toBe(
-        'Friends'
-    );
+    expect(
+        (await (await world.client(current)).rpc('config', 'getString', ['VRCX_autoAcceptInviteRequests', ''])).value
+    ).toBe('Friends');
     expect(await toasts(/not saved/i)).toHaveLength(1);
 
     // (c) As (b), but the server comes back only after its record of the write has been pruned: the link's clock

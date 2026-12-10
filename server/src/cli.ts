@@ -16,6 +16,8 @@ import path from 'node:path';
 
 import { clearActivityCache, resetActivityCacheIfRulesChanged } from './activity-cache.ts';
 import { mountHeadlessApp } from './app.ts';
+import { attachSettingsStores } from './commit/settings-apply.ts';
+import { useTrayDotSettingsStore } from '../../vrcx/src/stores/settings/trayDot.js';
 import { backupDatabaseBeforeStartup, resolveBackupCount } from './db/backup.ts';
 import { applyPendingImport, hasPendingImport, ImportError, IMPORT_EXIT_CODE, stageImportFile } from './db/import.ts';
 import {
@@ -910,6 +912,10 @@ async function main() {
             const bootstrapped = await bootstrapSession(handle);
             stores = bootstrapped.stores;
             await installRestObservation(stores, (message) => syncHub.publish(message));
+            attachSettingsStores(
+                { ...bootstrapped.stores, trayDotSettings: useTrayDotSettingsStore() },
+                handle.configRepository
+            );
 
             // Must be attached *before* restoreSession(): the login can succeed
             // and the app then log itself out while we wait for the pipeline

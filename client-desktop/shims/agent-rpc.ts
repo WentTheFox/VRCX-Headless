@@ -62,7 +62,8 @@ function rpcOnlyLink(): Link {
     });
 }
 
-export function rpcCall(target: RpcTarget, method: string, args: any[] = []): Promise<any> {
+/** @param extra Fields sent beside the arguments: `base` for a whole-value config write */
+export function rpcCall(target: RpcTarget, method: string, args: any[] = [], extra?: { base?: number }): Promise<any> {
     link ??= rpcOnlyLink();
-    return link.rpc(target, method, args);
+    return link.rpc(target, method, args, extra);
 }

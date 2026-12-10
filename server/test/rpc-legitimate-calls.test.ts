@@ -78,17 +78,17 @@ describe('legitimate client calls', () => {
         ];
         for (const [type, value] of values) {
             await call('config', `set${type}`, [`VRCX_test${type}`, value]);
-            expect(await call('config', `get${type}`, [`VRCX_test${type}`, null])).toEqual(value);
+            expect((await call('config', `get${type}`, [`VRCX_test${type}`, null])).value).toEqual(value);
         }
         await call('config', 'remove', ['VRCX_testString']);
-        expect(await call('config', 'getString', ['VRCX_testString', 'gone'])).toBe('gone');
+        expect((await call('config', 'getString', ['VRCX_testString', 'gone'])).value).toBe('gone');
     });
 
     it('reads, writes and removes lastUserLoggedIn', async () => {
         await call('config', 'setString', ['lastUserLoggedIn', USER_ID]);
-        expect(await call('config', 'getString', ['lastUserLoggedIn', ''])).toBe(USER_ID);
+        expect((await call('config', 'getString', ['lastUserLoggedIn', ''])).value).toBe(USER_ID);
         await call('config', 'remove', ['lastUserLoggedIn']);
-        expect(await call('config', 'getString', ['lastUserLoggedIn', null])).toBeNull();
+        expect((await call('config', 'getString', ['lastUserLoggedIn', null])).value).toBeNull();
     });
 
     it('forwards a VRChat request', async () => {

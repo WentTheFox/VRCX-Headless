@@ -1,6 +1,6 @@
 /**
  * Settings changes on `/api/sync` (`configMessage` in `server/src/config-sync.ts`):
- * what a client's config write publishes, and what it never may.
+ * what a committed config write publishes, and what it never may.
  */
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,9 +8,9 @@ import path from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { rpcReplacer } from '../../shared/protocol/codec.ts';
 import { Config } from '../../shared/protocol/messages.ts';
-import { configMessage } from '../src/config-sync.ts';
+import { ConfigRepository } from '../../vrcx/src/services/config.js';
+import { configMessage, PUBLISH_ALLOW_LIST, type CommittedConfigWrite } from '../src/config-sync.ts';
 import { openDatabase } from '../src/db/database.ts';
 import { setServerTotp } from '../src/http-auth.ts';
 import { createHttpServer } from '../src/http-server.ts';
@@ -19,102 +19,125 @@ import { PASSWORD_PLACEHOLDER } from '../src/saved-credentials.ts';
 import { createSyncHub } from '../src/sync/hub.ts';
 import { generateTotpCode, generateTotpSecret } from '../src/totp.ts';
 
-/** A repository that answers reads with what the test stored, as the server's would after the write. */
-function repository(stored: Record<string, unknown>) {
-    const read = async (key: string, fallback: unknown) => (key in stored ? stored[key] : fallback);
-    return {
-        getString: read,
-        getBool: read,
-        getInt: read,
-        getFloat: read,
-        getObject: read,
-        getArray: read
-    };
+/** Upstream's repository: `configMessage` reads the written string through its getters. */
+const repository = new ConfigRepository();
+
+function committed(
+    method: string,
+    key: string,
+    stored: string | null,
+    {
+        fromClient = true,
+        by = 'client-aaaa',
+        version = 1
+    }: { fromClient?: boolean; by?: string | null; version?: number } = {}
+): CommittedConfigWrite {
+    return { method, key, stored, version, by: fromClient ? by : null, fromClient };
 }
 
-const write = (method: string, args: unknown[]) => ({
-    target: 'config',
-    method,
-    args: JSON.parse(JSON.stringify(args, rpcReplacer))
-});
-
 describe('configMessage', () => {
-    it('publishes the stored value, read as a client would read it, not the request value', async () => {
-        const message = await configMessage(
-            write('setString', ['VRCX_theme', 'requested']),
-            'client-aaaa',
-            repository({ VRCX_theme: 'stored' })
-        );
+    it('publishes the stored value, read as a client would read it, with its version', async () => {
+        const message = await configMessage(committed('setString', 'VRCX_theme', 'stored', { version: 3 }), repository);
         expect(message).toEqual({
             t: 'config',
             key: 'VRCX_theme',
             value: 'stored',
             removed: false,
-            version: 0,
+            version: 3,
             by: 'client-aaaa'
         });
         expect(Config.safeParse({ ...message, seq: 1 }).success).toBe(true);
     });
 
-    it('publishes no server-only key, in any case', async () => {
+    it('publishes no server-only key, in any case, whoever wrote it', async () => {
         expect(SERVER_ONLY_CONFIG_KEYS.length).toBeGreaterThan(0);
         for (const key of SERVER_ONLY_CONFIG_KEYS) {
             for (const variant of [key, key.toLowerCase()]) {
-                expect(
-                    await configMessage(write('setString', [variant, 'x']), null, repository({ [variant]: 'x' })),
-                    variant
-                ).toBeNull();
-                expect(await configMessage(write('remove', [variant]), null, repository({})), variant).toBeNull();
+                for (const fromClient of [true, false]) {
+                    expect(
+                        await configMessage(committed('setString', variant, 'x', { fromClient }), repository),
+                        variant
+                    ).toBeNull();
+                    expect(
+                        await configMessage(committed('remove', variant, null, { fromClient }), repository),
+                        variant
+                    ).toBeNull();
+                }
             }
         }
     });
 
     it('publishes savedCredentials without its value', async () => {
-        const stored = { savedCredentials: JSON.stringify({ usr_1: { loginParams: { password: 'secret' } } }) };
-        const message = await configMessage(write('setString', ['savedCredentials', '{}']), null, repository(stored));
-        expect(message).toEqual({ t: 'config', key: 'savedCredentials', removed: false, version: 0, by: null });
+        const stored = JSON.stringify({ usr_1: { loginParams: { password: 'secret' } } });
+        const message = await configMessage(committed('setString', 'savedCredentials', stored), repository);
+        expect(message).toEqual({
+            t: 'config',
+            key: 'savedCredentials',
+            removed: false,
+            version: 1,
+            by: 'client-aaaa'
+        });
         expect(JSON.stringify(message)).not.toContain('secret');
         expect(JSON.stringify(message)).not.toContain(PASSWORD_PLACEHOLDER);
     });
 
+    it("never publishes the server's own write of savedCredentials, its version or its build", async () => {
+        for (const key of ['savedCredentials', 'VRCX_branch', 'VRCX_lastVRCXVersion', 'lastUserLoggedIn', 'VRCX_id']) {
+            expect(
+                await configMessage(committed('setString', key, 'x', { fromClient: false }), repository),
+                key
+            ).toBeNull();
+        }
+    });
+
+    it("publishes the server's own write of a setting or a key clients read", async () => {
+        for (const key of ['VRCX_autoAcceptInviteRequests', 'isGameNoVR', 'VRCX_friendNumber_usr_1']) {
+            expect(
+                await configMessage(committed('setString', key, 'v', { fromClient: false }), repository),
+                key
+            ).toEqual({ t: 'config', key, value: 'v', removed: false, version: 1, by: null });
+        }
+        expect(PUBLISH_ALLOW_LIST).toContain('VRCX_autoAcceptInviteRequests');
+        expect(PUBLISH_ALLOW_LIST).not.toContain('VRCX_branch');
+        expect(PUBLISH_ALLOW_LIST).not.toContain('VRCX_lastVRCXVersion');
+    });
+
     it('leaves out a value over 64 KiB', async () => {
-        const message = await configMessage(
-            write('setString', ['k', 'x']),
-            null,
-            repository({ k: 'x'.repeat(70_000) })
-        );
+        const message = await configMessage(committed('setString', 'k', 'x'.repeat(70_000)), repository);
         expect(message).toMatchObject({ key: 'k', removed: false });
         expect(message).not.toHaveProperty('value');
     });
 
     it('publishes a remove without a value', async () => {
-        expect(await configMessage(write('remove', ['k']), 'client-aaaa', repository({ k: 'gone?' }))).toEqual({
+        expect(await configMessage(committed('remove', 'k', null, { version: 2 }), repository)).toEqual({
             t: 'config',
             key: 'k',
             removed: true,
-            version: 0,
+            version: 2,
             by: 'client-aaaa'
         });
     });
 
     it('leaves out a value that reads back as nothing, so clients read the key again', async () => {
-        const message = await configMessage(write('setString', ['k', undefined]), null, repository({}));
+        const message = await configMessage(committed('setString', 'k', 'undefined'), repository);
         expect(message).not.toHaveProperty('value');
     });
 
-    it('skips derived caches, ignored writes, reads and other targets', async () => {
-        const repo = repository({});
-        expect(await configMessage(write('setString', ['VRCX_currentUserGroups_usr_1', '[]']), null, repo)).toBeNull();
-        expect(await configMessage(write('setBool', ['enablePrimaryPassword', true]), null, repo)).toBeNull();
-        expect(await configMessage(write('getString', ['k']), null, repo)).toBeNull();
-        expect(await configMessage({ target: 'db', method: 'setString', args: ['k', 'v'] }, null, repo)).toBeNull();
-        expect(await configMessage(write('setString', [42, 'v']), null, repo)).toBeNull();
-        expect(await configMessage(null, null, repo)).toBeNull();
+    it('skips derived caches, from a client or the server', async () => {
+        for (const fromClient of [true, false]) {
+            expect(
+                await configMessage(
+                    committed('setString', 'VRCX_currentUserGroups_usr_1', '[]', { fromClient }),
+                    repository
+                )
+            ).toBeNull();
+        }
     });
 
-    it('reads an object back with the matching getter', async () => {
-        const message = await configMessage(write('setObject', ['k', { a: 1 }]), null, repository({ k: { a: 1 } }));
-        expect(message.value).toEqual({ a: 1 });
+    it('reads each value back with the getter that matches its setter', async () => {
+        expect((await configMessage(committed('setObject', 'k', '{"a":1}'), repository)).value).toEqual({ a: 1 });
+        expect((await configMessage(committed('setBool', 'k', 'true'), repository)).value).toBe(true);
+        expect((await configMessage(committed('setInt', 'k', '7'), repository)).value).toBe(7);
     });
 });
 
@@ -134,7 +157,11 @@ describe('publishing on the sync hub', () => {
 
     beforeAll(async () => {
         dir = mkdtempSync(path.join(tmpdir(), 'vrcx-headless-config-message-'));
-        handle = await openDatabase({ databasePath: path.join(dir, 'VRCX.sqlite3'), create: true });
+        handle = await openDatabase({
+            databasePath: path.join(dir, 'VRCX.sqlite3'),
+            create: true,
+            publish: hub.publish
+        });
         await handle.configRepository.init();
         const secret = generateTotpSecret();
         await setServerTotp(handle, secret);
@@ -174,7 +201,7 @@ describe('publishing on the sync hub', () => {
                 key: 'VRCX_sync_message',
                 value: true,
                 removed: false,
-                version: 0,
+                version: 1,
                 by: 'writer-aaaa-0001'
             });
     });

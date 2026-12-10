@@ -25,3 +25,4 @@ One record per architectural decision, in the short form of [MADR 4](https://adr
 | [0014](0014-rpc-route-findings-are-defence-in-depth.md) | The reviewed RPC routes are low severity, fixed in order  | accepted              |
 | [0015](0015-upstream-transactions-as-savepoints.md)     | Upstream transactions run as savepoints in one user write | proposed              |
 | [0016](0016-resync-keeps-desktop-instance-state.md)     | The resync keeps a running game's instance state          | proposed              |
+| [0017](0017-settings-key-table.md)                      | Settings are applied from committed config writes         | proposed              |

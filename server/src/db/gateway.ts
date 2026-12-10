@@ -378,6 +378,12 @@ export class Gateway {
         });
     }
 
+    /** Whether the current call scope runs in a transaction of its own (`runInTransaction`) that has not failed. */
+    get inCallTransaction(): boolean {
+        const scope = callScope.getStore();
+        return scope !== undefined && this.#outer.get(scope)?.state === 'open';
+    }
+
     /** Whether a transaction is open, as of the worker's latest reply. */
     get inTransaction() {
         return this.#txOpen;

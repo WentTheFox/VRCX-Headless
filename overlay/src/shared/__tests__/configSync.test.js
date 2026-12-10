@@ -20,29 +20,44 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe('handleConfigFrame', () => {
-    it('refreshes the config cache and asks for a reload', () => {
-        handleConfigFrame({ key: 'VRCX_a', method: 'setBool', value: true });
-        expect(configRepository.applyRemote).toHaveBeenCalledWith('VRCX_a', false, true, true);
-        vi.advanceTimersByTime(500);
+    it('refreshes the config cache and asks for a reload for a setting that restyles the page', async () => {
+        handleConfigFrame({ key: 'VRCX_ThemeMode', method: 'setString', value: 'dark', version: 2 });
+        expect(configRepository.applyRemote).toHaveBeenCalledWith('VRCX_ThemeMode', false, true, 'dark', 2);
+        await vi.advanceTimersByTimeAsync(500);
         expect(toast.info).toHaveBeenCalledTimes(1);
         const [, options] = toast.info.mock.calls[0];
         expect(options.duration).toBe(Infinity);
         expect(options.action.label).toBe('Reload');
     });
 
-    it('shows one toast for a burst of changes', () => {
-        for (const key of ['a', 'b', 'c']) {
+    it('shows one toast for a burst of changes', async () => {
+        for (const key of ['VRCX_ThemeMode', 'VRCX_fontFamily', 'VRCX_appLanguage']) {
             handleConfigFrame({ key, method: 'setString', value: 'x' });
         }
-        vi.advanceTimersByTime(500);
+        await vi.advanceTimersByTimeAsync(500);
         expect(toast.info).toHaveBeenCalledTimes(1);
     });
 
     it('treats a removal and an omitted value as "forget the cached value"', () => {
         handleConfigFrame({ key: 'k', method: 'remove' });
-        expect(configRepository.applyRemote).toHaveBeenLastCalledWith('k', true, false, undefined);
+        expect(configRepository.applyRemote).toHaveBeenLastCalledWith('k', true, false, undefined, undefined);
         handleConfigFrame({ key: 'big', method: 'setString' });
-        expect(configRepository.applyRemote).toHaveBeenLastCalledWith('big', false, false, undefined);
+        expect(configRepository.applyRemote).toHaveBeenLastCalledWith('big', false, false, undefined, undefined);
+    });
+
+    it('does nothing more for a message no newer than the version the cache holds', () => {
+        configRepository.applyRemote.mockReturnValueOnce(false);
+        handleConfigFrame({ key: 'VRCX_old', method: 'setString', value: 'x', version: 1 });
+        vi.advanceTimersByTime(500);
+        expect(toast.info).not.toHaveBeenCalled();
+    });
+
+    it('updates the cache silently for a key that is not a setting', () => {
+        handleConfigFrame({ key: 'isGameNoVR', method: 'setBool', value: true, version: 3 });
+        handleConfigFrame({ key: 'VRCX_friendNumber_usr_a', method: 'setInt', value: 4, version: 5 });
+        vi.advanceTimersByTime(500);
+        expect(configRepository.applyRemote).toHaveBeenCalledTimes(2);
+        expect(toast.info).not.toHaveBeenCalled();
     });
 
     it('ignores malformed frames', () => {
@@ -65,17 +80,17 @@ describe('registerLiveSetting', () => {
         off();
     });
 
-    it('still prompts when a handler declines or throws, or other keys changed', () => {
-        const off = registerLiveSetting(/^VRCX_live/, () => false);
-        handleConfigFrame({ key: 'VRCX_live2', method: 'setString', value: 'x' });
-        vi.advanceTimersByTime(500);
+    it('falls back to the table when a handler declines or throws', async () => {
+        const off = registerLiveSetting(/^VRCX_ThemeMode/, () => false);
+        handleConfigFrame({ key: 'VRCX_ThemeMode', method: 'setString', value: 'x' });
+        await vi.advanceTimersByTimeAsync(500);
         expect(toast.info).toHaveBeenCalledTimes(1);
         off();
-        const off2 = registerLiveSetting('VRCX_boom', () => {
+        const off2 = registerLiveSetting('VRCX_fontFamily', () => {
             throw new Error('nope');
         });
-        handleConfigFrame({ key: 'VRCX_boom', method: 'setString', value: 'x' });
-        vi.advanceTimersByTime(500);
+        handleConfigFrame({ key: 'VRCX_fontFamily', method: 'setString', value: 'x' });
+        await vi.advanceTimersByTimeAsync(500);
         expect(toast.info).toHaveBeenCalledTimes(2);
         off2();
     });

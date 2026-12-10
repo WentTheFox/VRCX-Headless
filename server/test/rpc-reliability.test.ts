@@ -282,7 +282,8 @@ describe('what is not recorded', () => {
         expect(recordKind(handle, db('setUserMemo'))).toBe('transaction');
         expect(recordKind(handle, db('addFriendLogHistory'))).toBe('twoStep');
         expect(recordKind(handle, db('vacuum'))).toBe('twoStep');
-        expect(recordKind(handle, { target: 'config', method: 'setString', args: ['k', 'v'] })).toBe('twoStep');
+        // A config write shares its transaction with its version and its record.
+        expect(recordKind(handle, { target: 'config', method: 'setString', args: ['k', 'v'] })).toBe('transaction');
         expect(recordKind(handle, { target: 'apikeys', method: 'create', args: [] })).toBe('twoStep');
         expect(recordKind(handle, { target: 'request', method: 'status', args: [] })).toBe('none');
     });

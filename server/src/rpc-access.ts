@@ -13,6 +13,12 @@
  *   redacted and written by merging (`saved-credentials.ts`).
  */
 import * as access from '../../shared/protocol/access.ts';
+import {
+    SETTINGS_KEYS_BY_KEY,
+    type SettingsShape,
+    type SettingsValueType
+} from '../../shared/protocol/settings-keys.ts';
+import { storedFormOf } from './config-stored-form.ts';
 import { log } from './log.ts';
 import { findStoredLogin, redactSavedCredentials } from './saved-credentials.ts';
 import { isClientUpdateRepoAllowed, REPO_CONFIG_KEY } from './update-release.ts';
@@ -145,15 +151,18 @@ const IGNORED_WRITE_KEYS = new Set([DATABASE_VERSION_KEY, PRIMARY_PASSWORD_KEY].
 
 /**
  * Keys only the server writes, matched by lowercased prefix: the friend-log
- * set-up marker, the friend-order marker and the saved group list the
- * `groupChange` rows are derived against. A client that signed in first could
- * otherwise mark set-up done that the server never did, or move a baseline.
+ * set-up marker, the friend-order marker, the friend-number counter and the
+ * saved group list the `groupChange` rows are derived against. A client that
+ * signed in first could otherwise mark set-up done that the server never did,
+ * or move a baseline; a stale client's own increment of the counter could give
+ * two friends the same number.
  * Clients still read them; their writes are answered ok and dropped.
  */
 export const SERVER_WRITTEN_CONFIG_PREFIXES: readonly string[] = [
     'friendloginit_',
     'vrcx_laststoretime_',
-    'vrcx_currentusergroups_'
+    'vrcx_currentusergroups_',
+    'vrcx_friendnumber_'
 ];
 
 export function isServerWrittenKey(key: unknown): boolean {
@@ -253,6 +262,105 @@ export function checkConfigWrite(method: string, key: unknown): ConfigWriteDecis
         return 'refuse';
     }
     return IGNORED_WRITE_KEYS.has(normalized) || isServerWrittenKey(key) ? 'ignore' : 'allow';
+}
+
+/** Property names a stored JSON value may not hold at any depth: assigned into a store, they could reach a prototype. */
+const PROTOTYPE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function prototypeKeyIn(value: unknown, depth = 0): string | null {
+    if (value === null || typeof value !== 'object' || depth > 64) {
+        return null;
+    }
+    for (const name of Object.keys(value)) {
+        if (PROTOTYPE_KEYS.has(name)) {
+            return name;
+        }
+        const nested = prototypeKeyIn((value as Record<string, unknown>)[name], depth + 1);
+        if (nested !== null) {
+            return nested;
+        }
+    }
+    return null;
+}
+
+/** A string value as the JSON document it holds, or undefined when it holds none. */
+function parsedJson(value: string): unknown {
+    const text = value.trimStart();
+    if (!text.startsWith('{') && !text.startsWith('[')) {
+        return undefined;
+    }
+    try {
+        return JSON.parse(value);
+    } catch {
+        return undefined;
+    }
+}
+
+const NUMBER = /^\s*-?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?\s*$/i;
+
+/**
+ * Whether a stored string reads as `type`. Judged from the string, not the
+ * setter: several numbers are written with `setString`, and
+ * `setNotificationOpacity` writes a fraction with `setInt` to a key read with
+ * `getFloat`.
+ */
+function storedHasType(stored: string, type: SettingsValueType): boolean {
+    switch (type) {
+        case 'boolean':
+            return stored === 'true' || stored === 'false';
+        // `getInt` takes the leading digits, so a fraction reads as an integer too.
+        case 'integer':
+        case 'number':
+            return NUMBER.test(stored);
+        case 'json':
+            return parsedJson(stored) !== undefined;
+        default:
+            return true;
+    }
+}
+
+/**
+ * Why a client's config write may not store `value`, or null when it may: a
+ * JSON value, as an object or as a string holding one, may not name
+ * `__proto__`, `constructor` or `prototype` at any depth, and a settings key
+ * must store a value of its row's type.
+ *
+ * @param method A setter from {@link CONFIG_SETTERS}, or `remove`
+ */
+export function checkConfigValue(method: string, key: unknown, value: unknown): string | null {
+    if (method === 'remove') {
+        return null;
+    }
+    const document = typeof value === 'string' ? parsedJson(value) : value;
+    const found = prototypeKeyIn(document);
+    if (found !== null) {
+        return `Config value for ${String(key)} may not hold the property ${found}`;
+    }
+    const row = SETTINGS_KEYS_BY_KEY.get(normalizeConfigKey(key));
+    const stored = row === undefined ? null : storedFormOf(method, value);
+    if (row === undefined || stored === null) {
+        return null;
+    }
+    if (!storedHasType(stored, row.type)) {
+        return `Config value for ${row.key} must be ${row.type === 'integer' ? 'an' : 'a'} ${row.type}`;
+    }
+    if (row.shape !== undefined && !(row.type === 'string' && stored === '') && !hasShape(stored, row.shape)) {
+        const keys = row.shape.kind === 'object' && row.shape.keys ? ` with ${row.shape.keys.join(' and ')}` : '';
+        return `Config value for ${row.key} must be a JSON ${row.shape.kind}${keys}`;
+    }
+    return null;
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+    typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** Whether a stored JSON string is the array or object (with its keys) upstream uses it as. */
+function hasShape(stored: string, shape: SettingsShape): boolean {
+    const value = parsedJson(stored);
+    if (shape.kind === 'array') {
+        return Array.isArray(value);
+    }
+    return isObject(value) && (shape.keys ?? []).every((key) => isObject(value[key]));
 }
 
 /** The error a client gets for a refused write. */
