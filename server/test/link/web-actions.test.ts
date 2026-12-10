@@ -20,7 +20,12 @@ const upstream = vi.hoisted(() => ({
     handleConfigFrame: vi.fn(),
     revalidateConfigCache: vi.fn(async () => []),
     toast: { info: vi.fn(), success: vi.fn(), warning: vi.fn(), error: vi.fn() },
-    rpcCall: vi.fn()
+    rpcCall: vi.fn(),
+    notificationStore: {
+        handleNotification: vi.fn(),
+        handleNotificationV2: vi.fn(),
+        handlePipelineNotification: vi.fn()
+    }
 }));
 
 vi.mock('../../../vrcx/src/services/watchState.js', () => ({ watchState: upstream.watchState }));
@@ -50,7 +55,7 @@ upstream.friendStore = {
 };
 vi.mock('../../../vrcx/src/stores/friend.js', () => ({ useFriendStore: () => upstream.friendStore }));
 vi.mock('../../../vrcx/src/stores/notification/index.js', () => ({
-    useNotificationStore: () => ({ handleNotification: vi.fn(), handleNotificationV2: vi.fn() })
+    useNotificationStore: () => upstream.notificationStore
 }));
 vi.mock('../../../vrcx/src/coordinators/friendSyncCoordinator.js', () => ({
     runInitFriendsListFlow: upstream.runInitFriendsListFlow,
@@ -75,9 +80,18 @@ function build() {
     const standIn = { deliver: vi.fn() } as any;
     const onProtocolMismatch = vi.fn();
     const onSessionEnded = vi.fn();
+    const onStateChange = vi.fn();
     const rowRouter = { applyRow: vi.fn(), applyChanged: vi.fn() };
-    const actions = buildWebLinkActions({ standIn, onProtocolMismatch, onSessionEnded, rowRouter });
-    return { actions, standIn, onProtocolMismatch, onSessionEnded, rowRouter };
+    const tempAutoAccept = { restoreTempAutoAccept: vi.fn(async () => {}) };
+    const actions = buildWebLinkActions({
+        standIn,
+        onProtocolMismatch,
+        onSessionEnded,
+        onStateChange,
+        rowRouter,
+        tempAutoAccept
+    });
+    return { actions, standIn, onProtocolMismatch, onSessionEnded, onStateChange, rowRouter, tempAutoAccept };
 }
 
 beforeEach(() => {
@@ -95,6 +109,37 @@ describe('web link actions', () => {
         actions.applyChanged(changed);
         expect(rowRouter.applyRow).toHaveBeenCalledWith(row);
         expect(rowRouter.applyChanged).toHaveBeenCalledWith(changed);
+    });
+
+    it('reloads the temporary auto-accept list on its changed message from elsewhere, and on each connect', () => {
+        const { actions, rowRouter, tempAutoAccept, onStateChange } = build();
+        actions.applyChanged({ t: 'changed', seq: 1, set: 'tempAutoAccept', by: null });
+        actions.applyChanged({ t: 'changed', seq: 2, set: 'tempAutoAccept', by: 'web-client-0001' });
+        expect(tempAutoAccept.restoreTempAutoAccept).toHaveBeenCalledTimes(1);
+        expect(rowRouter.applyChanged).not.toHaveBeenCalled();
+        actions.onStateChange('connected');
+        actions.onStateChange('reconnecting');
+        expect(tempAutoAccept.restoreTempAutoAccept).toHaveBeenCalledTimes(2);
+        expect(onStateChange.mock.calls).toEqual([['connected'], ['reconnecting']]);
+    });
+
+    it('shows a notification the server handled, without its automatic replies', async () => {
+        const { actions } = build();
+        const json = { id: 'not_1', type: 'requestInvite', senderUserId: 'usr_a' };
+        actions.applyNotification(json);
+        await vi.waitFor(() =>
+            expect(upstream.notificationStore.handleNotification).toHaveBeenCalledWith({
+                json,
+                params: { notificationId: 'not_1' }
+            })
+        );
+        expect(upstream.notificationStore.handlePipelineNotification).not.toHaveBeenCalled();
+    });
+
+    it('shows a toast notice at its level', () => {
+        const { actions } = build();
+        actions.applyNotice({ t: 'notice', seq: 1, kind: 'toast', level: 'info', text: 'Auto invite sent to Bob' });
+        expect(upstream.toast.info).toHaveBeenCalledWith('Auto invite sent to Bob');
     });
 
     it("delivers a pipeline frame to upstream's socket", () => {

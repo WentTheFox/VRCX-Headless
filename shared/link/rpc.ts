@@ -18,7 +18,15 @@ import type { LinkState, ToastLevel } from './actions.ts';
 import { readTwinFor } from './read-twins.ts';
 import type { LinkTransport, RpcTransportResult } from './transport.ts';
 
-export type RpcTarget = 'db' | 'config' | 'webapi' | 'update' | 'usercache' | 'entitycache' | 'apikeys';
+export type RpcTarget =
+    | 'db'
+    | 'config'
+    | 'webapi'
+    | 'update'
+    | 'usercache'
+    | 'entitycache'
+    | 'apikeys'
+    | 'tempAutoAccept';
 
 export const RPC_TIMINGS = {
     attemptTimeoutMs: 30_000,

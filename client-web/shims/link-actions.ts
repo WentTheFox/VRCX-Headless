@@ -10,10 +10,11 @@
 import { watch } from 'vue';
 import { toast } from 'vue-sonner';
 
-import type { LinkActions, LinkState } from '../../shared/link/actions.ts';
+import type { LinkActions, LinkState, ToastLevel } from '../../shared/link/actions.ts';
 import { applyObserved, type ObservedActions, type ObservedAppliers } from '../../shared/link/observed.ts';
 import type { RowRouter } from '../../shared/link/row-router.ts';
 import type { PipelineStandIn } from '../../shared/link/stand-in.ts';
+import type { NoticeType } from '../../shared/protocol/messages.ts';
 import { AppDebug } from '../../vrcx/src/services/appConfig.js';
 import { watchState } from '../../vrcx/src/services/watchState.js';
 import { isResyncing, setResyncing } from '../../vrcx/src/shared/utils/resyncState.js';
@@ -21,6 +22,7 @@ import { handleConfigFrame, revalidateConfigCache } from './config-sync.ts';
 import { withServerWrittenNotifications } from './notification-write-scope.ts';
 import { runLoginLoaders } from './resync-loaders.ts';
 import { clientId as webClientId } from './rpc-client.ts';
+import type { ServerTempAutoAccept } from './temp-auto-accept-core.ts';
 
 /** Loads the user's group instances and applies them, as upstream's polling loop does. */
 export async function loadGroupInstances() {
@@ -243,6 +245,33 @@ export function buildObservedActions(clientId: string): ObservedActions {
     };
 }
 
+/**
+ * A notification the server has handled: shown and stored as upstream's
+ * handler does, but never through `handlePipelineNotification`, whose
+ * automatic replies only the server makes. The server has already written
+ * it, so the handler's writes are not sent again.
+ */
+export async function applyServerNotification(json: unknown) {
+    if (json === null || typeof json !== 'object') {
+        return;
+    }
+    const { useNotificationStore } = await import('../../vrcx/src/stores/notification/index.js');
+    const notificationStore = useNotificationStore();
+    const id = (json as { id?: unknown }).id;
+    withServerWrittenNotifications(() =>
+        notificationStore.handleNotification({ json, params: { notificationId: id } })
+    );
+}
+
+const showToast = (level: ToastLevel, text: string) => toast[level](text);
+
+/** Something the server did on the user's behalf: shown as upstream would have shown it, had it run here. */
+export function applyNotice(message: NoticeType, show: (level: ToastLevel, text: string) => void) {
+    if (message.kind === 'toast') {
+        show(message.level, message.text);
+    }
+}
+
 export function buildWebLinkActions({
     standIn,
     onProtocolMismatch,
@@ -250,7 +279,8 @@ export function buildWebLinkActions({
     onStateChange = () => {},
     clientId = webClientId,
     rowRouter,
-    isGameRunning
+    isGameRunning,
+    tempAutoAccept
 }: {
     standIn: PipelineStandIn;
     /** The database shim's row router, which shows pushed rows and re-reads changed sets. */
@@ -262,6 +292,8 @@ export function buildWebLinkActions({
     onStateChange?: (state: LinkState) => void;
     /** The desktop's: whether its game is running. */
     isGameRunning?: () => Promise<boolean>;
+    /** The server's temporary auto-accept list as this client mirrors it, reloaded on connect and on `changed`. */
+    tempAutoAccept?: Pick<ServerTempAutoAccept, 'restoreTempAutoAccept'>;
 }): LinkActions {
     const observed = buildObservedActions(clientId);
     const resync = buildResyncActions();
@@ -284,19 +316,29 @@ export function buildWebLinkActions({
             );
         },
         applyRow: (message) => rowRouter.applyRow(message),
-        applyChanged: (message) => rowRouter.applyChanged(message),
-        applyNotification: () => {
-            console.warn('Sync: notification message received, but the server does not send them yet');
+        applyChanged: (message) => {
+            if (message.set !== 'tempAutoAccept') {
+                rowRouter.applyChanged(message);
+            } else if (message.by !== clientId) {
+                void tempAutoAccept?.restoreTempAutoAccept();
+            }
         },
-        applyNotice: () => {
-            console.warn('Sync: notice message received, but the server does not send them yet');
+        applyNotification: (json) => {
+            void applyServerNotification(json).catch((err) => console.error('Could not apply a notification:', err));
         },
+        applyNotice: (message) => applyNotice(message, showToast),
         setPipelineConnected: (connected) => {
             void setPipelineConnected(connected).catch(() => {});
         },
         isSignedIn: () => watchState.isLoggedIn,
-        onStateChange,
-        toast: (level, text) => toast[level](text),
+        onStateChange: (state) => {
+            // A change made while this client was away arrives as no `changed` message.
+            if (state === 'connected') {
+                void tempAutoAccept?.restoreTempAutoAccept();
+            }
+            onStateChange(state);
+        },
+        toast: showToast,
         onProtocolMismatch,
         onSessionEnded
     };

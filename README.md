@@ -62,7 +62,7 @@ Everything here is on top of upstream VRCX, which keeps working as before. This 
 - **Start with SteamVR** option.
 - **Persistent invite notifications** that stay on screen until dismissed while the game is closed.
 - **Customizable tray and in-app notification dot colors** per notification type.
-- **Temporary auto-accept for specific friends** (Auto Change Status dialog): pick friends whose invite requests are accepted automatically, for example in case you fall asleep. It's off by default and survives an app restart or update, but not a system restart.
+- **Temporary auto-accept for specific friends** (Auto Change Status dialog): pick friends whose invite requests are accepted automatically, for example in case you fall asleep. It's off by default. With a VRCX server the server keeps the list and answers the requests, so it keeps working with every app closed, and it switches itself off after the hours you set (12 by default); a list that was on before you upgraded must be turned on again. In a desktop app in local mode it survives an app restart or update, but not a system restart.
 
 ### UI and behaviour changes
 

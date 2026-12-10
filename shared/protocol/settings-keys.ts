@@ -24,6 +24,7 @@ export type SettingsStoreName =
     | 'discordPresenceSettings'
     | 'wristOverlaySettings'
     | 'trayDotSettings'
+    | 'tempAutoAcceptSettings'
     | 'vrcx'
     | 'vrcxUpdater'
     | 'photon'
@@ -412,6 +413,14 @@ export const SETTINGS_KEYS: readonly SettingsKeyRow[] = [
             'old provider URLs replaced; the provider is the first entry'
         ),
         { apply: 'avatarProviders', wholeValue: true }
+    ),
+
+    // initTempAutoAcceptSettings: the server switches the temporary auto-accept list off after this many hours
+    row(
+        'tempAutoAcceptSettings',
+        'VRCXHeadless_tempAutoAcceptHours',
+        'hours',
+        int(12, 'clamped to TEMP_AUTO_ACCEPT_HOURS_MIN..TEMP_AUTO_ACCEPT_HOURS_MAX')
     ),
 
     // Fields outside the settings stores that drive the server's own work

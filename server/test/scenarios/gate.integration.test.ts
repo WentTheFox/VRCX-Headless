@@ -251,13 +251,13 @@ scenario('S5', 'An invite request arrives with auto-accept on and two clients co
     const hidden = () => fake.requests.slice(mark).filter((r) => r.method !== 'GET' && r.path.includes('/hide'));
     await untilServerActsOnSetting(fake, mark, () => sent().length > 0 && hidden().length > 0);
     await settle(2_000);
-    if (sent().length > 1) {
-        throw new NotBuiltYet('clients leaving auto-accept to the server');
-    }
     expect(sent()).toHaveLength(1);
     expect(hidden()).toHaveLength(1);
+    // Each client shows the server's toast once: its text is the toast's message.
     for (const client of clients) {
-        const toasts = (await client.getRecords()).filter((record) => record.text?.includes('Auto invite sent to'));
+        const toasts = (await client.getRecords()).filter(
+            (record) => record.kind === 'toast' && record.title?.startsWith('Auto invite sent to')
+        );
         expect(toasts).toHaveLength(1);
     }
 });
@@ -568,9 +568,8 @@ scenario('S14', 'Any scripted run', async () => {
     const others = records.filter((entry) => entry.caller !== `client:${click.clientId}`);
     expect(clicks).toHaveLength(1);
     expect(others.length).toBeGreaterThan(0);
-    if (others.some((entry) => entry.caller !== 'server')) {
-        throw new NotBuiltYet('clients leaving the pipeline’s side effects to the server');
-    }
+    // Every non-GET no click caused is the server's own.
+    expect(others.filter((entry) => entry.caller !== 'server')).toEqual([]);
     const nonGets = fake.requests.filter((r) => r.method !== 'GET' && r.method !== 'UPGRADE');
     expect(nonGets).toHaveLength(records.length);
 });

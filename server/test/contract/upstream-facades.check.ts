@@ -74,6 +74,7 @@ export const checks = {
     // notification.d.ts
     handleNotification: notificationStore.handleNotification satisfies ExistenceOnly,
     handleNotificationV2: notificationStore.handleNotificationV2 satisfies ExistenceOnly,
+    handlePipelineNotification: notificationStore.handlePipelineNotification satisfies ExistenceOnly,
     handleGameLogNotification:
         notificationStore.handleGameLogNotification satisfies Notification.HandleGameLogNotification,
     inventoryBundleDialog: notificationRefs.inventoryBundleDialog satisfies Notification.InventoryBundleDialog,

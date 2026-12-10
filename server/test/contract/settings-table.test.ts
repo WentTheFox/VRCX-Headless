@@ -37,6 +37,7 @@ const INITIALISERS: Record<SettingsStoreName, { file: string; fn?: string }[]> =
     discordPresenceSettings: [{ file: 'stores/settings/discordPresence.js' }],
     wristOverlaySettings: [{ file: 'stores/settings/wristOverlay.js' }],
     trayDotSettings: [{ file: 'stores/settings/trayDot.js' }],
+    tempAutoAcceptSettings: [{ file: 'stores/settings/tempAutoAccept.js' }],
     vrcx: [{ file: 'stores/vrcx.js', fn: 'init' }],
     vrcxUpdater: [{ file: 'stores/vrcxUpdater.js' }],
     photon: [{ file: 'stores/photon.js', fn: 'initPhotonStates' }],

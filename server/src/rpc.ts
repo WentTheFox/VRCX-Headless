@@ -6,7 +6,8 @@
  * `webapi` (the server's `globalThis.WebApi`, so clients reach VRChat with the
  * server's cookie jar and never talk to `api.vrchat.cloud` themselves),
  * `update` (the server-driven desktop updater), the user and entity caches,
- * `apikeys` when the external API is enabled, and `request`, which tells a
+ * `apikeys` when the external API is enabled, `tempAutoAccept` (the list
+ * the server answers invite requests from), and `request`, which tells a
  * client that lost a reply what became of its request
  * (`http/rpc-reliability.ts`, which also wraps this dispatcher).
  *
@@ -41,6 +42,7 @@
  */
 import { createApiKey, listApiKeys, revokeApiKey, SCOPES } from './api-keys.ts';
 import { getFreshEntity, getStoredEntity } from './entity-cache.ts';
+import { tempAutoAcceptTarget } from './features/temp-auto-accept.ts';
 import { log } from './log.ts';
 import {
     buildExecutePolicy,
@@ -134,7 +136,9 @@ const targets: Record<string, (handle: import('./db/database.ts').DatabaseHandle
     // What became of an earlier request whose reply the client lost. Only
     // where requests are recorded.
     request: (_handle, options) =>
-        options.requestStatus ? { status: (id, heldFor) => options.requestStatus(id, heldFor) } : null
+        options.requestStatus ? { status: (id, heldFor) => options.requestStatus(id, heldFor) } : null,
+    // The temporary auto-accept list (`features/temp-auto-accept.ts`), once the server has loaded it.
+    tempAutoAccept: () => tempAutoAcceptTarget()
 };
 
 /** How long a client's `initUserTables` waits for VRChat before skipping. */
@@ -344,7 +348,7 @@ export async function dispatchRpc(
     }
     const callArgs = target === 'db' ? limitDbArguments(method, decodedArgs) : decodedArgs;
     const call = () => fn.apply(targetObject, callArgs);
-    const waitForStatements = target === 'db' || target === 'config';
+    const waitForStatements = target === 'db' || target === 'config' || target === 'tempAutoAccept';
     if (target === 'db' && isWrappedUserWrite(method) && handle.sql instanceof Gateway) {
         // Stored together or not at all. Only the writer worker's gateway can
         // keep other callers out of the transaction; a direct connection

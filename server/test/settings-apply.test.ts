@@ -38,6 +38,7 @@ function fakeStores() {
         discordPresenceSettings: { discordActive: false, saveDiscordOption: vi.fn() } as Record<string, any>,
         wristOverlaySettings: {} as Record<string, any>,
         trayDotSettings: {} as Record<string, any>,
+        tempAutoAcceptSettings: { hours: 12 } as Record<string, any>,
         vrcx: { clearVRCXCacheFrequency: 172800, maxTableSize: 500, searchLimit: 50000 } as Record<string, any>,
         vrcxUpdater: { autoUpdateVRCX: 'Off', noUpdater: true } as Record<string, any>,
         photon: {
@@ -99,6 +100,13 @@ describe('applySetting', () => {
         expect(stores.notificationsSettings.notificationTimeout).toBe(4500);
         await apply('VRCX_searchLimit', '5');
         expect(stores.vrcx.searchLimit).toBe(UPSTREAM_SETTINGS_HELPERS.searchLimitMin);
+        // The temporary auto-accept list's hours: 1 to 72, 12 when unset.
+        await apply('VRCXHeadless_tempAutoAcceptHours', '500');
+        expect(stores.tempAutoAcceptSettings.hours).toBe(72);
+        await apply('VRCXHeadless_tempAutoAcceptHours', '0');
+        expect(stores.tempAutoAcceptSettings.hours).toBe(1);
+        await apply('VRCXHeadless_tempAutoAcceptHours', null);
+        expect(stores.tempAutoAcceptSettings.hours).toBe(12);
     });
 
     it('sets every field of a field set: VRCX_sidebarSortMethods sets four refs', async () => {

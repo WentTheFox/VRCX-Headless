@@ -33,6 +33,7 @@ export const USERCACHE_METHODS: readonly string[] = access.USERCACHE_METHODS;
 export const ENTITYCACHE_METHODS: readonly string[] = access.ENTITYCACHE_METHODS;
 export const APIKEYS_METHODS: readonly string[] = access.APIKEYS_METHODS;
 export const REQUEST_METHODS: readonly string[] = access.REQUEST_METHODS;
+export const TEMP_AUTO_ACCEPT_METHODS: readonly string[] = access.TEMP_AUTO_ACCEPT_METHODS;
 
 /**
  * Per target, the methods a client may call: the shared lists themselves, so
@@ -46,7 +47,8 @@ export const CLIENT_TARGET_METHODS: Readonly<Record<string, readonly string[]>> 
     usercache: USERCACHE_METHODS,
     entitycache: ENTITYCACHE_METHODS,
     apikeys: APIKEYS_METHODS,
-    request: REQUEST_METHODS
+    request: REQUEST_METHODS,
+    tempAutoAccept: TEMP_AUTO_ACCEPT_METHODS
 };
 
 /**
@@ -121,13 +123,15 @@ export const SERVER_SECRET_CONFIG_KEYS: readonly string[] = [
 
 /**
  * Keys only the server reads and writes: its secrets, the activity cache's
- * rule version and the seen-avatar backfill cursor. A client reads its own
- * default for them and cannot write them.
+ * rule version, the seen-avatar backfill cursor and the temporary
+ * auto-accept list (whose only way in is the `tempAutoAccept` target). A
+ * client reads its own default for them and cannot write them.
  */
 export const SERVER_ONLY_CONFIG_KEYS: readonly string[] = [
     ...SERVER_SECRET_CONFIG_KEYS,
     'VRCXHeadless_ActivitySessionRules',
-    'seen_avatars_backfill_cursor'
+    'seen_avatars_backfill_cursor',
+    'VRCXHeadless_TempAutoAccept'
 ];
 
 const SERVER_ONLY = new Set(SERVER_ONLY_CONFIG_KEYS.map(normalizeConfigKey));
