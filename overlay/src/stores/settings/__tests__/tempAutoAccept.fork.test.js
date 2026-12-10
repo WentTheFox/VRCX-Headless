@@ -61,23 +61,37 @@ describe('the temporary auto-accept hours setting', () => {
         expect(store.hours).toBe(6);
     });
 
-    // Two quick edits, the first of which fails after the second was made: the newer edit must stay on screen.
-    // Passing proves a failed write's read-back never overwrites a later edit.
+    // Two quick edits; the first fails while the second is still being written, so the server still holds the old
+    // hours. Passing proves the read-back after the failure does not replace the newer edit on screen.
     test('keeps a newer edit when an earlier one fails', async () => {
         const store = useTempAutoAcceptSettingsStore();
         config.stored.VRCXHeadless_tempAutoAcceptHours = 6;
         await store.initTempAutoAcceptSettings();
         let fail = () => {};
-        config.setInt.mockImplementationOnce(
-            () =>
-                new Promise((_resolve, reject) => {
-                    fail = () => reject(new Error('refused'));
-                })
-        );
+        let finish = () => {};
+        config.setInt
+            .mockImplementationOnce(
+                () =>
+                    new Promise((_resolve, reject) => {
+                        fail = () => reject(new Error('refused'));
+                    })
+            )
+            .mockImplementationOnce(
+                (key, value) =>
+                    new Promise((resolve) => {
+                        finish = () => {
+                            config.stored[key] = value;
+                            resolve();
+                        };
+                    })
+            );
         const first = store.setTempAutoAcceptHours(24);
-        await store.setTempAutoAcceptHours(48);
+        const second = store.setTempAutoAcceptHours(48);
         fail();
         await first;
+        expect(store.hours).toBe(48);
+        finish();
+        await second;
         expect(store.hours).toBe(48);
     });
 });
