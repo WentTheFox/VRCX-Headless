@@ -196,17 +196,19 @@ function startCloseRules(channel: DeviceChannel) {
     };
 }
 
+type CurrentInstancePublisher = { load(): Promise<void> };
+
 /**
  * Makes the server's Current Instance store the snapshot's publisher, its
  * times those of the device lines it runs. Called once the stores exist and
  * before a session left open is restored, so the restore's game state reaches it.
  */
-async function publishCurrentInstance(): Promise<void> {
+async function publishCurrentInstance(): Promise<CurrentInstancePublisher> {
     const { useCurrentInstanceStore } = await import('../../../vrcx/src/stores/currentInstance.js');
     const store = useCurrentInstanceStore();
     store.setClock(eventNow);
     store.setPublisher(true);
-    await store.load();
+    return store;
 }
 
 /**
@@ -228,6 +230,7 @@ export function startDeviceIngest(
     installLookupBudget(new LookupBudget());
     guardIngestLookups(userRequest);
     let ingest: DeviceIngest;
+    let currentInstance: CurrentInstancePublisher | null = null;
     const channel = createDeviceChannel(sql, {
         sessionMinor,
         sink: (sessions) => {
@@ -251,8 +254,14 @@ export function startDeviceIngest(
     return {
         channel,
         watchAccount: (store) => closeRules.watchAccount(store),
-        publishCurrentInstance,
-        restoreAtBoot: () => boot.restoreAtBoot(),
+        async publishCurrentInstance() {
+            currentInstance = await publishCurrentInstance();
+        },
+        async restoreAtBoot() {
+            await boot.restoreAtBoot();
+            // After the restore: a snapshot stored as running, with no session restored, is published as offline.
+            await currentInstance?.load();
+        },
         rebuildAfterSignIn: (signedIn) => boot.rebuildAfterSignIn(signedIn),
         stop() {
             boot.stop();

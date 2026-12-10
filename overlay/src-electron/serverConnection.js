@@ -1,9 +1,8 @@
 'use strict';
 /**
- * Fork: the desktop client's connection to the headless server (phase 5):
- * the server list, TOTP pairing, the relayed sync channel, the health
- * check and the `vrcx-rpc` relay, with their IPC
- * handlers. Moved out of `main.js` unchanged (AGENTS.md §2, invariant 7);
+ * Fork: the desktop client's connection to the headless server: the server
+ * list, TOTP pairing, the relayed sync channel, the health check and the
+ * `vrcx-rpc` relay, with their IPC handlers. Moved out of `main.js` unchanged (AGENTS.md §2, invariant 7);
  * `main.js` requires it where the code used to be, and passes in the few
  * things it owns through `install()`.
  */
@@ -29,13 +28,13 @@ const { createOutboxFiles, serverKey, vrcxDataPath } = require('./deviceOutbox')
  */
 let host;
 
-// #region | Phase 5: headless server connection (sync channel + RPC relay)
+// #region | Fork: headless server connection (sync channel + RPC relay)
 //
 // "Always external" (decided with the user): this process never spawns or
 // embeds a server itself, it always connects to a `serve` instance running
 // elsewhere. The renderer never talks to that server directly — a fetch
 // from the renderer to a remote origin hits real browser CORS, which the
-// server has deliberately never had to answer (phase 4's own design note).
+// server has deliberately never had to answer.
 // Routing everything through the main process instead sidesteps that
 // entirely, using the exact same "renderer asks main, main does the real
 // work" shape `callDotNetMethod` above already uses for native calls.

@@ -18,7 +18,7 @@ Patch-Name: electron-zoom
  3 files changed, 25 insertions(+), 16 deletions(-)
 
 diff --git a/src-electron/main.js b/src-electron/main.js
-index 95bbf00a831c65dbddfdd01c82d404c46d47329d..9ad8c336da2dcd4f4111a8635f21e872cc135ced 100644
+index 3353ccdb4b36bff65350160ed65db36874f53b91..28f84df9f573d786f5d71a1e0e98f8d9e28025fc 100644
 --- a/src-electron/main.js
 +++ b/src-electron/main.js
 @@ -18,6 +18,7 @@ const os = require('os');
@@ -41,7 +41,7 @@ index 95bbf00a831c65dbddfdd01c82d404c46d47329d..9ad8c336da2dcd4f4111a8635f21e872
      return callDotNetMethodChecked(className, methodName, Array.isArray(args) ? args : []);
  });
  
-@@ -674,21 +680,16 @@ function createWindow() {
+@@ -673,21 +679,16 @@ function createWindow() {
  
      mainWindow.webContents.on('before-input-event', (_event, input) => {
          if (input.control && input.key === '=') {

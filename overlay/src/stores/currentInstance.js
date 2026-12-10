@@ -224,6 +224,10 @@ export const useCurrentInstanceStore = defineStore('CurrentInstance', () => {
         // A publisher started after a restart still marks the stored instance offline when its game closes.
         if (publisher && !isLive.value && lastPublished === null) {
             lastPublished = snapshot.value;
+            // Stored while the game ran, but it does not run now: it stopped while nothing was publishing.
+            if (snapshot.value?.gameRunning && !gameStore.isGameRunning) {
+                publish({ ...snapshot.value, gameRunning: false, updatedAt: clock() });
+            }
         }
     }
 
