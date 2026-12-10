@@ -1,9 +1,7 @@
 name: Dependency audit
 
-# `pnpm audit` over the lockfile, started by hand (or `pnpm audit --prod` locally),
-# for advisories published after
-# a dependency was added (dependency-review.yaml checks only what a pull
-# request changes). It never gates a pull request: a finding opens, or
+# `pnpm audit` over the lockfile, started by hand (or `pnpm audit --prod` locally).
+# It never gates a pull request: a finding opens, or
 # updates, one issue, and a later clean run closes it. A failure of the audit
 # itself fails the run without touching the issue.
 on:
@@ -15,7 +13,7 @@ permissions:
 # One run at a time, queued rather than cancelled, so two runs can't both
 # find no open issue and each create one.
 concurrency:
-  group: weekly-audit
+  group: dependency-audit
   cancel-in-progress: false
 
 jobs:
@@ -69,7 +67,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          title='Weekly pnpm audit'
+          title='pnpm audit'
           existing=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
               --jq "map(select(.title == \"$title\")) | .[0].number // empty")
           if [ "$COUNT" = 0 ]; then
@@ -89,5 +87,5 @@ jobs:
           else
               gh issue create --title "$title" --body-file body.md
           fi
-          # Advisories found fail the run, so the schedule shows it too.
+          # Advisories found fail the run.
           exit 1
