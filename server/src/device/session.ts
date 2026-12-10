@@ -12,9 +12,10 @@
  * - **Closes** when the device reports the game stopped, when its replayed lines move to a new log file (a new launch),
  *   when a close rule fires (`close-rules.ts`), or when the seat is released.
  *
- * The session decides who holds the seat (`seat.ts`). It does not yet set the
- * server's own game state: device lines are processed in each device's replay
- * context whatever the session's state.
+ * The session decides who holds the seat (`seat.ts`), and drives the server's
+ * own game state through a `SessionGame` (device ingest): an open session is
+ * upstream's game running, so its lines run in the shared stores, and the API
+ * path stops writing world joins of its own.
  */
 import type { DeviceEventType } from '../../../shared/protocol/device.ts';
 import { log } from '../log.ts';
@@ -26,8 +27,25 @@ export const DETACH_AFTER_MS = 60_000;
 
 export type SessionState = 'idle' | 'running' | 'detached';
 
-/** How a session closed, and the time its end is stamped with. */
-export type SessionClose = { why: string; at: string };
+/**
+ * How a session closed, and the time its end is stamped with. `seen` says
+ * whose time that is: the device's when it saw the game stop; `unwatched` when
+ * the device was not watching (an `initial` event, a new log file, another
+ * device's game); the server's when a rule or a person closed it, whose "left"
+ * rows are then recorded so an unseen device's cursor skips them.
+ */
+export type SessionClose = { why: string; at: string; seen?: 'device' | 'unwatched' | 'server' };
+
+/** A session that just opened: when the game started, as far as the server knows, and SteamVR's state. */
+export type SessionOpen = { at: string; initial: boolean; steamVRRunning: boolean };
+
+/** What a session's changes do to the server's game state; device ingest provides it. */
+export interface SessionGame {
+    opened(device: DeviceEntry, open: SessionOpen): Promise<void>;
+    /** A running-game `state` event for a session already open: a reconnect's `initial` event, or SteamVR changed. */
+    attached(device: DeviceEntry, event: StateEvent): Promise<void>;
+    closed(device: DeviceEntry, close: SessionClose): Promise<void>;
+}
 
 export type StateEvent = Extract<DeviceEventType, { kind: 'state' }>;
 
@@ -37,10 +55,16 @@ export type StateOutcome = { result: 'done' | 'wait'; opened: boolean; closed: b
 export class Sessions {
     readonly seat: Seat;
     #now: () => number;
+    #game: SessionGame | null = null;
 
     constructor(seat: Seat, { now = Date.now }: { now?: () => number } = {}) {
         this.seat = seat;
         this.#now = now;
+    }
+
+    /** Lets each open and close drive the server's game state. */
+    useGame(game: SessionGame) {
+        this.#game = game;
     }
 
     stateOf(device: DeviceEntry): SessionState {
@@ -62,6 +86,7 @@ export class Sessions {
         device.stateAt = event.at;
         if (event.gameRunning) {
             if (device.sessionOpen) {
+                await this.#game?.attached(device, event);
                 return { result: 'done', opened: false, closed: false };
             }
             // Two devices can both be admitted while the seat is free; the one that loses waits, and its
@@ -70,9 +95,21 @@ export class Sessions {
                 return { result: 'wait', opened: false, closed: false };
             }
             log.info('Device game session started', { deviceId: device.id, at: event.at, initial: event.initial });
+            await this.#game?.opened(device, {
+                at: event.at,
+                initial: event.initial,
+                steamVRRunning: event.steamVRRunning
+            });
             return { result: 'done', opened: true, closed: false };
         }
-        const closed = await this.close(device, { why: 'game stopped', at: event.at });
+        // An `initial` event finds the game already stopped: the device was not watching when it closed, so the play
+        // ends at the last line the server has from it.
+        const closed = await this.close(
+            device,
+            event.initial
+                ? { why: 'game found stopped', at: device.replayContext?.lastLineAt ?? event.at, seen: 'unwatched' }
+                : { why: 'game stopped', at: event.at, seen: 'device' }
+        );
         return { result: 'done', opened: false, closed };
     }
 
@@ -90,15 +127,29 @@ export class Sessions {
         if (!(await this.seat.open(device))) {
             return false;
         }
-        log.info('Device game session started from a keep-alive', {
-            deviceId: device.id,
-            at: new Date(this.#now()).toJSON()
-        });
+        const at = new Date(this.#now()).toJSON();
+        log.info('Device game session started from a keep-alive', { deviceId: device.id, at });
+        await this.#game?.opened(device, { at, initial: true, steamVRRunning: device.steamVRRunning });
         return true;
     }
 
-    /** Closes a device's session, if it has one. @returns Whether it had one */
+    /** Closes a device's session, if it has one, and ends its game. @returns Whether it had one */
     async close(device: DeviceEntry, close: SessionClose): Promise<boolean> {
-        return this.seat.close(device, `${close.why}, at ${close.at}`);
+        if (!(await this.seat.close(device, `${close.why}, at ${close.at}`))) {
+            return false;
+        }
+        await this.#game?.closed(device, close);
+        return true;
+    }
+
+    /**
+     * Closes a device's session at the server's time, as "release seat" and
+     * forgetting the device ask. @returns Whether it held the seat
+     */
+    async release(device: DeviceEntry | undefined, why = 'seat released'): Promise<boolean> {
+        if (device === undefined) {
+            return false;
+        }
+        return this.close(device, { why, at: new Date(this.#now()).toJSON(), seen: 'server' });
     }
 }

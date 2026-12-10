@@ -688,9 +688,10 @@ export async function createHttpServer(
             sendJson(res, 503, { ok: false, code: 'notStarted', error: 'The server is starting or stopping' });
             return;
         }
-        // A desktop's events are not processed before the stores are restored; it retries, as for any failure.
+        // A desktop's events are not processed before the stores are restored, nor before the instance of a session
+        // left open is rebuilt; it retries, as for any failure.
         if (
-            (gateState !== 'ready' || shuttingDown) &&
+            (gateState !== 'ready' || shuttingDown || deviceChannel.held()) &&
             isDeviceRoute(new URL(req.url ?? '/', 'http://localhost').pathname)
         ) {
             sendJson(res, 503, { ok: false, error: 'The server is starting or stopping' }, { 'Retry-After': '5' });

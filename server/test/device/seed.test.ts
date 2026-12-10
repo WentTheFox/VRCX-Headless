@@ -100,10 +100,27 @@ describe('the seed decision', () => {
                     "VALUES (@id, @at, 'wrld_a:1', 'wrld_a', 'A', 0, '')",
                 { '@id': id, '@at': at }
             );
-        expect(await newestDeviceLocationAt(world.handle.sql)).toBeNull();
+        expect(await newestDeviceLocationAt(world.handle.sql, T2)).toBeNull();
         await insert(1, T);
         await insert(2, T2);
         await recordApiRow(world.handle.sql, { id: 2, createdAt: T2, kind: 'apiLocation' });
-        expect(await newestDeviceLocationAt(world.handle.sql)).toBe(T);
+        expect(await newestDeviceLocationAt(world.handle.sql, T2)).toBe(T);
+    });
+
+    it('counts only the rows of lines the server has processed, up to the end of the device’s cursor second', async () => {
+        world = await ingestWorld();
+        const insert = (id: number, at: string) =>
+            world.handle.sql.ExecuteNonQuery(
+                'INSERT INTO gamelog_location (id, created_at, location, world_id, world_name, time, group_name) ' +
+                    "VALUES (@id, @at, 'wrld_a:1', 'wrld_a', 'A', 0, '')",
+                { '@id': id, '@at': at }
+            );
+        // A log's times carry no zone; the cursor's do.
+        await insert(1, '2026-12-10T10:00:01.500');
+        await insert(2, '2026-12-10T10:00:02.000');
+        expect(await newestDeviceLocationAt(world.handle.sql, null)).toBeNull();
+        expect(await newestDeviceLocationAt(world.handle.sql, T)).toBeNull();
+        expect(await newestDeviceLocationAt(world.handle.sql, T1)).toBe('2026-12-10T10:00:01.500');
+        expect(await newestDeviceLocationAt(world.handle.sql, T2)).toBe('2026-12-10T10:00:02.000');
     });
 });

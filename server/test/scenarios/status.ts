@@ -43,8 +43,10 @@ export const SCENARIOS = {
     S6: passing('commit-gate'),
     S7: expected('device-ingest'),
     S8: expected('device-ingest'),
-    S9: expected('device-ingest'),
-    S10: expected('device-ingest'),
+    // S9, S10 and S32 pass: a device's open session is the server's game, so the API path writes no world join while
+    // it is open, and does again once a close rule ends it. Their rows from device lines wait for ingest to store them.
+    S9: passing('device-ingest'),
+    S10: passing('device-ingest'),
     // Passes: a client that stops reading is closed with 4001.
     S11: { waitsFor: 'sync-channel', state: 'passing' },
     S12: passing('sync-channel'),
@@ -73,7 +75,7 @@ export const SCENARIOS = {
     S29: passing('sync-channel'),
     S30: { ...expected('device-ingest'), largeDatabase: true },
     S31: expected('device-ingest'),
-    S32: expected('device-ingest'),
+    S32: passing('device-ingest'),
     // Passes: the line that throws is stored as a dead letter and acknowledged, and ingest goes on.
     S33: passing('device-ingest-dry-run'),
     S34: passing('commit-gate'),

@@ -13,7 +13,7 @@ import { storeToRefs } from 'pinia';
 
 import { addGameLogEntry } from '@/coordinators/gameLogCoordinator.js';
 import { runUpdateIsGameRunningFlow } from '@/coordinators/gameCoordinator.js';
-import { runLastLocationResetFlow } from '@/coordinators/locationCoordinator.js';
+import { runLastLocationResetFlow, runUpdateCurrentUserLocationFlow } from '@/coordinators/locationCoordinator.js';
 import { applyCurrentUser, applyPublicProfile, applyUser } from '@/coordinators/userCoordinator.js';
 import { logPendingFriendRequestImport } from '@/coordinators/friendRelationshipCoordinator.js';
 import { applyGroup, handleGroupList } from '@/coordinators/groupCoordinator.js';
@@ -25,6 +25,11 @@ import {
 } from '@/coordinators/favoriteCoordinator.js';
 import gameLogService from '@/services/gameLog.js';
 import { setTempAutoAcceptEnabled, setTempAutoAcceptUserIds } from '@/shared/utils/tempAutoAccept.js';
+import { findUserByDisplayName } from '@/shared/utils/user.js';
+import { useGameStore } from '@/stores/game.js';
+import { useInstanceStore } from '@/stores/instance.js';
+import { useUserStore } from '@/stores/user.js';
+import { useVrStore } from '@/stores/vr.js';
 import { useFriendStore } from '@/stores/friend.js';
 import { useNotificationStore } from '@/stores/notification/index.js';
 import { useDiscordPresenceSettingsStore } from '@/stores/settings/discordPresence.js';
@@ -48,6 +53,10 @@ declare const generalSettingsStore: ReturnType<typeof useGeneralSettingsStore>;
 declare const friendStore: ReturnType<typeof useFriendStore>;
 declare const discordPresenceSettingsStore: ReturnType<typeof useDiscordPresenceSettingsStore>;
 declare const updateLoopStore: ReturnType<typeof useUpdateLoopStore>;
+declare const gameStore: ReturnType<typeof useGameStore>;
+declare const instanceStore: ReturnType<typeof useInstanceStore>;
+declare const vrStore: ReturnType<typeof useVrStore>;
+declare const userStore: ReturnType<typeof useUserStore>;
 const notificationRefs = storeToRefs(notificationStore);
 
 export const checks = {
@@ -56,13 +65,23 @@ export const checks = {
     parseRawGameLog: gameLogService.parseRawGameLog satisfies ExistenceOnly,
     // game.d.ts
     runUpdateIsGameRunningFlow: runUpdateIsGameRunningFlow satisfies Game.RunUpdateIsGameRunningFlow,
+    setIsGameRunning: gameStore.setIsGameRunning satisfies Game.SetIsGameRunning,
+    setLastSession: gameStore.setLastSession satisfies Game.SetLastSession,
     // location.d.ts
     runLastLocationResetFlow: runLastLocationResetFlow satisfies ExistenceOnly,
+    runUpdateCurrentUserLocationFlow: runUpdateCurrentUserLocationFlow satisfies ExistenceOnly,
+    updateCurrentInstanceWorld: instanceStore.updateCurrentInstanceWorld satisfies ExistenceOnly,
+    getCurrentInstanceUserList: instanceStore.getCurrentInstanceUserList satisfies ExistenceOnly,
+    applyWorldDialogInstances: instanceStore.applyWorldDialogInstances satisfies ExistenceOnly,
+    applyGroupDialogInstances: instanceStore.applyGroupDialogInstances satisfies ExistenceOnly,
+    updateVRLastLocation: vrStore.updateVRLastLocation satisfies ExistenceOnly,
+    applyUserDialogLocation: userStore.applyUserDialogLocation satisfies ExistenceOnly,
     // user.d.ts
     applyUser: applyUser satisfies User.ApplyUser,
     applyCurrentUser: applyCurrentUser satisfies User.ApplyCurrentUser,
     applyPublicProfile: applyPublicProfile satisfies User.ApplyPublicProfile,
     logPendingFriendRequestImport: logPendingFriendRequestImport satisfies User.LogPendingFriendRequestImport,
+    findUserByDisplayName: findUserByDisplayName satisfies ExistenceOnly,
     // group.d.ts
     applyGroup: applyGroup satisfies Group.ApplyGroup,
     handleGroupList: handleGroupList satisfies ExistenceOnly,
@@ -109,3 +128,5 @@ friendStore.updateLocalFavoriteFriends satisfies (value: number) => string;
 discordPresenceSettingsStore.saveDiscordOption satisfies (value: number) => string;
 // @ts-expect-error sentinel: fails if the update loop store's types fall back to any
 updateLoopStore.setNextClearVRCXCacheCheck satisfies (value: number) => string;
+// @ts-expect-error sentinel: fails if the game store's types fall back to any
+gameStore.setLastSession satisfies (value: string) => string;

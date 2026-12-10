@@ -16,23 +16,32 @@
  *   so a clock change on the device cannot drop them.
  * - **Type classes** (`types.ts`): a device-only type is read, not passed on; `vrc-quit` ends the device's play.
  *   `notification` lines and `notification-log` events move `n` only: the desktop still writes them.
- * - **Sessions in the replay context.** Each line runs in the device's replay context (`replay-context.ts`), with the
- *   pipeline's frames held and the server's own game state left as it is, so nothing else the server runs meanwhile
- *   sees the device's state. The context follows the device's plays itself: a world change (a `location` line, or the
- *   travel line before it) ends the last instance as upstream's live path does, its "left" rows and its time stamped
- *   with the line's time; a play ends at a replayed `vrc-quit` line and at a new log file (stamped with the old file's
- *   last line), at the game reported stopped (stamped with the device's time) and at an `initial` event reporting it
- *   stopped (stamped with the last line). An end with no location clears the context without writing. A new log file
- *   among replayed lines also closes the device's session (`server/src/device/session.ts`).
+ * - **An open session is the server's game.** When the device's session opens (`server/src/device/session.ts`), the
+ *   server clears `lastLocation` without writing, ends nothing at the start's time, runs upstream's game-running flow
+ *   and sets the times it takes from its own clock to the device's; then it seeds the instance (`seed.ts`): from the
+ *   replay context, from the stored rows (`rebuild.ts`), or not at all. While the session is open its lines run in the
+ *   shared stores with upstream's live location, as upstream's live path does, and the API path writes no world joins
+ *   of its own. A close runs the reset and game-running flows stamped with the close's time, and records the session
+ *   length to that time.
+ * - **Sessions in the replay context.** With no session open, each line runs in the device's replay context
+ *   (`replay-context.ts`), with the pipeline's frames held and the server's own game state left as it is, so nothing
+ *   else the server runs meanwhile sees the device's state. The context follows the device's plays itself: a world
+ *   change (a `location` line, or the travel line before it) ends the last instance as upstream's live path does, its
+ *   "left" rows and its time stamped with the line's time; a play ends at a replayed `vrc-quit` line and at a new log
+ *   file (stamped with the old file's last line), at the game reported stopped (stamped with the device's time) and at
+ *   an `initial` event reporting it stopped (stamped with the last line). An end with no location clears the context
+ *   without writing. A new log file among replayed lines also closes the device's session.
  * - **A line that throws** (upstream code on content another player can influence) is stored as a dead letter of kind
- *   `threw`, logged, counted and acknowledged; the next line starts from the context as it was before it.
+ *   `threw`, logged, counted and acknowledged; the next line starts from the context, or the session's shared state, as
+ *   it was before it.
  * - **A full second.** A line past the 1,000 the cursor can count in one second is stored as a dead letter of kind
  *   `overflow`, unprocessed, and acknowledged. A replay brings it back, and it is set aside again.
  * - **A storage failure** is retried up to five times, from the context as it was before the line, waiting 1 s to 30 s;
  *   then it is stored as a dead letter of kind `storage` and acknowledged. Ingest stops, acknowledging nothing more,
  *   only when the dead letter cannot be stored either.
- * - **Dry run.** While the desktop is still the writer of game-log rows, lines run as a dry run (`dry-run.ts`): rows are
- *   computed and compared with the desktop's, and none is stored.
+ * - **Dry run.** While the desktop is still the writer of game-log rows, lines and session changes run as a dry run
+ *   (`dry-run.ts`): rows are computed and compared with the desktop's, none is stored, and the settings a session
+ *   change writes are refused, since the desktop writes them too.
  */
 import { createHash } from 'node:crypto';
 
@@ -41,18 +50,30 @@ import type { SQLiteContract } from '../db/database.ts';
 import { DryRunWriteRefused } from '../db/gateway.ts';
 import { runInScope, Scope, settled } from '../db/scopes.ts';
 import type { DeviceEntry } from '../device/registry.ts';
+import { rebuildContext, type PlayerResolver } from '../device/rebuild.ts';
+import type { DeviceRegistry } from '../device/registry.ts';
 import { decideSeed, newestDeviceLocationAt } from '../device/seed.ts';
-import type { Sessions } from '../device/session.ts';
+import type { SessionClose, SessionOpen, Sessions } from '../device/session.ts';
 import type { EventSink } from '../device/sink.ts';
 import { addDeadLetter, type DeadLetterKind, type ReplayContext } from '../device/store.ts';
 import { log } from '../log.ts';
 import { runAsServer } from '../rpc-caller.ts';
 import type { AddGameLogEntry, ParseRawGameLog } from '../upstream/game-log.d.ts';
+import type { RunUpdateIsGameRunningFlow, SetIsGameRunning, SetLastSession } from '../upstream/game.d.ts';
 import type { RunLastLocationResetFlow } from '../upstream/location.d.ts';
 import { currentIngestContext, runInIngestContext, type IngestContext } from './context.ts';
 import { dryRunComparator, type DryRunComparator } from './dry-run.ts';
-import { replayLocation, type ParsedLine } from './location-rule.ts';
-import { emptyReplayContext, runInReplayContext, toLastLocation, type LocationStoreLike } from './replay-context.ts';
+import { liveLocation, replayLocation, type ParsedLine } from './location-rule.ts';
+import {
+    clearLastLocation,
+    emptyReplayContext,
+    fromLastLocation,
+    inReplayTurn,
+    runInReplayContext,
+    saveLastLocation,
+    toLastLocation,
+    type LocationStoreLike
+} from './replay-context.ts';
 import { DEVICE_ONLY_TYPES } from './types.ts';
 
 /** The most lines one second of a device's cursor may count; a line past it is stored as a dead letter, unprocessed. */
@@ -61,15 +82,44 @@ export const MAX_CURSOR_SECOND_LINES = 1000;
 /** The waits before each retry of a line whose statements failed. */
 export const STORAGE_RETRY_DELAYS_MS: readonly number[] = [1_000, 2_000, 5_000, 15_000, 30_000];
 
+/** Upstream's game state, which a device's open session drives. */
+export type UpstreamGame = {
+    runUpdateIsGameRunningFlow: RunUpdateIsGameRunningFlow;
+    gameStore: {
+        readonly isGameRunning: boolean;
+        readonly isSteamVRRunning: boolean;
+        /** The flag alone, without the flow: a session restored at start-up */
+        setIsGameRunning: SetIsGameRunning;
+        setLastSession: SetLastSession;
+    };
+    /** Upstream's `userStore.currentUser`, whose session times the flow sets from the server's clock */
+    currentUser(): Record<string, any> | null | undefined;
+    /** Stores the last session's length and end, as upstream's game-stopped flow does */
+    storeLastSession(durationMs: number, offlineAt: number): Promise<void>;
+    /** What a rebuilt player list needs: who is a friend, user ids by name, lookups, and the stores told */
+    players: PlayerResolver & {
+        /** Looks up a player the server has not cached, within the lookup budget; not awaited */
+        lookUp(userId: string): void;
+        /** What upstream's loader does once the player list is in place */
+        loaded(): void;
+    };
+};
+
 /** What ingest calls of upstream's code, loaded once the server's stores exist. */
 export type UpstreamIngest = {
     parseRawGameLog: ParseRawGameLog;
     addGameLogEntry: AddGameLogEntry;
     runLastLocationResetFlow: RunLastLocationResetFlow;
     locationStore: LocationStoreLike;
+    game: UpstreamGame;
     /** Upstream's "game log disabled" setting, under which a line changes nothing */
     gameLogDisabled?: () => boolean;
 };
+
+/** How a piece of work runs: in an open session's shared state, or in the device's replay context. */
+type RunMode = { live: boolean; extra?: Partial<IngestContext> };
+
+type StateEvent = Extract<DeviceEventType, { kind: 'state' }>;
 
 export type DeviceIngestOptions = {
     sessions: Sessions;
@@ -87,6 +137,15 @@ export type DeviceIngestOptions = {
 
 export type DeviceIngest = EventSink & {
     keepAlive(device: DeviceEntry): Promise<void>;
+    /**
+     * At start-up, before the server signs in: a session stored open makes
+     * upstream's game running again, without the flow, so a world change the
+     * API reports meanwhile writes no row of its own. The session is detached
+     * until its device says hello. @returns The device whose session it is
+     */
+    restoreAtBoot(registry: DeviceRegistry): Promise<DeviceEntry | null>;
+    /** Rebuilds a restored session's instance from the stored rows, once the friends list has loaded. */
+    rebuildSession(device: DeviceEntry): Promise<void>;
     /** Why a device's events are refused, or null. */
     faultOf(deviceId: string): string | null;
     /** Lines stored as dead letters since the server started, by kind. */
@@ -129,6 +188,18 @@ export function hashLine(item: readonly string[]): string {
 
 function countOf(hashes: Record<string, number> | null): number {
     return Object.values(hashes ?? {}).reduce((sum, count) => sum + count, 0);
+}
+
+/** A state change's work, for the dead letter and the log if it fails: numbered as the device's last event. */
+function stateWork(device: DeviceEntry, at: string, gameRunning: boolean): StateEvent {
+    return {
+        kind: 'state',
+        n: device.lastN,
+        at,
+        initial: false,
+        gameRunning,
+        steamVRRunning: device.steamVRRunning
+    };
 }
 
 export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
@@ -272,8 +343,10 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
     };
 
     /**
-     * Runs work in the device's replay context, then waits for every
-     * statement it caused.
+     * Runs work, then waits for every statement it caused: in the device's
+     * replay context with the pipeline's frames held, or, for an open
+     * session, in the shared state, which is put back as it was if the work
+     * fails.
      *
      * @param file The log file the context is from afterwards
      * @returns The context it left, or how it failed
@@ -283,7 +356,8 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
         event: DeviceEventType,
         file: string | null,
         loaded: UpstreamIngest,
-        work: () => Promise<void>
+        work: () => Promise<void>,
+        mode: RunMode
     ): Promise<LineOutcome> => {
         const context: IngestContext = {
             deviceId: device.id,
@@ -291,17 +365,29 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             n: event.n,
             replay: event.kind === 'log' ? event.replay : false,
             dryRun,
-            item: event.kind === 'state' ? undefined : event.item
+            item: event.kind === 'state' ? undefined : event.item,
+            ...mode.extra
         };
         const scope = new Scope('interactive');
-        options.holdFrames?.();
+        const inContext = () => runAsServer(() => runInScope(scope, () => runInIngestContext(context, work)));
+        // The API path writes nothing while a session is open, so a session's line needs no hold.
+        if (!mode.live) {
+            options.holdFrames?.();
+        }
         try {
             let ran: { context: ReplayContext } | null = null;
             let threw: unknown = null;
+            let restore: (() => void) | null = null;
             try {
-                ran = await runInReplayContext(loaded.locationStore, device.replayContext, file, () =>
-                    runAsServer(() => runInScope(scope, () => runInIngestContext(context, work)))
-                );
+                if (mode.live) {
+                    ran = await inReplayTurn(async () => {
+                        restore = saveLastLocation(loaded.locationStore);
+                        await inContext();
+                        return { context: fromLastLocation(loaded.locationStore.lastLocation, file) };
+                    });
+                } else {
+                    ran = await runInReplayContext(loaded.locationStore, device.replayContext, file, inContext);
+                }
             } catch (err) {
                 threw = err ?? new Error('The line threw');
             } finally {
@@ -311,15 +397,20 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             const failed = await settled(scope);
             // A failed statement is a storage failure even when the flow, awaiting it, threw it on. A refused write of
             // a dry run is logged where it was refused; it is neither.
-            if (failed !== null && !(failed instanceof DryRunWriteRefused)) {
-                return { kind: 'storage', err: failed };
+            const outcome: LineOutcome =
+                failed !== null && !(failed instanceof DryRunWriteRefused)
+                    ? { kind: 'storage', err: failed }
+                    : threw !== null
+                      ? { kind: 'threw', err: threw }
+                      : { kind: 'stored', context: ran.context };
+            if (outcome.kind !== 'stored') {
+                restore?.();
             }
-            if (threw !== null) {
-                return { kind: 'threw', err: threw };
-            }
-            return { kind: 'stored', context: ran.context };
+            return outcome;
         } finally {
-            options.releaseFrames?.();
+            if (!mode.live) {
+                options.releaseFrames?.();
+            }
         }
     };
 
@@ -334,9 +425,10 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
         event: DeviceEventType,
         file: string | null,
         loaded: UpstreamIngest,
-        work: () => Promise<void>
+        work: () => Promise<void>,
+        mode: RunMode = { live: false }
     ): Promise<ReplayContext | null> => {
-        let outcome = await runInDevice(device, event, file, loaded, work);
+        let outcome = await runInDevice(device, event, file, loaded, work, mode);
         for (let retry = 0; outcome.kind === 'storage' && retry < retryDelays.length; retry++) {
             log.warn('A device line was not stored; trying again', {
                 deviceId: device.id,
@@ -346,7 +438,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             // oxlint-disable-next-line eslint/no-await-in-loop -- one line at a time, from the context before it
             await sleep(retryDelays[retry]);
             // oxlint-disable-next-line eslint/no-await-in-loop -- one line at a time, from the context before it
-            outcome = await runInDevice(device, event, file, loaded, work);
+            outcome = await runInDevice(device, event, file, loaded, work, mode);
         }
         if (outcome.kind === 'stored') {
             return outcome.context;
@@ -360,6 +452,10 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
         );
         return null;
     };
+
+    /** Whether a device's lines run as upstream's live path: its session is open and is the server's game. */
+    const isLive = (device: DeviceEntry, loaded: UpstreamIngest) =>
+        device.sessionOpen && loaded.game.gameStore.isGameRunning;
 
     const handleLog = async (
         device: DeviceEntry,
@@ -393,18 +489,21 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             return 'done';
         }
 
-        const previous = device.replayContext;
-        const previousFile = previous?.file ?? null;
+        const previousFile = device.replayContext?.file ?? null;
         const lineFile = file || previousFile;
         // A new log file is a new launch: the play of the last one is over, as of its last line.
         const newFile = Boolean(file) && previousFile !== null && file !== previousFile;
-        const endedAt = previous?.lastLineAt ?? dt;
+        const endedAt = device.replayContext?.lastLineAt ?? dt;
         if (newFile && event.replay && device.sessionOpen) {
-            await sessions.close(device, { why: 'a new log file', at: endedAt });
+            await sessions.close(device, { why: 'a new log file', at: endedAt, seen: 'unwatched' });
         }
+        const previous = device.replayContext;
+        const live = isLive(device, loaded);
         // A replayed quit ends its play; a live one is followed by the game's stop, which ends it at the exact time.
         const quits = type === 'vrc-quit' && event.replay;
         const runs = !DEVICE_ONLY_TYPES.has(type) && type !== 'notification';
+        // In a session, a live line from a new file goes on as upstream's live path does; the stop ends the play.
+        const endsFile = newFile && !live;
         const keep = (context: ReplayContext | null): ReplayContext => ({
             ...(context ?? emptyReplayContext(lineFile)),
             lastLineAt: dt,
@@ -416,8 +515,8 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
                       : (previous?.quitAt ?? null)
         });
 
-        if (!runs && !quits && !(newFile && previous?.location)) {
-            device.replayContext = keep(newFile ? emptyReplayContext(lineFile) : previous);
+        if (!runs && !quits && !(endsFile && previous?.location)) {
+            device.replayContext = keep(endsFile ? emptyReplayContext(lineFile) : previous);
             if (type === 'vrc-quit') {
                 comparator()?.closePlay(device.id);
             }
@@ -426,8 +525,8 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
         }
 
         const { parseRawGameLog, addGameLogEntry, locationStore } = loaded;
-        const context = await runWithRetries(device, event, lineFile, loaded, async () => {
-            if (newFile) {
+        const work = async () => {
+            if (endsFile) {
                 await endInstance(loaded, endedAt, 'past');
             }
             if (quits) {
@@ -438,6 +537,11 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
                 return;
             }
             const gameLog = parseRawGameLog(dt, type, args) as ParsedLine;
+            if (live) {
+                // Upstream's live path: its own world change ends the instance, at the line's time.
+                await addGameLogEntry(gameLog, liveLocation(locationStore.lastLocation));
+                return;
+            }
             // The location the context holds before the line, moved on by a `location` line as upstream's replay does.
             const location = replayLocation(locationStore.lastLocation?.location, gameLog);
             if (type === 'location' || type === 'location-destination') {
@@ -456,10 +560,11 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
                 );
             }
             await addGameLogEntry(gameLog, location);
-        });
+        };
+        const context = await runWithRetries(device, event, lineFile, loaded, work, { live });
         if (context !== null) {
             device.replayContext = keep(context);
-        } else if (newFile || quits) {
+        } else if (endsFile || quits) {
             // The line was set aside, but the play it ended is over all the same.
             device.replayContext = keep(emptyReplayContext(lineFile));
         }
@@ -497,27 +602,139 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
         device.replayContext = { ...(ended ?? cleared), lastLineAt: context.lastLineAt ?? null, quitAt: null };
     };
 
+    /** Installs the instance rebuilt from the stored rows as `lastLocation`, and does what upstream's loader does. */
+    const installRebuilt = async (device: DeviceEntry, loaded: UpstreamIngest, file: string | null) => {
+        const { players } = loaded.game;
+        const rebuilt = await rebuildContext(options.sql(), device.cursorSecond, players, file);
+        if (rebuilt === null) {
+            return;
+        }
+        loaded.locationStore.setLastLocation(toLastLocation(rebuilt));
+        for (const player of rebuilt.players as { userId?: string }[]) {
+            if (player.userId) {
+                players.lookUp(player.userId);
+            }
+        }
+        players.loaded();
+    };
+
     /**
-     * A session opened: decides which instance it starts in and logs it. The
-     * context is kept when the decision is to start from it, or from the
-     * stored rows, and cleared without writing otherwise.
+     * A session opened: the server's game is running from the start's time,
+     * in the instance the seed decision chooses. Upstream's game-running flow
+     * takes the time from the server's clock; the session's start is set to
+     * the device's after it.
      */
-    const seedSession = async (device: DeviceEntry, open: { initial: boolean; at: string }) => {
+    const openGame = async (device: DeviceEntry, open: SessionOpen) => {
         const context = device.replayContext;
         // The desktop's own game-running flow ends whatever instance its store held, at its clock.
         comparator()?.noteSessionOpen(device.id, context);
-        const decision = await decideSeed({ context, ...open }, () =>
-            runAsServer(() => newestDeviceLocationAt(options.sql()))
+        const decision = await decideSeed({ context, initial: open.initial, at: open.at }, () =>
+            runAsServer(() => newestDeviceLocationAt(options.sql(), device.cursorSecond))
         );
         device.seed = decision;
         log.info('Device session seeded', { deviceId: device.id, ...decision });
-        if (decision.rule === 'nothing' && context !== null) {
-            device.replayContext = {
-                ...emptyReplayContext(context.file ?? null),
-                lastLineAt: context.lastLineAt ?? null
-            };
+        const file = context?.file ?? null;
+        const lastLineAt = context?.lastLineAt ?? null;
+        const loaded = await loadUpstream();
+        if (loaded.gameLogDisabled?.()) {
+            // Upstream's game-running flow changes nothing with the game log disabled: the lines stay a replay.
+            if (decision.rule === 'nothing' && context !== null) {
+                device.replayContext = { ...emptyReplayContext(file), lastLineAt };
+            }
+            return;
         }
+        const { game, locationStore } = loaded;
+        const started = await runWithRetries(
+            device,
+            stateWork(device, open.at, true),
+            file,
+            loaded,
+            async () => {
+                // An earlier play's instance must not be ended by this one: cleared, not reset.
+                clearLastLocation(locationStore);
+                await loaded.runLastLocationResetFlow(open.at);
+                await game.runUpdateIsGameRunningFlow(true, open.steamVRRunning);
+                const at = Date.parse(open.at);
+                const user = game.currentUser();
+                if (user && Number.isFinite(at)) {
+                    user.$online_for = at;
+                    user.$previousAvatarSwapTime = at;
+                }
+                if (decision.rule === 'context') {
+                    locationStore.setLastLocation(toLastLocation(context));
+                } else if (decision.rule === 'database') {
+                    await installRebuilt(device, loaded, file);
+                }
+            },
+            { live: true }
+        );
+        device.replayContext = { ...(started ?? emptyReplayContext(file)), lastLineAt, quitAt: null };
     };
+
+    /**
+     * A session closed: the instance ends and the game stops at the close's
+     * time, and the session's length is measured to it rather than to the
+     * server's clock. A close the server stamped records its "left" rows.
+     */
+    const closeGame = async (device: DeviceEntry, close: SessionClose) => {
+        const loaded = await loadUpstream();
+        const { game } = loaded;
+        // With the game log disabled upstream's flow changes nothing; a session opened then never ran the game.
+        if (!game.gameStore.isGameRunning || loaded.gameLogDisabled?.()) {
+            return;
+        }
+        const context = device.replayContext;
+        const file = context?.file ?? null;
+        const at = Date.parse(close.at);
+        const seen = close.seen ?? 'unwatched';
+        // Read before the flow, which clears it.
+        const startedAt = game.currentUser()?.$online_for;
+        await runWithRetries(
+            device,
+            stateWork(device, close.at, false),
+            file,
+            loaded,
+            async () => {
+                await loaded.runLastLocationResetFlow(close.at);
+                // Its own reset finds the instance ended already, and writes nothing.
+                await game.runUpdateIsGameRunningFlow(false, device.steamVRRunning);
+                if (!Number.isFinite(at)) {
+                    return;
+                }
+                if (typeof startedAt === 'number' && startedAt > 0) {
+                    game.gameStore.setLastSession(at - startedAt, at);
+                    await game.storeLastSession(at - startedAt, at);
+                }
+                const user = game.currentUser();
+                if (user) {
+                    user.$offline_for = at;
+                }
+            },
+            { live: true, extra: { sessionEnd: seen === 'device' ? 'stop' : 'past', serverClose: seen === 'server' } }
+        );
+        device.replayContext = { ...emptyReplayContext(file), lastLineAt: context?.lastLineAt ?? null };
+        comparator()?.closePlay(device.id);
+    };
+
+    sessions.useGame({
+        opened: openGame,
+        closed: closeGame,
+        async attached(device, event) {
+            const loaded = await loadUpstream();
+            const { game } = loaded;
+            if (!isLive(device, loaded) || game.gameStore.isSteamVRRunning === event.steamVRRunning) {
+                return;
+            }
+            await runWithRetries(
+                device,
+                event,
+                device.replayContext?.file ?? null,
+                loaded,
+                () => game.runUpdateIsGameRunningFlow(true, event.steamVRRunning),
+                { live: true }
+            );
+        }
+    });
 
     return {
         deadLetters,
@@ -527,12 +744,60 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
         },
 
         async keepAlive(device) {
-            if (await sessions.onKeepAlive(device)) {
-                await seedSession(device, { initial: true, at: new Date(now()).toJSON() });
+            await sessions.onKeepAlive(device);
+        },
+
+        async restoreAtBoot(registry) {
+            await registry.load();
+            const holder = sessions.seat.holder();
+            if (holder === null) {
+                return null;
             }
+            // Detached until the device says hello.
+            holder.lastContact = null;
+            const loaded = await loadUpstream();
+            if (!loaded.gameLogDisabled?.()) {
+                loaded.game.gameStore.setIsGameRunning(true);
+            }
+            log.info('Device session restored at start-up', { deviceId: holder.id, name: holder.name });
+            return holder;
+        },
+
+        async rebuildSession(device) {
+            const loaded = await loadUpstream();
+            if (!isLive(device, loaded)) {
+                return;
+            }
+            const file = device.replayContext?.file ?? null;
+            const rebuilt = await runWithRetries(
+                device,
+                stateWork(device, new Date(now()).toJSON(), true),
+                file,
+                loaded,
+                async () => {
+                    clearLastLocation(loaded.locationStore);
+                    await installRebuilt(device, loaded, file);
+                },
+                { live: true }
+            );
+            if (rebuilt !== null) {
+                device.replayContext = { ...device.replayContext, ...rebuilt };
+            }
+            log.info('Device session instance rebuilt', {
+                deviceId: device.id,
+                location: loaded.locationStore.lastLocation?.location ?? '',
+                players: loaded.locationStore.lastLocation?.playerList?.size ?? 0
+            });
         },
 
         async handle(device, event) {
+            if (event.kind !== 'state') {
+                // A session opened by another device while this one's batch was under way: the rest waits for it.
+                const holder = sessions.seat.holder();
+                if (holder !== null && holder.id !== device.id) {
+                    return 'wait';
+                }
+            }
             if (event.kind === 'log') {
                 return handleLog(device, event);
             }
@@ -544,10 +809,8 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             if (outcome.result === 'wait') {
                 return 'wait';
             }
-            if (outcome.opened) {
-                await seedSession(device, event);
-            }
             if (!event.gameRunning) {
+                // A play in the replay context, with no session open, ends here; a session's ended as it closed.
                 await endPlayOnStop(device, event);
                 comparator()?.closePlay(device.id);
             }

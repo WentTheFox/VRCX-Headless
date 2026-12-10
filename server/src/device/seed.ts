@@ -15,11 +15,13 @@
  * 3. **Otherwise nothing**: the session starts with no instance, as upstream's does on a game start, and the first world
  *    the log shows sets it.
  *
- * The decision is logged and kept for health. While device lines are
- * processed in the device's replay context whatever the session, the context
- * is kept for the first two and cleared, without writing, for the third.
+ * The decision is logged and kept for health, and device ingest applies it
+ * as the session opens: the context's instance and players are copied into
+ * upstream's `lastLocation`, or the instance is rebuilt from the stored rows,
+ * or `lastLocation` stays empty and the context is cleared without writing.
  */
 import type { SQLiteContract } from '../db/database.ts';
+import { BEFORE_CURSOR_END } from './rebuild.ts';
 import type { ReplayContext } from './store.ts';
 
 export type SeedRule = 'context' | 'database' | 'nothing';
@@ -29,14 +31,20 @@ export type SeedDecision = { rule: SeedRule; reason: string };
 /**
  * The `created_at` of the newest `gamelog_location` row a device's log wrote:
  * highest id first, as upstream reads its newest rows, skipping the world
- * joins the API path stamped with the server's clock.
+ * joins the API path stamped with the server's clock. Only rows of lines the
+ * server has processed count, as for the rebuild (`rebuild.ts`).
+ *
+ * @param cursor The device's cursor second; null when none of its lines is processed
  */
-export async function newestDeviceLocationAt(sql: SQLiteContract): Promise<string | null> {
+export async function newestDeviceLocationAt(sql: SQLiteContract, cursor: string | null): Promise<string | null> {
+    if (cursor === null) {
+        return null;
+    }
     const rows = await sql.Execute(
         'SELECT created_at FROM gamelog_location WHERE NOT EXISTS (SELECT 1 FROM device_api_location AS api ' +
             'WHERE api.kind = @kind AND api.id = gamelog_location.id AND api.created_at = gamelog_location.created_at) ' +
-            'ORDER BY id DESC LIMIT 1',
-        { '@kind': 'apiLocation' }
+            `AND ${BEFORE_CURSOR_END} ORDER BY id DESC LIMIT 1`,
+        { '@kind': 'apiLocation', '@cursor': cursor }
     );
     return rows.length > 0 && typeof rows[0][0] === 'string' ? rows[0][0] : null;
 }

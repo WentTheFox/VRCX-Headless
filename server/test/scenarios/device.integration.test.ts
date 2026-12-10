@@ -1,7 +1,8 @@
 /**
  * Device ingest: the desktop sends its game log to the server over the
  * device channel, and the server writes the game-log rows. First as a dry run
- * beside the desktop's own writes (S25, S26, S33), then as the one writer
+ * beside the desktop's own writes (S25, S26, S33), with the device's session
+ * driving the server's game state (S9, S10, S32), then as the one writer
  * (the rest): across server restarts, outages, crashes and resends, every
  * line has its row once.
  *
@@ -151,6 +152,12 @@ function leftRows(server: ServerUnderTest, displayName: string): any[] {
     }
 }
 
+/** The device's entry in `/api/health`. */
+async function deviceHealth(client: { health: () => Promise<any> }, deviceId: string): Promise<any> {
+    const health = await client.health();
+    return health.devices.find((entry: { id: string }) => entry.id === deviceId);
+}
+
 async function startedDevice(server: ServerUnderTest, lines: DeviceLine[] = [], options = {}): Promise<ScriptedDevice> {
     const device = createScriptedDevice({ server, lines, ...options });
     await device.start();
@@ -204,39 +211,50 @@ scenario('S8', 'The device reports game stop after a 30-second outage', async ()
 });
 
 scenario('S9', 'A user-location frame arrives while a device session is open', async () => {
-    const { server, fake } = await world.get();
+    // A server of its own: on the shared one another scenario's device can hold the game seat.
+    const server = await world.own();
+    const { fake } = await world.get();
+    const client = await world.client(server);
     const lines = movedTo(fixtureLines(SHORT_SESSION)).filter((line) => line[2] !== 'vrc-quit');
     const location = lines.find((line) => line[2] === 'location')[3];
-    await startedDevice(server, lines, RUNNING);
-    const rows = () => countRows(server, `SELECT 1 FROM gamelog_location WHERE location = '${location}'`);
-    untilIngestStores();
-    await waitFor(() => rows() === 1, 30_000);
+    const device = await startedDevice(server, lines, RUNNING);
+    // The device's initial event opened the session, in the instance its replay holds.
+    expect(await deviceHealth(client, device.deviceId)).toMatchObject({
+        session: 'running',
+        seed: { rule: 'context' }
+    });
+    const rows = (at: string) => countRows(server, `SELECT 1 FROM gamelog_location WHERE location = '${at}'`);
+    const elsewhere = 'wrld_00000000-0000-4000-8000-0000000000b9:20009';
 
+    // The server's game is running, so the API path writes no world join of its own, for this instance or another.
     fake.pushFrame({ type: 'user-location', content: { userId: fake.account.id, location, travelingToLocation: '' } });
+    fake.pushFrame({ type: 'user-location', content: { userId: fake.account.id, location: elsewhere } });
     await settle(2_000);
-    expect(rows()).toBe(1);
+    expect(rows(location)).toBe(0);
+    expect(rows(elsewhere)).toBe(0);
 });
 
 scenario('S10', 'The device vanishes mid-session; later the fake shows the account offline', async () => {
     const server = await world.own();
     const { fake } = await world.get();
+    const client = await world.client(server);
     const lines = movedTo(fixtureLines(SHORT_SESSION)).filter((line) => line[2] !== 'vrc-quit');
     const location = lines.find((line) => line[2] === 'location')[3];
-    await startedDevice(server, lines, RUNNING);
-    const rows = () => countRows(server, `SELECT 1 FROM gamelog_location WHERE location = '${location}'`);
-    untilIngestStores();
-    await waitFor(() => rows() === 1, 30_000);
+    const device = await startedDevice(server, lines, RUNNING);
+    const rows = (at: string) => countRows(server, `SELECT 1 FROM gamelog_location WHERE location = '${at}'`);
     // While the session is open, a user-location frame writes no row of its own.
     fake.pushFrame({ type: 'user-location', content: { userId: fake.account.id, location, travelingToLocation: '' } });
     await settle(2_000);
-    expect(rows()).toBe(1);
+    expect(rows(location)).toBe(0);
 
     // The device is gone; VRChat shows the account offline for longer than close rule 1 needs.
     fake.pushFrame({ type: 'user-location', content: { userId: fake.account.id, location: 'offline' } });
     await settle(CLOSE_RULE_1_MS + 5_000);
+    await waitFor(async () => (await deviceHealth(client, device.deviceId)).session === 'idle', 45_000);
+    // The game is no longer running on the server: the API path writes world joins again.
     const later = 'wrld_00000000-0000-4000-8000-0000000000b1:20001';
     fake.pushFrame({ type: 'user-location', content: { userId: fake.account.id, location: later } });
-    await waitFor(() => countRows(server, `SELECT 1 FROM gamelog_location WHERE location = '${later}'`) === 1, 30_000);
+    await waitFor(() => rows(later) === 1, 30_000);
 });
 
 scenario('S17', 'The device reports a crash-relaunch event', async () => {
@@ -505,23 +523,26 @@ scenario(
     async () => {
         const server = await world.own();
         const { fake } = await world.get();
+        const client = await world.client(server);
         const lines = movedTo(fixtureLines(SHORT_SESSION)).filter(
             (line) => line[2] !== 'vrc-quit' && line[2] !== 'player-left'
         );
         const device = await startedDevice(server, lines, { state: { gameRunning: true, steamVRRunning: false } });
 
-        untilIngestStores();
         fake.pushFrame({ type: 'user-location', content: { userId: fake.account.id, location: 'offline' } });
         await settle(CLOSE_RULE_1_MS + 5_000);
+        await waitFor(async () => (await deviceHealth(client, device.deviceId)).session === 'idle', 45_000);
         const apiRowsBefore = countRows(server, `SELECT 1 FROM gamelog_location`);
 
         // The device returns: a new hello and its initial state reopen the session, and live lines are the session's.
         const again = device.restart();
         await again.start();
         const left = movedTo(fixtureLines(SHORT_SESSION)).filter((line) => line[2] === 'player-left');
-        again.queueLines(left.map((line) => [line[0], format(Date.now()), ...line.slice(2)]));
-        await again.flush();
-        await waitFor(() => leftRows(server, left[0][3]).length === 1, 30_000);
+        again.queueLines(left.map((line) => line.with(1, format(Date.now()))));
+        const replies = await again.flush();
+        expect(replies.at(-1)).toMatchObject({ acked: again.lastN });
+        expect(await deviceHealth(client, again.deviceId)).toMatchObject({ session: 'running', holdsSeat: true });
+        // While it was closed, and since it reopened, no world join of the API path's own.
         expect(countRows(server, `SELECT 1 FROM gamelog_location`)).toBe(apiRowsBefore);
     }
 );

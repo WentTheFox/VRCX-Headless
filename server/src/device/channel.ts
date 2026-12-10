@@ -82,11 +82,34 @@ export function createDeviceChannel(sql: () => SQLiteContract, options: DeviceCh
     const sessions = new Sessions(seat, { now });
     const sink = options.sink?.(sessions) ?? createStateSink(sessions);
     const queue = new StreamQueue();
+    let holds = 0;
 
     return {
         registry,
         seat,
         sessions,
+
+        /**
+         * Refuses device requests until `until` settles: after a restart, the
+         * instance of a session left open is rebuilt before any line is processed.
+         */
+        holdUntil(until: Promise<unknown>) {
+            holds++;
+            const release = () => {
+                holds--;
+            };
+            until.then(release, release);
+        },
+
+        /** Runs `fn` in a device's turn, after any request of its in progress. */
+        inTurn<T>(deviceId: string, fn: () => Promise<T>): Promise<T> {
+            return queue.run(deviceId, fn);
+        },
+
+        /** Whether device requests are refused for now, to be asked again shortly. */
+        held(): boolean {
+            return holds > 0;
+        },
 
         /**
          * Closes a device's session in the device's turn, so it never lands in
@@ -136,8 +159,8 @@ export function createDeviceChannel(sql: () => SQLiteContract, options: DeviceCh
         releaseSeat(deviceId: string): Promise<ReleaseSeatReplyType> {
             return queue.run(deviceId, async () => {
                 await registry.load();
-                const released = await seat.release(deviceId);
                 const device = registry.get(deviceId);
+                const released = await sessions.release(device);
                 if (released && device !== undefined) {
                     // As for a close rule: the keep-alive backstop must not take the seat straight back.
                     device.runningAtHello = false;
@@ -150,7 +173,7 @@ export function createDeviceChannel(sql: () => SQLiteContract, options: DeviceCh
         forget(deviceId: string): Promise<ForgetDeviceReplyType> {
             return queue.run(deviceId, async () => {
                 await registry.load();
-                await seat.release(deviceId);
+                await sessions.release(registry.get(deviceId), 'device forgotten');
                 seat.forget(deviceId);
                 return { forgotten: await registry.forget(deviceId) };
             });

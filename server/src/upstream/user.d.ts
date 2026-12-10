@@ -26,3 +26,16 @@ export type ApplyPublicProfile = (
  * @upstream coordinators/friendRelationshipCoordinator.js logPendingFriendRequestImport
  */
 export type LogPendingFriendRequestImport = (userId: string, displayName: string, createdAt?: string) => void;
+
+/**
+ * Finds a cached user by display name: a rebuilt player's id when its stored
+ * row has none, as upstream's player-list loader does.
+ *
+ * @upstream shared/utils/user.js findUserByDisplayName
+ * @contract existence-only
+ */
+export type FindUserByDisplayName = (
+    cachedUsers: Map<string, any>,
+    displayName: string,
+    cachedUserIdsByDisplayName?: Map<string, Set<string>>
+) => { id?: string } | undefined;

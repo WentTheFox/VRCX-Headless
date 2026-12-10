@@ -130,7 +130,7 @@ export class CloseRules {
         const lasted = (since: number | null) => since !== null && now - since >= this.#closeAfterMs;
         if (this.#options.sessions.stateOf(holder) === 'detached') {
             if (this.#offlineSince !== null) {
-                return { why: 'VRChat shows the account offline', at: serverTime };
+                return { why: 'VRChat shows the account offline', at: serverTime, seen: 'server' };
             }
             // Only a device in touch now: one that reported its game running and then went quiet proves nothing.
             const other = this.#options.registry
@@ -143,15 +143,19 @@ export class CloseRules {
                         now - device.lastContact < DETACH_AFTER_MS
                 );
             if (other !== undefined) {
-                return { why: `the game is running on ${other.name ?? other.id}`, at: other.stateAt ?? serverTime };
+                return {
+                    why: `the game is running on ${other.name ?? other.id}`,
+                    at: other.stateAt ?? serverTime,
+                    seen: other.stateAt === null ? 'server' : 'unwatched'
+                };
             }
             if (lasted(this.#elsewhereSince)) {
-                return { why: 'VRChat shows the account on another platform', at: serverTime };
+                return { why: 'VRChat shows the account on another platform', at: serverTime, seen: 'server' };
             }
             return null;
         }
         if (holder.gameRunning && lasted(this.#offlineSince)) {
-            return { why: 'VRChat does not see the game the device reports', at: serverTime };
+            return { why: 'VRChat does not see the game the device reports', at: serverTime, seen: 'server' };
         }
         return null;
     }

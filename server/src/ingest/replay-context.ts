@@ -1,7 +1,8 @@
 /**
  * A device's replay context: the location, its log file and the player list
  * its lines leave, kept apart from the shared `locationStore.lastLocation`
- * while the server does not yet hold sessions itself.
+ * while the device has no session open. An open session's lines run in the
+ * shared value itself, as upstream's live path does.
  *
  * The API path keeps writing the shared value while no session is open (a
  * `user-location` frame runs `runSetCurrentUserLocationFlow`, which sets
@@ -67,7 +68,39 @@ export function emptyReplayContext(file: string | null = null): ReplayContext {
     return { location: '', name: '', date: null, file, players: [], friends: [] };
 }
 
+/** Clears `lastLocation` without writing: the empty location and player list, set directly. */
+export function clearLastLocation(locationStore: LocationStoreLike): void {
+    locationStore.setLastLocation(toLastLocation(emptyReplayContext()));
+}
+
+/**
+ * Saves the shared `lastLocation` and travel destination, for a line run in
+ * an open session: the returned function puts back a fresh copy, so a line
+ * that fails is tried again, or skipped, from the state before it.
+ */
+export function saveLastLocation(locationStore: LocationStoreLike): () => void {
+    const saved = fromLastLocation(locationStore.lastLocation, null);
+    const date = locationStore.lastLocation?.date ?? null;
+    const destination = locationStore.lastLocationDestination;
+    const destinationTime = locationStore.lastLocationDestinationTime;
+    return () => {
+        locationStore.setLastLocation({ ...toLastLocation(saved), date });
+        locationStore.setLastLocationDestination?.(destination);
+        locationStore.setLastLocationDestinationTime?.(destinationTime);
+    };
+}
+
 let turn: Promise<unknown> = Promise.resolve();
+
+/**
+ * Runs `fn` in the turn every device's lines take, so a line of an open
+ * session never runs while another installs its replay context.
+ */
+export function inReplayTurn<T>(fn: () => Promise<T>): Promise<T> {
+    const result = turn.then(fn, fn);
+    turn = result.catch(() => undefined);
+    return result;
+}
 
 /**
  * Runs `fn` with `context` installed as the shared `lastLocation`, one call at
@@ -99,7 +132,5 @@ export function runInReplayContext<T>(
             locationStore.setLastLocationDestinationTime?.(destinationTime);
         }
     };
-    const result = turn.then(run, run);
-    turn = result.catch(() => undefined);
-    return result;
+    return inReplayTurn(run);
 }

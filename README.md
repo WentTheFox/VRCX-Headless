@@ -47,6 +47,7 @@ Everything here is on top of upstream VRCX, which keeps working as before. This 
 - **Seen-avatars index** (`seen_avatars`), shown on a user's Avatars tab ahead of the external avatar database.
 - **avtrDB lookups** done server-side with a compliant User-Agent (`AVTRDB_CONTACT`), with readable errors when the provider blocks a request.
 - **Game log as a second notification source**, so notifications still arrive when the VRChat pipeline is down.
+- **Auto Change Status works with the headless server**: the desktop reports when the game runs, so the server follows your current instance and can change your status as it empties and fills.
 - **Automatic VRChat settings backup**, taken by the desktop that has VRChat's settings, stored on the server and shared.
 - **Automatic database safety backups**: before `serve` opens `VRCX.sqlite3` and runs migrations, it writes a gzip-compressed copy to `backups/` next to the database and keeps the newest few (`VRCX_DB_BACKUPS`, default 5, `0` disables). The HTTP listener comes up first and holds requests until the database is ready, so a restart does not refuse connections during the copy.
 - **Fork update checker**: Settings shows the upstream VRCX version the fork is based on, and the server operator can set the repository to update from (`VRCX_UPDATE_REPO`).

@@ -8,7 +8,12 @@ import { randomUUID } from 'node:crypto';
 
 import type { DeviceEventType } from '../../../shared/protocol/device.ts';
 import { createDeviceChannel } from '../../src/device/channel.ts';
-import { createDeviceIngest, type DeviceIngest, type DeviceIngestOptions } from '../../src/ingest/device-ingest.ts';
+import {
+    createDeviceIngest,
+    type DeviceIngest,
+    type DeviceIngestOptions,
+    type UpstreamGame
+} from '../../src/ingest/device-ingest.ts';
 import type { LocationStoreLike } from '../../src/ingest/replay-context.ts';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -29,12 +34,98 @@ export function fakeLocationStore(): LocationStoreLike {
     };
 }
 
+/** The fake game's own record of what the flows were asked, and what a rebuild looked up. */
+export type FakeGame = UpstreamGame & {
+    gameStore: UpstreamGame['gameStore'] & { lastSession: { durationMs: number; offlineAt: number } | null };
+    user: Record<string, any>;
+    flowCalls: { running: boolean; steamVR: boolean }[];
+    friends: Set<string>;
+    names: Map<string, string>;
+    lookedUp: string[];
+    loadedCount: number;
+};
+
+/**
+ * A stand-in for upstream's game state: the game store, the current user's
+ * session times, and `runUpdateIsGameRunningFlow` as upstream runs it. On a
+ * change it sets the flag, marks the user's session started or stopped at the
+ * server's clock (and on a stop stores the session's length to that clock),
+ * then runs the reset flow with no time.
+ */
+export function fakeGame(
+    configRepository: { setString(key: string, value: string): Promise<void> },
+    runLastLocationResetFlow: (dt?: string) => Promise<void>,
+    { running = false }: { running?: boolean } = {}
+): FakeGame {
+    const gameStore = {
+        isGameRunning: running,
+        isSteamVRRunning: false,
+        lastSession: null as { durationMs: number; offlineAt: number } | null,
+        setIsGameRunning(value: boolean) {
+            this.isGameRunning = value;
+        },
+        setLastSession(durationMs: number, offlineAt: number) {
+            this.lastSession = { durationMs, offlineAt };
+        }
+    };
+    const user: Record<string, any> = { id: 'usr_self' };
+    const game: FakeGame = {
+        gameStore,
+        user,
+        flowCalls: [],
+        friends: new Set(),
+        names: new Map(),
+        lookedUp: [],
+        loadedCount: 0,
+        currentUser: () => user,
+        async storeLastSession(durationMs, offlineAt) {
+            await configRepository.setString('VRCX_lastGameSessionMs', String(durationMs));
+            await configRepository.setString('VRCX_lastGameOfflineAt', String(offlineAt));
+        },
+        async runUpdateIsGameRunningFlow(isGameRunning, isSteamVRRunning) {
+            game.flowCalls.push({ running: isGameRunning, steamVR: isSteamVRRunning });
+            if (isGameRunning !== gameStore.isGameRunning) {
+                gameStore.isGameRunning = isGameRunning;
+                const now = Date.now();
+                if (isGameRunning) {
+                    user.$online_for = now;
+                    user.$offline_for = null;
+                    user.$previousAvatarSwapTime = now;
+                } else {
+                    if (user.$online_for > 0) {
+                        gameStore.setLastSession(now - user.$online_for, now);
+                        await configRepository.setString('VRCX_lastGameSessionMs', String(now - user.$online_for));
+                        await configRepository.setString('VRCX_lastGameOfflineAt', String(now));
+                    }
+                    user.$online_for = 0;
+                    user.$offline_for = now;
+                    user.$previousAvatarSwapTime = null;
+                }
+                await runLastLocationResetFlow();
+            }
+            gameStore.isSteamVRRunning = isSteamVRRunning;
+        },
+        players: {
+            isFriend: (userId) => game.friends.has(userId),
+            userIdByName: (displayName) => game.names.get(displayName) ?? '',
+            lookUp: (userId) => {
+                game.lookedUp.push(userId);
+            },
+            loaded: () => {
+                game.loadedCount++;
+            }
+        }
+    };
+    return game;
+}
+
 /**
  * A stand-in for `addGameLogEntry` and `runLastLocationResetFlow`: the rows
  * upstream writes for the types the tests send, and the player list it keeps.
  * The reset flow ends the instance in `lastLocation`: a "left" row for each
- * player still there, and the location's time. `running` plays the desktop
- * with its game running, whose world change runs the reset flow itself.
+ * player still there, and the location's time. With the game running (an
+ * open session, or `running` for the desktop's own), a world change runs the
+ * reset flow itself, as upstream's live path does.
  */
 export function fakeGameLog(
     { database, configRepository, sql }: { database: Record<string, any>; configRepository: any; sql: any },
@@ -72,6 +163,7 @@ export function fakeGameLog(
             friendList: new Map()
         });
     }
+    const game = fakeGame(configRepository, runLastLocationResetFlow, { running });
     async function addGameLogEntry(gameLog: any, location: string) {
         if (settings.gameLogDisabled) {
             return;
@@ -81,7 +173,7 @@ export function fakeGameLog(
         calls.push({ type: gameLog.type, location, players: [...players.keys()] });
         switch (gameLog.type) {
             case 'location':
-                if (running) {
+                if (game.gameStore.isGameRunning) {
                     await runLastLocationResetFlow(gameLog.dt);
                     locationStore.setLastLocation({
                         date: Date.parse(gameLog.dt),
@@ -168,7 +260,7 @@ export function fakeGameLog(
         });
         return gameLog;
     }
-    return { addGameLogEntry, runLastLocationResetFlow, parseRawGameLog, settings };
+    return { addGameLogEntry, runLastLocationResetFlow, parseRawGameLog, settings, game };
 }
 
 /** A scratch database behind the writer worker, as `serve` opens it: each statement is tracked by its call's scope. */
@@ -196,12 +288,13 @@ export async function ingestWorld(options: Partial<DeviceIngestOptions> = {}) {
     const calls: Calls = [];
     const fake = fakeGameLog(db.handle, locationStore, calls);
     let ingest: DeviceIngest;
+    const upstream = () => ({ ...fake, locationStore, gameLogDisabled: () => fake.settings.gameLogDisabled });
     const channel = createDeviceChannel(() => db.handle.sql, {
         sink: (sessions) => {
             ingest = createDeviceIngest({
                 sessions,
                 sql: () => db.handle.sql,
-                upstream: () => ({ ...fake, locationStore, gameLogDisabled: () => fake.settings.gameLogDisabled }),
+                upstream,
                 dryRun: false,
                 retryDelaysMs: [0, 0, 0, 0, 0],
                 ...options
@@ -219,6 +312,9 @@ export async function ingestWorld(options: Partial<DeviceIngestOptions> = {}) {
         locationStore,
         calls,
         settings: fake.settings,
+        game: fake.game,
+        /** Upstream as this world's ingest sees it, for another channel over the same database */
+        upstream,
         get ingest() {
             return ingest;
         },

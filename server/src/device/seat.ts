@@ -5,8 +5,8 @@
  * they stay in that device's outbox and it asks again. Once no session is
  * open, waiting devices are served in the order they first asked.
  *
- * A session here is the registry's flag only: it decides who is served, and
- * sets none of upstream's game state.
+ * The seat is the registry's flag only: it decides who is served. What an
+ * open or closed session does to upstream's game state is `session.ts`'s.
  */
 import { log } from '../log.ts';
 import type { DeviceEntry, DeviceRegistry } from './registry.ts';

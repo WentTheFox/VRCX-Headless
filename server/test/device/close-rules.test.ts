@@ -54,7 +54,7 @@ describe('close rules', () => {
         expect(await rules.check()).toEqual([
             {
                 deviceId: device.deviceId,
-                close: { why: 'VRChat shows the account offline', at: new Date(now).toJSON() }
+                close: { why: 'VRChat shows the account offline', at: new Date(now).toJSON(), seen: 'server' }
             }
         ]);
         expect(holder()).toBeNull();
@@ -71,7 +71,7 @@ describe('close rules', () => {
         const [closed] = await rules.check();
         expect(closed).toEqual({
             deviceId: device.deviceId,
-            close: { why: 'the game is running on Laptop', at: '2026-12-10T12:00:30.000Z' }
+            close: { why: 'the game is running on Laptop', at: '2026-12-10T12:00:30.000Z', seen: 'unwatched' }
         });
     });
 

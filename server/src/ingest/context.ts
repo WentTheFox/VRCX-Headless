@@ -29,6 +29,12 @@ export type IngestContext = {
      * game reported stopped, which the desktop ends at its own clock a moment apart.
      */
     sessionEnd?: 'past' | 'stop';
+    /**
+     * The server closed the device's session at its own time (a close rule,
+     * or the seat released): the "left" rows written are recorded as the
+     * server's, so an unseen device's cursor skips them.
+     */
+    serverClose?: boolean;
 };
 
 const storage = new AsyncLocalStorage<IngestContext>();

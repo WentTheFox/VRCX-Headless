@@ -25,8 +25,17 @@ import {
 } from '../src/rpc-access.ts';
 import { PASSWORD_PLACEHOLDER } from '../src/saved-credentials.ts';
 
-/** Keys the server writes that clients may also read and write. */
-const SHARED_SERVER_WRITTEN_KEYS = ['lastUserLoggedIn', 'VRCX_databaseVersion'];
+/**
+ * Keys the server writes that clients may also read and write. The last game
+ * session's length and end are upstream's game state, which a desktop's
+ * session sets on the server, measured to the device's time.
+ */
+const SHARED_SERVER_WRITTEN_KEYS = [
+    'lastUserLoggedIn',
+    'VRCX_databaseVersion',
+    'VRCX_lastGameSessionMs',
+    'VRCX_lastGameOfflineAt'
+];
 
 const ENDPOINT = { endpointDomain: 'https://api.vrchat.cloud/api/1' };
 

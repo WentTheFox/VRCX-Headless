@@ -15,6 +15,7 @@ import { installDryRunCapture } from '../ingest/dry-run.ts';
 import { ensureDeviceTables } from '../device/tables.ts';
 import { loadDiscordIds } from '../discord-ids.ts';
 import { installEntityCacheBackfill } from '../entity-cache-backfill.ts';
+import { installServerPlayerListGuard } from '../device/server-player-list.ts';
 import { installFeedDedup } from '../feed-dedup.ts';
 import { installSeenAvatars } from '../seen-avatars.ts';
 import { repoRoot } from '../globals.ts';
@@ -183,6 +184,8 @@ export async function openDatabase(
         });
     }
     installFeedDedup(database, dbVars);
+    // The server rebuilds a session's instance itself; upstream's loader would read a narrower window.
+    installServerPlayerListGuard(database);
     // After the dedup wrapper, so a collapsed duplicate event still upserts once.
     installSeenAvatars(database, dbVars);
     installEntityCacheBackfill(database, dbVars);

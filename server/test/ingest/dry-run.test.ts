@@ -168,7 +168,7 @@ describe('ingest dry run', () => {
         });
     });
 
-    it('computes the rows a live desktop writes for a world change, without setting the server’s game state', async () => {
+    it('computes the rows a live desktop writes for a world change in an open session', async () => {
         world = await ingestWorld({ dryRun: true });
         const lines = [
             line(T, 'location', 'wrld_a:1', 'World A'),
