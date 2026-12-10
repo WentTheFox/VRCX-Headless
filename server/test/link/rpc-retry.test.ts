@@ -177,6 +177,66 @@ describe('the end of the retry window', () => {
     });
 });
 
+describe('a machine that sleeps through the retry window', () => {
+    it('sends no attempt once the window has passed by the wall clock, and asks what became of the change', async () => {
+        const { link, transport, actions, sent } = setUp((entry) =>
+            entry.target === 'request' ? ok({ state: 'done', ok: true }) : { kind: 'unknown', error: 'reset' }
+        );
+        const outcome = settle(link.rpc(...WRITE), 0);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(sent).toHaveLength(1);
+        // Asleep for an hour during the back-off: the timer fires late, the wall clock has moved on.
+        vi.setSystemTime(Date.now() + HOUR);
+        await vi.advanceTimersByTimeAsync(RPC_TIMINGS.backoffFirstMs);
+        const { error } = await outcome;
+        expect(error?.code).toBe('unknownOutcome');
+        expect(sent.filter((s) => s.target !== 'request')).toHaveLength(1);
+        await link.start();
+        transport.hello();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(sent.filter((s) => s.target === 'request').map((s) => s.args[0])).toEqual([sent[0].id]);
+        expect(actions.toast.mock.calls.at(-1)).toEqual(['success', RPC_TOASTS.saved]);
+    });
+});
+
+describe('a change kept while the link is connected', () => {
+    it('is asked about at once, not at the next connection, and asked again when the question fails', async () => {
+        let statusFails = true;
+        const { link, transport, actions, sent } = setUp((entry) => {
+            if (entry.target === 'request') {
+                return statusFails ? failed('no', undefined, 400) : ok({ state: 'done', ok: true });
+            }
+            return entry.target === 'config' ? { kind: 'unknown', error: 'reset' } : ok();
+        });
+        /** Advances the clock with the server's heartbeats, so the link stays connected throughout. */
+        async function connectedFor(ms: number) {
+            for (let elapsed = 0; elapsed < ms; elapsed += 10_000) {
+                // oxlint-disable-next-line eslint/no-await-in-loop -- one heartbeat per step of the clock
+                await vi.advanceTimersByTimeAsync(10_000);
+                transport.send({ t: 'hb', seq: 0 });
+            }
+        }
+        await link.start();
+        transport.hello();
+        await vi.advanceTimersByTimeAsync(0);
+        const outcome = settle(link.rpc(...WRITE), 0);
+        await connectedFor(RPC_TIMINGS.windowMs + 10_000);
+        expect(link.state).toBe('connected');
+        const { error } = await outcome;
+        expect(error?.code).toBe('unknownOutcome');
+        const statusCalls = () => sent.filter((s) => s.target === 'request');
+        expect(statusCalls().length).toBeGreaterThanOrEqual(1);
+        expect(statusCalls()[0].args[0]).toBe(sent[0].id);
+        expect(actions.toast.mock.calls.at(-1)).toEqual(['warning', RPC_TOASTS.mayNotBeSaved]);
+        statusFails = false;
+        await connectedFor(RPC_TIMINGS.windowMs);
+        expect(actions.toast.mock.calls.at(-1)).toEqual(['success', RPC_TOASTS.saved]);
+        const asked = statusCalls().length;
+        await connectedFor(5 * RPC_TIMINGS.windowMs);
+        expect(statusCalls()).toHaveLength(asked);
+    });
+});
+
 describe('settling kept ids on reconnect', () => {
     /** A link with one change of unknown outcome, then connected; `status` answers its `request.status`. */
     async function keptChange(status: (heldFor: number, asked: number) => RpcTransportResult, hoursLater = 0) {

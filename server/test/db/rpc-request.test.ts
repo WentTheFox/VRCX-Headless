@@ -12,6 +12,7 @@ import {
     RECORD_LIFETIME_MS,
     RECORD_TRUSTED_FOR_MS,
     recordDone,
+    recordFailed,
     recordInTransaction,
     recordPending,
     recordRefused,
@@ -55,9 +56,15 @@ describe('rpc_request', () => {
         expect(columns).toEqual(['id', 'digest', 'state', 'status', 'ok', 'reply', 'no_body', 'created_at']);
     });
 
-    it('records a finished request in one step, and keeps the first record of an id', async () => {
+    it('fails to record a write in its transaction under an id that already has a row', async () => {
+        await recordRefused(sql, ID, 1000);
+        await expect(recordInTransaction(sql, ID, 'digest-a', OK, 2000)).rejects.toThrow(/UNIQUE/);
+        expect(await lookup(sql, ID)).toMatchObject({ state: 'refused' });
+    });
+
+    it('records a failed request in one step, and keeps the first record of an id', async () => {
         await recordInTransaction(sql, ID, 'digest-a', OK, 1000);
-        await recordInTransaction(sql, ID, 'digest-b', { ...OK, ok: false }, 2000);
+        await recordFailed(sql, ID, 'digest-b', { ...OK, ok: false }, 2000);
         expect(await lookup(sql, ID)).toEqual({
             id: ID,
             digest: 'digest-a',

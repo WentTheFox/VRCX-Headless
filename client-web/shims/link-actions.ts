@@ -14,7 +14,7 @@ import type { LinkActions, LinkState } from '../../shared/link/actions.ts';
 import type { PipelineStandIn } from '../../shared/link/stand-in.ts';
 import { AppDebug } from '../../vrcx/src/services/appConfig.js';
 import { watchState } from '../../vrcx/src/services/watchState.js';
-import { setResyncing } from '../../vrcx/src/shared/utils/resyncState.js';
+import { isResyncing, setResyncing } from '../../vrcx/src/shared/utils/resyncState.js';
 import { handleConfigFrame, revalidateConfigCache } from './config-sync.ts';
 import { runLoginLoaders } from './resync-loaders.ts';
 
@@ -25,6 +25,25 @@ export async function loadGroupInstances() {
         import('../../vrcx/src/coordinators/groupCoordinator.js')
     ]);
     handleGroupUserInstances(await groupRequest.getUsersGroupInstances());
+}
+
+/**
+ * Loads the group instances each time a sign-in finishes. Upstream loads
+ * them only in its polling loop, which runs on the server, and the server
+ * does not replay its last answer: without this a client shows no group
+ * instances until that loop's next poll, up to five minutes. A resync loads
+ * them itself, so the friends list it reloads does not load them again.
+ * Returns a function that stops watching.
+ */
+export function loadGroupInstancesOnSignIn(load: () => Promise<void>): () => void {
+    return watch(
+        () => watchState.isLoggedIn && watchState.isFriendsLoaded,
+        (signedIn) => {
+            if (signedIn && !isResyncing()) {
+                void load();
+            }
+        }
+    );
 }
 
 /**

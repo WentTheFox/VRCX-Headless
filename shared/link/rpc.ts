@@ -219,6 +219,11 @@ export function createLinkRpc({
             // oxlint-disable-next-line eslint/no-await-in-loop -- the back-off between attempts
             await sleep(delay);
             delay = Math.min(delay * 2, RPC_TIMINGS.backoffMaxMs);
+            if (now() - firstAttemptAt > RPC_TIMINGS.windowMs) {
+                // The machine slept through the window: a resend now could repeat a change long given up on, so
+                // what became of it is asked instead.
+                break;
+            }
             if (write && mayHaveRun && (state() === 'stopped' || state() === 'versionMismatch')) {
                 // The link stopped after an attempt that may have run: say the outcome is unknown.
                 break;
@@ -237,19 +242,29 @@ export function createLinkRpc({
         if (!write) {
             throw new LinkRpcError(`Lost the VRCX server's answer to ${name}: ${lastError}`);
         }
-        kept.set(id, { firstAttemptAt, checking: false });
+        const entry: Kept = { firstAttemptAt, checking: false };
+        kept.set(id, entry);
         toast('warning', RPC_TOASTS.mayNotBeSaved);
+        if (state() === 'connected') {
+            // No `hello` is coming to prompt the question: ask now.
+            void settle(id, entry);
+        }
         throw new LinkRpcError(
             `Lost the VRCX server's answer to ${name}: ${lastError}; the change may not be saved`,
             'unknownOutcome'
         );
     }
 
-    /** Asks the server what became of one kept change, and says so. */
-    async function settle(id: string, entry: Kept) {
+    /**
+     * Asks the server what became of one kept change, and says so. A failed
+     * question is asked again after `retryDelay` while the link stays
+     * connected, and at the next connection otherwise.
+     */
+    async function settle(id: string, entry: Kept, retryDelay = RPC_TIMINGS.backoffFirstMs) {
         entry.checking = true;
         let delay = RPC_TIMINGS.backoffFirstMs;
         let runningAsks = 0;
+        let askAgain = false;
         try {
             for (;;) {
                 const heldFor = Math.max(0, Math.round(now() - entry.firstAttemptAt));
@@ -292,10 +307,17 @@ export function createLinkRpc({
                 }
             }
         } catch (err) {
-            // Asked again at the next connection.
-            log.warn('Could not ask the VRCX server what became of a change; asking again on the next connection', err);
+            log.warn('Could not ask the VRCX server what became of a change; asking again', err);
+            askAgain = true;
         } finally {
             entry.checking = false;
+        }
+        if (askAgain && state() === 'connected') {
+            timers.setTimeout(() => {
+                if (state() === 'connected' && kept.get(id) === entry && !entry.checking) {
+                    void settle(id, entry, Math.min(retryDelay * 2, RPC_TIMINGS.windowMs));
+                }
+            }, retryDelay);
         }
     }
 

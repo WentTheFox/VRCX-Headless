@@ -10,7 +10,7 @@ import { createLink, type Link } from '../../shared/link/link.ts';
 import { createPipelineStandIn, STAND_IN_SENTINEL } from '../../shared/link/stand-in.ts';
 import { createBrowserTransport } from '../../shared/link/transport-browser.ts';
 import { AppDebug } from '../../vrcx/src/services/appConfig.js';
-import { buildWebLinkActions, setPipelineConnected } from './link-actions.ts';
+import { buildWebLinkActions, loadGroupInstancesOnSignIn, setPipelineConnected } from './link-actions.ts';
 import { clientId, setRpcLink } from './rpc-client.ts';
 
 /** A reload at most this often on a protocol mismatch, so a server serving a stale bundle cannot loop the page. */
@@ -43,20 +43,22 @@ export function installLink({
         onHoldOverflow: () => link?.requestResync(),
         onOpened: () => void setPipelineConnected(link?.state === 'connected').catch(() => {})
     });
+    const actions = wrapActions(
+        buildWebLinkActions({
+            standIn,
+            // The server serves the bundle of its own version, so a reload loads a matching client.
+            onProtocolMismatch: reloadForNewBundle,
+            // As a refused session does at start-up: the page asks for a code again.
+            onSessionEnded: () => globalThis.location.reload()
+        })
+    );
     link = createLink({
         transport: createBrowserTransport({ WebSocketImpl }),
-        actions: wrapActions(
-            buildWebLinkActions({
-                standIn,
-                // The server serves the bundle of its own version, so a reload loads a matching client.
-                onProtocolMismatch: reloadForNewBundle,
-                // As a refused session does at start-up: the page asks for a code again.
-                onSessionEnded: () => globalThis.location.reload()
-            })
-        ),
+        actions,
         clientId,
         validate
     });
+    loadGroupInstancesOnSignIn(() => actions.loadGroupInstances());
     setRpcLink(link);
     globalThis.WebSocket = standIn.WebSocket as unknown as typeof WebSocket;
     AppDebug.websocketDomain = STAND_IN_SENTINEL;

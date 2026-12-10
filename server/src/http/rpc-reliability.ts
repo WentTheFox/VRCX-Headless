@@ -11,6 +11,8 @@
  * - Reads and `GET`s to VRChat are not recorded.
  * - A request with no id (the desktop app's reachability check, scripts) runs unrecorded, as before.
  * - One id names one call: a repeat whose target, method or arguments differ is refused.
+ * - A request that arrives while `request.status` is deciding about its id waits for the answer, so an id is never both
+ *   refused and run.
  */
 import { createHash } from 'node:crypto';
 import { clearInterval, setInterval } from 'node:timers';
@@ -30,6 +32,7 @@ import {
     prune,
     RECORD_TRUSTED_FOR_MS,
     recordDone,
+    recordFailed,
     recordInTransaction,
     recordPending,
     recordRefused,
@@ -44,6 +47,8 @@ import { dispatchRpc, type DispatchOptions } from '../rpc.ts';
 /** A reply body larger than this is kept in memory only, for {@link LARGE_REPLY_KEPT_MS}. */
 export const LARGE_REPLY_BYTES = 64 * 1024;
 export const LARGE_REPLY_KEPT_MS = 60_000;
+/** The most memory every kept large reply together may use; the oldest go first. */
+export const LARGE_REPLIES_MAX_BYTES = 32 * 1024 * 1024;
 export const PRUNE_INTERVAL_MS = 60 * 60 * 1000;
 
 type Reply = { ok: boolean; result?: any; error?: string; code?: RpcReplyCodeType; status?: number };
@@ -105,17 +110,36 @@ export class RpcReliability {
     readonly #inFlight = new Map<string, { digest: string; promise: Promise<Reply> }>();
     /** Every `handle()` call not yet answered, for health. */
     #handling = 0;
-    /** Replies too large for the record, by request id. */
-    readonly #large = new Map<string, { body: Reply; expiresAt: number }>();
+    /** `request.status` questions being answered, by request id; a request with that id waits for the answer. */
+    readonly #statusChecks = new Map<string, Promise<void>>();
+    /** Replies too large for the record, by request id, oldest first. */
+    readonly #large = new Map<string, { body: Reply; bytes: number; expiresAt: number }>();
+    #largeBytes = 0;
+    readonly #largeMaxBytes: number;
+    readonly #largeSweepMs: number;
     #pruneTimer: ReturnType<typeof setInterval> | null = null;
+    #largeTimer: ReturnType<typeof setInterval> | null = null;
 
     constructor(
         handle: DatabaseHandle,
-        { dispatch = dispatchRpc, now = Date.now }: { dispatch?: typeof dispatchRpc; now?: () => number } = {}
+        {
+            dispatch = dispatchRpc,
+            now = Date.now,
+            largeMaxBytes = LARGE_REPLIES_MAX_BYTES,
+            largeSweepMs = LARGE_REPLY_KEPT_MS
+        }: {
+            dispatch?: typeof dispatchRpc;
+            now?: () => number;
+            largeMaxBytes?: number;
+            /** How often expired large replies are dropped. */
+            largeSweepMs?: number;
+        } = {}
     ) {
         this.#handle = handle;
         this.#dispatch = dispatch;
         this.#now = now;
+        this.#largeMaxBytes = largeMaxBytes;
+        this.#largeSweepMs = largeSweepMs;
     }
 
     get #sql() {
@@ -128,6 +152,14 @@ export class RpcReliability {
         await this.#prune();
         this.#pruneTimer ??= setInterval(() => void this.#prune(), PRUNE_INTERVAL_MS);
         this.#pruneTimer.unref();
+        // Far more often than the hourly prune: a large reply is kept a minute, and holds memory, not disk.
+        this.#largeTimer ??= setInterval(() => this.#sweepLarge(this.#now()), this.#largeSweepMs);
+        this.#largeTimer.unref();
+    }
+
+    /** The memory kept large replies use, in bytes, as counted against {@link LARGE_REPLIES_MAX_BYTES}. */
+    get largeReplyBytes(): number {
+        return this.#largeBytes;
     }
 
     /** Requests being answered now, with or without a request id; a repeat waiting on its first run counts too. */
@@ -140,20 +172,51 @@ export class RpcReliability {
             clearInterval(this.#pruneTimer);
             this.#pruneTimer = null;
         }
+        if (this.#largeTimer !== null) {
+            clearInterval(this.#largeTimer);
+            this.#largeTimer = null;
+        }
     }
 
     async #prune() {
         try {
-            const now = this.#now();
-            await prune(this.#sql, now);
-            for (const [id, kept] of this.#large) {
-                if (kept.expiresAt <= now) {
-                    this.#large.delete(id);
-                }
-            }
+            await prune(this.#sql, this.#now());
         } catch (err) {
             log.warn('Could not prune the request record', { message: errorText(err) });
         }
+    }
+
+    #sweepLarge(now: number) {
+        for (const [id, kept] of this.#large) {
+            if (kept.expiresAt <= now) {
+                this.#dropLarge(id);
+            }
+        }
+    }
+
+    #dropLarge(id: string) {
+        const kept = this.#large.get(id);
+        if (kept !== undefined) {
+            this.#large.delete(id);
+            this.#largeBytes -= kept.bytes;
+        }
+    }
+
+    /** Keeps a large reply, dropping the oldest to stay under the cap; one over the cap alone is not kept. */
+    #keepLarge(id: string, body: Reply, bytes: number) {
+        const now = this.#now();
+        this.#sweepLarge(now);
+        if (bytes > this.#largeMaxBytes) {
+            return;
+        }
+        for (const oldest of this.#large.keys()) {
+            if (this.#largeBytes + bytes <= this.#largeMaxBytes) {
+                break;
+            }
+            this.#dropLarge(oldest);
+        }
+        this.#large.set(id, { body, bytes, expiresAt: now + LARGE_REPLY_KEPT_MS });
+        this.#largeBytes += bytes;
     }
 
     /**
@@ -190,6 +253,12 @@ export class RpcReliability {
             return reply(400, { ok: false, error: 'X-Vrcx-Request must be a UUID' });
         }
         const digest = requestDigest(request);
+        // A status question about this id decides first, so it never refuses an id this request then runs.
+        for (let check = this.#statusChecks.get(id); check !== undefined; check = this.#statusChecks.get(id)) {
+            // oxlint-disable-next-line eslint/no-await-in-loop -- one question at a time; another may follow it
+            await check;
+        }
+        // From here to `#inFlight.set`, nothing awaits: a status question sees this run.
         const running = this.#inFlight.get(id);
         if (running !== undefined) {
             return running.digest === digest ? reply(200, await running.promise) : reply(200, ID_MISMATCH);
@@ -258,8 +327,13 @@ export class RpcReliability {
             // The transaction rolled back, or the call never reached one (refused before it ran):
             // what it stored is nothing, and the record says how it failed.
             try {
+                const existing = await lookup(this.#sql, id);
+                if (existing !== null) {
+                    // The id had a row already, so the write's own record failed and rolled it back.
+                    return this.#replay(existing, digest);
+                }
                 const stored = this.#toStored(id, request, result, endpointDomain);
-                await recordInTransaction(this.#sql, id, digest, stored, this.#now());
+                await recordFailed(this.#sql, id, digest, stored, this.#now());
             } catch (err) {
                 log.warn('Could not record a finished request', { message: errorText(err) });
             }
@@ -302,8 +376,9 @@ export class RpcReliability {
             return { status, ok, reply: null, noBody: 'doNotStore' };
         }
         const text = JSON.stringify(body, rpcReplacer);
-        if (Buffer.byteLength(text) > LARGE_REPLY_BYTES) {
-            this.#large.set(id, { body: JSON.parse(text), expiresAt: this.#now() + LARGE_REPLY_KEPT_MS });
+        const bytes = Buffer.byteLength(text);
+        if (bytes > LARGE_REPLY_BYTES) {
+            this.#keepLarge(id, JSON.parse(text), bytes);
             return { status, ok, reply: null, noBody: 'large' };
         }
         return { status, ok, reply: text, noBody: null };
@@ -320,6 +395,23 @@ export class RpcReliability {
         if (this.#inFlight.has(id)) {
             return { state: 'running' };
         }
+        // Set before the first await: a request with this id that arrives now waits for the answer.
+        const answer = this.#statusOf(id, heldFor);
+        const check = answer.then(
+            () => undefined,
+            () => undefined
+        );
+        this.#statusChecks.set(id, check);
+        try {
+            return await answer;
+        } finally {
+            if (this.#statusChecks.get(id) === check) {
+                this.#statusChecks.delete(id);
+            }
+        }
+    }
+
+    async #statusOf(id: string, heldFor: number): Promise<RequestStatusReplyType> {
         const row = await lookup(this.#sql, id);
         if (row?.state === 'done') {
             const answer: RequestStatusReplyType = { state: 'done', ok: row.ok === true };

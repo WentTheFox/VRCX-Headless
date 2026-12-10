@@ -8,6 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createLink } from '../../../shared/link/link.ts';
 import { RESYNC_FAILED_TOAST, RESYNC_LIMITS } from '../../../shared/link/resync.ts';
+import { untilSignInSettled } from '../../../client-web/shims/link-actions.ts';
+import { watchState } from '../../../vrcx/src/services/watchState.js';
 import { fakeActions, FakeTransport, quietLog } from './fakes.ts';
 
 beforeEach(() => {
@@ -16,6 +18,8 @@ beforeEach(() => {
 
 afterEach(() => {
     vi.useRealTimers();
+    watchState.isLoggedIn = false;
+    watchState.isFriendsLoaded = false;
 });
 
 /** A link connected once before sign-in, then signed in, with every action recording into `steps`. */
@@ -168,6 +172,38 @@ describe('the resync', () => {
         expect(steps.at(-1)).toBe('setResyncing(false)');
         // The frame arrived before the successful reload started, so the reload read it.
         expect(steps).not.toContain('vrc during');
+        expect(toast).toHaveBeenCalledOnce();
+    });
+
+    it('retries a failed full form at once, though its friends-list flow left "friends loaded" clear', async () => {
+        let flows = 0;
+        const toast = vi.fn();
+        const { steps, transport } = await connected({
+            toast,
+            // The real wait, on upstream's own flags: signed in, friends list loaded.
+            untilSignInSettled,
+            isSignedIn: () => watchState.isLoggedIn,
+            isFriendsLoaded: () => watchState.isFriendsLoaded,
+            runInitFriendsListFlow: async () => {
+                flows += 1;
+                steps.push('runInitFriendsListFlow');
+                // As upstream's flow does: clears the flag first, sets it only once the friends load.
+                watchState.isFriendsLoaded = false;
+                if (flows > 1) {
+                    watchState.isFriendsLoaded = true;
+                }
+            }
+        });
+        watchState.isLoggedIn = true;
+        watchState.isFriendsLoaded = true;
+        transport.send({ t: 'resync', reason: 'pipeline' });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(flows).toBe(1);
+        expect(toast).toHaveBeenCalledWith('warning', RESYNC_FAILED_TOAST);
+
+        await vi.advanceTimersByTimeAsync(RESYNC_LIMITS.retryFirstMs * (1 + RESYNC_LIMITS.jitter));
+        expect(flows).toBe(2);
+        expect(steps.at(-1)).toBe('setResyncing(false)');
         expect(toast).toHaveBeenCalledOnce();
     });
 

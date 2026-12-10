@@ -85,6 +85,11 @@ export function createResync({
     let signInWait: AbortController | null = null;
     /** Where the last run started; a second trigger for the same gap runs nothing. */
     let startedAt: { epoch: string | null; seq: number } | null = null;
+    /**
+     * A failed run started upstream's friends-list flow, which cleared "friends loaded": the signed-in user now
+     * looks like a sign-in in progress, and the retry must not wait for one.
+     */
+    let clearedFriendsLoaded = false;
 
     function samePosition(a: { epoch: string | null; seq: number } | null) {
         const b = position();
@@ -157,8 +162,11 @@ export function createResync({
             beginHold();
         }
         try {
-            // Before the mute: a sign-in still loading shows its own errors as upstream's does.
-            await untilSignInSettled();
+            // Before the mute: a sign-in still loading shows its own errors as upstream's does. Not when this
+            // resync's own failed rebuild left "friends loaded" clear: no sign-in would ever set it again.
+            if (!(clearedFriendsLoaded && actions.isSignedIn())) {
+                await untilSignInSettled();
+            }
             if (mine !== generation) {
                 return;
             }
@@ -179,6 +187,7 @@ export function createResync({
                 break;
             }
             failures = 0;
+            clearedFriendsLoaded = false;
             endHold();
             actions.setResyncing(false);
         } catch (err) {
@@ -250,6 +259,7 @@ export function createResync({
             ...(form === 'full'
                 ? [
                       async () => {
+                          clearedFriendsLoaded = true;
                           await actions.runInitFriendsListFlow();
                           if (actions.isSignedIn() && !actions.isFriendsLoaded()) {
                               throw new Error('The friends list did not load');
@@ -305,6 +315,7 @@ export function createResync({
     /** Abandons a resync: the link has stopped. */
     function stop() {
         generation += 1;
+        clearedFriendsLoaded = false;
         signInWait?.abort(new Error('The sync link stopped'));
         signInWait = null;
         if (retryTimer !== null) {
