@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createDeviceChannel } from '../../src/device/channel.ts';
 import { WAIT_PLACE_TIMEOUT_MS, WAIT_QUEUE_PLACES } from '../../src/device/seat.ts';
+import { createStateSink } from '../../src/device/sink.ts';
 import { batch, hello, logEvent, scratchChannel, signedInServer, stateEvent } from './fixtures.ts';
 
 describe('the seat', () => {
@@ -102,6 +103,61 @@ describe('the seat', () => {
         expect(await scratch.channel.releaseSeat(first.deviceId)).toEqual({ released: false });
         const second = await play(hello());
         expect(scratch.channel.seat.holder()?.id).toBe(second.deviceId);
+    });
+});
+
+describe('two devices admitted together while the seat is free', () => {
+    it('gives the seat to one, and makes the other wait with its game-running event unacknowledged', async () => {
+        // Holds each device's first event until both have been admitted, so neither has opened a session yet.
+        let arrived = 0;
+        let bothArrived: () => void;
+        const barrier = new Promise<void>((resolve) => {
+            bothArrived = resolve;
+        });
+        let held = true;
+        const scratch = await scratchChannel({
+            sink: (seat) => {
+                const state = createStateSink(seat);
+                return {
+                    async handle(device, event) {
+                        if (held) {
+                            arrived += 1;
+                            if (arrived === 2) {
+                                bothArrived();
+                            }
+                            await barrier;
+                        }
+                        return state.handle(device, event);
+                    }
+                };
+            }
+        });
+        try {
+            const a = hello({ name: 'A' });
+            const b = hello({ name: 'B' });
+            await scratch.channel.hello(a);
+            await scratch.channel.hello(b);
+            const [replyA, replyB] = await Promise.all([
+                scratch.channel.events(batch(a, 1, [logEvent(1), stateEvent(2, true)], { gameRunning: true })),
+                scratch.channel.events(batch(b, 1, [logEvent(1), stateEvent(2, true)], { gameRunning: true }))
+            ]);
+            held = false;
+            const holder = scratch.channel.seat.holder();
+            expect(holder).not.toBeNull();
+            const [winner, loser, loserReply] = holder.id === a.deviceId ? [a, b, replyB] : [b, a, replyA];
+            expect(holder.id === a.deviceId ? replyA.body : replyB.body).toEqual({ acked: 2 });
+            // Stopped before the event that lost the seat, so the device sends it again.
+            expect(loserReply.body).toEqual({ acked: 1, wait: true });
+            expect(scratch.channel.registry.get(loser.deviceId).lastN).toBe(1);
+            expect(scratch.channel.seat.waiting().map((place) => place.id)).toEqual([loser.deviceId]);
+
+            expect(await scratch.channel.releaseSeat(winner.deviceId)).toEqual({ released: true });
+            const resent = await scratch.channel.events(batch(loser, 2, [stateEvent(2, true)], { gameRunning: true }));
+            expect(resent.body).toEqual({ acked: 2 });
+            expect(scratch.channel.seat.holder()?.id).toBe(loser.deviceId);
+        } finally {
+            await scratch.close();
+        }
     });
 });
 

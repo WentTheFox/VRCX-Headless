@@ -77,10 +77,17 @@ export class Seat {
         return 'wait';
     }
 
-    /** Opens a device's session, if the seat is free; the session is stored so it survives a restart. */
+    /**
+     * Opens a device's session, if the seat is free; the session is stored so it
+     * survives a restart. A device that finds another holding the seat gets a
+     * place in the queue, as one refused at admission does.
+     */
     async open(device: DeviceEntry): Promise<boolean> {
         const holder = this.holder();
         if (holder !== null) {
+            if (holder.id !== device.id) {
+                this.#ask(device.id);
+            }
             return holder.id === device.id;
         }
         device.sessionOpen = true;

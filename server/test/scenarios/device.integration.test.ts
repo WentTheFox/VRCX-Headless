@@ -301,8 +301,11 @@ scenario(
         ];
         // Another device already stored the most recent session.
         const recent = twoDays.filter((line) => Date.parse(`${line[1]}Z`) > now - 2 * 60 * 60 * 1000);
+        const empty = gameLogTotals(server);
         await startedDevice(server, recent, { deviceId: '00000000-0000-4000-8000-000000000001' });
         const before = gameLogTotals(server);
+        // Without this the check below holds on an empty database, whatever the cursor.
+        expect(Object.values(added(before, empty)).some((count) => count > 0)).toBe(true);
 
         await startedDevice(server, twoDays, { deviceId: '00000000-0000-4000-8000-000000000004' });
         await settle(2_000);

@@ -50,6 +50,7 @@ describe('a batch against the stream', () => {
         async handle(_device: DeviceEntry, event) {
             await gate;
             seen.push(event.n);
+            return 'done';
         }
     };
 
@@ -134,6 +135,7 @@ describe('a batch against the stream', () => {
                     if (event.n === 2) {
                         throw new Error('line failed');
                     }
+                    return 'done';
                 }
             })
         });

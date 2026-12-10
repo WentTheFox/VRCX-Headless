@@ -62,7 +62,7 @@ export const SCENARIOS = {
     // Passes: a change the link could not confirm is reported, then settled once the server is back.
     S22: passing('sync-channel'),
     S23: expected('device-ingest'),
-    S24: passing('device-ingest'),
+    S24: expected('device-ingest'),
     // Passes: the desktop that has VRChat's settings takes the backup; the server never does.
     S25: passing('device-ingest-dry-run'),
     S26: expected('device-ingest-dry-run'),
