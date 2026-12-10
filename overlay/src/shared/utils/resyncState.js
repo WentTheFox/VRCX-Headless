@@ -8,9 +8,13 @@
  * headless server never sets it, so its copy of the store behaves as upstream's.
  */
 
-// Far longer than a resync takes. A flag still set after this means a resync
-// that never finished, and would silence every alert until the next reload.
-export const MAX_RESYNC_MS = 2 * 60 * 1000;
+// Far longer than a resync takes. A flag still set after this means a mute
+// nobody ended, which would silence every alert until the next reload. Longer
+// than the resync's own run limit (`RESYNC_LIMITS.runMs` in
+// `shared/link/resync.ts`), which abandons a run that is still rebuilding and
+// ends its mute first: clearing the flag here while a rebuild still applies
+// what it held would announce old events as new.
+export const MAX_RESYNC_MS = 5 * 60 * 1000;
 
 let resyncing = false;
 let stuckTimer = null;

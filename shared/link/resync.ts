@@ -20,6 +20,14 @@
  * Alerts and request-error toasts are muted only while a run is active.
  * Between a failed run and its retry the mute is off, so errors in the
  * meantime are shown, while the held messages keep waiting for the retry.
+ *
+ * A run still going after `runMs`, a step that never answers or a run that
+ * keeps starting again, is abandoned as failed: it takes no further step and
+ * delivers nothing, and the mute ends, since a step that never settles must
+ * not silence alerts for good. Its retry waits for the abandoned step to
+ * settle before its own first step, so two rebuilds never run at once. The
+ * mute's own last-resort timer (`resyncState.js`) is longer, so it never ends
+ * the mute of a run that is still rebuilding.
  */
 import type { LinkActions, ResyncForm } from './actions.ts';
 
@@ -33,6 +41,8 @@ export const RESYNC_LIMITS = {
     holdBytes: 16 * 1024 * 1024,
     /** A sign-in still loading after this long is treated as a failed run, and retried. */
     signInSettleMs: 120_000,
+    /** A run still rebuilding this long after it muted alerts is abandoned as failed, and retried. */
+    runMs: 240_000,
     retryFirstMs: 2_000,
     retryMaxMs: 60_000,
     /** Each retry delay is moved by up to this fraction either way. */
@@ -90,6 +100,10 @@ export function createResync({
      * looks like a sign-in in progress, and the retry must not wait for one.
      */
     let clearedFriendsLoaded = false;
+    /** The run in progress: marked abandoned when it passes its time limit. */
+    let current: { abandoned: boolean } | null = null;
+    /** The rebuild of a run abandoned at its time limit, until it settles: the retry waits for it. */
+    let abandonedRebuild: Promise<unknown> | null = null;
 
     function samePosition(a: { epoch: string | null; seq: number } | null) {
         const b = position();
@@ -155,26 +169,56 @@ export function createResync({
 
     async function run() {
         const mine = generation;
+        const attempt = { abandoned: false };
+        current = attempt;
+        const live = () => mine === generation && !attempt.abandoned;
         running = true;
         again = false;
         startedAt = position();
         if (!holding) {
             beginHold();
         }
+        let deadline: unknown = null;
+        let rebuilding: Promise<unknown> | null = null;
         try {
             // Before the mute: a sign-in still loading shows its own errors as upstream's does. Not when this
             // resync's own failed rebuild left "friends loaded" clear: no sign-in would ever set it again.
             if (!(clearedFriendsLoaded && actions.isSignedIn())) {
                 await untilSignInSettled();
             }
-            if (mine !== generation) {
+            // A step of an abandoned run may still be going: never two rebuilds at once.
+            if (abandonedRebuild !== null) {
+                await abandonedRebuild;
+            }
+            if (!live()) {
                 return;
             }
             actions.setResyncing(true);
+            deadline = timers.setTimeout(() => {
+                if (!live()) {
+                    return;
+                }
+                attempt.abandoned = true;
+                running = false;
+                const settling: Promise<void> = Promise.resolve(rebuilding)
+                    .then(
+                        () => undefined,
+                        () => undefined
+                    )
+                    .finally(() => {
+                        if (abandonedRebuild === settling) {
+                            abandonedRebuild = null;
+                        }
+                    });
+                abandonedRebuild = settling;
+                failed(new Error(`The resync did not finish within ${RESYNC_LIMITS.runMs / 1000} s`));
+            }, RESYNC_LIMITS.runMs);
             for (;;) {
+                const thisRebuild = rebuild(live);
+                rebuilding = thisRebuild;
                 // oxlint-disable-next-line no-await-in-loop -- a run again starts only once the one before has finished
-                const reloadSeq = await rebuild();
-                if (mine !== generation) {
+                const reloadSeq = await thisRebuild;
+                if (!live()) {
                     return;
                 }
                 if (again) {
@@ -191,26 +235,32 @@ export function createResync({
             endHold();
             actions.setResyncing(false);
         } catch (err) {
-            if (mine !== generation) {
+            if (!live()) {
                 return;
             }
-            failures += 1;
-            log.error(`Sync: resync failed (attempt ${failures}); retrying`, err);
-            if (failures === 1) {
-                actions.toast('warning', RESYNC_FAILED_TOAST);
-            }
-            // Unmuted while waiting, so errors meanwhile are shown; still holding, and the retry delivers what
-            // arrived meanwhile.
-            actions.setResyncing(false);
-            retryTimer = timers.setTimeout(() => {
-                retryTimer = null;
-                void run();
-            }, retryDelay());
+            failed(err);
         } finally {
-            if (mine === generation) {
+            timers.clearTimeout(deadline);
+            if (mine === generation && current === attempt) {
                 running = false;
             }
         }
+    }
+
+    /** A run failed or was abandoned: unmutes, keeps holding, and schedules the retry. */
+    function failed(err: unknown) {
+        failures += 1;
+        log.error(`Sync: resync failed (attempt ${failures}); retrying`, err);
+        if (failures === 1) {
+            actions.toast('warning', RESYNC_FAILED_TOAST);
+        }
+        // Unmuted while waiting, so errors meanwhile are shown; still holding, and the retry delivers what
+        // arrived meanwhile.
+        actions.setResyncing(false);
+        retryTimer = timers.setTimeout(() => {
+            retryTimer = null;
+            void run();
+        }, retryDelay());
     }
 
     /**
@@ -243,9 +293,10 @@ export function createResync({
     /**
      * Re-reads settings and reloads from VRChat. Returns the `seq` of the
      * last message received when the reload started, or null for a client
-     * that is not signed in, or signs out on the way.
+     * that is not signed in, or signs out on the way. Takes no further step
+     * once `live` says its run was abandoned or the link stopped.
      */
-    async function rebuild(): Promise<number | null> {
+    async function rebuild(live: () => boolean): Promise<number | null> {
         if (!actions.isSignedIn()) {
             await actions.rereadConfig(position().epoch);
             return null;
@@ -279,7 +330,7 @@ export function createResync({
         ];
         for (const step of steps) {
             // Signed out meanwhile: the next sign-in loads the rest, and a step now would sign back in.
-            if (!actions.isSignedIn()) {
+            if (!actions.isSignedIn() || !live()) {
                 return null;
             }
             // oxlint-disable-next-line no-await-in-loop -- each step reads what the one before loaded
