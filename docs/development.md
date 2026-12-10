@@ -86,10 +86,10 @@ CI runs these on every pull request. A change fails `vrcx:check` if `patches/` i
 
 ### The soak
 
-`pnpm run soak` runs the real server against the fake VRChat for an hour, restarting it every five minutes, while a browser and a desktop headless client follow it, friends change state every two seconds and the browser writes a row every five. It is a script, not a test file, so no test command runs it; `soak.yaml` runs it nightly and opens or comments on an issue labelled `soak` when it fails. For a quick local run:
+`pnpm run soak` runs the real server against the fake VRChat for three minutes, restarting it every minute, while a browser and a desktop headless client follow it, friends change state every two seconds and the browser writes a row every five. It is a script, not a test file, so no test command or CI job runs it: run it by hand after changing the sync channel, the request record or shutdown. A longer run is a flag away:
 
 ```bash
-pnpm run soak -- --minutes=3 --restart-every=1 --out=soak-report.json
+pnpm run soak -- --minutes=30 --restart-every=5 --out=soak-report.json
 ```
 
 It exits non-zero on a failure and writes a JSON report (`soak-report.json` by default) with one entry per check:
