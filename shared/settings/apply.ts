@@ -97,7 +97,10 @@ function resolveLastDarkTheme(helpers: SettingsHelpers, value: unknown, fallback
     return helpers.themeConfig[normalized]?.isDark === true ? normalized : fallback;
 }
 
-/** A default the table names by its upstream constant. */
+/** {@link namedDefault}'s answer for a row whose default is a literal, not a named constant. */
+const NOT_NAMED = Symbol('not named');
+
+/** A default the table names by its upstream constant, built; {@link NOT_NAMED} for a literal one. */
 function namedDefault(row: SettingsKeyRow, helpers: SettingsHelpers): unknown {
     switch (row.parse.default) {
         case 'DEFAULT_TABLE_PAGE_SIZES':
@@ -123,7 +126,7 @@ function namedDefault(row: SettingsKeyRow, helpers: SettingsHelpers): unknown {
         case 'VRCX_avatarRemoteDatabaseProviderList':
             return [...DEFAULT_AVATAR_PROVIDERS];
         default:
-            return row.parse.default;
+            return NOT_NAMED;
     }
 }
 
@@ -133,10 +136,15 @@ function namedDefault(row: SettingsKeyRow, helpers: SettingsHelpers): unknown {
  */
 export function parseStored(row: SettingsKeyRow, stored: string | null, helpers: SettingsHelpers): unknown {
     const missing = stored === null || stored === 'undefined';
+    const named = namedDefault(row, helpers);
     if (row.parse.json) {
-        return missing ? namedDefault(row, helpers) : JSON.parse(stored);
+        if (!missing) {
+            return JSON.parse(stored);
+        }
+        // A literal default is the JSON text the initialiser parses (`'[]'` is a list); a named one is built already.
+        return named === NOT_NAMED ? JSON.parse(row.parse.default as string) : named;
     }
-    const fallback = namedDefault(row, helpers);
+    const fallback = named === NOT_NAMED ? row.parse.default : named;
     if (missing) {
         return fallback;
     }

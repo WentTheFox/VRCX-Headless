@@ -79,6 +79,8 @@ export function isReadCall(target: string, method: string, args: readonly unknow
         }
         case 'apikeys':
             return method === 'list';
+        case 'tempAutoAccept':
+            return method === 'get';
         default:
             return true;
     }

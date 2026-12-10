@@ -93,6 +93,28 @@ describe('applySetting', () => {
         expect(stores.appearanceSettings.hideNicknames).toBe(false);
     });
 
+    it.each([
+        ['VRCX_autoAcceptInviteGroups', 'autoAcceptInviteGroups'],
+        ['VRCX_autoStateChangeGroups', 'autoStateChangeGroups']
+    ])('gives a removed JSON list %s an empty list, not the text of one', async (key, field) => {
+        await apply(key, '["grp_1"]');
+        expect(stores.generalSettings[field]).toEqual(['grp_1']);
+        await apply(key, null);
+        expect(stores.generalSettings[field]).toEqual([]);
+    });
+
+    it('gives a removed JSON setting with a named default its built value', async () => {
+        await apply('VRCX_tablePageSizes', '[10]');
+        await apply('VRCX_tablePageSizes', null);
+        expect(stores.appearanceSettings.tablePageSizes).toEqual([10, 15, 20, 25, 50, 100]);
+        await apply('VRCX_sidebarSortMethods', null);
+        expect(stores.appearanceSettings.sidebarSortMethods).toEqual([
+            'Sort Private to Bottom',
+            'Sort by Time in Instance',
+            'Sort by Last Active'
+        ]);
+    });
+
     it("runs the initialiser's rule", async () => {
         await apply('VRCX_navPanelWidth', '9000');
         expect(stores.appearanceSettings.navWidth).toBe(480);

@@ -65,6 +65,9 @@ export async function withConfigWritesMuted<T>(key: string, fn: () => T | Promis
     }
 }
 
+/** Reads of a key whose replies keep arriving older than its known version, before the server's answer is taken. */
+const MAX_READ_ATTEMPTS = 3;
+
 function isWholeValue(key: unknown): boolean {
     return SETTINGS_KEYS_BY_KEY.get(normalize(key))?.wholeValue === true;
 }
@@ -250,10 +253,30 @@ export class SharedClientConfigRepository {
         return this.#set('setArray', key, value);
     }
 
+    /**
+     * A value never goes out with a version newer than its own: a reply older than a version
+     * heard meanwhile (another device's change, applied while the read was on its way) gives way
+     * to the newer value, or is read again when this client holds none. Otherwise a whole-value
+     * edit made from the old value would be sent with the newer `base` and overwrite that change.
+     */
     async #read(method: string, key: string, defaultValue: any) {
-        const { value, version } = unwrapRead(await this.#rpc(method, [key, defaultValue]));
-        this.#noteVersion(key, version);
-        return value;
+        for (let attempt = 1; ; attempt += 1) {
+            // oxlint-disable-next-line eslint/no-await-in-loop -- each read follows an outdated reply
+            const { value, version } = unwrapRead(await this.#rpc(method, [key, defaultValue]));
+            const held = this.#versions.get(normalize(key));
+            if (version === null || held === undefined || version >= held) {
+                this.#noteVersion(key, version);
+                return value;
+            }
+            if (!isUncached(key) && this.#written.has(key)) {
+                return this.#written.get(key);
+            }
+            if (attempt >= MAX_READ_ATTEMPTS) {
+                // The server keeps answering an older version (its database was replaced): it is the authority.
+                this.#versions.set(normalize(key), version);
+                return value;
+            }
+        }
     }
 
     async #get(method: string, key: string, defaultValue: any) {

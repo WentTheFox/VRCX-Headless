@@ -175,6 +175,16 @@ describe('the end of the retry window', () => {
         await vi.advanceTimersByTimeAsync(0);
         expect(sent.filter((s) => s.target === 'request')).toHaveLength(0);
     });
+
+    it('treats a change to the temporary auto-accept list as a change, and reading it as a read', async () => {
+        const { link } = setUp(() => ({ kind: 'unknown', error: 'reset' }));
+        const enabled = await settle(link.rpc('tempAutoAccept', 'setEnabled', [true]));
+        expect(enabled.error?.code).toBe('unknownOutcome');
+        const userIds = await settle(link.rpc('tempAutoAccept', 'setUserIds', [['usr_a']]));
+        expect(userIds.error?.code).toBe('unknownOutcome');
+        const read = await settle(link.rpc('tempAutoAccept', 'get', []));
+        expect(read.error?.message).toMatch(/Lost the VRCX server's answer to tempAutoAccept.get/);
+    });
 });
 
 describe('a machine that sleeps through the retry window', () => {
