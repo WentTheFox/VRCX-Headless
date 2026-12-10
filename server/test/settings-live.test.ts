@@ -80,12 +80,49 @@ describe('settings applied live', () => {
         expect(JSON.stringify(stores)).toBe(before);
     });
 
-    it('never runs a native effect for a change made on another device', async () => {
+    it('never runs an effect that acts on the machine for a change made on another device', async () => {
         const AppApi = { SetStartup: vi.fn(), SetStartupSteamVR: vi.fn() };
         vi.stubGlobal('AppApi', AppApi);
-        await liveFor().apply('VRCX_StartAtWindowsStartup', false, true);
+        Object.assign(stores, {
+            discordPresenceSettings: { discordActive: false, saveDiscordOption: vi.fn() },
+            notificationsSettings: { notificationPosition: 'topCenter' },
+            appearanceSettings: Object.assign(stores.appearanceSettings, { notificationIconDot: true }),
+            wristOverlaySettings: { hidePrivateFromFeed: false },
+            ui: { updateTrayIconNotify: vi.fn() },
+            vr: { updateVRConfigVars: vi.fn() },
+            sharedFeed: { loadSharedFeed: vi.fn() }
+        });
+        const live = liveFor();
+        await live.apply('VRCX_StartAtWindowsStartup', false, true);
+        await live.apply('discordActive', false, true);
+        await live.apply('VRCX_notificationPosition', false, 'bottomLeft');
+        await live.apply('VRCX_notificationIconDot', false, false);
+        await live.apply('VRCX_hidePrivateFromFeed', false, true);
+        // The fields change; the start-up registration follows at this desktop's next start.
         expect(stores.generalSettings.isStartAtWindowsStartup).toBe(true);
+        expect(stores.discordPresenceSettings.discordActive).toBe(true);
+        expect(stores.notificationsSettings.notificationPosition).toBe('bottomLeft');
         expect(AppApi.SetStartup).not.toHaveBeenCalled();
+        expect(stores.discordPresenceSettings.saveDiscordOption).not.toHaveBeenCalled();
+        expect(stores.vr.updateVRConfigVars).not.toHaveBeenCalled();
+        expect(stores.ui.updateTrayIconNotify).not.toHaveBeenCalled();
+        expect(stores.sharedFeed.loadSharedFeed).not.toHaveBeenCalled();
+    });
+
+    it("sends the person's own change to another setting made while a remote change is being applied", async () => {
+        let release: (value: string | null) => void = () => {};
+        const held = new Promise<string | null>((resolve) => (release = resolve));
+        // Applying VRCX_compactTableMode reads the stored density: the apply waits there.
+        const applying = createSettingsLive({ stores: () => stores, read: () => held }).apply(
+            'VRCX_compactTableMode',
+            false,
+            true
+        );
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        await config.setString('VRCX_desktopToast', 'Always');
+        expect(rpc).toHaveBeenCalledWith('setString', ['VRCX_desktopToast', 'Always'], undefined);
+        release(null);
+        await applying;
     });
 
     it('turns a message value back into the string it was stored as', () => {

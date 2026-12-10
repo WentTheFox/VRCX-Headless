@@ -9,8 +9,10 @@
  *
  * - A row marked `clientReload` restyles or reloads the page (the theme, the language, the fonts): it cannot be run from
  *   outside, so the caller prompts.
- * - A row whose effect is native (start-up registration, the app launcher) has its field assigned and nothing else: the
- *   native call belongs to the machine that made the change, and this desktop reconciles at its next start.
+ * - A row whose effect acts on the machine (start-up registration, the app launcher, Discord, the VR overlay, the tray)
+ *   has its field assigned and nothing else. The start-up registrations follow at this desktop's next start, when
+ *   upstream's initialisers call `AppApi.SetStartup` and `SetStartupSteamVR` with the stored setting; the others read
+ *   the field when they next act.
  * - A key not in the table changes no field.
  */
 import { SETTINGS_KEYS_BY_KEY, type SettingsKeyRow } from '../../shared/protocol/settings-keys.ts';
@@ -20,38 +22,42 @@ import { UPSTREAM_SETTINGS_HELPERS } from './settings-helpers.ts';
 
 export type LiveStores = SettingsStores & {
     friend?: { updateLocalFavoriteFriends(): unknown };
-    ui?: { updateTrayIconNotify(force?: boolean): unknown };
-    vr?: { updateVRConfigVars(): unknown };
-    sharedFeed?: { loadSharedFeed(): unknown };
 };
 
 type ClientEffect = (stores: LiveStores) => unknown;
 
-const saveDiscordOption: ClientEffect = (stores) => stores.discordPresenceSettings?.saveDiscordOption?.();
-
-/** The effects a client runs after assigning the field, by lowercased key. */
+/**
+ * The effects a client runs after assigning the field, by lowercased key:
+ * only those that change this page's own state. An effect that acts on the
+ * machine (Discord, the VR overlay, the tray, start-up registration) belongs
+ * to the device where the person made the change.
+ */
 const CLIENT_EFFECTS: Record<string, ClientEffect> = {
-    vrcx_localfavoritefriendsgroups: (stores) => stores.friend?.updateLocalFavoriteFriends(),
-    vrcx_notificationicondot: (stores) => stores.ui?.updateTrayIconNotify(),
-    vrcx_notificationposition: (stores) => stores.vr?.updateVRConfigVars(),
-    vrcx_hideprivatefromfeed: (stores) => stores.sharedFeed?.loadSharedFeed(),
-    discordactive: saveDiscordOption,
-    discordinstance: saveDiscordOption,
-    discordhideinvite: saveDiscordOption,
-    discordjoinbutton: saveDiscordOption,
-    discordhideimage: saveDiscordOption,
-    discordshowplatform: saveDiscordOption,
-    discordworldintegration: saveDiscordOption,
-    discordworldnameasdiscordstatus: saveDiscordOption,
-    discordmediaimage: saveDiscordOption
+    vrcx_localfavoritefriendsgroups: (stores) => stores.friend?.updateLocalFavoriteFriends()
 };
 
 export const CLIENT_EFFECT_KEYS: readonly string[] = Object.keys(CLIENT_EFFECTS);
 
+const DISCORD = 'acts on the machine: Discord presence updates at its next change on this device';
+
 /** Each row with an effect a client does not run when the change came from elsewhere, and why. */
 export const EFFECTS_NOT_ON_CLIENT: Readonly<Record<string, string>> = {
-    vrcx_startatwindowsstartup: 'native: registers the machine that made the change, not this one',
-    vrcx_startwithsteamvr: 'native: registers the machine that made the change, not this one',
+    vrcx_notificationicondot: 'acts on the machine: the tray icon updates at its next change on this device',
+    vrcx_notificationposition: 'acts on the machine: the VR overlay reads the field when it next updates',
+    vrcx_hideprivatefromfeed: 'acts on the machine: the wrist feed reads the field when it is next rebuilt',
+    discordactive: DISCORD,
+    discordinstance: DISCORD,
+    discordhideinvite: DISCORD,
+    discordjoinbutton: DISCORD,
+    discordhideimage: DISCORD,
+    discordshowplatform: DISCORD,
+    discordworldintegration: DISCORD,
+    discordworldnameasdiscordstatus: DISCORD,
+    discordmediaimage: DISCORD,
+    vrcx_startatwindowsstartup:
+        "native: the general initialiser calls AppApi.SetStartup with it at this desktop's next start",
+    vrcx_startwithsteamvr:
+        "native: the notifications initialiser calls AppApi.SetStartupSteamVR with it at this desktop's next start",
     vrcx_enableapplauncher: 'native: the app launcher reads the field when it next runs',
     vrcx_enableapplauncherautoclose: 'native: the app launcher reads the field when it next runs',
     vrcx_enableapplauncherrunprocessonce: 'native: the app launcher reads the field when it next runs',
@@ -110,7 +116,7 @@ export function createSettingsLive(deps: {
             const stores = await deps.stores();
             const stored = removed ? null : value === undefined ? await deps.read(row.key) : storedFormOfValue(value);
             const context: SettingsApplyContext = { stores, helpers: UPSTREAM_SETTINGS_HELPERS, read: deps.read };
-            await withConfigWritesMuted(async () => {
+            await withConfigWritesMuted(row.key, async () => {
                 await applySetting(row, stored, context);
                 await CLIENT_EFFECTS[row.key.toLowerCase()]?.(stores);
             });

@@ -41,18 +41,27 @@ function normalize(key: unknown): string {
     return String(key).toLowerCase();
 }
 
-let writesMuted = 0;
+/** Lowercased keys being applied from another device, each with how many applies hold it. */
+const mutedKeys = new Map<string, number>();
 
 /**
- * Runs `fn` with this client's config writes kept local: a store field set
- * while applying another device's change cannot echo it back to the server.
+ * Runs `fn` with this client's writes of `key` kept local: a store field set
+ * while applying another device's change to `key` cannot echo it back to the
+ * server. Only that key: a change the person makes to any other setting
+ * meanwhile is sent as usual.
  */
-export async function withConfigWritesMuted<T>(fn: () => T | Promise<T>): Promise<T> {
-    writesMuted += 1;
+export async function withConfigWritesMuted<T>(key: string, fn: () => T | Promise<T>): Promise<T> {
+    const muted = normalize(key);
+    mutedKeys.set(muted, (mutedKeys.get(muted) ?? 0) + 1);
     try {
         return await fn();
     } finally {
-        writesMuted -= 1;
+        const left = (mutedKeys.get(muted) ?? 1) - 1;
+        if (left === 0) {
+            mutedKeys.delete(muted);
+        } else {
+            mutedKeys.set(muted, left);
+        }
     }
 }
 
@@ -268,11 +277,11 @@ export class SharedClientConfigRepository {
      * @returns False when the server refused it as stale; the cache then holds the server's value
      */
     async #write(method: string, args: any[]): Promise<boolean> {
-        if (writesMuted > 0) {
-            // Applying another device's change: the cache follows, and nothing is sent back.
+        const key = args[0];
+        if (mutedKeys.has(normalize(key))) {
+            // Applying another device's change to this key: the cache follows, and nothing is sent back.
             return true;
         }
-        const key = args[0];
         const base = isWholeValue(key) ? this.#versions.get(normalize(key)) : undefined;
         try {
             const reply = await this.#rpc(method, args, base === undefined ? undefined : { base });
