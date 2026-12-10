@@ -133,6 +133,9 @@ export const Heartbeat = z.object({ t: z.literal('hb'), seq: z.number().int().no
  */
 export const MAX_INLINE_VALUE_BYTES = 64 * 1024;
 
+/** The longest key the settings snapshot carries; the server leaves out a longer one. */
+export const MAX_SNAPSHOT_KEY_LENGTH = 256;
+
 /** 0 for a key never versioned. */
 const snapshotVersion = z.number().int().nonnegative();
 
@@ -143,7 +146,7 @@ const snapshotVersion = z.number().int().nonnegative();
  */
 export const ConfigSnapshot = z.object({
     keys: z.record(
-        z.string().max(256),
+        z.string().max(MAX_SNAPSHOT_KEY_LENGTH),
         z.union([
             // A key removed since it was written. First: the entry below would parse it too, dropping `removed`.
             z.object({ removed: z.literal(true), version: snapshotVersion }),

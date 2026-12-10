@@ -223,7 +223,7 @@ export async function dispatchRpc(
         return { ok: false, error: `RPC target not available: ${target}` };
     }
     if (target === 'config' && method === 'snapshot' && isMethodAllowed(target, method)) {
-        if (Array.isArray(args) && args.length > 0) {
+        if (args !== undefined && (!Array.isArray(args) || args.length > 0)) {
             return { ok: false, error: 'config.snapshot takes no arguments' };
         }
         return settle(() => buildConfigSnapshot(handle), { waitForStatements: true });

@@ -9,6 +9,8 @@
  * switches its server's account, and S44 starts two more with the operator's
  * settings.
  */
+import { DatabaseSync } from 'node:sqlite';
+
 import { expect } from 'vitest';
 
 import { DEFAULT_FORK_REPO } from '../../src/update-release.ts';
@@ -54,6 +56,24 @@ async function bearerToken(server: ServerUnderTest): Promise<string> {
     return JSON.parse(reply.body).token;
 }
 
+/**
+ * Stores a config value the way upstream's desktop app would have left it,
+ * which no client write can do; null removes it.
+ */
+function storeConfig(server: ServerUnderTest, key: string, value: string | null) {
+    const db = new DatabaseSync(server.scratch.databasePath);
+    try {
+        db.exec('PRAGMA busy_timeout = 5000');
+        if (value === null) {
+            db.prepare('DELETE FROM configs WHERE key = ?').run(`config:${key}`);
+        } else {
+            db.prepare('INSERT OR REPLACE INTO configs (key, value) VALUES (?, ?)').run(`config:${key}`, value);
+        }
+    } finally {
+        db.close();
+    }
+}
+
 function basicCredentials(request: FakeRequest): { username: string; password: string } | null {
     const header = request.headers.authorization;
     if (!header?.startsWith('Basic ')) {
@@ -94,9 +114,14 @@ scenario('S36', 'A client reads cookies, a server-only key and the saved logins'
         (await reader.rpc('config', 'getString', ['savedCredentials', '{}'])).value
     );
     expect(JSON.stringify(keys)).not.toContain(fake.account.password);
-    expect((await reader.rpc('config', 'getBool', ['enablePrimaryPassword', true])).value).toBe(false);
-    if (keys.enableprimarypassword !== undefined) {
-        expect(keys.enableprimarypassword.value).toBe('false');
+    // Stored on, as upstream's desktop app leaves it, the primary-password flag reads as off on both paths.
+    storeConfig(server, 'enableprimarypassword', 'true');
+    try {
+        expect((await reader.rpc('config', 'getBool', ['enablePrimaryPassword', true])).value).toBe(false);
+        const flag = (await reader.rpc('config', 'snapshot', [])).keys.enableprimarypassword;
+        expect(flag.value).toBe('false');
+    } finally {
+        storeConfig(server, 'enableprimarypassword', null);
     }
 
     // The relay frame is the other read path: an ordinary key carries what a getter answers, a saved-login write

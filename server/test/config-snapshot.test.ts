@@ -8,11 +8,12 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { ConfigSnapshot, MAX_INLINE_VALUE_BYTES } from '../../shared/protocol/messages.ts';
+import { ConfigSnapshot, MAX_INLINE_VALUE_BYTES, MAX_SNAPSHOT_KEY_LENGTH } from '../../shared/protocol/messages.ts';
 import { migrate, openDatabase, type DatabaseHandle } from '../src/db/database.ts';
 import { buildConfigSnapshot } from '../src/http/config-snapshot.ts';
+import { log } from '../src/log.ts';
 import { readConfigForClient } from '../src/rpc-access.ts';
 import { dispatchRpc } from '../src/rpc.ts';
 import { PASSWORD_PLACEHOLDER } from '../src/saved-credentials.ts';
@@ -112,14 +113,27 @@ describe('buildConfigSnapshot', () => {
         expect((await snapshot()).vrcx_snapshotundefined).toEqual({ value: 'undefined', version: 0 });
     });
 
+    it('leaves out a key longer than the snapshot allows, and still parses', async () => {
+        const long = `vrcx_${'k'.repeat(MAX_SNAPSHOT_KEY_LENGTH)}`;
+        await handle.configRepository.setString(long, 'kept on the server');
+        const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+        const keys = await snapshot();
+        expect(keys).not.toHaveProperty(long);
+        expect(keys.vrcx_snapshotplain).toEqual({ value: 'second', version: 2 });
+        expect(warn).toHaveBeenCalledWith(expect.stringMatching(/longer than the snapshot allows/), expect.anything());
+        warn.mockRestore();
+    });
+
     it('answers config.snapshot over RPC, with no arguments only', async () => {
         const reply = await dispatchRpc(handle, { target: 'config', method: 'snapshot', args: [] });
         expect(reply.ok).toBe(true);
         expect(ConfigSnapshot.parse(reply.result).keys.vrcx_snapshotplain).toEqual({ value: 'second', version: 2 });
         expect(await dispatchRpc(handle, { target: 'config', method: 'snapshot' })).toMatchObject({ ok: true });
-        expect(await dispatchRpc(handle, { target: 'config', method: 'snapshot', args: ['x'] })).toEqual({
-            ok: false,
-            error: 'config.snapshot takes no arguments'
-        });
+        for (const args of [['x'], {}, 'x']) {
+            expect(await dispatchRpc(handle, { target: 'config', method: 'snapshot', args })).toEqual({
+                ok: false,
+                error: 'config.snapshot takes no arguments'
+            });
+        }
     });
 });

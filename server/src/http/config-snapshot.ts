@@ -11,8 +11,13 @@
  * can tell it from a key it never had, and an older `config` message cannot
  * bring it back.
  */
-import { MAX_INLINE_VALUE_BYTES, type ConfigSnapshotType } from '../../../shared/protocol/messages.ts';
+import {
+    MAX_INLINE_VALUE_BYTES,
+    MAX_SNAPSHOT_KEY_LENGTH,
+    type ConfigSnapshotType
+} from '../../../shared/protocol/messages.ts';
 import type { DatabaseHandle } from '../db/database.ts';
+import { log } from '../log.ts';
 import { isServerOnlyKey, readConfigForClient } from '../rpc-access.ts';
 
 /**
@@ -56,6 +61,14 @@ export async function buildConfigSnapshot(handle: DatabaseHandle): Promise<Confi
     for (const [rawKey, rawValue, rawVersion] of rows) {
         const key = String(rawKey).toLowerCase();
         if (isServerOnlyKey(key)) {
+            continue;
+        }
+        if (key.length > MAX_SNAPSHOT_KEY_LENGTH) {
+            // A client refuses a snapshot with a longer key whole; this one is still read over RPC.
+            log.warn('Left a config key longer than the snapshot allows out of the settings snapshot', {
+                key: `${key.slice(0, 64)}...`,
+                length: key.length
+            });
             continue;
         }
         const version = Number(rawVersion);
