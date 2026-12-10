@@ -1,9 +1,8 @@
 /**
  * Device ingest as `serve` runs it: the device channel with the ingest sink,
- * the dry run's comparator, the lookup budget, the pipeline frame hold, the
- * rules that close a session its device cannot close itself, and a session
- * left open across a restart (`boot-restore.ts`). While the desktop is still the writer of
- * game-log rows, ingest is a dry run.
+ * the lookup budget, the pipeline frame hold, the rules that close a session
+ * its device cannot close itself, and a session left open across a restart
+ * (`boot-restore.ts`).
  */
 import { watch } from 'vue';
 
@@ -13,7 +12,6 @@ import { CloseRules, presenceOf } from '../device/close-rules.ts';
 import { holdIncomingFrames, releaseIncomingFrames } from '../globals.ts';
 import { createBootRestore } from './boot-restore.ts';
 import { createDeviceIngest, type DeviceIngest, type UpstreamIngest } from './device-ingest.ts';
-import { DryRunComparator, setDryRunComparator } from './dry-run.ts';
 import { guardIngestLookups, installLookupBudget, LookupBudget } from './lookup-budget.ts';
 
 /**
@@ -36,7 +34,8 @@ async function loadUpstreamIngest(userRequest: Record<string, any>): Promise<Ups
         { useUserStore },
         { useFriendStore },
         { useInstanceStore },
-        { useVrStore }
+        { useVrStore },
+        { useNotificationStore }
     ] = await Promise.all([
         import('../../../vrcx/src/coordinators/gameLogCoordinator.js'),
         import('../../../vrcx/src/coordinators/locationCoordinator.js'),
@@ -50,7 +49,8 @@ async function loadUpstreamIngest(userRequest: Record<string, any>): Promise<Ups
         import('../../../vrcx/src/stores/user.js'),
         import('../../../vrcx/src/stores/friend.js'),
         import('../../../vrcx/src/stores/instance.js'),
-        import('../../../vrcx/src/stores/vr.js')
+        import('../../../vrcx/src/stores/vr.js'),
+        import('../../../vrcx/src/stores/notification/index.js')
     ]);
     const advancedSettings = useAdvancedSettingsStore();
     const gameStore = useGameStore();
@@ -58,8 +58,10 @@ async function loadUpstreamIngest(userRequest: Record<string, any>): Promise<Ups
     const friendStore = useFriendStore();
     const instanceStore = useInstanceStore();
     const vrStore = useVrStore();
+    const notificationStore = useNotificationStore();
     return {
         gameLogDisabled: () => advancedSettings.gameLogDisabled === true,
+        handleGameLogNotification: (gameLog) => notificationStore.handleGameLogNotification(gameLog),
         addGameLogEntry,
         runLastLocationResetFlow,
         parseRawGameLog: (dt, type, args) => gameLogService.parseRawGameLog(dt, type, args),
@@ -206,8 +208,6 @@ export function startDeviceIngest(
     rebuildAfterSignIn(signedIn: boolean): Promise<void>;
     stop(): void;
 } {
-    const comparator = new DryRunComparator().start();
-    setDryRunComparator(comparator);
     installLookupBudget(new LookupBudget());
     guardIngestLookups(userRequest);
     let ingest: DeviceIngest;
@@ -218,7 +218,6 @@ export function startDeviceIngest(
                 sessions,
                 sql,
                 upstream: () => loadUpstreamIngest(userRequest),
-                dryRun: true,
                 holdFrames: holdIncomingFrames,
                 releaseFrames: releaseIncomingFrames
             });
@@ -235,7 +234,6 @@ export function startDeviceIngest(
         stop() {
             boot.stop();
             closeRules.stop();
-            comparator.stop();
         }
     };
 }

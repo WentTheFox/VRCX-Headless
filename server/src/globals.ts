@@ -12,7 +12,7 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 
-import { DryRunWriteRefused, ShutdownError } from './db/gateway.ts';
+import { ShutdownError } from './db/gateway.ts';
 import { runInLane } from './db/scopes.ts';
 import { runAsCatchUp } from './ingest/catch-up-scope.ts';
 import { log } from './log.ts';
@@ -777,10 +777,6 @@ export function installUnhandledRejectionReporting() {
         // A statement refused because the database is closing: expected
         // until the process exits, from work that cannot be stopped.
         if (reason instanceof ShutdownError) {
-            return;
-        }
-        // Logged where it was refused, with its line.
-        if (reason instanceof DryRunWriteRefused) {
             return;
         }
         log.error('Unhandled rejection (server continuing)', reason);

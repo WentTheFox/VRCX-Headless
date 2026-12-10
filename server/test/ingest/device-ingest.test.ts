@@ -110,16 +110,33 @@ describe('device ingest', () => {
         expect(world.channel.registry.get(world.device.deviceId).cursorSecond).toBe(T1);
     });
 
-    it('reads device-only types without passing them on, and notifications without processing them', async () => {
+    it('reads device-only types without passing them on, and hands notifications to the notification source', async () => {
         world = await ingestWorld();
         const reply = await world.send([
             line(T, 'avatar-change', 'Player', 'Avatar'),
             line(T, 'vrc-quit'),
-            line(T, 'notification', '{}'),
-            { kind: 'notification-log', item: [FILE, T, 'notification', '{}'] } as any
+            line(T, 'notification', '{"id":"not_line"}'),
+            { kind: 'notification-log', item: [FILE, T1, 'notification', '{"id":"not_backfill"}'] } as any
         ]);
         expect(reply.body).toEqual({ acked: 4 });
         expect(world.calls).toEqual([]);
+        expect(world.notifications).toEqual([
+            { dt: T, json: '{"id":"not_line"}' },
+            { dt: T1, json: '{"id":"not_backfill"}' }
+        ]);
+        // Both were stored before they were acknowledged; only the line moved the cursor.
+        expect(await world.rows('notification_delivery')).toBe(2);
+        expect(world.channel.registry.get(world.device.deviceId).cursorSecond).toBe(T);
+    });
+
+    it('hands no notification line on with the game log disabled, but still a backfilled one', async () => {
+        world = await ingestWorld();
+        world.settings.gameLogDisabled = true;
+        await world.send([
+            line(T, 'notification', '{"id":"not_line"}'),
+            { kind: 'notification-log', item: [FILE, T1, 'notification', '{"id":"not_backfill"}'] } as any
+        ]);
+        expect(world.notifications.map((entry) => entry.json)).toEqual(['{"id":"not_backfill"}']);
     });
 
     it('carries the location from line to line in the device context, apart from the shared one', async () => {

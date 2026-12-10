@@ -5,8 +5,6 @@
  * - The commit gate: a world-join row written outside it was stamped with the server's own clock by the API path, and is
  *   recorded so a replay of the same visit from a desktop's log can find and replace it
  *   (`server/src/device/api-rows.ts`).
- * - The dry run (`dry-run.ts`): in a `dryRun` context the game-log writers compute their row and store nothing, and the
- *   database refuses any other write.
  * - The request layer (`lookup-budget.ts`): a user lookup a `replay` line causes is skipped.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -18,17 +16,6 @@ export type IngestContext = {
     n: number;
     /** The device read the line again from its log, rather than as the game wrote it */
     replay?: boolean;
-    /** Rows are computed and compared with the desktop's, not stored */
-    dryRun?: boolean;
-    /** The line as received, for the dry run's difference log */
-    item?: string[];
-    /**
-     * The rows being written end an instance by session rules the desktop may
-     * not follow: `past` for a play that ended unwatched, or a world change in a
-     * replay, which the desktop's own start-up replay leaves open; `stop` for the
-     * game reported stopped, which the desktop ends at its own clock a moment apart.
-     */
-    sessionEnd?: 'past' | 'stop';
     /**
      * The server closed the device's session at its own time (a close rule,
      * or the seat released): the "left" rows written are recorded as the

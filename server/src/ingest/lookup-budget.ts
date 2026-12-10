@@ -43,7 +43,7 @@ export class LookupBudget {
     #now: () => number;
     #recent: number[] = [];
     #missing = new Map<string, number>();
-    /** Lookups skipped and made, for health and the dry run's report */
+    /** Lookups skipped and made, for health */
     readonly counts = { replayed: 0, budget: 0, missing: 0, made: 0 };
 
     constructor({

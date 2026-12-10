@@ -18,6 +18,24 @@
 - **Upstream's data-layer tests are thin.** One test covers ~190 repository methods; `server/test/db.test.ts` is the closest thing to a migration regression test.
 - **Node version.** Root `package.json` requires Node ≥24.15; the server also needs the SQLite bundled with Node to be 3.51.3 or later (Node 24.21.0 bundles 3.53.4) and refuses to start otherwise. Whether every Node from 24.15 meets that is not checked, so `engines` stays at 24.15 and the start-up check is the guard.
 
+### Game log from the desktop
+
+The server stores the game log from the lines a desktop sends over the device channel (`server/src/ingest/device-ingest.ts`). What that cannot do exactly:
+
+- **Leave times after an unwatched game exit.** If the game closes while the desktop client is not running, players present at the end get their "left" row at the time VRChat showed the account offline, or at the last line of the log file, not the time the game closed. Joins and leaves replayed later that pair up are exact.
+- **Replay differs from upstream.** Past plays in a replay are closed as sessions are, which upstream's start-up replay does not do: the rows are more complete than a desktop's.
+- **One game per device.** Lines from two VRChat processes on one PC are assumed not to interleave.
+- **A new desktop's older play.** A desktop the server has never seen replays at most the last 24 hours of its log.
+- **Servers for different accounts.** VRChat's log does not say which account played, so a desktop that holds servers for two accounts can replay one account's play to the other's server the first time.
+- **Video title after a server restart.** A `nowplaying` line after a restart that followed its `video-play` line cannot set the title: the entry it updates was in the old process's memory.
+- **Duplicate suppression after a restart.** Upstream keeps the last video and resource URLs in memory, so a replay after a restart can store a row an uninterrupted run would have suppressed.
+- **The repeated hour.** When daylight saving time ends, the log's local times repeat for an hour: two different lines can share a second and content, and a line after the change can sort before the cursor.
+- **Parse context.** LogWatcher's per-file context (the recent world name, the video errors already reported) starts empty after a reset or restart, so a line can parse differently, and is then stored a second time.
+- **A crashed play, then a new game with no line yet.** If the previous play crashed and the desktop starts after a new game whose log has no parsed line yet, the session opens with the old play's instance, and the first live world change writes "left" rows for it at that line's time.
+- **Start and stop times inside a replayed span.** After an overflow or a stream restart, game started and stopped reports inside the replayed span are dropped, so those plays close at their file's last line.
+- **Time read by the game-running flow.** A few values upstream's game-running flow sets from the clock keep the server's time rather than the desktop's; the now-playing ticker uses the wall clock.
+- **Notifications before the server signs in.** A notification line, or one the desktop reads from its logs, reaches the server's notification source only while the server is signed in to VRChat; one that arrives before is acknowledged and not acted on.
+
 ### Upstream's self-updater is disabled
 
 The `.no-updater` marker (`overlay/.no-updater`, at the app root once applied; bundled via `electron-builder.config.js`'s `files`) sets upstream's own `noUpdater` flag (`src-electron/main.js`). Upstream's updater checks `api0.vrcx.app`, upstream's release channel: left on, "Auto Download" would install a genuine upstream build over the fork. `noUpdater` hides its Settings section, its update checks and the General tab's "Latest Version" row. It is not repointed at this fork, because its response shape and its string version comparison are tied to that API.

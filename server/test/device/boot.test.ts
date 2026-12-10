@@ -38,8 +38,7 @@ function restarted(sessionMinor: string | null = null) {
             ingest = createDeviceIngest({
                 sessions,
                 sql: () => world.handle.sql,
-                upstream: world.upstream,
-                dryRun: false
+                upstream: world.upstream
             });
             return ingest;
         }

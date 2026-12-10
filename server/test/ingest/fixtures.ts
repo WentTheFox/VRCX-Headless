@@ -1,8 +1,8 @@
 /**
  * What the device-ingest tests share: a scratch database with a device
  * channel whose sink is device ingest, and a small stand-in for upstream's
- * game-log flow that writes through the real `database` facade, so the dry
- * run's capture, the call scopes and the dead letters are the server's own.
+ * game-log flow that writes through the real `database` facade, so the
+ * commit gate, the call scopes and the dead letters are the server's own.
  */
 import { randomUUID } from 'node:crypto';
 
@@ -288,14 +288,31 @@ export async function ingestWorld(options: Partial<DeviceIngestOptions> = {}) {
     const calls: Calls = [];
     const fake = fakeGameLog(db.handle, locationStore, calls);
     let ingest: DeviceIngest;
-    const upstream = () => ({ ...fake, locationStore, gameLogDisabled: () => fake.settings.gameLogDisabled });
+    /** What reached the game-log notification source, from a line or the backfill */
+    const notifications: { dt: string; json: string }[] = [];
+    const upstream = () => ({
+        ...fake,
+        locationStore,
+        gameLogDisabled: () => fake.settings.gameLogDisabled,
+        async handleGameLogNotification(gameLog: { dt: string; json: string }) {
+            notifications.push(gameLog);
+            // As the fork's source does: it records when the game received the notification.
+            await db.handle.database.recordNotificationDelivery({
+                id: JSON.parse(gameLog.json).id,
+                type: 'invite',
+                senderUsername: '',
+                createdAt: gameLog.dt,
+                source: 'log',
+                at: gameLog.dt
+            });
+        }
+    });
     const channel = createDeviceChannel(() => db.handle.sql, {
         sink: (sessions) => {
             ingest = createDeviceIngest({
                 sessions,
                 sql: () => db.handle.sql,
                 upstream,
-                dryRun: false,
                 retryDelaysMs: [0, 0, 0, 0, 0],
                 ...options
             });
@@ -311,6 +328,7 @@ export async function ingestWorld(options: Partial<DeviceIngestOptions> = {}) {
         device,
         locationStore,
         calls,
+        notifications,
         settings: fake.settings,
         game: fake.game,
         /** Upstream as this world's ingest sees it, for another channel over the same database */

@@ -10,7 +10,6 @@ import { clearInterval, setInterval } from 'node:timers';
 import { PROTOCOL } from '../../../shared/protocol/version.ts';
 import type { GatewayFigures } from '../db/gateway-stats.ts';
 import type { DeviceHealth, SeatHealth } from '../device/channel.ts';
-import type { DryRunCounts } from '../ingest/dry-run.ts';
 import { log } from '../log.ts';
 import { isPrimaryPasswordStored } from '../rpc-access.ts';
 import type { SyncHub } from '../sync/hub.ts';
@@ -115,7 +114,7 @@ export type HealthDeps = {
     configRepository?: Record<string, any> | null;
     serverVersion: string;
     /** The desktops and the game seat. */
-    devices?: () => Promise<{ devices: DeviceHealth[]; seat: SeatHealth; dryRun?: DryRunCounts | null }>;
+    devices?: () => Promise<{ devices: DeviceHealth[]; seat: SeatHealth }>;
     now?: () => number;
 };
 
@@ -142,18 +141,16 @@ async function collectWarnings(configRepository: Record<string, any> | null | un
 }
 
 /** The device section, or an empty one when it cannot be read: health still answers. */
-async function collectDevices(
-    deps: HealthDeps
-): Promise<{ devices: DeviceHealth[]; seat: SeatHealth | null; dryRun: DryRunCounts | null }> {
+async function collectDevices(deps: HealthDeps): Promise<{ devices: DeviceHealth[]; seat: SeatHealth | null }> {
     if (!deps.devices) {
-        return { devices: [], seat: null, dryRun: null };
+        return { devices: [], seat: null };
     }
     try {
-        const { devices, seat, dryRun } = await deps.devices();
-        return { devices, seat, dryRun: dryRun ?? null };
+        const { devices, seat } = await deps.devices();
+        return { devices, seat };
     } catch (err) {
         log.warn('Device health not collected', { message: err instanceof Error ? err.message : String(err) });
-        return { devices: [], seat: null, dryRun: null };
+        return { devices: [], seat: null };
     }
 }
 
@@ -164,7 +161,7 @@ export async function collectHealth(deps: HealthDeps) {
     const epoch = deps.hub?.epoch ?? null;
     const gateway = deps.gateway?.() ?? null;
     const memory = process.memoryUsage();
-    const { devices, seat, dryRun } = await collectDevices(deps);
+    const { devices, seat } = await collectDevices(deps);
     return {
         protocol: PROTOCOL,
         serverVersion: deps.serverVersion,
@@ -204,8 +201,6 @@ export async function collectHealth(deps: HealthDeps) {
         // A browser sees these; only a desktop can release the seat or forget a device.
         devices,
         seat,
-        /** The dry run of device ingest: rows matched with the desktop's, and the differences */
-        dryRun,
         warnings: await collectWarnings(deps.configRepository),
         memory: { rss: memory.rss, heapUsed: memory.heapUsed, heapTotal: memory.heapTotal }
     };

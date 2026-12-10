@@ -8,7 +8,8 @@
  * a pattern would admit a method upstream adds later without anyone deciding.
  * - `user`: a write a client makes on the user's behalf; run in one
  * transaction of its own over RPC.
- * - `event`: a row derived from VRChat's events, which only the server commits.
+ * - `event`: a row derived from VRChat's events, which only the server commits: the feed, and every row a line of the
+ * game log causes, which the server writes from the desktop's device channel.
  * - `maintenance`: `VACUUM` and `PRAGMA optimize`, never inside a transaction.
  * - `server`: migrations, table fixes and raw transactions; never over RPC.
  * - `byArgument`: decided per call by {@link classifyDbCall}.
@@ -46,6 +47,12 @@ export type DbMethodEntry = {
     changed?: ChangedType['set'];
     /** The method returns the row it inserted (or, for the bulk writer, an array of them). */
     returnsRow?: boolean;
+    /**
+     * An `event` write a desktop sends to the server as a line of its device
+     * channel rather than dropping it: the row is one only the desktop can
+     * compute, and the server stores it as it stores any line.
+     */
+    forwardAsLine?: true;
     check?: DbArgumentCheck;
     favourites?: FavouritesTable;
 };
@@ -59,9 +66,9 @@ const WORLD_FAVOURITES: DbMethodEntry = Object.freeze({ class: 'user', favourite
 const AVATAR_FAVOURITES: DbMethodEntry = Object.freeze({ class: 'user', favourites: 'avatar' });
 const EVENT: DbMethodEntry = Object.freeze({ class: 'event', empty: 'undefined' });
 
-/** Writers the desktop's game log reaches: `user` until the server ingests log lines, then `event`. */
+/** Writers a line of the game log reaches: the server stores them from the desktop's lines, and pushes the rows. */
 function gameLogWriter(set: RowSetType): DbMethodEntry {
-    return { class: 'user', empty: 'undefined', set, returnsRow: true };
+    return { class: 'event', empty: 'undefined', set, returnsRow: true };
 }
 
 function feedWriter(set: RowSetType): DbMethodEntry {
@@ -185,23 +192,26 @@ export const DB_MANIFEST: Readonly<Record<string, DbMethodEntry>> = Object.freez
     setUserProfile: EVENT,
     deleteUserProfile: EVENT,
 
-    // The game log and what a desktop computes from it
+    // The game log and what the server computes from it: rows of the desktop's lines, the avatar time added up at a
+    // game's stop, and when the game received a notification
     addGamelogLocationToDatabase: gameLogWriter('gamelog.location'),
     addGamelogJoinLeaveToDatabase: gameLogWriter('gamelog.joinLeave'),
-    addGamelogJoinLeaveBulk: { class: 'user', empty: 'emptyArray', set: 'gamelog.joinLeave', returnsRow: true },
+    addGamelogJoinLeaveBulk: { class: 'event', empty: 'emptyArray', set: 'gamelog.joinLeave', returnsRow: true },
     addGamelogPortalSpawnToDatabase: gameLogWriter('gamelog.portalSpawn'),
     addGamelogVideoPlayToDatabase: gameLogWriter('gamelog.videoPlay'),
     addGamelogResourceLoadToDatabase: gameLogWriter('gamelog.resourceLoad'),
-    addGamelogEventToDatabase: gameLogWriter('gamelog.event'),
+    // The crash-relaunch row: only the desktop knows the game crashed and was relaunched.
+    addGamelogEventToDatabase: { ...gameLogWriter('gamelog.event'), forwardAsLine: true },
     addGamelogExternalToDatabase: gameLogWriter('gamelog.external'),
-    updateGamelogLocationTimeToDatabase: { class: 'user', empty: 'undefined', changed: 'gamelog' },
-    updateGamelogVideoPlayName: { class: 'user', empty: 'undefined', changed: 'gamelog' },
-    addAvatarTimeSpent: { class: 'user', empty: 'undefined' },
-    recordNotificationDelivery: { class: 'user', empty: 'undefined' },
+    updateGamelogLocationTimeToDatabase: { class: 'event', empty: 'undefined', changed: 'gamelog' },
+    updateGamelogVideoPlayName: { class: 'event', empty: 'undefined', changed: 'gamelog' },
+    addAvatarTimeSpent: EVENT,
+    recordNotificationDelivery: EVENT,
+    // Every type: the pipeline's and the game log's are the server's, and a group change carries a random id.
+    addNotificationToDatabase: EVENT,
 
     // Decided per call
     addFriendLogHistory: { class: 'byArgument', empty: 'undefined', changed: 'friendLog' },
-    addNotificationToDatabase: { class: 'byArgument', empty: 'undefined' },
 
     // Memos
     setUserMemo: USER,
@@ -351,10 +361,6 @@ function byArgument(method: string, args: readonly unknown[]): DbCallDecision {
             return 'drop';
         }
         return typeof type === 'string' && FRIEND_LOG_TYPES_FROM_CLIENT.includes(type) ? 'call' : 'refuse';
-    }
-    if (method === 'addNotificationToDatabase') {
-        // A group change carries a random id, so every process that sees it would write its own copy.
-        return type === 'groupChange' ? 'drop' : 'call';
     }
     return 'refuse';
 }

@@ -11,7 +11,6 @@ import type {
     ReleaseSeatReplyType
 } from '../../../shared/protocol/device.ts';
 import type { SQLiteContract } from '../db/database.ts';
-import { dryRunComparator, type DryRunCounts } from '../ingest/dry-run.ts';
 import { DeviceRegistry, type DeviceEntry } from './registry.ts';
 import { Seat } from './seat.ts';
 import { Sessions, type SessionClose, type SessionState } from './session.ts';
@@ -180,7 +179,7 @@ export function createDeviceChannel(sql: () => SQLiteContract, options: DeviceCh
         },
 
         /** The devices and the seat as `/api/health` shows them. */
-        async health(): Promise<{ devices: DeviceHealth[]; seat: SeatHealth; dryRun: DryRunCounts | null }> {
+        async health(): Promise<{ devices: DeviceHealth[]; seat: SeatHealth }> {
             await registry.load();
             const at = now();
             const deadLetters = await deadLetterSummary(sql());
@@ -210,9 +209,7 @@ export function createDeviceChannel(sql: () => SQLiteContract, options: DeviceCh
                         name: nameOf(place.id),
                         sinceAgeMs: at - place.since
                     }))
-                },
-                // Rows computed from device lines against the desktop's, while ingest is a dry run.
-                dryRun: dryRunComparator() === null ? null : { ...dryRunComparator().counts }
+                }
             };
         }
     };

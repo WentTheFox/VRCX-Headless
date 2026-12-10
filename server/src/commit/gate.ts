@@ -3,11 +3,11 @@
  * clients must see is announced on the sync channel once it is stored.
  *
  * - A method the database manifest gives a `set` and `returnsRow` publishes the row it returns as `{t: 'row', set,
- *   rows}`, whatever its class: the game-log writers are still a client's own writes, and their rows are pushed all the
- *   same, so a browser's Game Log updates live. The bulk join/leave writer publishes its array as one message, and the
- *   single writes it makes on the way publish nothing of their own. Outside a transaction, one of those writes failing
- *   publishes nothing, though the others were stored: a client reaches the bulk writer only over RPC, inside its call's
- *   own transaction, where the write is all or nothing.
+ *   rows}`: the feed rows, and the game-log rows the server writes from a desktop's log lines, so every client's Game
+ *   Log updates live. The bulk join/leave writer publishes its array as one message, and the single writes it makes on
+ *   the way publish nothing of their own. One of those writes failing publishes nothing, though the others were stored:
+ *   device ingest then tries the line again, and an insert its unique key ignores returns no row, so nothing is
+ *   published twice.
  * - A method with a `changed` set feeds the `changed` coalescer (`changed.ts`): a friend-log entry, a game-log row
  *   updated by id.
  *

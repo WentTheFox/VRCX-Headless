@@ -53,7 +53,6 @@
  */
 import { clearTimeout, setTimeout } from 'node:timers';
 
-import { inDryRun, refuseDryRunWrite } from '../ingest/dry-run.ts';
 import { log } from '../log.ts';
 import { normaliseArgs, type BindValue, type SQLiteArgs, type StatementMethod } from './driver.ts';
 import { FENCE_MESSAGE, isFenced } from './fence.ts';
@@ -91,26 +90,6 @@ export class ShutdownError extends Error {
         super(message);
         this.name = 'ShutdownError';
     }
-}
-
-/** A write refused because it was issued by a device line the server only dry-runs. */
-export class DryRunWriteRefused extends Error {
-    constructor(sql: string) {
-        super(`Not stored: a dry-run device line may not write (${sql.trim().split(/\s+/).slice(0, 3).join(' ')})`);
-        this.name = 'DryRunWriteRefused';
-    }
-}
-
-/** Whether a statement only reads: a query, or a pragma that sets nothing. */
-export function isReadStatement(sql: string): boolean {
-    const text = sql.trim();
-    if (/^(SELECT|EXPLAIN|VALUES)\b/i.test(text)) {
-        return true;
-    }
-    if (/^PRAGMA\b/i.test(text)) {
-        return !text.includes('=');
-    }
-    return /^WITH\b/i.test(text) && !/\b(INSERT|UPDATE|DELETE|REPLACE)\b/i.test(text);
 }
 
 /**
@@ -521,11 +500,6 @@ export class Gateway {
         args: SQLiteArgs,
         checkpoint: { mode?: CheckpointMode; busyTimeoutMs?: number } = {}
     ): Promise<unknown> {
-        if (kind !== 'checkpoint' && inDryRun() && !isReadStatement(sql)) {
-            // The backstop of the dry run: the game-log writers send nothing there, so this is any other write.
-            refuseDryRunWrite('statement', { sql: sql.trim().slice(0, 120) });
-            return trackStatement(Promise.reject(new DryRunWriteRefused(sql)));
-        }
         if (kind === 'statement') {
             const outer = this.#outerOf(this.#liveScope());
             const statement = outer === undefined ? null : transactionStatement(sql);

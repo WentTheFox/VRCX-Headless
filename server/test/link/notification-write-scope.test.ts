@@ -29,9 +29,9 @@ describe.each([
         expect(rpcCall).not.toHaveBeenCalled();
     });
 
-    it('sends them, and every other write, as usual', async () => {
-        expect(await database.addNotificationToDatabase({ id: 'not_1' })).toBe('sent');
+    it('answers them empty outside it too, since the server writes every notification row, and sends other writes', async () => {
+        expect(await database.addNotificationToDatabase({ id: 'not_1' })).toBeUndefined();
         await withServerWrittenNotifications(() => database.setUserMemo('usr_1', 'x'));
-        expect(rpcCall.mock.calls.map(([, method]) => method)).toEqual(['addNotificationToDatabase', 'setUserMemo']);
+        expect(rpcCall.mock.calls.map(([, method]) => method)).toEqual(['setUserMemo']);
     });
 });

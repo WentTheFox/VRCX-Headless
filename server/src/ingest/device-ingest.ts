@@ -15,7 +15,9 @@
  *   than the cursor's second, or in that second and already counted there. Live lines are never compared with a time,
  *   so a clock change on the device cannot drop them.
  * - **Type classes** (`types.ts`): a device-only type is read, not passed on; `vrc-quit` ends the device's play.
- *   `notification` lines and `notification-log` events move `n` only: the desktop still writes them.
+ * - **Notifications.** A `notification` line and a `notification-log` event go to upstream's game-log notification source
+ *   (`handleGameLogNotification`), which records when the game received each one and recovers an invite the pipeline
+ *   never delivered. They move `n`; only the line moves the cursor.
  * - **An open session is the server's game.** When the device's session opens (`server/src/device/session.ts`), the
  *   server clears `lastLocation` without writing, ends nothing at the start's time, runs upstream's game-running flow
  *   and sets the times it takes from its own clock to the device's; then it seeds the instance (`seed.ts`): from the
@@ -39,15 +41,14 @@
  * - **A storage failure** is retried up to five times, from the context as it was before the line, waiting 1 s to 30 s;
  *   then it is stored as a dead letter of kind `storage` and acknowledged. Ingest stops, acknowledging nothing more,
  *   only when the dead letter cannot be stored either.
- * - **Dry run.** While the desktop is still the writer of game-log rows, lines and session changes run as a dry run
- *   (`dry-run.ts`): rows are computed and compared with the desktop's, none is stored, and the settings a session
- *   change writes are refused, since the desktop writes them too.
+ *
+ * The server is the one writer of game-log rows: what a line writes goes through the commit gate, which pushes each
+ * row to clients once it is stored. A desktop's own writes of the same rows are answered empty and never sent.
  */
 import { createHash } from 'node:crypto';
 
 import type { DeviceEventType } from '../../../shared/protocol/device.ts';
 import type { SQLiteContract } from '../db/database.ts';
-import { DryRunWriteRefused } from '../db/gateway.ts';
 import { runInScope, Scope, settled } from '../db/scopes.ts';
 import type { DeviceEntry } from '../device/registry.ts';
 import { rebuildContext, type PlayerResolver } from '../device/rebuild.ts';
@@ -61,8 +62,7 @@ import { runAsServer } from '../rpc-caller.ts';
 import type { AddGameLogEntry, ParseRawGameLog } from '../upstream/game-log.d.ts';
 import type { RunUpdateIsGameRunningFlow, SetIsGameRunning, SetLastSession } from '../upstream/game.d.ts';
 import type { RunLastLocationResetFlow } from '../upstream/location.d.ts';
-import { currentIngestContext, runInIngestContext, type IngestContext } from './context.ts';
-import { dryRunComparator, type DryRunComparator } from './dry-run.ts';
+import { runInIngestContext, type IngestContext } from './context.ts';
 import { liveLocation, replayLocation, type ParsedLine } from './location-rule.ts';
 import {
     clearLastLocation,
@@ -114,6 +114,8 @@ export type UpstreamIngest = {
     game: UpstreamGame;
     /** Upstream's "game log disabled" setting, under which a line changes nothing */
     gameLogDisabled?: () => boolean;
+    /** The fork's game-log notification source: a notification the game received, from a line or the backfill */
+    handleGameLogNotification?: (gameLog: { dt: string; json: string }) => Promise<void> | void;
 };
 
 /** How a piece of work runs: in an open session's shared state, or in the device's replay context. */
@@ -125,9 +127,6 @@ export type DeviceIngestOptions = {
     sessions: Sessions;
     sql: () => SQLiteContract;
     upstream: () => UpstreamIngest | Promise<UpstreamIngest>;
-    /** Compute and compare rows without storing them; true while the desktop is the writer */
-    dryRun?: boolean;
-    comparator?: () => DryRunComparator | null;
     holdFrames?: () => void;
     releaseFrames?: () => void;
     retryDelaysMs?: readonly number[];
@@ -207,8 +206,6 @@ function stateWork(device: DeviceEntry, at: string, gameRunning: boolean): State
 
 export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
     const { sessions } = options;
-    const dryRun = options.dryRun ?? true;
-    const comparator = options.comparator ?? dryRunComparator;
     const retryDelays = options.retryDelaysMs ?? STORAGE_RETRY_DELAYS_MS;
     const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
     const now = options.now ?? Date.now;
@@ -330,19 +327,12 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
      * location's time, stamped `at`. With no location there is no play to end,
      * and the players a replay added without one are cleared without writing.
      */
-    const endInstance = async (
-        { locationStore, runLastLocationResetFlow }: UpstreamIngest,
-        at: string,
-        sessionEnd: IngestContext['sessionEnd']
-    ) => {
+    const endInstance = async ({ locationStore, runLastLocationResetFlow }: UpstreamIngest, at: string) => {
         if (!locationStore.lastLocation?.location) {
             locationStore.setLastLocation(toLastLocation(emptyReplayContext()));
             return;
         }
-        const context = currentIngestContext();
-        await (sessionEnd === undefined || context === null
-            ? runLastLocationResetFlow(at)
-            : runInIngestContext({ ...context, sessionEnd }, () => runLastLocationResetFlow(at)));
+        await runLastLocationResetFlow(at);
     };
 
     /**
@@ -367,8 +357,6 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             stream: device.stream ?? '',
             n: event.n,
             replay: event.kind === 'log' ? event.replay : false,
-            dryRun,
-            item: event.kind === 'state' ? undefined : event.item,
             ...mode.extra
         };
         const scope = new Scope('interactive');
@@ -398,10 +386,9 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
                 scope.closed = true;
             }
             const failed = await settled(scope);
-            // A failed statement is a storage failure even when the flow, awaiting it, threw it on. A refused write of
-            // a dry run is logged where it was refused; it is neither.
+            // A failed statement is a storage failure even when the flow, awaiting it, threw it on.
             const outcome: LineOutcome =
-                failed !== null && !(failed instanceof DryRunWriteRefused)
+                failed !== null
                     ? { kind: 'storage', err: failed }
                     : threw !== null
                       ? { kind: 'threw', err: threw }
@@ -504,7 +491,9 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
         const live = isLive(device, loaded);
         // A replayed quit ends its play; a live one is followed by the game's stop, which ends it at the exact time.
         const quits = type === 'vrc-quit' && event.replay;
-        const runs = !DEVICE_ONLY_TYPES.has(type) && type !== 'notification';
+        // A notification the game received is the notification source's, not the game-log flow's.
+        const notifies = type === 'notification';
+        const runs = !DEVICE_ONLY_TYPES.has(type) && !notifies;
         // In a session, a live line from a new file goes on as upstream's live path does; the stop ends the play.
         const endsFile = newFile && !live;
         const keep = (context: ReplayContext | null): ReplayContext => ({
@@ -518,11 +507,8 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
                       : (previous?.quitAt ?? null)
         });
 
-        if (!runs && !quits && !(endsFile && previous?.location)) {
+        if (!runs && !quits && !notifies && !(endsFile && previous?.location)) {
             device.replayContext = keep(endsFile ? emptyReplayContext(lineFile) : previous);
-            if (type === 'vrc-quit') {
-                comparator()?.closePlay(device.id);
-            }
             advanceCursor(device, second, hash, event.replay);
             return 'done';
         }
@@ -530,10 +516,14 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
         const { parseRawGameLog, addGameLogEntry, locationStore } = loaded;
         const work = async () => {
             if (endsFile) {
-                await endInstance(loaded, endedAt, 'past');
+                await endInstance(loaded, endedAt);
             }
             if (quits) {
-                await endInstance(loaded, dt, 'past');
+                await endInstance(loaded, dt);
+                return;
+            }
+            if (notifies) {
+                await loaded.handleGameLogNotification?.({ dt, json: args[0] });
                 return;
             }
             if (!runs) {
@@ -549,7 +539,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             const location = replayLocation(locationStore.lastLocation?.location, gameLog);
             if (type === 'location' || type === 'location-destination') {
                 // A replay's world change ends an instance the desktop's own start-up replay leaves open.
-                await endInstance(loaded, dt, event.replay ? 'past' : undefined);
+                await endInstance(loaded, dt);
                 locationStore.setLastLocation(
                     type === 'location'
                         ? {
@@ -571,11 +561,35 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             // The line was set aside, but the play it ended is over all the same.
             device.replayContext = keep(emptyReplayContext(lineFile));
         }
-        if (newFile || type === 'vrc-quit') {
-            comparator()?.closePlay(device.id);
-        }
         advanceCursor(device, second, hash, event.replay);
         return 'done';
+    };
+
+    /**
+     * A notification the desktop read from its logs since a date, as upstream's
+     * backfill after sign-in reads them. It is not a line of the game log: the
+     * cursor stays, the game-log setting does not apply, as it does not to the
+     * backfill, and the device's context is left as it is.
+     */
+    const handleNotificationLog = async (
+        device: DeviceEntry,
+        event: Extract<DeviceEventType, { kind: 'notification-log' }>
+    ) => {
+        const [file, dt, , json] = event.item;
+        const loaded = await loadUpstream();
+        if (loaded.handleGameLogNotification === undefined) {
+            return;
+        }
+        await runWithRetries(
+            device,
+            event,
+            file || (device.replayContext?.file ?? null),
+            loaded,
+            async () => {
+                await loaded.handleGameLogNotification({ dt, json });
+            },
+            { live: true }
+        );
     };
 
     /**
@@ -599,9 +613,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             return;
         }
         const at = event.initial ? (context.lastLineAt ?? event.at) : event.at;
-        const ended = await runWithRetries(device, event, context.file ?? null, loaded, () =>
-            endInstance(loaded, at, event.initial ? 'past' : 'stop')
-        );
+        const ended = await runWithRetries(device, event, context.file ?? null, loaded, () => endInstance(loaded, at));
         device.replayContext = { ...(ended ?? cleared), lastLineAt: context.lastLineAt ?? null, quitAt: null };
     };
 
@@ -629,8 +641,6 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
      */
     const openGame = async (device: DeviceEntry, open: SessionOpen) => {
         const context = device.replayContext;
-        // The desktop's own game-running flow ends whatever instance its store held, at its clock.
-        comparator()?.noteSessionOpen(device.id, context);
         const decision = await decideSeed({ context, initial: open.initial, at: open.at }, () =>
             runAsServer(() => newestDeviceLocationAt(options.sql(), device.cursorSecond))
         );
@@ -689,7 +699,6 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
         const context = device.replayContext;
         const file = context?.file ?? null;
         const at = Date.parse(close.at);
-        const seen = close.seen ?? 'unwatched';
         // Read before the flow, which clears it. A session restored without a signed-in user has only its stored start.
         const onlineFor = game.currentUser()?.$online_for;
         const startedAt =
@@ -715,10 +724,9 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
                     user.$offline_for = at;
                 }
             },
-            { live: true, extra: { sessionEnd: seen === 'device' ? 'stop' : 'past', serverClose: seen === 'server' } }
+            { live: true, extra: { serverClose: close.seen === 'server' } }
         );
         device.replayContext = { ...emptyReplayContext(file), lastLineAt: context?.lastLineAt ?? null };
-        comparator()?.closePlay(device.id);
     };
 
     sessions.useGame({
@@ -814,7 +822,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
                 return handleLog(device, event);
             }
             if (event.kind === 'notification-log') {
-                // The desktop writes notifications itself.
+                await handleNotificationLog(device, event);
                 return 'done';
             }
             const outcome = await sessions.onState(device, event);
@@ -824,7 +832,6 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             if (!event.gameRunning) {
                 // A play in the replay context, with no session open, ends here; a session's ended as it closed.
                 await endPlayOnStop(device, event);
-                comparator()?.closePlay(device.id);
             }
             return 'done';
         }

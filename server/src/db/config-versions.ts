@@ -21,7 +21,6 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { changedBy } from '../commit/gate.ts';
 import { CONFIG_SETTER_METHODS, storedFormOf } from '../config-stored-form.ts';
 import { configMessage, type CommittedConfigWrite, type ConfigMessageBody } from '../config-sync.ts';
-import { inDryRun, refuseDryRunWrite } from '../ingest/dry-run.ts';
 import { log } from '../log.ts';
 import { SETTINGS_KEYS_BY_KEY } from '../../../shared/protocol/settings-keys.ts';
 import { normalizeConfigKey, readConfigForClient } from '../rpc-access.ts';
@@ -147,11 +146,6 @@ export function installConfigVersions(
 
     const write = async (method: string, key: unknown, stored: string | null): Promise<void> => {
         const typedKey = String(key);
-        if (inDryRun()) {
-            // A device line the server only dry-runs (`isGameNoVR` from `openvr-init`, say): the desktop writes it.
-            refuseDryRunWrite('config', { key: typedKey });
-            return;
-        }
         if (gateway === null || gateway.inCallTransaction) {
             await changeAndRaise(method, typedKey, stored);
             return;

@@ -16,10 +16,10 @@
  *   server's clock (`device_api_location`, as the unseen-device cursor does);
  * - Then every `gamelog_join_leave` row for that location at or after it, in id order, with no row limit and no date
  *   window;
- * - Both only up to the device's cursor: the rows of lines the server has processed. Once the server is the writer of
- *   game-log rows that is every row a device's log wrote; while the desktop still writes its own beside a dry run, its
- *   rows can be ahead of the lines the server has reached, and a line rebuilt from a row and then processed again would
- *   end its own instance.
+ * - Both only up to the device's cursor: the rows of lines the server has processed. The server is the one writer of
+ *   game-log rows, so that is every row a device's log wrote; a row of a desktop that wrote its own (a release before
+ *   the server stored them) can be ahead of the lines the server has reached, and a line rebuilt from a row and then
+ *   processed again would end its own instance.
  *
  * The player list is then what `tryLoadPlayerList` makes of those rows
  * (`src/coordinators/gameLogCoordinator.js`): a join adds the player, with

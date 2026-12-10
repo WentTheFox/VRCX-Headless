@@ -12,16 +12,10 @@
  */
 /**
  * What makes a scenario pass: the server's access checks, the database
- * worker, the resumable sync channel, the commit gate, and device ingest,
- * first as a dry run beside the desktop's own writes, then as the writer.
+ * worker, the resumable sync channel, the commit gate, and device ingest
+ * with the server as the one writer of the game log.
  */
-export type ScenarioFeature =
-    | 'access-control'
-    | 'database-worker'
-    | 'sync-channel'
-    | 'commit-gate'
-    | 'device-ingest-dry-run'
-    | 'device-ingest';
+export type ScenarioFeature = 'access-control' | 'database-worker' | 'sync-channel' | 'commit-gate' | 'device-ingest';
 
 export type ScenarioRow = {
     waitsFor: ScenarioFeature;
@@ -29,7 +23,6 @@ export type ScenarioRow = {
     largeDatabase?: true;
 };
 
-const expected = (waitsFor: ScenarioFeature): ScenarioRow => ({ waitsFor, state: 'expected-failure' });
 const passing = (waitsFor: ScenarioFeature): ScenarioRow => ({ waitsFor, state: 'passing' });
 
 export const SCENARIOS = {
@@ -41,10 +34,11 @@ export const SCENARIOS = {
     // Passes: only the server answers an invite request, and every client shows its toast.
     S5: passing('commit-gate'),
     S6: passing('commit-gate'),
-    S7: expected('device-ingest'),
-    S8: expected('device-ingest'),
-    // S9, S10 and S32 pass: a device's open session is the server's game, so the API path writes no world join while
-    // it is open, and does again once a close rule ends it. Their rows from device lines wait for ingest to store them.
+    // The device-ingest rows pass: the server stores the game-log rows of a desktop's lines, once each, across
+    // restarts, outages, resends and replays. A device's open session is the server's game, so the API path writes no
+    // world join while it is open, and does again once a close rule ends it.
+    S7: passing('device-ingest'),
+    S8: passing('device-ingest'),
     S9: passing('device-ingest'),
     S10: passing('device-ingest'),
     // Passes: a client that stops reading is closed with 4001.
@@ -56,8 +50,8 @@ export const SCENARIOS = {
     S14: passing('commit-gate'),
     S15: passing('commit-gate'),
     S16: passing('commit-gate'),
-    S17: expected('device-ingest'),
-    S18: expected('device-ingest'),
+    S17: passing('device-ingest'),
+    S18: passing('device-ingest'),
     // Pass: a repeat gets the stored reply, and the app's link retries with the same request id.
     S19: passing('sync-channel'),
     // Pass: a repeat after a restart is answered from the request record.
@@ -65,19 +59,19 @@ export const SCENARIOS = {
     S21: { waitsFor: 'sync-channel', state: 'passing' },
     // Passes: a change the link could not confirm is reported, then settled once the server is back.
     S22: passing('sync-channel'),
-    S23: expected('device-ingest'),
-    S24: expected('device-ingest'),
+    S23: passing('device-ingest'),
+    S24: passing('device-ingest'),
     // Passes: the desktop that has VRChat's settings takes the backup; the server never does.
-    S25: passing('device-ingest-dry-run'),
-    // Passes: a backlog is processed only by the server it was sent to, as a dry run that reports what it computed.
-    S26: passing('device-ingest-dry-run'),
+    S25: passing('device-ingest'),
+    // Passes: a backlog is processed only by the server it was sent to, which stores its rows.
+    S26: passing('device-ingest'),
     S27: { ...passing('database-worker'), largeDatabase: true },
     S29: passing('sync-channel'),
-    S30: { ...expected('device-ingest'), largeDatabase: true },
-    S31: expected('device-ingest'),
+    S30: { ...passing('device-ingest'), largeDatabase: true },
+    S31: passing('device-ingest'),
     S32: passing('device-ingest'),
-    // Passes: the line that throws is stored as a dead letter and acknowledged, and ingest goes on.
-    S33: passing('device-ingest-dry-run'),
+    // Passes: the line that throws is stored as a dead letter and acknowledged, and ingest goes on to store the next.
+    S33: passing('device-ingest'),
     S34: passing('commit-gate'),
     S35: passing('sync-channel'),
     S36: passing('access-control'),

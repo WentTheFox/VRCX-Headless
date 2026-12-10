@@ -169,9 +169,28 @@ export const SERVER_WRITTEN_CONFIG_PREFIXES: readonly string[] = [
     'vrcx_friendnumber_'
 ];
 
+/**
+ * The game state a desktop's session writes, which the server now writes from
+ * the desktop's device channel, stamped with the desktop's own times: the
+ * last session's length and end, and whether the game ran without VR. The
+ * desktop's upstream flow still writes them at its own clock a moment apart;
+ * those writes are answered ok and dropped, so the stored values are the
+ * server's.
+ */
+export const SERVER_WRITTEN_GAME_STATE_KEYS: readonly string[] = [
+    'isGameNoVR',
+    'VRCX_lastGameSessionMs',
+    'VRCX_lastGameOfflineAt'
+];
+
+const SERVER_WRITTEN_GAME_STATE = new Set(SERVER_WRITTEN_GAME_STATE_KEYS.map(normalizeConfigKey));
+
 export function isServerWrittenKey(key: unknown): boolean {
     const normalized = normalizeConfigKey(key);
-    return SERVER_WRITTEN_CONFIG_PREFIXES.some((prefix) => normalized.startsWith(prefix));
+    return (
+        SERVER_WRITTEN_GAME_STATE.has(normalized) ||
+        SERVER_WRITTEN_CONFIG_PREFIXES.some((prefix) => normalized.startsWith(prefix))
+    );
 }
 
 export const SAVED_CREDENTIALS_KEY = 'savedCredentials';

@@ -11,7 +11,6 @@ import { installCommitGate, type GatePublish } from '../commit/gate.ts';
 import { applyCommittedSetting } from '../commit/settings-apply.ts';
 import type { ConfigMessageBody } from '../config-sync.ts';
 import { apiRowRecorder } from '../device/api-rows.ts';
-import { installDryRunCapture } from '../ingest/dry-run.ts';
 import { ensureDeviceTables } from '../device/tables.ts';
 import { loadDiscordIds } from '../discord-ids.ts';
 import { installEntityCacheBackfill } from '../entity-cache-backfill.ts';
@@ -165,8 +164,6 @@ export async function openDatabase(
             afterCommit: gateway === null ? (fn) => fn() : (fn) => gateway.afterCommit(fn),
             afterWrite: apiRowRecorder(sql)
         });
-        // Above the gate, so a row a dry-run device line computes is never announced.
-        installDryRunCapture(database);
         const closeDatabase = close;
         close = (closeOptions) => {
             gate.stop();

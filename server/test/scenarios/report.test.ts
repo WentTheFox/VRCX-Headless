@@ -1,6 +1,15 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { readJUnit, renderReport } from './report.ts';
+// Every scenario passes now; the report still has to tell an expected failure apart, so S7 is one here.
+vi.mock('./status.ts', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('./status.ts')>();
+    return {
+        ...actual,
+        SCENARIOS: { ...actual.SCENARIOS, S7: { waitsFor: 'device-ingest', state: 'expected-failure' } }
+    };
+});
+
+const { readJUnit, renderReport } = await import('./report.ts');
 
 const XML = `<?xml version="1.0" encoding="UTF-8" ?>
 <testsuites>

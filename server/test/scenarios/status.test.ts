@@ -18,8 +18,7 @@ const WAITS_FOR: Record<string, readonly string[]> = {
     'database-worker': ['S13', 'S27'],
     'sync-channel': ['S11', 'S12', 'S19', 'S20', 'S21', 'S22', 'S29', 'S35'],
     'commit-gate': ['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S14', 'S15', 'S16', 'S34', 'S38', 'S39', 'S40', 'S41'],
-    'device-ingest-dry-run': ['S25', 'S26', 'S33'],
-    'device-ingest': ['S7', 'S8', 'S9', 'S10', 'S17', 'S18', 'S23', 'S24', 'S30', 'S31', 'S32']
+    'device-ingest': ['S7', 'S8', 'S9', 'S10', 'S17', 'S18', 'S23', 'S24', 'S25', 'S26', 'S30', 'S31', 'S32', 'S33']
 };
 
 describe('scenario status', () => {
