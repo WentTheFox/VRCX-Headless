@@ -247,11 +247,11 @@ export function createResync({
      */
     async function rebuild(): Promise<number | null> {
         if (!actions.isSignedIn()) {
-            await actions.rereadConfig();
+            await actions.rereadConfig(position().epoch);
             return null;
         }
         await actions.waitForOutbox();
-        await actions.rereadConfig();
+        await actions.rereadConfig(position().epoch);
         const form: ResyncForm = (await actions.isGameRunning()) ? 'desktop' : 'full';
         const reloadSeq = position().seq;
         const steps: (() => Promise<void>)[] = [

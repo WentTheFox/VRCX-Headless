@@ -134,7 +134,7 @@ describe('ConfigSnapshot', () => {
                 vrcx_gone: { removed: true, version: 4 }
             }
         };
-        expect(ConfigSnapshot.safeParse(snapshot).success).toBe(true);
+        expect(ConfigSnapshot.parse(snapshot)).toEqual(snapshot);
     });
 
     it('refuses a value that is not the stored string', () => {

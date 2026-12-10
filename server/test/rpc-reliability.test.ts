@@ -334,6 +334,7 @@ describe('what is not recorded', () => {
         const execute = (method?: string) => ({ target: 'webapi', method: 'Execute', args: [{ url: 'x', method }] });
         expect(recordKind(handle, db('getUserMemo'))).toBe('none');
         expect(recordKind(handle, { target: 'config', method: 'getString', args: ['k'] })).toBe('none');
+        expect(recordKind(handle, { target: 'config', method: 'snapshot', args: [] })).toBe('none');
         expect(recordKind(handle, execute('GET'))).toBe('none');
         expect(recordKind(handle, execute(undefined))).toBe('none');
         expect(recordKind(handle, execute('put'))).toBe('twoStep');
@@ -423,6 +424,7 @@ describe('the do-not-store list', () => {
 
     it('covers a new API key, nothing else of apikeys', () => {
         expect(isDoNotStore('apikeys', 'create', [], OWN)).toBe(true);
+        expect(isDoNotStore('config', 'snapshot', [], OWN)).toBe(true);
         expect(isDoNotStore('apikeys', 'revoke', [], OWN)).toBe(false);
     });
 

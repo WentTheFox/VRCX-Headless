@@ -123,7 +123,7 @@ describe('scripted client', () => {
         const sync = await client.connectSync({ epoch: 'e1', after: 4 });
         const upgrade = seen.find((s) => s.method === 'UPGRADE');
         expectBrowserHeaders(upgrade.headers);
-        expect(upgrade.path).toBe('/api/sync?protocol=2&client=client-c1&epoch=e1&after=4');
+        expect(upgrade.path).toBe('/api/sync?protocol=3&client=client-c1&epoch=e1&after=4');
         for (const ws of wss.clients) {
             ws.send(JSON.stringify({ t: 'vrc', seq: 5, raw: '{}' }));
             ws.send(JSON.stringify({ t: 'hb', seq: 5 }));
@@ -158,7 +158,7 @@ describe('scripted client', () => {
         expect(await sync.waitForMessage('row', (m) => m.seq === 4, 5_000)).toEqual({ t: 'row', seq: 4, rows: [1] });
         const upgrade = seen.find((s) => s.method === 'UPGRADE');
         expectBrowserHeaders(upgrade.headers);
-        expect(upgrade.path).toBe('/api/sync?protocol=2&client=client-c&epoch=e0&after=7');
+        expect(upgrade.path).toBe('/api/sync?protocol=3&client=client-c&epoch=e0&after=7');
         await client.close();
     });
 

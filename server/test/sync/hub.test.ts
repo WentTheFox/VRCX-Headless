@@ -52,7 +52,7 @@ describe('sync hub', () => {
         h.connect(socket, { client: 'client-aaaa' });
         expect(socket.frames()[0]).toEqual({
             t: 'hello',
-            protocol: 2,
+            protocol: 3,
             serverVersion: SERVER_VERSION,
             epoch: 'epoch-1',
             seq: 1,

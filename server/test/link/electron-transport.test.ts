@@ -38,7 +38,7 @@ function fakeAgent() {
 const hello = (fields = {}) =>
     JSON.stringify({
         t: 'hello',
-        protocol: 2,
+        protocol: 3,
         serverVersion: '20261114.10',
         epoch: 'e1',
         seq: 0,

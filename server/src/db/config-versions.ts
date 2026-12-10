@@ -19,7 +19,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 import { changedBy } from '../commit/gate.ts';
-import { CONFIG_SETTER_METHODS, storedFormOf } from '../config-stored-form.ts';
+import { CONFIG_SETTER_METHODS, storedFormOf } from '../../../shared/protocol/config-stored-form.ts';
 import { configMessage, type CommittedConfigWrite, type ConfigMessageBody } from '../config-sync.ts';
 import { log } from '../log.ts';
 import { SETTINGS_KEYS_BY_KEY } from '../../../shared/protocol/settings-keys.ts';
@@ -35,7 +35,7 @@ export async function createConfigVersionTable(sql: SQLiteContract): Promise<voi
     await sql.ExecuteNonQuery(CREATE_TABLE);
 }
 
-export { CONFIG_SETTER_METHODS, isConfigWrite, storedFormOf } from '../config-stored-form.ts';
+export { CONFIG_SETTER_METHODS, isConfigWrite, storedFormOf } from '../../../shared/protocol/config-stored-form.ts';
 
 /** Reads a key's version and stored string. */
 export type ConfigVersionReader = {
