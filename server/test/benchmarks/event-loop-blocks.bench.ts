@@ -5,9 +5,8 @@
  * the writer worker.
  *
  * This is the figure the database worker is accepted on: under 50 ms per
- * operation (docs/specs/single-owner-sync/09-tests.md, "Measures"). It is a
- * measurement, not a test: nothing here fails on a slow figure, and the
- * results are compared by hand.
+ * operation (docs/architecture/testing.md). It is a measurement, not a test:
+ * nothing here fails on a slow figure, and the results are compared by hand.
  *
  *     node --import ./server/register-hooks.mts server/test/benchmarks/event-loop-blocks.bench.ts \
  *         [--db=<large database>] [--out=<results.json>]

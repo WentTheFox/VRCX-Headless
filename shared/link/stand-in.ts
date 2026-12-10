@@ -1,6 +1,6 @@
 /**
  * What upstream's `src/services/websocket.js` gets instead of a real socket
- * (docs/specs/single-owner-sync/04-sync-channel.md): a `WebSocket` that
+ * (docs/architecture/sync-channel.md): a `WebSocket` that
  * opens once and never closes on its own, fed the `raw` of each `vrc`
  * message. A reconnect of the real connection is invisible to upstream, so
  * upstream's own reconnect and catch-up never run; the link resumes or

@@ -1,6 +1,6 @@
 /**
  * What the link asks of the client it runs in. The link imports nothing
- * from upstream (docs/specs/single-owner-sync/08-structure-and-tooling.md):
+ * from upstream (docs/architecture/README.md):
  * every call into upstream's stores is one of these actions, built by the
  * client's seam shims (`client-web/`, `client-desktop/`) and passed in.
  */

@@ -8,7 +8,7 @@ decision-makers: owner
 
 ## Context and Problem Statement
 
-Only the server answers invite requests, so it must hold the temporary auto-accept list that decides which ones it accepts. Upstream keeps the list per app and it ends with the app; a server can run for weeks. How long does the list last, and where is it kept? This is decision D4 ([10 §8](../specs/single-owner-sync/10-delivery-plan.md#8-decisions), [05 §7.4](../specs/single-owner-sync/05-commit-gate.md#74-the-temporary-auto-accept-list)).
+Only the server answers invite requests, so it must hold the temporary auto-accept list that decides which ones it accepts. Upstream keeps the list per app and it ends with the app; a server can run for weeks. How long does the list last, and where is it kept? This is decision D4 (the spec's delivery plan, [commit gate](../architecture/commit-gate.md)).
 
 ## Considered Options
 

@@ -1,6 +1,6 @@
 /**
  * Publishes every frame of the server's VRChat pipeline on the sync hub as
- * a `vrc` message (docs/specs/single-owner-sync/04-sync-channel.md).
+ * a `vrc` message (docs/architecture/sync-channel.md).
  *
  * `src/services/websocket.js` makes the only `new WebSocket()` in the
  * server's closure, so subclassing the global constructor sees every

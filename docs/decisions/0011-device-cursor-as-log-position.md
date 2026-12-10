@@ -8,7 +8,7 @@ decision-makers: owner
 
 ## Context and Problem Statement
 
-The desktop reader forwards VRChat log lines to the server and, after a restart, an outbox overflow or a `restart` answer, replays the log from the last line the server has ([06 §3](../specs/single-owner-sync/06-device-channel.md), "Replay from the cursor"). The spec's cursor is a time plus line hashes, because LogWatcher can only start from a time (`SetDateTill`). That leaves two limits ([06 §11](../specs/single-owner-sync/06-device-channel.md)):
+The desktop reader forwards VRChat log lines to the server and, after a restart, an outbox overflow or a `restart` answer, replays the log from the last line the server has ([device channel](../architecture/device-channel.md), "Replay from the cursor"). The spec's cursor is a time plus line hashes, because LogWatcher can only start from a time (`SetDateTill`). That leaves two limits ([device channel](../architecture/device-channel.md)):
 
 - **The repeated hour.** When summer time ends the log's local times repeat for an hour, so a line after the change can sort before the cursor, and two lines can share a second and a hash.
 - **Parse context.** LogWatcher skips the lines before the cursor without parsing them, so a line after it can come out differently: a `location` item takes its world name from the `Entering Room` line before it, and gets none if that line was before the cursor.
@@ -32,11 +32,11 @@ The cursor the device reader builds is, per device:
 
 `position` is the byte offset just after the last line whose items the server has stored, line ending included. The reader takes lines from `GetWithPositions()`, which returns each item as `[position, fileName, dt, type, ...args]`; it passes `item.slice(1)` to upstream as today, and sends `fileName` and `position` with each event so the server can advance the cursor. To replay it calls `SetPosition(file, position)`, `Reset()`, and drains `GetWithPositions()`.
 
-- A device the server has never seen has no position. Its first replay stays time-based (`SetDateTill`, [06 §2.1](../specs/single-owner-sync/06-device-channel.md)), and from its first stored line on the cursor is a position.
+- A device the server has never seen has no position. Its first replay stays time-based (`SetDateTill`, [device channel](../architecture/device-channel.md)), and from its first stored line on the cursor is a position.
 - Live lines still go to both of LogWatcher's lists. `GetLogLines()` returns them without positions, so the reader reads live lines from `GetWithPositions()` and drains `GetLogLines()` only to keep that queue from growing.
 - `desktop-mode` comes from no log line; its position is `-1` and it does not move the cursor.
 
-If adopted, the same pull request that builds the reader changes [appendix B](../specs/single-owner-sync/appendix-b-schemas.md) §2's `cursor` and §4's `device` row to this shape, and removes the two limits above from [06 §11](../specs/single-owner-sync/06-device-channel.md) and the hash rules from 06 §3 and §4. This record does not edit the spec.
+If adopted, the same pull request that builds the reader changes the spec's `cursor` schema and `device` row to this shape, and removes the two limits above and the hash rules from the spec's device channel. The cursor as built is described in [device channel](../architecture/device-channel.md). This record does not edit the spec.
 
 ### Consequences
 

@@ -8,7 +8,7 @@ decision-makers: owner
 
 ## Context and Problem Statement
 
-Two or three sentences on the problem, ending in the question the decision answers. Link the spec section that states it.
+Two or three sentences on the problem, ending in the question the decision answers. Link the document that describes the part it decides.
 
 ## Considered Options
 

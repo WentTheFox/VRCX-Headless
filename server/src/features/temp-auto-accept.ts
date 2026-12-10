@@ -1,7 +1,7 @@
 /**
  * The temporary auto-accept list, held by the server: the friends whose
  * invite requests are accepted whatever the auto-accept settings say
- * (docs/specs/single-owner-sync/05-commit-gate.md).
+ * (docs/architecture/commit-gate.md).
  *
  * Only the server answers invite requests, so its copy of the list is the
  * one that counts. It drives the refs of the fork's module

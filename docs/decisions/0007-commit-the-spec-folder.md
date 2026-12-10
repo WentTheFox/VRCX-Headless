@@ -8,12 +8,12 @@ decision-makers: owner
 
 ## Context and Problem Statement
 
-The spec described a fault in the agent channel: every forwarded native call was replayed to a newly attached desktop, including one-shot calls ([01 §5](../specs/single-owner-sync/01-problems.md)). When should the spec folder be committed to the repository? (decision D11 in [10 §8](../specs/single-owner-sync/10-delivery-plan.md))
+The spec described a fault in the agent channel: every forwarded native call was replayed to a newly attached desktop, including one-shot calls ([the architecture overview](../architecture/README.md)). When should the spec folder be committed to the repository? (decision D11 in the spec's delivery plan)
 
 ## Considered Options
 
 - Commit it at once.
-- Commit it when the agent replay is fixed or removed, or with the section describing it taken out ([01 §5](../specs/single-owner-sync/01-problems.md)).
+- Commit it when the agent replay is fixed or removed, or with the section describing it taken out ([the architecture overview](../architecture/README.md)).
 
 ## Decision Outcome
 

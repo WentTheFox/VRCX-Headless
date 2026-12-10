@@ -8,7 +8,7 @@ decision-makers: owner
 
 ## Context and Problem Statement
 
-A client that reconnects after a gap runs upstream's catch-up and raises an alert for each event it missed. After a gap of more than a minute, should it catch up quietly or replay those alerts? ([04 §4](../specs/single-owner-sync/04-sync-channel.md), decision D5 in [10 §8](../specs/single-owner-sync/10-delivery-plan.md))
+A client that reconnects after a gap runs upstream's catch-up and raises an alert for each event it missed. After a gap of more than a minute, should it catch up quietly or replay those alerts? ([sync channel](../architecture/sync-channel.md), decision D5 in the spec's delivery plan)
 
 ## Considered Options
 

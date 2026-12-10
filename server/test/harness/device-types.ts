@@ -1,10 +1,8 @@
 /**
  * The device channel's messages, as the scripted device sends and reads them.
  *
- * Local types for now: once the protocol's shared schemas exist, they replace
- * these, and the scripted device imports them from there instead. Kept to the
- * shapes in docs/specs/single-owner-sync/appendix-b-schemas.md, "Device
- * channel".
+ * Local types, kept to the shapes of the schemas in `shared/protocol/device.ts`
+ * (docs/architecture/device-channel.md).
  */
 
 /** One parsed log line: `[file, dt, type, ...args]`. */

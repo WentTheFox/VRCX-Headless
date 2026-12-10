@@ -8,14 +8,14 @@ decision-makers: owner
 
 ## Context and Problem Statement
 
-The gateway is to run every allow-listed `user` write over RPC in one transaction, so that later phases can add the request record and the config version to it ([07 §3.3](../specs/single-owner-sync/07-database-worker.md)). Three upstream methods issue their own `BEGIN`, `COMMIT` and `ROLLBACK`: `replaceActivitySessionsV2` and `appendActivitySessionsV2` (`src/services/database/activityV2.js:251-284`) and `saveMutualGraphSnapshot` (`src/services/database/mutualGraph.js:35-107`, with a second `COMMIT` on its early exit). SQLite refuses a `BEGIN` inside a transaction, so inside the outer one the gateway rewrites theirs: `BEGIN` → `SAVEPOINT x`, `COMMIT` → `RELEASE x`, `ROLLBACK` → `ROLLBACK TO x` then `RELEASE x`.
+The gateway is to run every allow-listed `user` write over RPC in one transaction, so that later phases can add the request record and the config version to it ([database worker](../architecture/database-worker.md)). Three upstream methods issue their own `BEGIN`, `COMMIT` and `ROLLBACK`: `replaceActivitySessionsV2` and `appendActivitySessionsV2` (`src/services/database/activityV2.js:251-284`) and `saveMutualGraphSnapshot` (`src/services/database/mutualGraph.js:35-107`, with a second `COMMIT` on its early exit). SQLite refuses a `BEGIN` inside a transaction, so inside the outer one the gateway rewrites theirs: `BEGIN` → `SAVEPOINT x`, `COMMIT` → `RELEASE x`, `ROLLBACK` → `ROLLBACK TO x` then `RELEASE x`.
 
-Do the three methods, unmodified, behave the same as savepoints inside an outer `BEGIN IMMEDIATE`, and does an error that ends the transaction still reach the caller with its own text? This is spike SP7 ([09 §6](../specs/single-owner-sync/09-tests.md)).
+Do the three methods, unmodified, behave the same as savepoints inside an outer `BEGIN IMMEDIATE`, and does an error that ends the transaction still reach the caller with its own text? This is spike SP7 ([testing](../architecture/testing.md)).
 
 ## Considered Options
 
 - One outer `BEGIN IMMEDIATE` per user write, with upstream's transaction statements rewritten as a savepoint
-- The fallback of [07 §3.3](../specs/single-owner-sync/07-database-worker.md): no outer transaction; the request is recorded `pending` before the write and `done` after it, and a retry that finds `pending` with no run in progress is told the outcome is unknown
+- The fallback of [database worker](../architecture/database-worker.md): no outer transaction; the request is recorded `pending` before the write and `done` after it, and a retry that finds `pending` with no run in progress is told the outcome is unknown
 
 ## Decision Outcome
 
@@ -49,4 +49,4 @@ Run with `server/test/db/upstream-transactions-as-savepoints.test.ts`: the real 
 
 ## More Information
 
-- The rewrite now lives in `server/src/db/savepoint.ts` (the statement table) and `server/src/db/gateway.ts` (`Gateway.runInTransaction` and the three rules). The spike test stays in the suite as the savepoint tests of [09 §2.2](../specs/single-owner-sync/09-tests.md) and runs against them. In production a call one of whose statements failed is rolled back as a whole, so the tests check what a savepoint's `ROLLBACK` kept inside the transaction, before it ends.
+- The rewrite now lives in `server/src/db/savepoint.ts` (the statement table) and `server/src/db/gateway.ts` (`Gateway.runInTransaction` and the three rules). The spike test stays in the suite as the savepoint tests of [testing](../architecture/testing.md) and runs against them. In production a call one of whose statements failed is rolled back as a whole, so the tests check what a savepoint's `ROLLBACK` kept inside the transaction, before it ends.

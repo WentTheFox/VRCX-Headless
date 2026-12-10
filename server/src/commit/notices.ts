@@ -1,6 +1,6 @@
 /**
  * What the server did on the user's behalf, sent to every client as a
- * `notice` (docs/specs/single-owner-sync/05-commit-gate.md).
+ * `notice` (docs/architecture/commit-gate.md).
  *
  * Upstream raises a toast in the same code that acts. Once only the server
  * acts, that toast fires only on the server, which has no screen, so the

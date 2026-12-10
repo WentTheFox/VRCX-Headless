@@ -1,6 +1,6 @@
 /**
  * No client sends a mutating request to VRChat that nobody clicked for
- * (docs/specs/single-owner-sync/05-commit-gate.md). The server alone acts on
+ * (docs/architecture/commit-gate.md). The server alone acts on
  * the user's behalf: its automatic replies and its old-print clean-up.
  *
  * The scan starts where a client runs upstream's code on its own: each case

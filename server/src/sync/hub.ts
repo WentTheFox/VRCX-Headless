@@ -1,6 +1,6 @@
 /**
  * The sync hub: the one place the server publishes what clients must see,
- * and the fan-out of `/api/sync` (docs/specs/single-owner-sync/04-sync-channel.md).
+ * and the fan-out of `/api/sync` (docs/architecture/sync-channel.md).
  *
  * Each replicated message gets the next `seq`, is serialised once and sent
  * as the same text to every session, and is kept in a replay buffer. A

@@ -8,7 +8,7 @@ decision-makers: owner
 
 ## Context and Problem Statement
 
-The spec's new modules (the database worker, the sync channel, the shared protocol) are large. Should they be TypeScript? ([08 §4](../specs/single-owner-sync/08-structure-and-tooling.md), decision D6 in [10 §8](../specs/single-owner-sync/10-delivery-plan.md))
+The spec's new modules (the database worker, the sync channel, the shared protocol) are large. Should they be TypeScript? ([the architecture overview](../architecture/README.md), decision D6 in the spec's delivery plan)
 
 ## Considered Options
 

@@ -1,7 +1,7 @@
 /**
  * Sends each client the pipeline notifications the server has handled, as
  * `notification` messages, instead of the raw frames
- * (docs/specs/single-owner-sync/05-commit-gate.md).
+ * (docs/architecture/commit-gate.md).
  *
  * Only the server makes the automatic replies (accepting an invite request,
  * declining a friend request), so a client must never run upstream's

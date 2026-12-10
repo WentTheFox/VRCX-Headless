@@ -2,7 +2,7 @@
  * Shows the rows the server commits (`row` messages) in a client's Feed and
  * Game Log, and re-reads the sets a row cannot carry (`changed`), now that
  * the server alone writes what VRChat's events cause
- * (docs/specs/single-owner-sync/05-commit-gate.md).
+ * (docs/architecture/commit-gate.md).
  *
  * A pushed row and a table lookup's reply travel on different connections,
  * so either can arrive first. While a lookup of a table is in flight, the
@@ -12,7 +12,7 @@
  * table has its own id sequence.
  *
  * Every call into upstream is an injected action, so nothing here imports
- * upstream (docs/specs/single-owner-sync/08-structure-and-tooling.md).
+ * upstream (docs/architecture/README.md).
  */
 import type { ChangedType, RowSetType } from '../protocol/messages.ts';
 import { lookupRowTable, ROW_SET_TABLES } from '../protocol/row-sets.ts';

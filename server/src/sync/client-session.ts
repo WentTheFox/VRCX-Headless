@@ -1,5 +1,5 @@
 /**
- * One `/api/sync` connection (docs/specs/single-owner-sync/04-sync-channel.md):
+ * One `/api/sync` connection (docs/architecture/sync-channel.md):
  * the `hello`, a resumed client's replay with flow control, live
  * messages in order behind it, the slow-consumer close, pings and idle
  * heartbeats.
