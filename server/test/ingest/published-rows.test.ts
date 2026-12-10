@@ -7,6 +7,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { trackStatement } from '../../src/db/scopes.ts';
 import { ingestWorld, line } from './fixtures.ts';
 
 let world: Awaited<ReturnType<typeof ingestWorld>> | null = null;
@@ -67,29 +68,32 @@ describe("a device line's rows reach clients", () => {
         expect(await world.handle.sql.Execute('SELECT data FROM gamelog_event')).toEqual([['after']]);
     });
 
-    // A line whose write failed runs again: its row is announced once, by the attempt that stored it.
-    it('once for a line tried again after a failed write', async () => {
+    // A line whose second write fails runs again whole, its first write included. Passing proves a row the failed
+    // attempt stored is announced once: a world change stores Player 1's "left" row, then its world join fails once.
+    it('once for a row stored by an attempt whose later write failed', async () => {
         world = await ingestWorld();
-        const { sql } = world.handle;
+        const { database } = world.handle;
+        const addLocation = database.addGamelogLocationToDatabase;
         let attempts = 0;
-        world.settings.during = async (gameLog) => {
-            if (gameLog.type === 'video-play') {
-                attempts++;
-                await sql.ExecuteNonQuery(
-                    attempts === 1
-                        ? 'ALTER TABLE gamelog_video_play RENAME TO gamelog_video_play_away'
-                        : 'ALTER TABLE gamelog_video_play_away RENAME TO gamelog_video_play'
-                );
+        database.addGamelogLocationToDatabase = function (entry: { location: string }, ...rest: unknown[]) {
+            if (entry.location === 'wrld_b:1' && ++attempts === 1) {
+                // As the writer fails a statement: counted against the line, so the whole line is tried again.
+                const failure = Promise.reject(new Error('disk I/O error'));
+                failure.catch(() => {});
+                return trackStatement(failure);
             }
+            return addLocation.call(this, entry, ...rest);
         };
         await world.send([
             line(T, 'location', 'wrld_a:1', 'World A'),
-            line(T1, 'video-play', 'https://example.invalid/video', 'Player 1'),
+            line(T1, 'player-joined', 'Player 1', 'usr_1'),
+            line(T2, 'location', 'wrld_b:1', 'World B'),
             line(T3, 'event', 'after')
         ]);
         expect(attempts).toBe(2);
         await vi.waitFor(async () => expect(publishedIds('gamelog.event')).toEqual(await storedIds('gamelog_event')));
-        expect(await storedIds('gamelog_video_play')).toHaveLength(1);
-        expect(publishedIds('gamelog.videoPlay')).toEqual(await storedIds('gamelog_video_play'));
+        expect(await storedIds('gamelog_join_leave')).toHaveLength(2);
+        expect(publishedIds('gamelog.joinLeave')).toEqual(await storedIds('gamelog_join_leave'));
+        expect(publishedIds('gamelog.location')).toEqual(await storedIds('gamelog_location'));
     });
 });
