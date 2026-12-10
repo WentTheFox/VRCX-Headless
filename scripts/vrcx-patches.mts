@@ -17,8 +17,8 @@
  * to discard work in vrcx/ that `export` has not saved, unless --force.
  * apply --resume    Finish an `apply` that stopped on a conflict, after
  * `git -C vrcx am --continue` has applied the rest.
- * export            Write the commits on fork/patched back to patches/ and edited
- * overlay copies back to overlay/.
+ * export            Write the commits on fork/patched back to patches/, overlay copies
+ * edited in vrcx/ back to overlay/, and overlay/ edits into vrcx/.
  * bump <ref>        Move the pin to an upstream commit or tag, then apply.
  * check             CI: the pin is an upstream commit, the queue applies cleanly,
  * and exporting it reproduces patches/ byte for byte.
@@ -171,6 +171,52 @@ function stampPath() {
     return resolve(sub, sg(['rev-parse', '--git-path', 'vrcx-headless-applied']));
 }
 
+/**
+ * What each overlay file held when it was last copied between overlay/ and
+ * vrcx/, so `export` and `apply` can tell which side has been edited since.
+ */
+function overlayRecordPath() {
+    return resolve(sub, sg(['rev-parse', '--git-path', 'vrcx-headless-overlay.json']));
+}
+
+function readOverlayRecord(): Record<string, string> {
+    try {
+        return JSON.parse(readFileSync(overlayRecordPath(), 'utf8'));
+    } catch {
+        return {};
+    }
+}
+
+function writeOverlayRecord(record: Record<string, string>) {
+    const sorted = Object.fromEntries(Object.entries(record).toSorted(([a], [b]) => byCodeUnits(a, b)));
+    writeFileSync(overlayRecordPath(), `${JSON.stringify(sorted, null, 4)}\n`);
+}
+
+function fileHash(path) {
+    return createHash('sha256').update(readFileSync(path)).digest('hex');
+}
+
+/**
+ * Which side of an overlay file changed since it was copied in: `same` (the two
+ * copies match), `overlay` (only overlay/), `vrcx` (only the vrcx/ copy), `both`,
+ * or `unknown` when nothing records what was copied in (an older apply).
+ */
+function overlayChange(f: string, record: Record<string, string>) {
+    const overlayHash = fileHash(join(overlayDir, f));
+    const copyHash = fileHash(join(sub, f));
+    if (overlayHash === copyHash) {
+        return 'same';
+    }
+    const recorded = record[f];
+    if (!recorded) {
+        return 'unknown';
+    }
+    if (copyHash === recorded) {
+        return 'overlay';
+    }
+    return overlayHash === recorded ? 'vrcx' : 'both';
+}
+
 /** The order `sort()` gives strings by default, written out. */
 function byCodeUnits(a: string, b: string) {
     return a < b ? -1 : a > b ? 1 : 0;
@@ -301,9 +347,19 @@ function guardUnsavedWork(pinSha) {
             `vrcx/ has new files that are not in overlay/: ${stray.slice(0, 5).join(', ')}${stray.length > 5 ? ', …' : ''}`
         );
     }
+    const record = readOverlayRecord();
     for (const f of overlayFiles()) {
-        const copy = join(sub, f);
-        if (existsSync(copy) && !readFileSync(copy).equals(readFileSync(join(overlayDir, f)))) {
+        if (!existsSync(join(sub, f))) {
+            continue;
+        }
+        // An edit made only in overlay/ is what apply copies in; only an edit to
+        // the vrcx/ copy would be lost.
+        const change = overlayChange(f, record);
+        if (change === 'both') {
+            problems.push(`vrcx/${f} and overlay/${f} were both edited; keep one edit and make the other side match`);
+            break;
+        }
+        if (change === 'vrcx' || change === 'unknown') {
             problems.push(`vrcx/${f} was edited (export copies it back to overlay/)`);
             break;
         }
@@ -338,6 +394,7 @@ function removeOverlayCopies() {
 
 function copyOverlay() {
     const tracked = new Set(sg(['ls-files']).split('\n'));
+    const record: Record<string, string> = {};
     for (const f of overlayFiles()) {
         if (tracked.has(f)) {
             throw new Fail(`overlay/${f} would replace an upstream file; change upstream files with a patch.`);
@@ -345,7 +402,9 @@ function copyOverlay() {
         const dest = join(sub, f);
         mkdirSync(dirname(dest), { recursive: true });
         copyFileSync(join(overlayDir, f), dest);
+        record[f] = fileHash(dest);
     }
+    writeOverlayRecord(record);
 }
 
 // ── export ─────────────────────────────────────────────────────────────
@@ -466,17 +525,52 @@ function exportCommand() {
             `New files in vrcx/ that are not in overlay/. Fork-owned files go in overlay/<same path>:\n  ${stray.join('\n  ')}`
         );
     }
-    // Overlay copies edited in place go back to overlay/.
+    // Overlay copies edited in vrcx/ go back to overlay/; edits made in overlay/
+    // since the apply go the other way, so neither side's edit is lost.
+    const record = readOverlayRecord();
+    const toOverlay = [];
+    const toVrcx = [];
+    const conflicts = [];
+    let recordChanged = false;
     for (const f of overlayFiles()) {
-        const copy = join(sub, f);
-        if (!existsSync(copy)) {
+        if (!existsSync(join(sub, f))) {
             console.warn(`vrcx/${f} is missing; overlay/${f} is unchanged (delete it there to remove it).`);
             continue;
         }
-        if (!readFileSync(copy).equals(readFileSync(join(overlayDir, f)))) {
-            copyFileSync(copy, join(overlayDir, f));
-            console.log(`overlay/${f} updated from vrcx/`);
+        const change = overlayChange(f, record);
+        if (change === 'same') {
+            // Matching copies (say, a conflict resolved by hand) are the new
+            // baseline, or the next edit to either side would look like both.
+            const hash = fileHash(join(sub, f));
+            if (record[f] !== hash) {
+                record[f] = hash;
+                recordChanged = true;
+            }
+        } else if (change === 'both') {
+            conflicts.push(f);
+        } else if (change === 'overlay') {
+            toVrcx.push(f);
+        } else {
+            toOverlay.push(f);
         }
+    }
+    if (conflicts.length) {
+        throw new Fail(
+            `Both overlay/ and vrcx/ hold edits to these files since vrcx:apply, so exporting would lose one:\n  ${conflicts.join('\n  ')}\nKeep one edit and make the other side match it, then export again.`
+        );
+    }
+    for (const f of toOverlay) {
+        copyFileSync(join(sub, f), join(overlayDir, f));
+        record[f] = fileHash(join(overlayDir, f));
+        console.log(`overlay/${f} updated from vrcx/`);
+    }
+    for (const f of toVrcx) {
+        copyFileSync(join(overlayDir, f), join(sub, f));
+        record[f] = fileHash(join(sub, f));
+        console.log(`vrcx/${f} updated from overlay/`);
+    }
+    if (recordChanged || toOverlay.length || toVrcx.length) {
+        writeOverlayRecord(record);
     }
     const tmp = mkdtempSync(join(tmpdir(), 'vrcx-export-'));
     try {

@@ -591,6 +591,7 @@ describe('dispatchRpc method allow-lists', () => {
     it.each([
         ['config', 'transform'],
         ['config', 'constructor'],
+        ['config', 'snapshotAll'],
         ['update', 'resolveRepo'],
         ['usercache', 'set'],
         ['entitycache', 'write'],

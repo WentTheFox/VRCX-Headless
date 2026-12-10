@@ -41,8 +41,8 @@ describe('compareMajorMinor', () => {
 });
 
 describe('protocol constants', () => {
-    it('is protocol 3, raised when the device channel was added', () => {
-        expect(PROTOCOL).toBe(3);
+    it('is protocol 4, raised when the device channel was added', () => {
+        expect(PROTOCOL).toBe(4);
     });
 
     it('keeps every close code distinct and in the application range', () => {

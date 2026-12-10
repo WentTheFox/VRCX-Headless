@@ -4,6 +4,7 @@
  * never forward to a desktop agent, attached or not.
  */
 import { readFileSync } from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 
@@ -15,6 +16,7 @@ import { desktopAgent } from '../src/agent.ts';
 import { ShutdownError } from '../src/db/gateway.ts';
 import { callScope, currentLane } from '../src/db/scopes.ts';
 import { log } from '../src/log.ts';
+import { currentCaller, runAsRpcClient, SERVER_CALLER } from '../src/rpc-caller.ts';
 import {
     CONNECT_ATTEMPT_TIMEOUT_MS,
     installAppApiPolyfill,
@@ -258,5 +260,67 @@ describe('the pipeline socket runs its message handler in the interactive lane',
         );
         expect(source).toMatch(/\bsocket\.onmessage\s*=/);
         expect(source).not.toMatch(/addEventListener\(\s*['"]message['"]/);
+    });
+});
+
+// A client's RPC can fetch from the same host and port as the pipeline (a
+// shared proxy, a custom endpoint, the test harness). undici then upgrades the
+// idle keep-alive connection that request opened, and without the wrapper's
+// dispatchEvent every frame, close and reconnect timer ran as that client:
+// the server's own automatic requests and writes were recorded as the
+// client's. Passing proves pipeline events run as the server even then.
+describe("the pipeline socket runs as the server on a connection a client's request opened", () => {
+    let server: http.Server;
+    let wss: WebSocketServer;
+    let origin: string;
+
+    beforeEach(async () => {
+        server = http.createServer((_request, response) => response.end('ok'));
+        wss = new WebSocketServer({ server });
+        wss.on('connection', (socket) => socket.send('frame'));
+        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+        origin = `127.0.0.1:${(server.address() as net.AddressInfo).port}`;
+    });
+
+    afterEach(async () => {
+        for (const client of wss.clients) {
+            client.terminate();
+        }
+        await new Promise((resolve) => wss.close(resolve));
+        server.closeAllConnections();
+        await new Promise((resolve) => server.close(resolve));
+    });
+
+    it('runs onmessage, listeners, onclose and timers they start as the server', async () => {
+        await runAsRpcClient('phone', async () => {
+            expect(currentCaller()).toBe('client:phone');
+            await (await fetch(`http://${origin}/`)).text();
+        });
+        // Let the request's connection go back to undici's pool, idle, so the upgrade reuses it.
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        const seen: Record<string, string> = {};
+        const socket = new globalThis.WebSocket(`ws://${origin}/`);
+        socket.addEventListener('message', () => {
+            seen.listener = currentCaller();
+        });
+        // oxlint-disable-next-line unicorn/prefer-add-event-listener -- upstream assigns onmessage
+        socket.onmessage = () => {
+            seen.message = currentCaller();
+            socket.close();
+        };
+        // oxlint-disable-next-line unicorn/prefer-add-event-listener -- upstream assigns onclose
+        socket.onclose = () => {
+            seen.close = currentCaller();
+            setTimeout(() => {
+                seen.timer = currentCaller();
+            }, 0);
+        };
+        await vi.waitFor(() => expect(seen.timer).toBeDefined());
+        expect(seen).toEqual({
+            listener: SERVER_CALLER,
+            message: SERVER_CALLER,
+            close: SERVER_CALLER,
+            timer: SERVER_CALLER
+        });
     });
 });

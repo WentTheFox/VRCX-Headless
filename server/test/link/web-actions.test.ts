@@ -255,12 +255,13 @@ describe('resync actions', () => {
         expect(actions.isFriendsLoaded()).toBe(false);
     });
 
-    it('re-reads the settings, and lets a failure fail the resync', async () => {
+    // The epoch tells the config shim whether the server restarted, when its snapshot replaces the cached one.
+    it('re-reads the settings with the epoch, and lets a failure fail the resync', async () => {
         const { actions } = build();
-        await actions.rereadConfig();
-        expect(upstream.revalidateConfigCache).toHaveBeenCalledOnce();
+        await actions.rereadConfig('epoch-1');
+        expect(upstream.revalidateConfigCache).toHaveBeenCalledExactlyOnceWith('epoch-1');
         upstream.revalidateConfigCache.mockRejectedValueOnce(new Error('offline'));
-        await expect(actions.rereadConfig()).rejects.toThrow('offline');
+        await expect(actions.rereadConfig('epoch-1')).rejects.toThrow('offline');
     });
 
     it('loads the group instances, and logs rather than fails when they cannot be had', async () => {

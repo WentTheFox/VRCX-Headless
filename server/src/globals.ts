@@ -17,6 +17,7 @@ import { runInLane } from './db/scopes.ts';
 import { runAsCatchUp } from './ingest/catch-up-scope.ts';
 import { log } from './log.ts';
 import { NATIVE_ANSWERS, type NativeClass } from './native-answers.ts';
+import { runAsServer } from './rpc-caller.ts';
 
 export const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -236,6 +237,14 @@ export function installWebSocketUserAgentPolyfill() {
 
         constructor(url: string | URL, options?: any) {
             super(url, options === undefined ? { headers: { 'User-Agent': userAgent } } : options);
+        }
+
+        // undici may upgrade an idle keep-alive connection that a client's RPC
+        // opened, and its events then carry that client's caller. The pipeline
+        // is always the server's own, so every event (property handlers,
+        // listeners and the timers they start) runs as the server.
+        dispatchEvent(event: Event): boolean {
+            return runAsServer(() => super.dispatchEvent(event));
         }
 
         get onmessage() {

@@ -12,6 +12,7 @@
  * and a saved-login change is sent without its value, so clients re-read it.
  */
 
+import { MAX_INLINE_VALUE_BYTES } from '../../shared/protocol/messages.ts';
 import { SETTINGS_KEYS } from '../../shared/protocol/settings-keys.ts';
 import { isServerOnlyKey, normalizeConfigKey, readConfigForClient } from './rpc-access.ts';
 
@@ -24,9 +25,6 @@ const DERIVED_KEYS: readonly string[] = ['VRCX_currentUserGroups_*'];
 
 /** Its value holds passwords, so clients re-read it rather than receive it. */
 const SAVED_CREDENTIALS_KEY = normalizeConfigKey('savedCredentials');
-
-/** Past this size the value is left out and clients re-read the key instead. */
-const MAX_INLINE_VALUE_BYTES = 64 * 1024;
 
 /**
  * Keys that are not settings but that clients read, which the server writes

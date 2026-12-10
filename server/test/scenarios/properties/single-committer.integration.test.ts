@@ -38,10 +38,8 @@ import { queryDatabase, settle, syncWhenReady, userTable, waitForSignedIn } from
 const WORLD = 'wrld_00000000-0000-4000-8000-0000000000c1';
 const FRIEND_COUNT = 3;
 const CHANGES_PER_FRIEND = 4;
-/** One friend's changes in a run never repeat a status pair: it has no more changes than there are statuses. */
+/** The statuses a friend steps through; each change also gets a new description. */
 const STATUSES = ['active', 'join me', 'ask me', 'busy'];
-/** How long the server takes a status change with the same status and previous status for a repeat. */
-const SAME_STATUS_WINDOW_MS = 11_000;
 
 const RUNS = Math.max(1, Number(process.env.VRCX_PROPERTY_RUNS) || 2);
 const FIRST_SEED = Number(process.env.VRCX_PROPERTY_SEED) || 0x5eed;
@@ -186,7 +184,6 @@ describe('single committer', () => {
     let headless: HeadlessClient;
     let fetcher: ScriptedClient;
     let stream: SyncStream | null = null;
-    let lastRunEnded = 0;
 
     beforeAll(async () => {
         // One at a time: two servers booting together compete for the machine.
@@ -223,8 +220,6 @@ describe('single committer', () => {
         const seed = FIRST_SEED + run;
         test(`commits the same rows with clients as without, seed ${seed}`, async () => {
             const { steps, gaps } = interleaving(seed);
-            // The server collapses a status change repeating one from the last 10 s, so runs start apart.
-            await settle(Math.max(0, lastRunEnded + SAME_STATUS_WINDOW_MS - Date.now()));
             markWorld(reference);
             markWorld(gated);
             let serial = seed * 100;
@@ -265,7 +260,6 @@ describe('single committer', () => {
             await waitFor(() => JSON.stringify(committed(gated)) === JSON.stringify(expected), 30_000).catch(() => {});
             // Late duplicates would land after the rows matched.
             await settle(2_000);
-            lastRunEnded = Date.now();
             expect(committed(gated), context).toEqual(expected);
         });
     }

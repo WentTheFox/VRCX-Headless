@@ -48,6 +48,10 @@ function clientCalls(): Set<string> {
                 calls.add(`${target}.${method}`);
             }
         }
+        // The config repository's own calls on the `config` target.
+        for (const [, method] of text.matchAll(/\bthis\.#rpc\(\s*'(\w+)'/g)) {
+            calls.add(`config.${method}`);
+        }
         // The API key page asks the desktop to forward these to `apikeys`.
         for (const [, method] of text.matchAll(/\bbridgeCall\(\s*'(\w+)'/g)) {
             calls.add(`apikeys.${method}`);
@@ -59,8 +63,8 @@ function clientCalls(): Set<string> {
     }
     for (const Repository of [WebConfigRepository, DesktopConfigRepository]) {
         for (const method of Object.getOwnPropertyNames(Repository.prototype)) {
-            // `applyRemote` and `clearCache` are the shim's own: they manage its cache and call nothing.
-            if (!['constructor', 'applyRemote', 'clearCache'].includes(method)) {
+            // The shim's own: they manage its cache, and a snapshot refresh calls `config.snapshot`.
+            if (!['constructor', 'applyRemote', 'refreshSnapshot', 'versionOf'].includes(method)) {
                 calls.add(`config.${method}`);
             }
         }
@@ -79,6 +83,7 @@ describe('client RPC calls', () => {
             return !isMethodAllowed(target, method) || (target === 'db' && !DB_CLIENT_METHODS.includes(method));
         });
         expect(refused).toEqual([]);
+        expect(calls).toContain('config.snapshot');
     });
 
     it('name in the database manifest every method upstream calls through the database shim', () => {

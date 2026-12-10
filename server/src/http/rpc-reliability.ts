@@ -18,6 +18,7 @@
 import { createHash } from 'node:crypto';
 import { clearInterval, setInterval } from 'node:timers';
 
+import { CONFIG_READS } from '../../../shared/protocol/access.ts';
 import { rpcReplacer } from '../../../shared/protocol/codec.ts';
 import {
     RequestId,
@@ -43,7 +44,7 @@ import {
 } from '../db/rpc-request.ts';
 import { isDbRead, isWrappedUserWrite } from '../db/user-writes.ts';
 import { log } from '../log.ts';
-import { CONFIG_GETTERS, isDoNotStore } from '../rpc-access.ts';
+import { isDoNotStore } from '../rpc-access.ts';
 import { dispatchRpc, type DispatchOptions } from '../rpc.ts';
 
 /** A reply body larger than this is kept in memory only, for {@link LARGE_REPLY_KEPT_MS}. */
@@ -83,7 +84,7 @@ export function recordKind(handle: DatabaseHandle, request: Request): RecordKind
             }
             return isWrappedUserWrite(method) && handle.sql instanceof Gateway ? 'transaction' : 'twoStep';
         case 'config':
-            if (CONFIG_GETTERS.includes(method)) {
+            if (CONFIG_READS.includes(method)) {
                 return 'none';
             }
             // A write shares its transaction with its version and its record.
