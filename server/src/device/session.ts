@@ -49,8 +49,8 @@ export interface SessionGame {
 
 export type StateEvent = Extract<DeviceEventType, { kind: 'state' }>;
 
-/** What a `state` event did to the session; `wait` when another device holds the seat. */
-export type StateOutcome = { result: 'done' | 'wait'; opened: boolean; closed: boolean };
+/** Whether a `state` event was taken: `wait` when another device holds the seat. */
+export type StateOutcome = 'done' | 'wait';
 
 export class Sessions {
     readonly seat: Seat;
@@ -87,12 +87,12 @@ export class Sessions {
         if (event.gameRunning) {
             if (device.sessionOpen) {
                 await this.#game?.attached(device, event);
-                return { result: 'done', opened: false, closed: false };
+                return 'done';
             }
             // Two devices can both be admitted while the seat is free; the one that loses waits, and its
             // game-running event is kept so it takes the seat once the other's session ends.
             if (!(await this.seat.open(device, event.at))) {
-                return { result: 'wait', opened: false, closed: false };
+                return 'wait';
             }
             log.info('Device game session started', { deviceId: device.id, at: event.at, initial: event.initial });
             await this.#game?.opened(device, {
@@ -100,17 +100,17 @@ export class Sessions {
                 initial: event.initial,
                 steamVRRunning: event.steamVRRunning
             });
-            return { result: 'done', opened: true, closed: false };
+            return 'done';
         }
         // An `initial` event finds the game already stopped: the device was not watching when it closed, so the play
         // ends at the last line the server has from it.
-        const closed = await this.close(
+        await this.close(
             device,
             event.initial
                 ? { why: 'game found stopped', at: device.replayContext?.lastLineAt ?? event.at, seen: 'unwatched' }
                 : { why: 'game stopped', at: event.at, seen: 'device' }
         );
-        return { result: 'done', opened: false, closed };
+        return 'done';
     }
 
     /**

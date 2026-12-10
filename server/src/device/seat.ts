@@ -95,7 +95,6 @@ export class Seat {
         device.sessionOpen = true;
         device.sessionMinor = this.#sessionMinor;
         device.sessionStartedAt = startedAt ?? new Date(this.#now()).toJSON();
-        device.sessionChangedAt = this.#now();
         this.#leaveQueue(device.id);
         await this.#registry.save(device);
         log.info('Device session opened', { deviceId: device.id, name: device.name });
@@ -108,20 +107,9 @@ export class Seat {
             return false;
         }
         device.sessionOpen = false;
-        device.sessionChangedAt = this.#now();
         await this.#registry.save(device);
         log.info('Device session closed', { deviceId: device.id, name: device.name, why });
         return true;
-    }
-
-    /**
-     * Closes a device's session at the server's time, as "release seat" asks.
-     *
-     * @returns Whether it held the seat
-     */
-    async release(deviceId: string): Promise<boolean> {
-        const device = this.#registry.get(deviceId);
-        return device !== undefined && (await this.close(device, 'seat released'));
     }
 
     /** Takes a forgotten device out of the queue. */

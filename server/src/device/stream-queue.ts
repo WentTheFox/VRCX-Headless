@@ -47,11 +47,6 @@ export class StreamQueue {
         });
         return result;
     }
-
-    /** Keys with a request running or waiting. */
-    get busy(): number {
-        return this.#tails.size;
-    }
 }
 
 export type BatchResult =

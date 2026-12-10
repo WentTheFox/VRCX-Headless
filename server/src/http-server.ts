@@ -1119,7 +1119,7 @@ async function handleRequest(
             channel: options.deviceChannel,
             readBody: () => readJsonBody(req)
         });
-        sendJson(res, reply.status, reply.body, reply.headers);
+        sendJson(res, reply.status, reply.body);
         return;
     }
 

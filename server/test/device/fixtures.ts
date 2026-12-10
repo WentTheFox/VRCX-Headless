@@ -44,7 +44,7 @@ export function createStateSink(sessions: Sessions): EventSink {
             if (event.kind !== 'state') {
                 return 'done';
             }
-            return (await sessions.onState(device, event)).result;
+            return sessions.onState(device, event);
         },
         async keepAlive(device) {
             await sessions.onKeepAlive(device);

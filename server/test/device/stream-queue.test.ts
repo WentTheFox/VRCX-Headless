@@ -37,8 +37,6 @@ describe('StreamQueue', () => {
         await expect(first).rejects.toThrow('boom');
         expect(await second).toBe(2);
         expect(order).toEqual(['first start', 'other key', 'first end', 'second']);
-        await Promise.resolve();
-        expect(queue.busy).toBe(0);
     });
 });
 

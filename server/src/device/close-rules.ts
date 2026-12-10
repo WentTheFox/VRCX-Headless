@@ -77,8 +77,8 @@ export class CloseRules {
     }
 
     /** Checks on a timer, until `stop`. */
-    start(intervalMs = CHECK_INTERVAL_MS): this {
-        this.#timer ??= setInterval(() => void this.check(), intervalMs);
+    start(): this {
+        this.#timer ??= setInterval(() => void this.check(), CHECK_INTERVAL_MS);
         this.#timer.unref?.();
         return this;
     }

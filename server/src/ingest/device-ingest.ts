@@ -912,8 +912,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
                 await handleNotificationLog(device, event);
                 return 'done';
             }
-            const outcome = await sessions.onState(device, event);
-            if (outcome.result === 'wait') {
+            if ((await sessions.onState(device, event)) === 'wait') {
                 return 'wait';
             }
             if (!event.gameRunning) {
