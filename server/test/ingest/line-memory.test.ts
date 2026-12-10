@@ -197,4 +197,31 @@ describe("a device line's memory", () => {
         expect(playWrite).toHaveBeenCalledTimes(2);
         expect(playWrite.mock.calls[1][0]).toMatchObject({ videoName: 'Hidden Song' });
     });
+
+    // A stopped player that plays again is followed afresh, and upstream records it as followed before storing the
+    // play. Passing proves a play whose first write failed is stored by the retry, which needs the player it follows
+    // put back.
+    it('stores a restarted video again when its first write failed', async () => {
+        const { gameLog, notification: notifications } = stores;
+        gameLog.clearNowPlaying();
+        gameLog.resetNowPlayingProducers();
+        const playWrite = vi
+            .spyOn(database, 'addGamelogVideoPlayToDatabase')
+            .mockImplementation(async (entry: any) => ({ ...entry, rowId: 9 }));
+        const memory = createLineMemory(gameLog, notifications);
+        for (const event of [
+            { type: 'mediaChange', mediaUrl: 'https://example.invalid/restarted.mp4' },
+            { type: 'mediaStop' }
+        ]) {
+            await attempt(memory, () => gameLog.handleNowPlayingEvent(nowPlayingEvent(event), LOCATION), false);
+        }
+        expect(playWrite).toHaveBeenCalledTimes(1);
+
+        const play = () =>
+            gameLog.handleNowPlayingEvent(nowPlayingEvent({ type: 'mediaPlay', mediaTime: 0 }), LOCATION);
+        playWrite.mockRejectedValueOnce(new Error('disk I/O error'));
+        await attempt(memory, play, true);
+        await attempt(memory, play, false);
+        expect(playWrite).toHaveBeenCalledTimes(3);
+    });
 });
