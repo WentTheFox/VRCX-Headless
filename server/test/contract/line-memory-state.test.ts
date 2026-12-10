@@ -50,6 +50,7 @@ const STATE: Record<string, string> = {
     'gameLog.sessionsRawEvents': VIEW,
     'gameLog.sessionsReloadPending': VIEW,
     'gameLog.rebuildSessionsTimer': VIEW,
+    'gameLog.module.SESSIONS_EVENT_FILTER_TYPES': "the Game Log view's filter choices, a constant list",
     // stores/gameLog/nowPlayingSpec.js
     'nowPlayingSpec.producers': SAVED,
     'nowPlayingSpec.followedId': SAVED,
@@ -63,7 +64,10 @@ const STATE: Record<string, string> = {
 const STATE_FACTORIES = new Set(['ref', 'shallowRef', 'reactive']);
 const COLLECTIONS = new Set(['Map', 'Set', 'WeakMap', 'WeakSet']);
 
-/** Whether a declaration holds mutable state: any `let`, or a `const` ref, reactive object or collection. */
+/**
+ * Whether a declaration holds mutable state: any `let`, or a `const` ref,
+ * reactive object, collection, or array or object literal.
+ */
 function isState(declaration: ts.VariableDeclaration, isLet: boolean): boolean {
     const init = declaration.initializer;
     if (init && (ts.isArrowFunction(init) || ts.isFunctionExpression(init))) {
@@ -77,6 +81,9 @@ function isState(declaration: ts.VariableDeclaration, isLet: boolean): boolean {
     }
     if (ts.isCallExpression(init) && ts.isIdentifier(init.expression)) {
         return STATE_FACTORIES.has(init.expression.text);
+    }
+    if (ts.isArrayLiteralExpression(init) || ts.isObjectLiteralExpression(init)) {
+        return true;
     }
     return ts.isNewExpression(init) && ts.isIdentifier(init.expression) && COLLECTIONS.has(init.expression.text);
 }
