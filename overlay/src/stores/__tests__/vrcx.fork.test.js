@@ -2,11 +2,13 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 
 // The automatic VRChat settings backup: only a desktop shell takes it, and
-// the shared last-backup date moves only once a backup is stored.
+// the shared last-backup date moves only once a backup is stored. A failed
+// one is retried hourly, but its error is shown at most once a day.
 
 const mocks = vi.hoisted(() => ({
     config: new Map(),
     canAddVrcBackup: vi.fn(() => true),
+    toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() },
     emptyStore: () => new Proxy({}, { get: () => vi.fn() })
 }));
 
@@ -30,7 +32,7 @@ vi.mock('../../shared/utils/vrcBackup', async (importOriginal) => ({
 
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }));
 
-vi.mock('vue-sonner', () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() } }));
+vi.mock('vue-sonner', () => ({ toast: mocks.toast }));
 
 vi.mock('../settings/advanced', () => ({ useAdvancedSettingsStore: () => mocks.emptyStore() }));
 vi.mock('../avatarProvider', () => ({ useAvatarProviderStore: () => mocks.emptyStore() }));
@@ -69,10 +71,20 @@ const BACKUPS_KEY = 'VRCX_VRChatRegistryBackups';
 
 describe('tryAutoBackupVrcRegistry', () => {
     let savedAppApi;
+    let savedStorage;
     let store;
 
     beforeEach(() => {
         savedAppApi = globalThis.AppApi;
+        savedStorage = globalThis.VRCXStorage;
+        const machine = new Map();
+        globalThis.VRCXStorage = {
+            Get: vi.fn(async (key) => machine.get(key) ?? ''),
+            Set: vi.fn(async (key, value) => {
+                machine.set(key, value);
+            })
+        };
+        mocks.toast.error.mockClear();
         const appApi = {
             GetVRChatRegistry: vi.fn().mockResolvedValue({ key: 'value' }),
             GetVRChatRegistryJson: vi.fn().mockResolvedValue('{"key":"value"}'),
@@ -89,7 +101,9 @@ describe('tryAutoBackupVrcRegistry', () => {
     });
 
     afterEach(() => {
+        vi.useRealTimers();
         globalThis.AppApi = savedAppApi;
+        globalThis.VRCXStorage = savedStorage;
         globalThis.LINUX = false;
         globalThis.WINDOWS = true;
     });
@@ -138,5 +152,34 @@ describe('tryAutoBackupVrcRegistry', () => {
         expect(backups).toHaveLength(1);
         expect(backups[0]).toMatchObject({ auto: true, data: { key: 'value' } });
         expect(mocks.config.get(DATE_KEY)).toBeTruthy();
+    });
+
+    test("shows a refused automatic backup's error at most once a day, and retries each time", async () => {
+        globalThis.LINUX = true;
+        globalThis.WINDOWS = false;
+        mocks.canAddVrcBackup.mockReturnValue(false);
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(Date.UTC(2026, 11, 10, 12));
+
+        await store.tryAutoBackupVrcRegistry();
+        vi.setSystemTime(Date.UTC(2026, 11, 10, 13));
+        await store.tryAutoBackupVrcRegistry();
+        expect(globalThis.AppApi.GetVRChatRegistryJson).toHaveBeenCalledTimes(2);
+        expect(mocks.toast.error).toHaveBeenCalledOnce();
+
+        vi.setSystemTime(Date.UTC(2026, 11, 11, 12, 1));
+        await store.tryAutoBackupVrcRegistry();
+        expect(mocks.toast.error).toHaveBeenCalledTimes(2);
+        expect(mocks.config.has(DATE_KEY)).toBe(false);
+    });
+
+    test("always shows a manual backup's error", async () => {
+        globalThis.WINDOWS = false;
+        mocks.canAddVrcBackup.mockReturnValue(false);
+
+        await store.backupVrcRegistry('Manual', false);
+        await store.backupVrcRegistry('Manual', false);
+
+        expect(mocks.toast.error).toHaveBeenCalledTimes(2);
     });
 });

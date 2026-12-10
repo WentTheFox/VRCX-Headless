@@ -33,6 +33,28 @@ function inertNative(name: string, answers: Record<string, () => unknown> = {}, 
 
 const noLines = () => [];
 
+/** What the desktop's registry and VRChat's config.json hold, for a settings backup. */
+export const FAKE_VRCHAT_REGISTRY = { VRC_HUD_ANCHOR_h1234: { data: 1, type: 4 } };
+export const FAKE_VRCHAT_CONFIG_JSON = '{"cache_size":30}';
+
+/** The machine-local `VRCX.json` store: `Get`/`Set` kept in memory, each write recorded, the rest inert. */
+function machineStorage() {
+    const data = new Map<string, string>();
+    return inertNative(
+        'VRCXStorage',
+        {},
+        {
+            async Get(key: string) {
+                return data.get(key) ?? '';
+            },
+            async Set(key: string, value: string) {
+                record({ kind: 'action', variant: 'VRCXStorage.Set', text: JSON.stringify([key, value]) });
+                data.set(key, value);
+            }
+        }
+    );
+}
+
 /**
  * @param fetchFromMain The process's own `fetch`, as Electron's main process has it: no page headers
  * @param NativeWebSocket The process's own `WebSocket`, not the page's, which adds the page's headers
@@ -102,12 +124,18 @@ export function installFakeDesktopPreload(
             {},
             { ipcRenderer: { on() {}, once() {}, removeListener() {}, send() {}, invoke: async () => undefined } }
         ),
-        AppApi: inertNative('AppApi', { GetVersion: () => globalThis.VERSION }),
+        // A PC with VRChat's settings: the registry folder, the registry and config.json can be read.
+        AppApi: inertNative('AppApi', {
+            GetVersion: () => globalThis.VERSION,
+            HasVRChatRegistryFolder: () => true,
+            GetVRChatRegistryJson: () => JSON.stringify(FAKE_VRCHAT_REGISTRY),
+            ReadConfigFile: () => FAKE_VRCHAT_CONFIG_JSON
+        }),
         AppApiVrElectron: inertNative('AppApiVrElectron'),
         // No game log: the device harness's fake LogWatcher answers these with lines.
         LogWatcher: inertNative('LogWatcher', { Get: noLines, GetLogLines: noLines, GetNotificationLog: noLines }),
         Discord: inertNative('Discord'),
         AssetBundleManager: inertNative('AssetBundleManager'),
-        VRCXStorage: inertNative('VRCXStorage')
+        VRCXStorage: machineStorage()
     });
 }

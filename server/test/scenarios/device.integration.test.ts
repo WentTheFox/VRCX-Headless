@@ -14,6 +14,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { expect } from 'vitest';
 
+import { FAKE_VRCHAT_CONFIG_JSON, FAKE_VRCHAT_REGISTRY } from '../harness/headless-client/fake-preload.ts';
 import {
     createScriptedDevice,
     fixtureLines,
@@ -315,25 +316,39 @@ scenario(
     'A desktop with the VRChat registry is connected when an automatic settings backup is due',
     async () => {
         const { server } = await world.get();
-        // Whether this desktop ran the game recently is its own, machine-local record, checked before the hourly
-        // call (`client-desktop/device/backup-gate.ts`, unit-tested); the call itself is made here.
         const client = await world.client(server);
-        await client.rpc('config', 'setString', ['VRCX_VRChatRegistryLastBackupDate', new Date(0).toJSON()]);
-        const serverBackups = await client.rpc('config', 'getString', ['VRCX_VRChatRegistryBackups', '[]']);
+        const DATE = 'VRCX_VRChatRegistryLastBackupDate';
+        const BACKUPS = 'VRCX_VRChatRegistryBackups';
+        const backups = async () => JSON.parse(await client.rpc('config', 'getString', [BACKUPS, '[]'])) as any[];
+        // Not due while the desktop starts, so its start-up check takes none.
+        await client.rpc('config', 'setString', [DATE, new Date().toJSON()]);
 
         const desktop = await world.headless(server, 'desktop');
         await desktop.waitForState('watchState.isLoggedIn', (value) => value === true, 120_000);
-        await desktop.callAction('vrcx', 'tryAutoBackupVrcRegistry');
-        await settle(2_000);
-        const reads = (await desktop.getRecords()).filter(
-            (r) => r.kind === 'action' && /\.GetVRChatRegistry(Json)?$/.test(r.variant ?? '')
-        );
-        expect(reads).toHaveLength(1);
-        // The backup is the desktop's: the server stores none and keeps its date.
-        expect(await client.rpc('config', 'getString', ['VRCX_VRChatRegistryBackups', '[]'])).toBe(serverBackups);
-        expect(await client.rpc('config', 'getString', ['VRCX_VRChatRegistryLastBackupDate', ''])).toBe(
-            new Date(0).toJSON()
-        );
+        await settle(1_000);
+        const before = await backups();
+        await client.rpc('config', 'setString', [DATE, new Date(0).toJSON()]);
+
+        // The game has not run on this desktop: the hourly call takes no backup.
+        expect(await desktop.callFunction('device.maybeAutoBackup')).toBe(false);
+        await settle(1_000);
+        expect(await backups()).toEqual(before);
+        expect(await client.rpc('config', 'getString', [DATE, ''])).toBe(new Date(0).toJSON());
+
+        // Once the update loop has seen the game running, the hourly call takes one, with the registry and config.json.
+        await desktop.callFunction('device.noteGameRunning', [true]);
+        expect(await desktop.callFunction('device.maybeAutoBackup')).toBe(true);
+        await waitFor(async () => (await backups()).length > before.length, 10_000);
+        await settle(1_000);
+        const after = await backups();
+        expect(after).toHaveLength(before.length + 1);
+        expect(after.at(-1)).toMatchObject({
+            auto: true,
+            data: FAKE_VRCHAT_REGISTRY,
+            configJson: FAKE_VRCHAT_CONFIG_JSON
+        });
+        // The date moved once the backup was stored.
+        expect(Date.parse(await client.rpc('config', 'getString', [DATE, '']))).toBeGreaterThan(0);
     }
 );
 

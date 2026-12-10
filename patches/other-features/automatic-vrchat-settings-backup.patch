@@ -20,11 +20,14 @@ so stop the desktop from taking one.
 The date now moves only after a backup is stored. backupVrcRegistry
 reports whether it stored one, and is awaited: an unreadable registry or a
 refused backup used to move the date anyway and skip the next three days.
+A failed automatic backup is therefore retried every hour; its error is
+shown at most once a day per device, so a full or oversized list does not
+raise a toast every hour.
 
 Start-up still takes a due backup: checkAutoBackupRestoreVrcRegistry,
 called once from App.vue, backs up on a Linux host (or the CefSharp build)
-without the hourly loop's condition that this device holds the seat or ran
-the game in the last 24 hours. That is safe: it backs up only when
+without the hourly loop's condition that this device ran the game in the
+last 24 hours. That is safe: it backs up only when
 AppApi.HasVRChatRegistryFolder() is true, so a PC without VRChat cannot
 store an empty backup, and isAutoVrcBackupDue still limits it to one
 backup when one is due.
@@ -35,15 +38,15 @@ inside the store's setup.
 Patch-Topic: other-features
 Patch-Name: automatic-vrchat-settings-backup
 ---
- src/stores/vrcx.js                            | 154 ++++++++++++------
+ src/stores/vrcx.js                            | 159 ++++++++++++------
  .../Tools/dialogs/RegistryBackupDialog.vue    |  18 +-
- 2 files changed, 110 insertions(+), 62 deletions(-)
+ 2 files changed, 115 insertions(+), 62 deletions(-)
 
 diff --git a/src/stores/vrcx.js b/src/stores/vrcx.js
-index 066cd2bd7c8f91098494655a287ec7724554fb18..2a9681f770d906ba27e48197144ea89815985cb4 100644
+index 066cd2bd7c8f91098494655a287ec7724554fb18..71f7cd91f488263ba51a1d67d2fac0a7d4fcb708 100644
 --- a/src/stores/vrcx.js
 +++ b/src/stores/vrcx.js
-@@ -6,6 +6,18 @@ import { useI18n } from 'vue-i18n';
+@@ -6,6 +6,19 @@ import { useI18n } from 'vue-i18n';
  import { DEFAULT_MAX_TABLE_SIZE, DEFAULT_SEARCH_LIMIT, SEARCH_LIMIT_MAX, SEARCH_LIMIT_MIN } from '../shared/constants';
  import { avatarRequest, queryRequest } from '../api';
  import { debounce, parseLocation } from '../shared/utils';
@@ -57,12 +60,13 @@ index 066cd2bd7c8f91098494655a287ec7724554fb18..2a9681f770d906ba27e48197144ea898
 +    isAutoVrcBackupDue,
 +    latestVrcBackup,
 +    pruneAutoVrcBackups,
++    shouldShowAutoVrcBackupError,
 +    verifyVrcBackup
 +} from '../shared/utils/vrcBackup';
  import { AppDebug } from '../services/appConfig';
  import { database } from '../services/database';
  import { refreshCustomScript } from '../shared/utils/base/ui';
-@@ -642,7 +654,7 @@ export const useVrcxStore = defineStore('Vrcx', () => {
+@@ -642,7 +655,7 @@ export const useVrcxStore = defineStore('Vrcx', () => {
      /**
       * @param name
       */
@@ -71,7 +75,7 @@ index 066cd2bd7c8f91098494655a287ec7724554fb18..2a9681f770d906ba27e48197144ea898
          let regJson;
          try {
              if (WINDOWS) {
-@@ -653,47 +665,105 @@ export const useVrcxStore = defineStore('Vrcx', () => {
+@@ -653,47 +666,109 @@ export const useVrcxStore = defineStore('Vrcx', () => {
              }
          } catch (e) {
              console.error('Failed to get VRChat registry for backup:', e);
@@ -103,14 +107,18 @@ index 066cd2bd7c8f91098494655a287ec7724554fb18..2a9681f770d906ba27e48197144ea898
          }
          const backups = JSON.parse(backupsJson);
 +        if (!canAddVrcBackup(backups, auto)) {
-+            toast.error(t('message.registry.backup_limit', { max: MAX_MANUAL_VRC_BACKUPS }));
++            if (!auto || (await shouldShowAutoVrcBackupError(Date.now()))) {
++                toast.error(t('message.registry.backup_limit', { max: MAX_MANUAL_VRC_BACKUPS }));
++            }
 +            return false;
 +        }
          backups.push(newBackup);
 -        await configRepository.setString('VRCX_VRChatRegistryBackups', JSON.stringify(backups));
 +        const fitted = fitVrcBackupsToBudget(backups, newBackup);
 +        if (!fitted) {
-+            toast.error(t('message.registry.backup_too_large'));
++            if (!auto || (await shouldShowAutoVrcBackupError(Date.now()))) {
++                toast.error(t('message.registry.backup_too_large'));
++            }
 +            return false;
 +        }
 +        await configRepository.setString('VRCX_VRChatRegistryBackups', JSON.stringify(fitted));
@@ -198,7 +206,7 @@ index 066cd2bd7c8f91098494655a287ec7724554fb18..2a9681f770d906ba27e48197144ea898
          }
      }
  
-@@ -702,37 +772,26 @@ export const useVrcxStore = defineStore('Vrcx', () => {
+@@ -702,37 +777,26 @@ export const useVrcxStore = defineStore('Vrcx', () => {
      }
  
      async function tryAutoBackupVrcRegistry() {
@@ -250,7 +258,7 @@ index 066cd2bd7c8f91098494655a287ec7724554fb18..2a9681f770d906ba27e48197144ea898
      }
  
      // ran from Cef and Electron when browser is focused
-@@ -767,6 +826,7 @@ export const useVrcxStore = defineStore('Vrcx', () => {
+@@ -767,6 +831,7 @@ export const useVrcxStore = defineStore('Vrcx', () => {
          eventLaunchCommand,
          showRegistryBackupDialog,
          checkAutoBackupRestoreVrcRegistry,

@@ -248,8 +248,15 @@ const gameLogCoordinator = await import('../../../../vrcx/src/coordinators/gameL
 // The client's settings repository and database, as the stores call them: a write returns the RPC's promise.
 const { default: configRepository } = await import('../../../../vrcx/src/services/config.js');
 const { database } = await import('../../../../vrcx/src/services/database/index.js');
+// The desktop's settings-backup gate, as its update loop calls it.
+const backupGate = desktop ? await import('../../../../client-desktop/device/backup-gate.ts') : null;
+
 const roots: Record<string, unknown> = {
     stores,
+    device: backupGate && {
+        noteGameRunning: (isGameRunning: boolean) => backupGate.noteGameRunning(isGameRunning),
+        maybeAutoBackup: () => backupGate.maybeAutoBackup(stores.vrcx)
+    },
     configRepository,
     database,
     watchState,
