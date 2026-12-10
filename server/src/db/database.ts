@@ -166,7 +166,7 @@ export async function openDatabase(
         const gate = installCommitGate(database, options.publish ?? (() => {}), {
             // A direct connection has stored each statement by the time it returns.
             afterCommit: gateway === null ? (fn) => fn() : (fn) => gateway.afterCommit(fn),
-            afterWrite: apiRowRecorder(sql)
+            afterWrite: apiRowRecorder(sql, () => dbVars.userId || null)
         });
         publishChanged = (set) => gate.publishChanged(set);
         const closeDatabase = close;

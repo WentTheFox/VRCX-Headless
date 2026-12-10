@@ -6,8 +6,16 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { apiRowToleranceMs, DEFAULT_API_ROW_TOLERANCE_SECONDS } from '../../src/ingest/api-row-cleanup.ts';
-import { getDevice, pruneDeviceTables, putDevice } from '../../src/device/store.ts';
+import { Scope, runInScope } from '../../src/db/scopes.ts';
+import { createDeviceChannel } from '../../src/device/channel.ts';
+import { readSessionRows } from '../../src/device/rebuild.ts';
+import { getDevice, pruneDeviceTables } from '../../src/device/store.ts';
+import {
+    apiRowToleranceMs,
+    DEFAULT_API_ROW_TOLERANCE_SECONDS,
+    removeApiJoinsInVisit
+} from '../../src/ingest/api-row-cleanup.ts';
+import { createDeviceIngest, type DeviceIngest } from '../../src/ingest/device-ingest.ts';
 import { stateEvent } from '../device/fixtures.ts';
 import { ingestWorld, line, replayed } from './fixtures.ts';
 
@@ -26,6 +34,7 @@ const MINUTE = 60 * SECOND;
 async function setUp() {
     const gamelogChanged = vi.fn();
     world = await ingestWorld({ gamelogChanged, apiRowToleranceMs: 60 * SECOND });
+    world.handle.dbVars.userId = 'usr_self';
     return { world, gamelogChanged };
 }
 
@@ -143,33 +152,80 @@ describe('API world joins replaced by the log', () => {
 });
 
 describe('the recorded API world joins', () => {
-    it('stop being kept for a device once it is forgotten', async () => {
+    it('are kept while their row exists, so a rebuild never starts a visit at an old one', async () => {
         await setUp();
-        const now = Date.now();
-        const old = new Date(now - 30 * 60 * MINUTE).toJSON();
-        const apiId = await apiJoin('wrld_a:1', old);
-        // A device whose replay could still reach the row keeps it.
-        await putDevice(world.handle.sql, {
-            id: 'dev-behind',
-            name: null,
-            platform: null,
-            lastContact: null,
-            stream: null,
-            lastN: 0,
-            nextN: 1,
-            cursorSecond: new Date(now - 40 * 60 * MINUTE).toJSON(),
-            cursorPositions: null,
-            cursorHashes: null,
-            replayContext: null,
-            sessionOpen: false,
-            sessionMinor: null,
-            sessionStartedAt: null
-        });
-        await pruneDeviceTables(world.handle.sql, now);
+        const old = Date.now() - 30 * 60 * MINUTE;
+        await world.send([line(new Date(old - MINUTE).toJSON(), 'location', 'wrld_log:1', 'Log')]);
+        const apiId = await apiJoin('wrld_api:2', new Date(old).toJSON());
+        // Every device's cursor is past it, and it is days old.
+        const cursor = new Date(old + MINUTE).toJSON();
+        await pruneDeviceTables(world.handle.sql, Date.now() + 7 * 24 * 60 * MINUTE);
         expect(await apiRecords()).toEqual([apiId]);
+        const rows = await readSessionRows(world.handle.sql, cursor);
+        expect(rows.location?.location).toBe('wrld_log:1');
+    });
 
-        await world.channel.forget('dev-behind');
-        expect(await apiRecords()).toEqual([]);
+    it('are deleted with their rows in one transaction', async () => {
+        await setUp();
+        const apiId = await apiJoin('wrld_a:1', at(5 * SECOND));
+        const sql = world.handle.sql;
+        const failing = {
+            ...sql,
+            Execute: (text: string, args?: any) => sql.Execute(text, args),
+            ExecuteJson: (text: string, args?: any) => sql.ExecuteJson(text, args),
+            ExecuteInsert: (text: string, args?: any) => sql.ExecuteInsert(text, args),
+            ExecuteNonQuery: (text: string, args?: any) =>
+                text.startsWith('DELETE FROM device_api_location')
+                    ? Promise.reject(new Error('disk I/O error'))
+                    : sql.ExecuteNonQuery(text, args)
+        };
+        await expect(
+            runInScope(new Scope('interactive'), () =>
+                removeApiJoinsInVisit(failing, { location: 'wrld_a:1', from: at(0) }, at(MINUTE), 60_000, 'usr_self')
+            )
+        ).rejects.toThrow('disk I/O error');
+        // Neither delete is stored: the row is still there, and still recorded as the API's.
+        expect(await locations()).toEqual([`${at(5 * SECOND)} wrld_a:1`]);
+        expect(await apiRecords()).toEqual([apiId]);
+    });
+
+    it('replace only the signed-in account’s world joins', async () => {
+        const { gamelogChanged } = await setUp();
+        world.handle.dbVars.userId = 'usr_other';
+        await apiJoin('wrld_a:1', at(5 * SECOND));
+        world.handle.dbVars.userId = 'usr_self';
+        await world.send([
+            line(at(0), 'location', 'wrld_a:1', 'World A'),
+            line(at(10 * MINUTE), 'location', 'wrld_b:2', 'World B')
+        ]);
+        expect(await apiRecords()).toHaveLength(1);
+        expect(gamelogChanged).not.toHaveBeenCalled();
+    });
+});
+
+describe('a visit across a restart', () => {
+    it('stays ended once a quit ended it, though the instance is rebuilt', async () => {
+        await setUp();
+        await world.send([
+            stateEvent(0, true, at(-MINUTE)),
+            line(at(0), 'location', 'wrld_a:1', 'World A'),
+            line(at(MINUTE), 'vrc-quit')
+        ]);
+        expect(world.channel.registry.get(world.device.deviceId).replayContext.visit).toBeNull();
+
+        // The server restarts with the session still open.
+        world.game.gameStore.setIsGameRunning(false);
+        let ingest: DeviceIngest = null;
+        const channel = createDeviceChannel(() => world.handle.sql, {
+            sink: (sessions) => {
+                ingest = createDeviceIngest({ sessions, sql: () => world.handle.sql, upstream: world.upstream });
+                return ingest;
+            }
+        });
+        const device = await ingest.restoreAtBoot(channel.registry);
+        await channel.inTurn(device.id, () => ingest.rebuildSession(device));
+        expect(world.locationStore.lastLocation.location).toBe('wrld_a:1');
+        expect(device.replayContext.visit).toBeNull();
     });
 });
 

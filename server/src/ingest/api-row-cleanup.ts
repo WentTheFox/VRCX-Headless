@@ -40,60 +40,75 @@ function timeOf(dt: string): number {
 }
 
 /**
- * Matches an API world join to the visit: its id is recorded as the API's
- * (for the same row, since ids can be reused), and it is at the visit's
- * location within the widened span. Times are compared as times, since a
- * log's may carry no zone.
+ * Matches an API world join to the visit: its id is recorded as the API's,
+ * for the same row (ids can be reused) and the same account, and it is at the
+ * visit's location within the widened span. Times are compared as times,
+ * since a log's may carry no zone.
  */
 const MATCH =
     'location = @location AND julianday(created_at) BETWEEN julianday(@from) AND julianday(@to) ' +
-    'AND id IN (SELECT id FROM device_api_location WHERE kind = @kind) ' +
+    'AND id IN (SELECT id FROM device_api_location WHERE kind = @kind AND user_id = @userId) ' +
     'AND created_at = (SELECT api.created_at FROM device_api_location AS api ' +
     'WHERE api.kind = @kind AND api.id = gamelog_location.id)';
 
 /**
- * Deletes the API world joins a closed log visit replaces, and their records.
+ * Deletes the API world joins a closed log visit replaces, and their records,
+ * in one transaction: a row deleted with its record left behind could not be
+ * told from a log's row reusing its id, and a retry would find nothing to
+ * delete and tell no client.
  *
  * @param to When the visit ended
- * @returns The ids of the rows deleted
+ * @param userId The account whose log the visit is
+ * @returns How many rows and records were deleted
  */
 export async function removeApiJoinsInVisit(
     sql: SQLiteContract,
     visit: ReplayVisit,
     to: string,
-    toleranceMs: number
-): Promise<number[]> {
+    toleranceMs: number,
+    userId: string
+): Promise<{ rows: number; records: number }> {
     const start = timeOf(visit.from);
     const end = timeOf(to);
-    if (!visit.location || !Number.isFinite(start) || !Number.isFinite(end)) {
-        return [];
+    if (!visit.location || !userId || !Number.isFinite(start) || !Number.isFinite(end)) {
+        return { rows: 0, records: 0 };
     }
     // A device clock set back mid-visit leaves its end before its start; the span is still the two times.
     const from = new Date(Math.min(start, end) - toleranceMs).toJSON();
     const until = new Date(Math.max(start, end) + toleranceMs).toJSON();
-    const deleted = await sql.Execute(`DELETE FROM gamelog_location WHERE ${MATCH} RETURNING id`, {
-        '@location': visit.location,
-        '@from': from,
-        '@to': until,
-        '@kind': 'apiLocation'
-    });
-    const ids = deleted.map((row) => Number(row[0]));
-    if (ids.length > 0) {
-        const params: Record<string, unknown> = { '@kind': 'apiLocation' };
-        ids.forEach((id, i) => {
-            params[`@id${i}`] = id;
+    await sql.ExecuteNonQuery('BEGIN IMMEDIATE');
+    try {
+        const deleted = await sql.Execute(`DELETE FROM gamelog_location WHERE ${MATCH} RETURNING id`, {
+            '@location': visit.location,
+            '@from': from,
+            '@to': until,
+            '@kind': 'apiLocation',
+            '@userId': userId
         });
-        await sql.ExecuteNonQuery(
-            `DELETE FROM device_api_location WHERE kind = @kind AND id IN (${ids.map((_, i) => `@id${i}`).join(', ')})`,
-            params
-        );
+        const ids = deleted.map((row) => Number(row[0]));
+        let records = 0;
+        if (ids.length > 0) {
+            const params: Record<string, unknown> = { '@kind': 'apiLocation' };
+            ids.forEach((id, i) => {
+                params[`@id${i}`] = id;
+            });
+            const list = ids.map((_, i) => `@id${i}`).join(', ');
+            records = await sql.ExecuteNonQuery(
+                `DELETE FROM device_api_location WHERE kind = @kind AND id IN (${list})`,
+                params
+            );
+        }
+        await sql.ExecuteNonQuery('COMMIT');
+        return { rows: ids.length, records };
+    } catch (err) {
+        await Promise.resolve(sql.ExecuteNonQuery('ROLLBACK')).catch(() => {});
+        throw err;
     }
-    return ids;
 }
 
 export type ApiRowCleanup = {
     /** Ends a log visit at `to`, deleting the API world joins it replaces; clients are told the game log changed. */
-    closeVisit(visit: ReplayVisit | null | undefined, to: string): Promise<void>;
+    closeVisit(visit: ReplayVisit | null | undefined, to: string, userId: string | null | undefined): Promise<void>;
 };
 
 /**
@@ -109,15 +124,15 @@ export function createApiRowCleanup({
     toleranceMs?: number;
 }): ApiRowCleanup {
     return {
-        async closeVisit(visit, to) {
-            if (!visit) {
+        async closeVisit(visit, to, userId) {
+            if (!visit || !userId) {
                 return;
             }
-            const ids = await removeApiJoinsInVisit(sql(), visit, to, toleranceMs);
-            if (ids.length === 0) {
+            const removed = await removeApiJoinsInVisit(sql(), visit, to, toleranceMs, userId);
+            if (removed.rows === 0 && removed.records === 0) {
                 return;
             }
-            log.info('World joins from the API replaced by the log', { location: visit.location, rows: ids.length });
+            log.info('World joins from the API replaced by the log', { location: visit.location, rows: removed.rows });
             changed?.();
         }
     };

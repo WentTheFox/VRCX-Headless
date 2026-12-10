@@ -293,6 +293,7 @@ export async function ingestWorld(options: Partial<DeviceIngestOptions> = {}) {
     const upstream = () => ({
         ...fake,
         locationStore,
+        currentUserId: () => db.handle.dbVars.userId,
         gameLogDisabled: () => fake.settings.gameLogDisabled,
         async handleGameLogNotification(gameLog: { dt: string; json: string }) {
             notifications.push(gameLog);

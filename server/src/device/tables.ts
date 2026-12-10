@@ -13,7 +13,9 @@
  * - `device_dead_letter`: a line the server could not process, kept 30 days so an operator can see what was lost and why.
  * - `device_api_location`: game-log rows the server stamped with its own clock rather than a log's. `apiLocation` is a
  *   world join the API path wrote (a `gamelog_location` id); `serverClose` is a "left" row of a session the server
- *   closed itself (a `gamelog_join_leave` id). The two kinds number different tables, so the key is the pair.
+ *   closed itself (a `gamelog_join_leave` id). The two kinds number different tables, so the key is the pair. `user_id`
+ *   is the account signed in when the row was written (null in a record from before it was kept); only that account's
+ *   log replaces its world joins. Added to an older table at start.
  */
 import type { SQLiteContract } from '../db/database.ts';
 
@@ -31,7 +33,7 @@ const CREATE_DEAD_LETTER =
 
 const CREATE_API_LOCATION =
     'CREATE TABLE IF NOT EXISTS `device_api_location` (`id` INTEGER NOT NULL, ' +
-    '`created_at` TEXT NOT NULL, `kind` TEXT NOT NULL, PRIMARY KEY (`kind`, `id`))';
+    '`created_at` TEXT NOT NULL, `kind` TEXT NOT NULL, `user_id` TEXT, PRIMARY KEY (`kind`, `id`))';
 
 /** Creates the three tables if they are missing; safe to run at every start. */
 export async function ensureDeviceTables(sql: SQLiteContract): Promise<void> {
@@ -42,4 +44,8 @@ export async function ensureDeviceTables(sql: SQLiteContract): Promise<void> {
     }
     await sql.ExecuteNonQuery(CREATE_DEAD_LETTER);
     await sql.ExecuteNonQuery(CREATE_API_LOCATION);
+    const apiColumns = await sql.Execute('PRAGMA table_info(`device_api_location`)');
+    if (!apiColumns.some((column) => column[1] === 'user_id')) {
+        await sql.ExecuteNonQuery('ALTER TABLE `device_api_location` ADD COLUMN `user_id` TEXT');
+    }
 }

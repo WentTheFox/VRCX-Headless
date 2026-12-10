@@ -120,6 +120,8 @@ export type UpstreamIngest = {
     gameLogDisabled?: () => boolean;
     /** The fork's game-log notification source: a notification the game received, from a line or the backfill */
     handleGameLogNotification?: (gameLog: { dt: string; json: string }) => Promise<void> | void;
+    /** The signed-in account, whose API world joins a visit from the log may replace */
+    currentUserId?: () => string;
 };
 
 /** How a piece of work runs: in an open session's shared state, or in the device's replay context. */
@@ -581,7 +583,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             joined = null;
             await lineWork();
             if (closesVisit) {
-                await cleanup.closeVisit(openVisit, visitEndsAt);
+                await cleanup.closeVisit(openVisit, visitEndsAt, loaded.currentUserId?.());
             }
         };
         const context = await runWithRetries(device, event, lineFile, loaded, work, { live });
@@ -646,9 +648,14 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
         const at = event.initial ? (context.lastLineAt ?? event.at) : event.at;
         const ended = await runWithRetries(device, event, context.file ?? null, loaded, async () => {
             await endInstance(loaded, at);
-            await cleanup.closeVisit(context.visit, at);
+            await cleanup.closeVisit(context.visit, at, loaded.currentUserId?.());
         });
-        device.replayContext = { ...(ended ?? cleared), lastLineAt: context.lastLineAt ?? null, quitAt: null };
+        device.replayContext = {
+            ...(ended ?? cleared),
+            lastLineAt: context.lastLineAt ?? null,
+            quitAt: null,
+            visit: null
+        };
     };
 
     /**
@@ -706,7 +713,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
                 // An earlier play's instance must not be ended by this one: cleared, not reset. Its visit ended by
                 // its last line.
                 if (decision.rule === 'nothing' && lastLineAt !== null) {
-                    await cleanup.closeVisit(context?.visit, lastLineAt);
+                    await cleanup.closeVisit(context?.visit, lastLineAt, loaded.currentUserId?.());
                 }
                 clearLastLocation(locationStore);
                 await loaded.runLastLocationResetFlow(open.at);
@@ -759,7 +766,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             loaded,
             async () => {
                 await loaded.runLastLocationResetFlow(close.at);
-                await cleanup.closeVisit(context?.visit, close.at);
+                await cleanup.closeVisit(context?.visit, close.at, loaded.currentUserId?.());
                 // Its own reset finds the instance ended already, and writes nothing.
                 await game.runUpdateIsGameRunningFlow(false, device.steamVRRunning);
                 if (!Number.isFinite(at)) {
@@ -776,7 +783,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             },
             { live: true, extra: { serverClose: close.seen === 'server' } }
         );
-        device.replayContext = { ...emptyReplayContext(file), lastLineAt: context?.lastLineAt ?? null };
+        device.replayContext = { ...emptyReplayContext(file), lastLineAt: context?.lastLineAt ?? null, visit: null };
     };
 
     sessions.useGame({
@@ -852,12 +859,12 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
                 { live: true }
             );
             if (rebuilt !== null) {
-                // A visit stored with the context is the one still running; a context from before visits were kept
-                // takes the rebuilt instance's.
+                // A visit stored with the context, or one it ended (null), stands; only a context from before visits
+                // were kept, which has none at all, takes the rebuilt instance's.
                 device.replayContext = {
                     ...device.replayContext,
                     ...rebuilt,
-                    visit: device.replayContext?.visit ?? visit
+                    visit: device.replayContext?.visit === undefined ? visit : device.replayContext.visit
                 };
             }
             log.info('Device session instance rebuilt', {

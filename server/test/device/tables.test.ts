@@ -151,35 +151,12 @@ describe('a device row', () => {
 });
 
 describe('pruning', () => {
-    it('keeps an API world join while a device cursor is older than it, and drops it once both rules pass', async () => {
-        const rowAt = NOW - 30 * HOUR;
-        await recordApiRow(handle.sql, { id: 7, createdAt: iso(rowAt), kind: 'apiLocation' });
-        await putDevice(handle.sql, device({ cursorSecond: iso(rowAt - HOUR) }));
-
-        await pruneDeviceTables(handle.sql, NOW);
+    it('keeps an API world join at any age, whatever the device cursors say', async () => {
+        // Nothing in the row says the server wrote it: without its record, a rebuild could take it for a log's.
+        await recordApiRow(handle.sql, { id: 7, createdAt: iso(NOW - 30 * HOUR), kind: 'apiLocation' });
+        await putDevice(handle.sql, device({ cursorSecond: iso(NOW - HOUR) }));
+        await pruneDeviceTables(handle.sql, NOW + 30 * 24 * HOUR);
         expect(await apiIds()).toEqual(['apiLocation:7']);
-
-        // The device's replay has passed the row.
-        await putDevice(handle.sql, device({ cursorSecond: iso(rowAt + HOUR) }));
-        await pruneDeviceTables(handle.sql, NOW);
-        expect(await apiIds()).toEqual([]);
-    });
-
-    it('keeps an API world join for 24 hours even when no device is behind it', async () => {
-        await recordApiRow(handle.sql, { id: 8, createdAt: iso(NOW - 23 * HOUR), kind: 'apiLocation' });
-        await pruneDeviceTables(handle.sql, NOW);
-        expect(await apiIds()).toEqual(['apiLocation:8']);
-        await pruneDeviceTables(handle.sql, NOW + 2 * HOUR);
-        expect(await apiIds()).toEqual([]);
-    });
-
-    it('ignores a device with no cursor yet, and a forgotten one', async () => {
-        await recordApiRow(handle.sql, { id: 9, createdAt: iso(NOW - 30 * HOUR), kind: 'apiLocation' });
-        await putDevice(handle.sql, device({ id: 'dev-new', cursorSecond: null }));
-        await putDevice(handle.sql, device({ id: 'dev-old', cursorSecond: iso(NOW - 40 * HOUR) }));
-        await forgetDevice(handle.sql, 'dev-old');
-        await pruneDeviceTables(handle.sql, NOW);
-        expect(await apiIds()).toEqual([]);
     });
 
     it('drops a server close after 24 hours, whatever the device cursors say', async () => {

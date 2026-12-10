@@ -11,10 +11,8 @@ import type {
     ReleaseSeatReplyType
 } from '../../../shared/protocol/device.ts';
 import type { SQLiteContract } from '../db/database.ts';
-import { log } from '../log.ts';
 import { DeviceRegistry, type DeviceEntry } from './registry.ts';
 import { Seat } from './seat.ts';
-import { pruneDeviceTables } from './store.ts';
 import { Sessions, type SessionClose, type SessionState } from './session.ts';
 import { createStateSink, type EventSink } from './sink.ts';
 import { processBatch, StreamQueue, type BatchResult } from './stream-queue.ts';
@@ -170,22 +168,13 @@ export function createDeviceChannel(sql: () => SQLiteContract, options: DeviceCh
             });
         },
 
-        /**
-         * Forgets a device; one that holds the seat is released first, as "release seat" does. The API world joins
-         * kept only because its replay could still reach them are dropped now, not at the next hourly prune.
-         */
+        /** Forgets a device; one that holds the seat is released first, as "release seat" does. */
         forget(deviceId: string): Promise<ForgetDeviceReplyType> {
             return queue.run(deviceId, async () => {
                 await registry.load();
                 await sessions.release(registry.get(deviceId), 'device forgotten');
                 seat.forget(deviceId);
-                const forgotten = await registry.forget(deviceId);
-                await pruneDeviceTables(sql(), now()).catch((err) =>
-                    log.warn('Could not prune the device tables', {
-                        message: err instanceof Error ? err.message : String(err)
-                    })
-                );
-                return { forgotten };
+                return { forgotten: await registry.forget(deviceId) };
             });
         },
 

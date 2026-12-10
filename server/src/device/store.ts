@@ -77,7 +77,7 @@ export type ApiRowKind = 'apiLocation' | 'serverClose';
 /** How long a dead letter is kept. */
 export const DEAD_LETTER_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
 
-/** How long a server-stamped row id is kept at least: the reach of an unseen device's cursor. */
+/** How long a server-close row id is kept: the reach of an unseen device's cursor. */
 export const API_ROW_LIFETIME_MS = 24 * 60 * 60 * 1000;
 
 export const PRUNE_INTERVAL_MS = 60 * 60 * 1000;
@@ -174,38 +174,41 @@ export async function addDeadLetter(sql: SQLiteContract, letter: DeadLetter, now
     );
 }
 
-/** Records a game-log row the server stamped with its own clock. A row recorded already keeps its record. */
+/**
+ * Records a game-log row the server stamped with its own clock, for the
+ * account signed in when it was written: the game-log tables are shared by
+ * every account, and one account's log must not replace another's world
+ * join. A row recorded already keeps its record.
+ */
 export async function recordApiRow(
     sql: SQLiteContract,
-    row: { id: number; createdAt: string; kind: ApiRowKind }
+    row: { id: number; createdAt: string; kind: ApiRowKind; userId?: string | null }
 ): Promise<void> {
     await sql.ExecuteNonQuery(
-        'INSERT OR IGNORE INTO device_api_location (id, created_at, kind) VALUES (@id, @createdAt, @kind)',
-        { '@id': row.id, '@createdAt': row.createdAt, '@kind': row.kind }
+        'INSERT OR IGNORE INTO device_api_location (id, created_at, kind, user_id) ' +
+            'VALUES (@id, @createdAt, @kind, @userId)',
+        { '@id': row.id, '@createdAt': row.createdAt, '@kind': row.kind, '@userId': row.userId ?? null }
     );
 }
 
 /**
- * Drops dead letters over 30 days old, and server-stamped row ids no replay
- * can reach any more: a `serverClose` id after 24 hours; an `apiLocation` id
- * after 24 hours once no known device's cursor is older than its row, since
- * that device's replay could still bring the same visit from its log. Also
- * drops, at any age, a record whose row no longer exists.
+ * Drops dead letters over 30 days old, a `serverClose` id after 24 hours, and,
+ * at any age, a record whose row no longer exists.
+ *
+ * An `apiLocation` id is kept for as long as its row exists. Nothing in the
+ * row itself says the server wrote it, and a session's instance is rebuilt
+ * from the newest world join not recorded here (`rebuild.ts`): an old API
+ * join whose record was dropped could be taken for the log's, and a visit
+ * opened on it. One small row per API world join is the cost.
  */
 export async function pruneDeviceTables(sql: SQLiteContract, now: number = Date.now()): Promise<void> {
     await sql.ExecuteNonQuery('DELETE FROM device_dead_letter WHERE created_at < @before', {
         '@before': now - DEAD_LETTER_LIFETIME_MS
     });
-    await sql.ExecuteNonQuery(
-        'DELETE FROM device_api_location WHERE created_at < @before AND (kind = @serverClose OR ' +
-            '(kind = @apiLocation AND NOT EXISTS (SELECT 1 FROM device ' +
-            'WHERE device.cursor_second IS NOT NULL AND device.cursor_second < device_api_location.created_at)))',
-        {
-            '@before': new Date(now - API_ROW_LIFETIME_MS).toJSON(),
-            '@serverClose': 'serverClose',
-            '@apiLocation': 'apiLocation'
-        }
-    );
+    await sql.ExecuteNonQuery('DELETE FROM device_api_location WHERE created_at < @before AND kind = @serverClose', {
+        '@before': new Date(now - API_ROW_LIFETIME_MS).toJSON(),
+        '@serverClose': 'serverClose'
+    });
     await dropOrphanRecords(sql, 'apiLocation', 'gamelog_location');
     await dropOrphanRecords(sql, 'serverClose', 'gamelog_join_leave');
 }
