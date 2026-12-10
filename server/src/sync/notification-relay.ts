@@ -17,11 +17,20 @@ export type NotificationRelayStore = { handlePipelineNotification: HandlePipelin
 
 export type PublishNotification = (message: { t: 'notification'; json: unknown }) => unknown;
 
-/** @returns Restores the store's own action */
-export function installNotificationRelay(store: NotificationRelayStore, publish: PublishNotification): () => void {
+/**
+ * @param beforeHandle Runs before upstream's handler, such as switching off
+ *   a temporary auto-accept list whose time is up, so no reply reads it on
+ * @returns Restores the store's own action
+ */
+export function installNotificationRelay(
+    store: NotificationRelayStore,
+    publish: PublishNotification,
+    beforeHandle: () => void = () => {}
+): () => void {
     const original = store.handlePipelineNotification;
     const wrapped: HandlePipelineNotification = function (this: unknown, args) {
         try {
+            beforeHandle();
             return original.call(this, args);
         } finally {
             // After the handler, so a reply it started is already on its way when a client shows the notification.

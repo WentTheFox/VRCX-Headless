@@ -32,6 +32,14 @@ describe('notification relay', () => {
         expect(publish).toHaveBeenCalledOnce();
     });
 
+    it('runs its check before the handler', () => {
+        const order: string[] = [];
+        const store = { handlePipelineNotification: (_args: unknown) => void order.push('handled') };
+        installNotificationRelay(store, vi.fn(), () => void order.push('checked'));
+        store.handlePipelineNotification({ json: { id: 'not_3' } });
+        expect(order).toEqual(['checked', 'handled']);
+    });
+
     it('restores the store action', () => {
         const original = vi.fn();
         const store = { handlePipelineNotification: original };

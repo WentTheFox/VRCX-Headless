@@ -15,6 +15,7 @@ import { applyObserved, type ObservedActions, type ObservedAppliers } from '../.
 import type { RowRouter } from '../../shared/link/row-router.ts';
 import type { PipelineStandIn } from '../../shared/link/stand-in.ts';
 import type { NoticeType } from '../../shared/protocol/messages.ts';
+import { OLD_PRINT_DELETED_TOAST } from '../../shared/protocol/relayed-toasts.ts';
 import { AppDebug } from '../../vrcx/src/services/appConfig.js';
 import { watchState } from '../../vrcx/src/services/watchState.js';
 import { isResyncing, setResyncing } from '../../vrcx/src/shared/utils/resyncState.js';
@@ -269,7 +270,7 @@ const showToast = (level: ToastLevel, text: string) => toast[level](text);
 export function applyNotice(message: NoticeType, show: (level: ToastLevel, text: string) => void) {
     if (message.kind === 'toast') {
         show(message.level, message.text);
-        if (message.text.startsWith(OLD_PRINT_DELETED)) {
+        if (OLD_PRINT_DELETED_TOAST.test(message.text)) {
             // The server deleted a print this client may still list.
             void refreshPrintTable().catch((err) => console.error('Could not refresh the prints:', err));
         }
@@ -279,9 +280,6 @@ export function applyNotice(message: NoticeType, show: (level: ToastLevel, text:
         console.error('Could not show what the server found:', err)
     );
 }
-
-/** The start of upstream's toast for a print the old-print clean-up deleted (`stores/gallery.js`). */
-const OLD_PRINT_DELETED = 'Old print automatically deleted: ';
 
 async function refreshPrintTable() {
     const { useGalleryStore } = await import('../../vrcx/src/stores/gallery.js');

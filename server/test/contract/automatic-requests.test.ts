@@ -9,8 +9,10 @@
  * functions that apply what the server observed, and those a notice calls. It
  * follows every call by name through `src/**`, and lists each VRChat request
  * it reaches with its HTTP method. A request that is not a `GET` fails the
- * scan unless it is on {@link SERVER_ONLY}, a request the server makes and a
- * client's copy of the code never reaches at run time, for the reason given.
+ * scan. The scan does not go into the functions on {@link SERVER_ONLY}: a
+ * client's copy of the code reaches them but sends nothing from them at run
+ * time, for the reason given. A request reached by any other path still
+ * fails.
  *
  * Following by name over-approximates: a call reaches every function of that
  * name, except that a call on one of the API's request objects
@@ -29,10 +31,10 @@ import { expectFound, findCaseLabels, findFunction, parseUpstream, UPSTREAM_SRC 
 
 type FunctionLike = ts.FunctionDeclaration | ts.FunctionExpression | ts.ArrowFunction | ts.MethodDeclaration;
 
-/** Non-GET requests a client path reaches in the code but never at run time, by the API method that sends them. */
+/** Functions a client path reaches in the code whose non-GET requests only the server sends, by name. */
 const SERVER_ONLY: Record<string, string> = {
-    deletePrint:
-        'tryDeleteOldPrints, which a client attached to a server leaves after its refreshes (fork-hooks/old-print-cleanup-on-server)'
+    tryDeleteOldPrints:
+        'deletes old prints; a client attached to a server leaves it after its refreshes (fork-hooks/old-print-cleanup-on-server)'
 };
 
 /** The functions a client calls for what the server observed and for its notices. */
@@ -161,8 +163,14 @@ function requestMethod(call: ts.CallExpression): string {
 
 type Reached = { api: string; method: string; file: string; via: string[] };
 
-function scan(roots: { label: string; node: ts.Node }[], index: Map<string, Indexed[]>): Reached[] {
+/** The requests reached from `roots`, not going into any function named in `stopAt`. */
+function scan(
+    roots: { label: string; node: ts.Node }[],
+    index: Map<string, Indexed[]>,
+    stopAt: Set<string> = new Set()
+): Reached[] {
     const reached = new Map<string, Reached>();
+    stopped.clear();
     for (const root of roots) {
         const seen = new Set<ts.Node>();
         const queue: { node: ts.Node; owner: string; file: string; via: string[] }[] = [
@@ -181,6 +189,8 @@ function scan(roots: { label: string; node: ts.Node }[], index: Map<string, Inde
                         if (!reached.has(key)) {
                             reached.set(key, { api: owner, method, file, via });
                         }
+                    } else if (name !== null && stopAt.has(name)) {
+                        stopped.add(name);
                     } else if (name !== null && !NOT_FOLLOWED.has(name)) {
                         const api = isApiCall(child);
                         for (const target of index.get(name) ?? []) {
@@ -197,6 +207,9 @@ function scan(roots: { label: string; node: ts.Node }[], index: Map<string, Inde
     }
     return [...reached.values()];
 }
+
+/** The names in `stopAt` the last {@link scan} met. */
+const stopped = new Set<string>();
 
 function clientRoots(index: Map<string, Indexed[]>): { label: string; node: ts.Node }[] {
     const websocket = parseUpstream('services/websocket.js');
@@ -227,7 +240,9 @@ function clientRoots(index: Map<string, Indexed[]>): { label: string; node: ts.N
 
 describe('automatic requests a client sends', () => {
     const index = indexFunctions();
-    const reached = scan(clientRoots(index), index);
+    const serverOnly = new Set(Object.keys(SERVER_ONLY));
+    const reached = scan(clientRoots(index), index, serverOnly);
+    const reachedServerOnly = new Set(stopped);
 
     it('finds the request calls a client reaches', () => {
         expect(expectFound(reached, 'request calls reached from a client path').length).toBeGreaterThan(5);
@@ -248,15 +263,20 @@ describe('automatic requests a client sends', () => {
 
     it('reaches no request but a GET, other than those only the server makes', () => {
         const unexpected = reached
-            .filter((entry) => entry.method !== 'GET' && !(entry.api in SERVER_ONLY))
+            .filter((entry) => entry.method !== 'GET')
             .map((entry) => `${entry.method} ${entry.api} (${entry.file}), via ${entry.via.join(' > ')}`);
         expect(unexpected).toEqual([]);
     });
 
-    it('still reaches each request it lists as the server’s', () => {
-        const listed = Object.keys(SERVER_ONLY).filter(
-            (api) => !reached.some((entry) => entry.api === api && entry.method !== 'GET')
-        );
-        expect(listed).toEqual([]);
+    it('still reaches each function it lists as the server’s, and each still sends something other than a GET', () => {
+        expect(Object.keys(SERVER_ONLY).filter((name) => !reachedServerOnly.has(name))).toEqual([]);
+        for (const name of Object.keys(SERVER_ONLY)) {
+            const roots = expectFound(index.get(name) ?? [], `a function named ${name}`).map((entry) => ({
+                label: name,
+                node: entry.fn
+            }));
+            const sent = scan(roots, index).filter((entry) => entry.method !== 'GET');
+            expect(sent.map((entry) => entry.api)).not.toEqual([]);
+        }
     });
 });

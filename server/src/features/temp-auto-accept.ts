@@ -195,6 +195,19 @@ export function createTempAutoAccept(deps: TempAutoAcceptDeps) {
             arm();
         },
 
+        /**
+         * Switches the list off at once if its end has passed, before an
+         * automatic reply reads it: the refs go off now, the stored list in
+         * turn. Synchronous, so the reply that follows sees it.
+         */
+        settleNow(): void {
+            const end = endsAt();
+            if (end !== null && end <= now()) {
+                deps.setEnabled(false);
+                expire();
+            }
+        },
+
         /** The hours setting changed: the list ends at its new time, which may be now. */
         hoursChanged(): void {
             arm();

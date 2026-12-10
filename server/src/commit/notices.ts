@@ -5,10 +5,8 @@
  * Upstream raises a toast in the same code that acts. Once only the server
  * acts, that toast fires only on the server, which has no screen, so the
  * server's toast stand-in (`server/src/shims/toast.ts`) hands each toast to
- * {@link relayToast}, and a toast whose text matches one of these patterns is
- * published as well as logged. The texts are fixed English strings in
- * upstream; `server/test/contract/relayed-toasts.test.ts` fails when one no
- * longer matches.
+ * {@link relayToast}, and a toast whose text matches one of the patterns in
+ * `shared/protocol/relayed-toasts.ts` is published as well as logged.
  *
  * The inventory-bundle and free-store checks run only in the server's polling
  * loop, and open a dialog rather than a toast. {@link watchDialogNotices}
@@ -19,17 +17,12 @@
  */
 import { watch } from 'vue';
 
+import { RELAYED_TOASTS } from '../../../shared/protocol/relayed-toasts.ts';
 import type { FreeStoreItemDialog, InventoryBundleDialog } from '../upstream/notification.d.ts';
 
 export type ToastLevel = 'info' | 'success' | 'warning' | 'error';
 
-/** The toasts every client shows. */
-export const RELAYED_TOASTS: readonly RegExp[] = [
-    /^Auto invite sent to /,
-    /^Auto declined friend request from /,
-    /^Status automatically changed to /,
-    /^Old print automatically deleted: /
-];
+export { RELAYED_TOASTS } from '../../../shared/protocol/relayed-toasts.ts';
 
 /** The most items one dialog notice carries (the message schema's limit); more go in further notices. */
 const MAX_ITEMS = 500;

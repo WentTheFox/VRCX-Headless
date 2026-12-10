@@ -280,7 +280,6 @@ async function installAutomaticActions(
     publish: (message: { t: string; [key: string]: unknown }) => void
 ) {
     setNoticePublisher(publish);
-    installNotificationRelay(stores.notification, publish);
     const { inventoryBundleDialog, freeStoreItemDialog } = storeToRefs(stores.notification);
     watchDialogNotices({ inventoryBundleDialog, freeStoreItemDialog });
     const settings = useTempAutoAcceptSettingsStore();
@@ -297,6 +296,8 @@ async function installAutomaticActions(
         () => list.hoursChanged()
     );
     installTempAutoAccept(list);
+    // An automatic reply never reads a list whose time is up, even if its timer is late.
+    installNotificationRelay(stores.notification, publish, () => list.settleNow());
 }
 
 /**

@@ -11,6 +11,7 @@ import {
     type TempAutoAcceptDeps
 } from '../src/features/temp-auto-accept.ts';
 import { checkConfigWrite, readConfigForClient } from '../src/rpc-access.ts';
+import { installNotificationRelay } from '../src/sync/notification-relay.ts';
 import { runAsRpcClient } from '../src/rpc-caller.ts';
 
 const HOUR = 60 * 60 * 1000;
@@ -197,6 +198,39 @@ describe('the temporary auto-accept list on the server', () => {
         clock.now += 13 * HOUR;
         expect(await list.target.get()).toEqual({ enabled: false, userIds: ['usr_a'], endsAt: null });
         expect(refs.enabled).toBe(false);
+    });
+
+    it('is off before an automatic reply reads it once its end has passed, even when its timer has not run', async () => {
+        const { list, refs, clock, stored } = setUp();
+        await list.load();
+        await list.target.setUserIds(['usr_a']);
+        await list.target.setEnabled(true);
+        // A notification arrives after a forward clock jump: the handler reads the refs straight away.
+        clock.now += 13 * HOUR;
+        let enabledWhenHandled: boolean | undefined;
+        const store = {
+            handlePipelineNotification: (_args: unknown) => {
+                enabledWhenHandled = refs.enabled;
+            }
+        };
+        installNotificationRelay(
+            store,
+            () => {},
+            () => list.settleNow()
+        );
+        store.handlePipelineNotification({ json: { id: 'not_1', type: 'requestInvite', senderUserId: 'usr_a' } });
+        expect(enabledWhenHandled).toBe(false);
+        await vi.waitFor(() => expect(JSON.parse(stored.get(TEMP_AUTO_ACCEPT_KEY)).enabled).toBe(false));
+    });
+
+    it('leaves a list whose time is not up alone before a reply', async () => {
+        const { list, refs, clock } = setUp();
+        await list.load();
+        await list.target.setEnabled(true);
+        clock.now += 11 * HOUR;
+        list.settleNow();
+        expect(refs.enabled).toBe(true);
+        expect(await list.target.get()).toMatchObject({ enabled: true });
     });
 
     it('looks at the clock at least once a minute while on', async () => {
