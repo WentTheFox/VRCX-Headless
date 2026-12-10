@@ -38,19 +38,14 @@ export type GatePublish = (message: GateMessage) => unknown;
 /** Runs a callback once the current call's writes are committed, and never if they are not. */
 export type AfterCommit = (fn: () => void) => void;
 
+/** Called with each gated method's result before it is announced, in the call's own scope, and awaited. */
+export type AfterWrite = (method: string, result: unknown) => unknown;
+
 /** Set inside a gated method, so the gated methods it calls itself publish nothing of their own. */
 const insideGatedCall = new AsyncLocalStorage<true>();
 
-/**
- * The context of the device log line being ingested, which the gate will read
- * once the server ingests the desktop's game log: a world-join row written
- * outside it comes from the API path and is recorded so a replay of the same
- * visit can delete it (docs/specs/single-owner-sync/05-commit-gate.md, "The
- * ingest context"). Nothing is ingested yet, so there is never one.
- */
-export function currentIngestContext(): null {
-    return null;
-}
+/** The device log line being ingested, if any: a world join written outside one comes from the API path. */
+export { currentIngestContext } from '../ingest/context.ts';
 
 /** The client a write was made for, as a `changed` message's `by`; null for the server's own. */
 export function changedBy(caller: string = currentCaller()): string | null {
@@ -71,12 +66,17 @@ function isThenable(value: unknown): value is PromiseLike<unknown> {
  *
  * @param afterCommit The gateway's `afterCommit`; with a direct connection,
  *   whose statements are stored as they run, a function that calls at once
+ * @param afterWrite Sees each gated write's result first, as the call that made it
  * @returns `stop` drops `changed` messages still waiting for their window
  */
 export function installCommitGate(
     database: Record<string, Function>,
     publish: GatePublish,
-    { afterCommit, changedWindowMs }: { afterCommit: AfterCommit; changedWindowMs?: number }
+    {
+        afterCommit,
+        afterWrite,
+        changedWindowMs
+    }: { afterCommit: AfterCommit; afterWrite?: AfterWrite; changedWindowMs?: number }
 ): { stop(): void } {
     const changed: ChangedPublisher = createChangedPublisher(publish, { windowMs: changedWindowMs });
 
@@ -114,7 +114,8 @@ export function installCommitGate(
                 announce(result);
                 return result;
             }
-            return Promise.resolve(result).then((value) => {
+            return Promise.resolve(result).then(async (value) => {
+                await afterWrite?.(method, value);
                 announce(value);
                 return value;
             });

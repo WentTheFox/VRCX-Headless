@@ -10,6 +10,9 @@ import path from 'node:path';
 import { installCommitGate, type GatePublish } from '../commit/gate.ts';
 import { applyCommittedSetting } from '../commit/settings-apply.ts';
 import type { ConfigMessageBody } from '../config-sync.ts';
+import { apiRowRecorder } from '../device/api-rows.ts';
+import { installDryRunCapture } from '../ingest/dry-run.ts';
+import { ensureDeviceTables } from '../device/tables.ts';
 import { loadDiscordIds } from '../discord-ids.ts';
 import { installEntityCacheBackfill } from '../entity-cache-backfill.ts';
 import { installFeedDedup } from '../feed-dedup.ts';
@@ -86,8 +89,8 @@ export type DatabaseHandle = {
  *   if that worker dies while the database is open: the process must then
  *   exit, since a writer started again could resume inside a transaction.
  *   `checkpoints` (worker only) checkpoints the write-ahead log on a timer, for
- *   a process that keeps the database open (`maintenance.ts`). `publish`
- *   installs the commit gate (`commit/gate.ts`), which hands it each stored
+ *   a process that keeps the database open (`maintenance.ts`). A writable
+ *   open installs the commit gate (`commit/gate.ts`), which hands `publish` each stored
  *   row and changed set the sync channel announces, and each committed config
  *   write that changes a value (`config-versions.ts`).
  */
@@ -152,12 +155,17 @@ export async function openDatabase(
     // dependencies at resolution time.
     const { database, dbVars } = await import('../../../vrcx/src/services/database/index.js');
     const { default: configRepository } = await import('../../../vrcx/src/services/config.js');
-    if (options.publish !== undefined) {
+    if (options.readOnly !== true) {
         // Beneath `feed-dedup`, so a duplicate it collapses publishes nothing.
-        const gate = installCommitGate(database, options.publish, {
+        // Installed without a sync channel too (`pipeline`), so the world joins
+        // a command writes from the API are recorded all the same.
+        const gate = installCommitGate(database, options.publish ?? (() => {}), {
             // A direct connection has stored each statement by the time it returns.
-            afterCommit: gateway === null ? (fn) => fn() : (fn) => gateway.afterCommit(fn)
+            afterCommit: gateway === null ? (fn) => fn() : (fn) => gateway.afterCommit(fn),
+            afterWrite: apiRowRecorder(sql)
         });
+        // Above the gate, so a row a dry-run device line computes is never announced.
+        installDryRunCapture(database);
         const closeDatabase = close;
         close = (closeOptions) => {
             gate.stop();
@@ -167,6 +175,7 @@ export async function openDatabase(
     let configVersions: ConfigVersionReader | undefined;
     if (options.readOnly !== true) {
         await createConfigVersionTable(sql);
+        await ensureDeviceTables(sql);
         configVersions = installConfigVersions(configRepository, {
             sql,
             publish: options.publish,

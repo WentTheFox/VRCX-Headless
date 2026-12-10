@@ -28,8 +28,8 @@ Upstream declines UI PRs (`.github/CONTRIBUTING.md`), so **everything we diverge
                     │  • updateLoop daemon + bg coordinators    │
                     │  • HTTP RPC + sync hub (/api/sync), auth  │
                     └──────────────────────────────────────────┘
-                        ▲  client channel        ▲  agent channel
-                        │  (RPC + state stream)  │  (logs up, commands down)
+                        ▲  client channel        ▲  agent channel (logs up, commands down)
+                        │  (RPC + state stream)  │  + device channel (events up, acknowledged)
         ┌───────────────┴──────────┐   ┌─────────┴───────────────────────┐
         │ Browser client           │   │ Desktop client (Electron)       │
         │ PLATFORM=web             │   │ PLATFORM=linux                  │
@@ -80,8 +80,10 @@ This is headless mode. The Electron client also has a **local mode** (`VRCX_Desk
 | Settings (`configRepository`) | **server** | Shared across devices; the server's own keys are hidden from clients (`server/src/rpc-access.ts`) |
 | Served web client bundle | **server**, installed at runtime | `server/src/web-bundle.ts` pulls a newer PATCH's bundle from release assets and serves only a bundle of the server's own MINOR; the image's `build/html-web` is the fallback (§9) |
 | Rendering, dialogs, search, dashboards | **client** | |
-| Game log, VR overlay, Discord RPC, registry, screenshots, game launch | **desktop client** | Provided to the server over the agent channel |
+| Game log, VR overlay, registry, screenshots, game launch | **desktop client** | Run on the desktop; the server's native stand-ins give fixed answers (§3.7) |
+| Discord RPC, automatic VRChat settings backup | **desktop client** | Driven by the desktop itself (`client-desktop/shims/update-loop.ts`); the backup is stored in the shared settings |
 | `VRCXStorage` (`VRCX.json`) | **desktop client** | Machine-local (window geometry etc.) |
+| Device channel (`/api/device/*`), bearer-only | **desktop client** | Game-log lines and game state, numbered and acknowledged; the server keeps the registry and the game seat (`server/src/device/`). A browser's cookie is refused. Unsent events wait in an outbox of files under VRCX's data folder, one folder per server (`client-desktop/device/`, `src-electron/deviceOutbox.js`) |
 | Request record (`rpc_request`) | **server** | A repeat of an `/api/rpc` request with the same `X-Vrcx-Request` id is answered from the record instead of running twice; kept 24 hours (`server/src/http/rpc-reliability.ts`) |
 
 **Language:** the fork's own code in `server/`, `shared/`, `client-web/`, `client-desktop/` and `scripts/` is TypeScript (`.ts`, `.mts` for the entry scripts that run outside a `"type": "module"` package). Node runs it by type stripping and Vite bundles it, so nothing emits JS: use only erasable syntax (no `enum`, `namespace` or parameter properties; `erasableSyntaxOnly` enforces it), `import type` for types, and write the `.ts` extension on relative imports of fork files. Imports of upstream's `.js` keep `.js`. Typing is deliberately loose (`strict` off); `pnpm run typecheck` runs `tsc -p .` over it in CI, and `tsc -p tsconfig.protocol.json` over `shared/protocol` with every strict flag on, since both clients and the server depend on it. `overlay/` stays JavaScript: its files are copied into upstream's tree, where Electron's main process and upstream's tooling expect `.js`.
@@ -194,7 +196,7 @@ All in `server/src/globals.ts`:
 | `CloseEvent` | `websocket.js` reconnect | polyfill |
 | `navigator.onLine` | auto-login sees "offline" forever | `true` |
 | `speechSynthesis` | notification TTS | permanent stub (§9) |
-| `AppApi`, `LogWatcher`, `Discord`, `AssetBundleManager` | bare globals across `src/**` | `Proxy`: forwards to a connected desktop agent; answers from `server/src/native-answers.ts` when no agent is attached; `GetVersion()` returns `VERSION` |
+| `AppApi`, `LogWatcher`, `Discord`, `AssetBundleManager` | bare globals across `src/**` | `Proxy`: fixed answers from `server/src/native-answers.ts`; nothing is forwarded, even to an attached desktop; `GetVersion()` returns `VERSION` |
 | `VRCXStorage` | desktop-owned, but read by several stores | in-memory `Map` stub |
 | `document` | a few stores; `@vue/runtime-dom` feature-checks `createElement` | minimal polyfill |
 | `history` | vue-router reads `history.state` once the `document` polyfill makes it think it's in a browser | polyfill (`mountHeadlessApp()` uses memory history) |
@@ -220,9 +222,10 @@ Where the split happens; inspect these on every upstream sync.
 | VRChat HTTP | `src/services/webapi.js` (only `window.WebApi` caller) | `fetch` + tough-cookie; an answer a client fetched is applied to the server's stores too (`server/src/ingest/rest-observer.ts`), and identical concurrent `GET`s share one request | proxied via the server's `webapi` RPC target, `Execute` only, `client-web/shims/webapi-target.ts` | same, `client-desktop/shims/webapi-target.ts` |
 | Pipeline WS | `src/services/websocket.js` (`handlePipeline`) | unmodified, the account's only pipeline connection; what its catch-up fetches after the pipeline reconnects or the server signs in again reaches clients as `observed` messages tagged `catchUp`, applied with alerts muted, not as a resync | `shared/link` over `/api/sync`; upstream's socket is a stand-in that never closes (`shared/link/stand-in.ts`), installed by `client-web/bootstrap.ts`. A gap it cannot resume is rebuilt quietly, signed in, by `shared/link/resync.ts` (upstream's sign-in loaders: `client-web/shims/resync-loaders.ts`) | `shared/link` with the Electron transport; `src-electron/serverConnection.js` holds the `/api/sync` socket (bearer token) and relays strings with a bounded queue. A second, direct VRChat connection would invalidate the server's session |
 | Daemon | `src/stores/updateLoop.js` | VRChat-API polling runs here only | no-op, `client-web/shims/update-loop.ts` | in headless mode `client-desktop/shims/update-loop.ts` (via `update-loop-dispatch.js`; local mode keeps upstream's loop) runs only the local checks upstream gates on `LINUX` (game/SteamVR running, `LogWatcher.GetLogLines`, `vrInit`) |
-| Native globals | `src/plugins/interopApi.js` | n/a | `WEB` branch calls `installWebGlobals()` (`client-web/shims/install-globals.ts`) | Electron branch calls `installDesktopGlobals()` (`client-desktop/shims/install-globals.ts`): in headless mode RPC `WebApi`, no `SQLite`, the sync link; in local mode nothing, upstream's lines stand; `AppApi` etc. stay native |
+| Native globals | `src/plugins/interopApi.js` | n/a | `WEB` branch calls `installWebGlobals()` (`client-web/shims/install-globals.ts`) | Electron branch calls `installDesktopGlobals()` (`client-desktop/shims/install-globals.ts`): in headless mode RPC `WebApi`, no `SQLite`, the sync link; `LogWatcher` becomes the device reader (`client-desktop/device/reader.ts`), which hands upstream the same lines and copies them to the device outbox; in local mode nothing, upstream's lines stand; `AppApi` etc. stay native |
+| Game-log lines | `src/coordinators/gameLogCoordinator.js` (`addGameLogEntry`) | `server/src/ingest/device-ingest.ts`, a dry run beside the desktop's own writes for now (`server/src/ingest/dry-run.ts`) | n/a | the device reader sends them over the device channel |
 | Temporary auto-accept list | `src/shared/utils/tempAutoAccept.js` (fork overlay module) | its refs, driven by `server/src/features/temp-auto-accept.ts`, which keeps the list in the server-only key `VRCXHeadless_TempAutoAccept`, ends it after the `VRCXHeadless_tempAutoAcceptHours` setting and serves the `tempAutoAccept` RPC target; `handlePipelineNotification` reads it, and its replies run only here (`server/src/sync/notification-relay.ts` sends clients each handled notification) | `client-web/shims/temp-auto-accept.ts`, reloaded on connect and on `changed: tempAutoAccept` | headless mode the same over IPC, via `temp-auto-accept-dispatch.ts`; local mode keeps the overlay module and its main-process list |
-| Native capabilities → server | `Dotnet/AppApi/**`, `LogWatcher.cs`, `Discord.cs`, `AssetBundleManager.cs` | agent-aware `Proxy` polyfills (§3.7) | n/a | `server/src/agent.ts` ↔ `/api/agent` WS ↔ `interopApi.callMethod` |
+| Native capabilities → server | `Dotnet/AppApi/**`, `LogWatcher.cs`, `Discord.cs`, `AssetBundleManager.cs` | `Proxy` polyfills with fixed answers, nothing forwarded (§3.7) | n/a | `server/src/agent.ts` ↔ `/api/agent` WS, whose connection only bounds the activity clock |
 
 ### Alias map (`server/aliases.ts`)
 
@@ -302,6 +305,7 @@ These break the split *without* a patch conflict. Check every one. Run them in `
 - [ ] **Settings table test failed?** A new setting, default or watcher: add its row in `shared/protocol/settings-keys.ts`, or its watcher decision (`server/test/contract/settings-watchers.test.ts`).
 - [ ] **`handlePipeline` gained event types?** The relay-policy test (`server/test/contract/relay-policy.test.ts`) names the new type; decide raw or derived in `shared/protocol/relay-policy.ts`.
 - [ ] **New `watch` on `isLoggedIn`, `isFriendsLoaded` or `isFavoritesLoaded`?** `server/test/contract/login-loaders.test.ts` fails on it: decide in `client-web/shims/resync-loaders.ts` whether a resync calls its loader, covers it with another step or skips it. A resync changes none of those flags, so an undecided watcher is a loader that never reruns.
+- [ ] **Device ingest's copies and type classes.** `server/test/contract/ingest-location.test.ts` hashes the upstream functions ingest copies (the location argument of `processGameLogEvent` and `updateGameLog`, and `getLastDateGameLogDatabase`); `server/test/contract/game-log-types.test.ts` fails on a `case` label of `addGameLogEntry` in neither class of `shared/protocol/game-log-types.ts`. When either fails, check the copy or class the type, and re-run the offline game-log comparison (below).
 - [ ] **Game-log processing changed?** `git diff $OLD -- src/coordinators/gameLogCoordinator.js src/services/database/gameLog.js`. If so, re-run the game-log replay (`server/scripts/gamelog-replay.ts`, [`docs/decisions/0010-server-game-log-replay.md`](docs/decisions/0010-server-game-log-replay.md)) on a copy of a desktop's database: the server must still write the rows the desktop does.
 - [ ] **`Dotnet/WebApi.cs` changed?** The cookie format, `data:` prefix, headers and `-1` sentinel are mirrored in `server/src/shims/webapi.ts` and `server/src/cookies.ts`.
 - [ ] **Aliased module gained exports, or non-erasable TypeScript?** Unit tests can't see either; a shim missing a new export kills the server at import time while every test passes. `pnpm run test:integration test/boot.integration` boots `serve` and fails on a missing module or export (`server/test/boot.integration.test.ts`). `pnpm run test:integration` also boots the headless client (`server/test/harness/client-aliases.ts`, whose stubs need the new exports too).
@@ -340,7 +344,7 @@ pnpm run server -- migrate --db=<copy>    # "Already at version N" or a clean mi
 pnpm run server -- tables --db=<copy>
 ```
 
-Optionally diff its `sqlite_schema` against a fresh `migrate --create --user=<usr_...>`. Expect only `DEFAULT` clauses on columns upstream added with `ALTER TABLE`, and server-created tables (`cookies`, `notification_delivery`, `public_user_cache`, `entity_cache`, `revoked_session`, `rpc_request`, `config_version`).
+Optionally diff its `sqlite_schema` against a fresh `migrate --create --user=<usr_...>`. Expect only `DEFAULT` clauses on columns upstream added with `ALTER TABLE`, and server-created tables (`cookies`, `notification_delivery`, `public_user_cache`, `entity_cache`, `revoked_session`, `rpc_request`, `config_version`, `device`, `device_dead_letter`, `device_api_location`).
 
 ---
 

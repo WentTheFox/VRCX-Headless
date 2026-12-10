@@ -1,0 +1,745 @@
+/**
+ * The device reader: in headless mode the only code that touches the native
+ * `LogWatcher` and the game-state calls. Upstream reaches it as
+ * `window.LogWatcher`, and the desktop's update loop calls it every second.
+ * Every line goes to upstream as the native object would give it, and is
+ * copied to the device outbox for the server; device-only types stay out of
+ * the outbox, except `vrc-quit`, which ends a past play in a replay.
+ *
+ * - **Start.** LogWatcher starts one second before the server's cursor (it skips lines at or before its start time). If
+ *   the first `hello` fails, it starts from the reader's own cursor, the newest line it stored, kept in `VRCXStorage`,
+ *   so the game log is read while the server is down. The reader drains that first pass itself, since upstream's
+ *   start-up drain needs the database; upstream's own `Get()` calls are then answered from what it read.
+ * - **Watermark.** Lines at or before the newest line already forwarded are not stored again: `Get()` returns live lines
+ *   too, and a renderer reload gets back every line since the last drain. The mark passes a line only once the outbox
+ *   holds it, so a failed append is tried again at the next tick, and a restart reads the line again.
+ * - **Reconcile.** When the server is reached after a start without it, the log is read again from the server's cursor
+ *   only if that cursor is older than the oldest line the outbox holds; the lines missing are put ahead of the unsent
+ *   events. Nothing stored is discarded.
+ * - **Replay.** After an overflow or a `restart`, the sender starts a new stream and asks for the log from the server's
+ *   cursor. `SetDateTill` and `Reset()` read every log file written since, so the replay crosses files; the lines newer
+ *   than any upstream has seen are passed to it too, since the first pass after `Reset()` fills only `Get()`'s list.
+ * - **Game state.** Sampled each second, from start-up and before sign-in; a change is a `state` event with this device's
+ *   time.
+ */
+import { isForwardedType } from '../../shared/protocol/game-log-types.ts';
+import type { DeviceHelloReplyType } from '../../shared/protocol/device.ts';
+import { loadIdentity, type IdentityStorage } from './identity.ts';
+import { openOutbox, type Outbox, type OutboxFiles, type UnnumberedEvent } from './outbox.ts';
+import {
+    createDeviceSender,
+    type DeviceSender,
+    type DeviceTransport,
+    type GameState,
+    type HelloContext
+} from './sender.ts';
+
+/**
+ * The device channel's ends in the main process, as the preload exposes them
+ * on `window.vrcxDesktopAgent`: the outbox files and the routes, each a
+ * request the main process makes with this desktop's bearer session.
+ */
+export type DesktopDeviceAgent = {
+    outboxRead: OutboxFiles['read'];
+    outboxAppend: OutboxFiles['append'];
+    outboxTrim: OutboxFiles['trim'];
+    deviceHello: DeviceTransport['hello'];
+    deviceEvents: DeviceTransport['events'];
+};
+
+/** The native calls the reader wraps, as `InteropApi.LogWatcher` answers them. */
+export type NativeLogWatcher = {
+    Get(): Promise<string[][]>;
+    GetLogLines(): Promise<string[]>;
+    SetDateTill(date: string): Promise<unknown>;
+    Reset(): Promise<unknown>;
+    GetNotificationLog(since: string): Promise<string[][]>;
+};
+
+export type GameStateSource = {
+    IsGameRunning(): Promise<boolean> | boolean;
+    IsSteamVRRunning(): Promise<boolean> | boolean;
+};
+
+/** After `SetDateTill` or `Reset()`, the wait for the watcher thread's own pass: two of its one-second periods. */
+export const READ_PASS_WAIT_MS = 2000;
+/** What `Get()` hands upstream at once, as the native call does. */
+const GET_BATCH = 1000;
+/** Lines kept for upstream's start-up drain, which may never come while the server is down. */
+const START_BUFFER_MAX = 20_000;
+/** Live lines kept for upstream while it is signed out; it takes them at sign-in, as it would from the native queue. */
+const LIVE_BUFFER_MAX = 10_000;
+const CURSORS_KEY = 'VRCX_DeviceReaderCursors';
+
+type Mark = { at: number; keys: Set<string> };
+
+/** A line's time in ms; LogWatcher writes UTC with a `Z`, and a time without a zone is read as UTC too. */
+export function lineTime(value: string): number {
+    const zoned = /(?:Z|[+-]\d\d:?\d\d)$/.test(value) ? value : `${value}Z`;
+    return Date.parse(zoned);
+}
+
+const isItem = (item: unknown): item is string[] =>
+    Array.isArray(item) && item.length >= 3 && item.every((part) => typeof part === 'string');
+
+/** Whether the mark already covers a line: older than it, or one of the lines at its exact time. */
+function covers(mark: Mark, time: number, key: string): boolean {
+    return time < mark.at || (time === mark.at && mark.keys.has(key));
+}
+
+/** Moves the mark past a line. Lines sharing a second are told apart by their content. */
+function advance(mark: Mark, time: number, key: string): boolean {
+    if (Number.isNaN(time) || time < mark.at) {
+        return false;
+    }
+    if (time > mark.at) {
+        mark.at = time;
+        mark.keys = new Set([key]);
+        return true;
+    }
+    if (mark.keys.has(key)) {
+        return false;
+    }
+    mark.keys.add(key);
+    return true;
+}
+
+/** Appends to a bounded buffer, dropping its oldest entries. */
+function keepFor<T>(buffer: T[], items: T[], max: number): T[] {
+    const kept = buffer.concat(items);
+    return kept.length > max ? kept.slice(kept.length - max) : kept;
+}
+
+const emptyMark = (): Mark => ({ at: Number.NEGATIVE_INFINITY, keys: new Set() });
+const secondBefore = (time: number) => new Date(time - 1000).toISOString();
+
+export type ReaderOptions = {
+    native: NativeLogWatcher;
+    game: GameStateSource;
+    outbox: Outbox;
+    /** Machine-local storage for the reader's own cursor, per server. */
+    storage: IdentityStorage;
+    now?: () => Date;
+    sleep?: (ms: number) => Promise<void>;
+    log?: (message: string, detail?: unknown) => void;
+};
+
+export type DeviceReader = ReturnType<typeof createDeviceReader>;
+
+export function createDeviceReader(options: ReaderOptions) {
+    const { native, game, outbox, storage } = options;
+    const now = options.now ?? (() => new Date());
+    const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+    const log = options.log ?? (() => undefined);
+
+    let sender: Pick<DeviceSender, 'append' | 'gameStateChanged'> | null = null;
+    let state: GameState = { gameRunning: false, steamVRRunning: false };
+    let seat = false;
+    let mark = emptyMark();
+    let markSaved = true;
+    const notificationMark = emptyMark();
+    /** How the log was started: null until the first `hello` answers or fails. */
+    let starting: Promise<void> | null = null;
+    let started = false;
+    const { promise: startedSignal, resolve: resolveStarted } = Promise.withResolvers<void>();
+    /**
+     * Started without the server: the time before which the server may lack
+     * lines, until a reconcile has stored them. Kept with the cursor, so a
+     * close or a crash before then still reconciles at the next start.
+     */
+    let gapBound: number | null = null;
+    /** The first pass's lines, kept for upstream's start-up `Get()`. */
+    let startBuffer: string[][] = [];
+    /** The date upstream asked its start-up read from: it already has every line at or before it. */
+    let upstreamSince = Number.NEGATIVE_INFINITY;
+    /** Upstream's start-up drain found nothing because the log could not be started; later first passes go live. */
+    let upstreamGaveUp = false;
+    /** Live lines for upstream, as JSON strings. */
+    let liveBuffer: string[] = [];
+    /**
+     * Lines read and not yet stored, oldest first. The mark moves past a line
+     * only once the outbox holds it, so a failed append leaves the line here
+     * for the next tick, and a restart reads it again from the log.
+     */
+    let unstored: { item: string[]; key: string; time: number; replay: boolean }[] = [];
+    const unstoredKeys = new Set<string>();
+
+    // One reading of the log at a time: a start, a replay, a reconcile or a drain.
+    let chain: Promise<unknown> = Promise.resolve();
+    function locked<T>(task: () => Promise<T>): Promise<T> {
+        const next = chain.then(task, task);
+        chain = next.catch(() => undefined);
+        return next;
+    }
+
+    async function append(event: UnnumberedEvent) {
+        if (sender === null) {
+            throw new Error('The device reader has no sender');
+        }
+        await sender.append(event);
+    }
+
+    async function copy(item: string[], replay: boolean) {
+        if (isForwardedType(item[2])) {
+            await append({ kind: 'log', replay, item });
+        }
+    }
+
+    /**
+     * Game-state changes not yet stored, oldest first. A state event cannot be
+     * read again from the log, so a failed append keeps it, with its own
+     * time, for the next tick.
+     */
+    const unstoredStates: UnnumberedEvent[] = [];
+
+    async function storeStates() {
+        let stored = false;
+        try {
+            while (unstoredStates.length > 0) {
+                // oxlint-disable-next-line eslint/no-await-in-loop -- stored in the order they happened
+                await append(unstoredStates[0]);
+                unstoredStates.shift();
+                stored = true;
+            }
+        } catch (err) {
+            log('device reader: game state not stored yet, trying again at the next tick', err);
+        }
+        if (stored) {
+            sender?.gameStateChanged();
+        }
+    }
+
+    /** Whether a line is stored already, or waits to be. */
+    const seen = (time: number, key: string) => covers(mark, time, key) || unstoredKeys.has(key);
+
+    function queueLine(item: string[], key: string, time: number, replay: boolean) {
+        unstored.push({ item, key, time, replay });
+        unstoredKeys.add(key);
+    }
+
+    function forgetUnstored() {
+        unstored = [];
+        unstoredKeys.clear();
+    }
+
+    /**
+     * Stores the waiting lines in order, moving the mark past each once it is
+     * stored. A game-state change still waiting goes first; while it cannot be
+     * stored, neither can the lines, or a stop would land after the next
+     * play's lines.
+     */
+    async function storeUnstored() {
+        await storeStates();
+        if (unstoredStates.length > 0) {
+            throw new Error('A game-state change is not stored yet');
+        }
+        while (unstored.length > 0) {
+            const next = unstored[0];
+            // oxlint-disable-next-line eslint/no-await-in-loop -- lines are stored in the order they were read
+            await copy(next.item, next.replay);
+            unstored.shift();
+            unstoredKeys.delete(next.key);
+            if (advance(mark, next.time, next.key)) {
+                markSaved = false;
+            }
+        }
+    }
+
+    /** Queues the lines not seen before, to be stored in order. */
+    function takeNew(items: string[][], replay: boolean) {
+        for (const item of items) {
+            if (!isItem(item)) {
+                continue;
+            }
+            const key = JSON.stringify(item);
+            const time = lineTime(item[1]);
+            // A gap still to reconcile is stored ahead of what is waiting, not after it.
+            if (seen(time, key) || (gapBound !== null && time <= gapBound && isForwardedType(item[2]))) {
+                continue;
+            }
+            queueLine(item, key, time, replay);
+        }
+    }
+
+    async function drainGet(): Promise<string[][]> {
+        const all: string[][] = [];
+        for (;;) {
+            // oxlint-disable-next-line eslint/no-await-in-loop -- each call takes the next part of the list
+            const items = (await native.Get()) ?? [];
+            if (items.length === 0) {
+                return all;
+            }
+            all.push(...items);
+        }
+    }
+
+    /** A first pass's lines, for upstream: its start-up drain, or the live lines once that drain has been. */
+    function forUpstream(items: string[][]) {
+        if (upstreamGaveUp) {
+            liveBuffer = keepFor(
+                liveBuffer,
+                items.filter((item) => isItem(item) && newerThanUpstream(item)).map((item) => JSON.stringify(item)),
+                LIVE_BUFFER_MAX
+            );
+        } else {
+            startBuffer = keepFor(startBuffer, items, START_BUFFER_MAX);
+        }
+    }
+
+    const newerThanUpstream = (item: string[]) => !(lineTime(item[1]) <= upstreamSince);
+
+    /** Starts LogWatcher at a time and reads its first pass. */
+    async function startAt(from: number) {
+        await native.SetDateTill(secondBefore(from));
+        await sleep(READ_PASS_WAIT_MS);
+        const items = await drainGet();
+        takeNew(items, true);
+        await storeUnstored();
+        forUpstream(items);
+    }
+
+    function markStarted() {
+        started = true;
+        resolveStarted();
+    }
+
+    /** Upstream's calls must not wait on a start that failed; the next `hello` tries again. */
+    function startFailed(err: unknown) {
+        starting = null;
+        log('device reader: the game log could not be started', err);
+        resolveStarted();
+    }
+
+    async function startOffline() {
+        const from = Number.isFinite(mark.at) ? mark.at : now().getTime();
+        const oldest = outbox.oldestLogEvent();
+        const oldestAt = oldest?.kind === 'log' ? lineTime(oldest.item[1]) : Number.POSITIVE_INFINITY;
+        // Stored before anything is read: from here until a reconcile, the server may lack lines before it.
+        gapBound = Math.min(from, oldestAt, gapBound ?? Number.POSITIVE_INFINITY);
+        await saveCursor(true);
+        log(`device reader: server not reached, reading the game log from ${new Date(from).toISOString()}`);
+        await locked(() => startAt(from));
+        markStarted();
+    }
+
+    /** Reads the log again from `from`, after the native list is emptied and refilled. */
+    async function rereadFrom(from: number): Promise<string[][]> {
+        await native.SetDateTill(secondBefore(from));
+        await native.Reset();
+        // Reset() only sets a flag; the watcher thread's next pass does it.
+        await sleep(READ_PASS_WAIT_MS);
+        return drainGet();
+    }
+
+    /** The lines upstream has not seen: the first pass after `Reset()` never reaches the live queue. */
+    function passOnNewer(item: string[], key: string, time: number) {
+        if (!covers(mark, time, key)) {
+            if (advance(mark, time, key)) {
+                markSaved = false;
+            }
+            if (started) {
+                liveBuffer = keepFor(liveBuffer, [key], LIVE_BUFFER_MAX);
+            }
+        }
+    }
+
+    /**
+     * The sender's replay into a new stream: every line from the cursor, in
+     * every log file written since, whether or not it was sent before.
+     */
+    function replayFromCursor(cursor: string): Promise<{ newestAt: string | null }> {
+        const replay = locked(async () => {
+            let newest = Number.NEGATIVE_INFINITY;
+            // The replay reads every line from the cursor, those still waiting to be stored too.
+            forgetUnstored();
+            const items = await rereadFrom(Date.parse(cursor));
+            if (!started) {
+                // A start: upstream's start-up drain gets the whole first pass, as it would from the native object.
+                startBuffer = [];
+                forUpstream(items);
+            }
+            for (const item of items) {
+                if (!isItem(item)) {
+                    continue;
+                }
+                const time = lineTime(item[1]);
+                if (isForwardedType(item[2])) {
+                    newest = Math.max(newest, time);
+                    // oxlint-disable-next-line eslint/no-await-in-loop -- lines are stored in the order they were read
+                    await copy(item, true);
+                }
+                // Marked only once stored: a replay that fails here is read again whole.
+                passOnNewer(item, JSON.stringify(item), time);
+            }
+            return { newestAt: Number.isFinite(newest) ? new Date(newest).toISOString() : null };
+        });
+        // A replay that starts the log and fails must not leave upstream waiting.
+        return replay.catch((err) => {
+            if (!started) {
+                startFailed(err);
+            }
+            throw err;
+        });
+    }
+
+    /**
+     * After a start without the server: a gap exists only if the server's
+     * cursor is older than the oldest line the outbox holds, or than where
+     * LogWatcher started when it holds none.
+     */
+    async function reconcile(context: HelloContext) {
+        const cursor = Date.parse(context.reply.cursor);
+        // The bound fixed at the offline start, not the outbox's oldest line now, which a stored gap would move.
+        const bound = gapBound;
+        if (!(cursor < bound)) {
+            await clearGap();
+            return;
+        }
+        log(`device reader: reading the game log the server lacks, from ${context.reply.cursor}`);
+        const gap = await locked(async () => {
+            // Lines read before and still waiting go first, so the mark covers what is stored.
+            await storeUnstored();
+            const stored = new Set(
+                outbox
+                    .peek(Number.MAX_SAFE_INTEGER)
+                    .filter((event) => event.kind === 'log')
+                    .map((event) => JSON.stringify(event.item))
+            );
+            const missing: string[][] = [];
+            for (const item of await rereadFrom(cursor)) {
+                if (!isItem(item)) {
+                    continue;
+                }
+                const key = JSON.stringify(item);
+                const time = lineTime(item[1]);
+                // Before the bound first: with no stored cursor, every line is newer than the mark.
+                if (time <= bound && isForwardedType(item[2])) {
+                    if (!stored.has(key)) {
+                        missing.push(item);
+                        passOnNewer(item, key, time);
+                    }
+                } else if (!covers(mark, time, key)) {
+                    // Newer than anything read before: a live line the first pass kept from the queue.
+                    // oxlint-disable-next-line eslint/no-await-in-loop -- lines are stored in the order they were read
+                    await copy(item, true);
+                    passOnNewer(item, key, time);
+                }
+            }
+            return missing;
+        });
+        // Every part of the gap is stored before the bound is forgotten.
+        await context.insertAhead(gap.map((item) => ({ kind: 'log', replay: true, item })));
+        await clearGap();
+    }
+
+    async function clearGap() {
+        if (gapBound !== null) {
+            gapBound = null;
+            await saveCursor(true);
+        }
+    }
+
+    async function afterHello(context: HelloContext) {
+        // An offline start still reading finishes first; one that failed has cleared `starting`.
+        await starting;
+        if (!started) {
+            if (!context.replayed) {
+                starting = locked(() => startAt(Date.parse(context.reply.cursor)));
+                try {
+                    await starting;
+                } catch (err) {
+                    startFailed(err);
+                    throw err;
+                }
+            }
+            markStarted();
+        }
+        if (context.replayed) {
+            // The replay read everything from the server's cursor: no gap is left.
+            await clearGap();
+        } else if (gapBound !== null) {
+            await reconcile(context);
+        }
+    }
+
+    function onHelloFailed() {
+        if (starting === null && !started) {
+            starting = startOffline().catch(startFailed);
+        }
+    }
+
+    async function readGameState(): Promise<GameState> {
+        return {
+            gameRunning: Boolean(await game.IsGameRunning()),
+            steamVRRunning: Boolean(await game.IsSteamVRRunning())
+        };
+    }
+
+    async function loadCursor() {
+        try {
+            const stored = JSON.parse(String((await storage.Get(CURSORS_KEY)) || '{}'))?.[outbox.key];
+            // An outbox with no stream is new: what it once held is gone, so nothing counts as forwarded.
+            if (outbox.stream() === null) {
+                return;
+            }
+            const at = typeof stored?.at === 'string' ? Date.parse(stored.at) : Number.NaN;
+            if (!Number.isNaN(at) && Array.isArray(stored.keys)) {
+                mark = { at, keys: new Set(stored.keys.filter((key: unknown) => typeof key === 'string')) };
+            }
+            const bound = typeof stored?.gapBound === 'string' ? Date.parse(stored.gapBound) : Number.NaN;
+            gapBound = Number.isNaN(bound) ? null : bound;
+        } catch {
+            mark = emptyMark();
+        }
+        // The cursor is saved at the end of a tick, the lines when they are read: after a crash between the two,
+        // what the outbox holds is the record of what was stored, and is not stored again.
+        for (const event of outbox.peek(Number.MAX_SAFE_INTEGER)) {
+            if (event.kind === 'log' && advance(mark, lineTime(event.item[1]), JSON.stringify(event.item))) {
+                markSaved = false;
+            }
+        }
+    }
+
+    async function writeCursor() {
+        let all: Record<string, unknown> = {};
+        try {
+            all = JSON.parse(String((await storage.Get(CURSORS_KEY)) || '{}')) ?? {};
+        } catch {
+            all = {};
+        }
+        all[outbox.key] = {
+            at: Number.isFinite(mark.at) ? new Date(mark.at).toISOString() : null,
+            keys: [...mark.keys],
+            ...(gapBound === null ? {} : { gapBound: new Date(gapBound).toISOString() })
+        };
+        await storage.Set(CURSORS_KEY, JSON.stringify(all));
+    }
+
+    // Writes one at a time, each reading the others' servers afresh.
+    let saving: Promise<unknown> = Promise.resolve();
+    function saveCursor(force = false): Promise<void> {
+        if (!force && markSaved) {
+            return saving.then(() => undefined);
+        }
+        markSaved = true;
+        const next = saving.then(writeCursor, writeCursor);
+        saving = next.catch(() => undefined);
+        return next;
+    }
+
+    /** The live queue: every line LogWatcher read after its first pass. */
+    async function drainLive() {
+        const lines = (await native.GetLogLines()) ?? [];
+        for (const line of lines) {
+            let item: unknown;
+            try {
+                item = JSON.parse(line);
+            } catch {
+                item = null;
+            }
+            if (!isItem(item)) {
+                liveBuffer = keepFor(liveBuffer, [line], LIVE_BUFFER_MAX);
+                continue;
+            }
+            // Keyed as the other paths key a line: .NET's JSON escapes characters differently.
+            const key = JSON.stringify(item);
+            const time = lineTime(item[1]);
+            // Already taken from Get(), which every line after the first pass also reaches.
+            if (seen(time, key)) {
+                continue;
+            }
+            liveBuffer = keepFor(liveBuffer, [line], LIVE_BUFFER_MAX);
+            queueLine(item, key, time, false);
+        }
+        await storeQueuedOrWait();
+    }
+
+    /** A failed append leaves the lines waiting for the next tick; upstream still gets them now. */
+    async function storeQueuedOrWait() {
+        try {
+            await storeUnstored();
+        } catch (err) {
+            log('device reader: lines not stored yet, trying again at the next tick', err);
+        }
+    }
+
+    return {
+        attach(next: Pick<DeviceSender, 'append' | 'gameStateChanged'>) {
+            sender = next;
+        },
+        /** Reads the stored cursor and the game state, so the first `hello` reports it. */
+        async prepare() {
+            await loadCursor();
+            state = await readGameState();
+        },
+        // The sender's hooks.
+        replayFromCursor,
+        afterHello,
+        onHelloFailed,
+        onHello: (reply: DeviceHelloReplyType) => {
+            seat = reply.seat;
+        },
+        gameState: (): GameState => ({ ...state }),
+        holdsSeat: () => seat,
+        started: () => startedSignal,
+
+        /**
+         * One tick of the desktop's loop: samples the game state, storing a
+         * change, and drains the live queue. Runs signed in or not.
+         */
+        async tick(): Promise<GameState> {
+            const next = await readGameState();
+            if (next.gameRunning !== state.gameRunning || next.steamVRRunning !== state.steamVRRunning) {
+                state = next;
+                unstoredStates.push({ kind: 'state', at: now().toISOString(), initial: false, ...next });
+            }
+            await storeStates();
+            if (started) {
+                await locked(drainLive);
+            }
+            await saveCursor();
+            return { ...state };
+        },
+
+        // `window.LogWatcher`, as upstream calls it.
+        /**
+         * The log starts from the server's cursor, not `date`; upstream's date
+         * only drops the start-up lines it already has. Resolves once the log
+         * is started, or its start has failed.
+         */
+        async SetDateTill(date: string) {
+            const since = lineTime(String(date));
+            if (!Number.isNaN(since)) {
+                upstreamSince = since;
+            }
+            await startedSignal;
+        },
+        async Get(): Promise<string[][]> {
+            await startedSignal;
+            if (!started) {
+                // Nothing read yet: upstream's drain ends, and the first pass reaches it as live lines.
+                upstreamGaveUp = true;
+                return [];
+            }
+            while (startBuffer.length > 0) {
+                const part = startBuffer.splice(0, GET_BATCH).filter(newerThanUpstream);
+                if (part.length > 0) {
+                    return part;
+                }
+            }
+            return locked(async () => {
+                const items = (await native.Get()) ?? [];
+                takeNew(items, true);
+                await storeQueuedOrWait();
+                return items;
+            });
+        },
+        /** The live lines read since the last call, minus those already taken from `Get()`. */
+        async GetLogLines(): Promise<string[]> {
+            return liveBuffer.splice(0);
+        },
+        async Reset() {
+            await locked(async () => {
+                await native.Reset();
+            });
+        },
+        async GetNotificationLog(since: string): Promise<string[][]> {
+            const items = (await native.GetNotificationLog(since)) ?? [];
+            for (const item of items) {
+                if (!isItem(item)) {
+                    continue;
+                }
+                const key = JSON.stringify(item);
+                const time = lineTime(item[1]);
+                if (covers(notificationMark, time, key)) {
+                    continue;
+                }
+                try {
+                    // oxlint-disable-next-line eslint/no-await-in-loop -- stored in the order they were read
+                    await append({ kind: 'notification-log', item });
+                } catch (err) {
+                    // Not marked: upstream's next call reads the line again, and it is stored then.
+                    log('device reader: notification lines not stored yet, trying again at the next read', err);
+                    break;
+                }
+                advance(notificationMark, time, key);
+            }
+            return items;
+        }
+    };
+}
+
+export type DeviceChannel = { reader: DeviceReader; sender: DeviceSender };
+
+/**
+ * Opens this server's outbox and identity, and starts the reader and the
+ * sender together.
+ */
+export async function startDeviceChannel({
+    agent,
+    native,
+    game,
+    storage,
+    log = (message, detail) => console.warn(message, detail ?? '')
+}: {
+    agent: DesktopDeviceAgent;
+    native: NativeLogWatcher;
+    game: GameStateSource;
+    storage: IdentityStorage;
+    log?: (message: string, detail?: unknown) => void;
+}): Promise<DeviceChannel> {
+    const outbox = await openOutbox({
+        read: () => agent.outboxRead(),
+        append: (key, record, durable) => agent.outboxAppend(key, record, durable),
+        trim: (key, seqs) => agent.outboxTrim(key, seqs)
+    });
+    const identity = await loadIdentity(storage, outbox.key);
+    const reader = createDeviceReader({ native, game, outbox, storage, log });
+    const sender = createDeviceSender({
+        transport: { hello: (body) => agent.deviceHello(body), events: (body) => agent.deviceEvents(body) },
+        outbox,
+        identity,
+        gameState: reader.gameState,
+        replay: reader.replayFromCursor,
+        afterHello: reader.afterHello,
+        onHello: reader.onHello,
+        onHelloFailed: reader.onHelloFailed,
+        log
+    });
+    reader.attach(sender);
+    await reader.prepare();
+    sender.start();
+    return { reader, sender };
+}
+
+let current: Promise<DeviceChannel | null> | null = null;
+
+/** The running channel, or null when it is not installed or could not start. */
+export function currentDeviceChannel(): Promise<DeviceChannel | null> | null {
+    return current;
+}
+
+/**
+ * Installs the reader as `window.LogWatcher`. Its calls wait for the channel
+ * to start; if it cannot, they go to the native object, as before.
+ */
+export function installDeviceReader(deps: {
+    agent: DesktopDeviceAgent;
+    native: NativeLogWatcher;
+    game: GameStateSource;
+    storage: IdentityStorage;
+}): NativeLogWatcher {
+    const channel = startDeviceChannel(deps).catch((err) => {
+        console.error('Device channel did not start; the game log stays on this desktop only', err);
+        return null;
+    });
+    current = channel;
+    const { native } = deps;
+    return {
+        Get: async () => ((await channel)?.reader ?? native).Get(),
+        GetLogLines: async () => ((await channel)?.reader ?? native).GetLogLines(),
+        SetDateTill: async (date) => ((await channel)?.reader ?? native).SetDateTill(date),
+        Reset: async () => ((await channel)?.reader ?? native).Reset(),
+        GetNotificationLog: async (since) => ((await channel)?.reader ?? native).GetNotificationLog(since)
+    };
+}

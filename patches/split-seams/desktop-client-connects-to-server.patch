@@ -12,6 +12,12 @@ main process holds because only it has the server token, and the server's
 update info, which an app stopped for a version mismatch reads without an
 RPC). The connection code lives in src-electron/serverConnection.js.
 
+The same bridge carries the device channel: the desktop sends its game-log
+events and game state to the server over its bearer session, from an outbox
+whose files the main process keeps under VRCX's data folder, and can release
+the game seat. The renderer can neither send the bearer token itself nor
+write those files.
+
 Electron's main process and preload are single entry files with no alias
 layer.
 
@@ -19,8 +25,8 @@ Patch-Topic: split-seams
 Patch-Name: desktop-client-connects-to-server
 ---
  src-electron/main.js    | 74 ++++++++++++++++++++++++++++++++++++-----
- src-electron/preload.js | 40 ++++++++++++++++++++++
- 2 files changed, 106 insertions(+), 8 deletions(-)
+ src-electron/preload.js | 50 ++++++++++++++++++++++++++++
+ 2 files changed, 116 insertions(+), 8 deletions(-)
 
 diff --git a/src-electron/main.js b/src-electron/main.js
 index 15eb3329b935c5aca3eb2f063d999a771f03dc8b..1841ec1fc4e8d5377c52c850f8bb26e5e60a1e4f 100644
@@ -131,10 +137,10 @@ index 15eb3329b935c5aca3eb2f063d999a771f03dc8b..1841ec1fc4e8d5377c52c850f8bb26e5
      // add proxy config, doesn't work, thanks electron
      // const proxy = VRCXStorage.Get('VRCX_Proxy');
 diff --git a/src-electron/preload.js b/src-electron/preload.js
-index 3b924fd70a0bec1b628ba83acb4bf4ded7f76536..a82a6040885b4b98d118d4fab9dea5ddb08b979b 100644
+index 3b924fd70a0bec1b628ba83acb4bf4ded7f76536..4ab75da4613bf26e504ad6d7bdf006709d34c37d 100644
 --- a/src-electron/preload.js
 +++ b/src-electron/preload.js
-@@ -38,6 +38,46 @@ contextBridge.exposeInMainWorld('interopApi', {
+@@ -38,6 +38,56 @@ contextBridge.exposeInMainWorld('interopApi', {
      }
  });
  
@@ -151,6 +157,16 @@ index 3b924fd70a0bec1b628ba83acb4bf4ded7f76536..a82a6040885b4b98d118d4fab9dea5dd
 +    rpc: (body, headers, options) => ipcRenderer.invoke('vrcx-rpc', body, headers, options),
 +    // The server's update info without an RPC, for an app its link has stopped for a version mismatch.
 +    getServerUpdateInfo: () => ipcRenderer.invoke('vrcx-server-update-info'),
++    // The device channel (client-desktop/device/**): its outbox files, kept by the main process, and its routes,
++    // which take this desktop's bearer session only.
++    outboxRead: () => ipcRenderer.invoke('vrcx-outbox-read'),
++    outboxAppend: (key, records, durable) => ipcRenderer.invoke('vrcx-outbox-append', key, records, durable),
++    outboxTrim: (key, seqs) => ipcRenderer.invoke('vrcx-outbox-trim', key, seqs),
++    deviceHello: (body) => ipcRenderer.invoke('vrcx-device-hello', body),
++    deviceEvents: (body) => ipcRenderer.invoke('vrcx-device-events', body),
++    releaseSeat: (body) => ipcRenderer.invoke('vrcx-device-release-seat', body),
++    forgetDevice: (body) => ipcRenderer.invoke('vrcx-device-forget', body),
++    getServerHealth: () => ipcRenderer.invoke('vrcx-server-health'),
 +    // Multi-server: src/components/HeadlessServerStatus.vue's post-auth
 +    // switcher panel, and client-desktop/setup.js's pre-auth picker. Adding
 +    // a *new* server reuses connectToServer/confirmTotpSetup above — see

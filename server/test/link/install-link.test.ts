@@ -7,6 +7,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { STAND_IN_SENTINEL } from '../../../shared/link/stand-in.ts';
+import { PROTOCOL } from '../../../shared/protocol/version.ts';
 import { AppDebug } from '../../../vrcx/src/services/appConfig.js';
 import { watchState } from '../../../vrcx/src/services/watchState.js';
 import { setResyncing } from '../../../vrcx/src/shared/utils/resyncState.js';
@@ -74,7 +75,7 @@ describe('installLink', () => {
             const link = installLink({ WebSocketImpl: FakeSocket as any });
             await link.start();
             expect(FakeSocket.opened).toHaveLength(1);
-            expect(FakeSocket.opened[0]).toMatch(/\/api\/sync\?protocol=3&client=/);
+            expect(FakeSocket.opened[0]).toMatch(new RegExp(`/api/sync\\?protocol=${PROTOCOL}&client=`));
             FakeSocket.last.dispatchEvent(Object.assign(new Event('close'), { code: 1006, reason: '' }));
             expect(FakeSocket.opened).toHaveLength(1);
             window.dispatchEvent(new Event('online'));

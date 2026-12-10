@@ -38,6 +38,7 @@ import {
     shutdownDatabase
 } from './db/database.ts';
 import { assertSqliteVersion } from './db/sqlite-version.ts';
+import { startDevicePruning } from './device/store.ts';
 import { buildServerVersion, buildUserAgent, readForkVersion, readVersion } from './globals.ts';
 import {
     createFavouritesRefresh,
@@ -45,6 +46,7 @@ import {
     loadFavouritesLoaders
 } from './ingest/favourites-refresh.ts';
 import { loadRestApplyFunctions } from './ingest/rest-apply.ts';
+import { startDeviceIngest } from './ingest/serve-ingest.ts';
 import { installRestObserver } from './ingest/rest-observer.ts';
 import { setServerTotp } from './http-auth.ts';
 import { createHttpServer } from './http-server.ts';
@@ -835,6 +837,7 @@ async function main() {
         let stores: Awaited<ReturnType<typeof bootstrapSession>>['stores'] = null;
         // What keeps writing on its own, stopped before the database closes.
         let stopSupervisor: () => void = noop;
+        let stopDevicePruning: () => void = noop;
         let stoppingRetries: Promise<() => void> = Promise.resolve(noop);
         // `PUT /api/import` (db/import.ts) stages a database and stops the
         // server so the next start swaps it in.
@@ -866,6 +869,8 @@ async function main() {
 
         const serverVersion = parseMajorMinor(buildServerVersion(readForkVersion(), readVersion())) ?? '0.0';
         const syncHub = createSyncHub({ serverVersion });
+        // Lines from desktops, run as a dry run beside the desktop's own writes.
+        const deviceIngest = startDeviceIngest(() => handle.sql, { sessionMinor: serverVersion, userRequest });
         // Wraps the User-Agent polyfill's constructor, before anything opens the pipeline.
         installPipelineTap(syncHub);
         void whenAccountInitialised();
@@ -885,6 +890,7 @@ async function main() {
             } = await createHttpServer(handle, {
                 tls,
                 syncHub,
+                deviceChannel: deviceIngest.channel,
                 accountReady,
                 signedIn: isSignedIn,
                 serverVersion,
@@ -946,6 +952,7 @@ async function main() {
                     publish: syncHub.publish
                 })
             );
+            stopDevicePruning = startDevicePruning(handle.sql);
             await warnIgnoredUpdateRepo(handle.configRepository);
             await warnPrimaryPasswordStored(handle.configRepository);
             // Before the stores load: a change to how sessions are counted
@@ -954,6 +961,8 @@ async function main() {
             const bootstrapped = await bootstrapSession(handle);
             stores = bootstrapped.stores;
             await installRestObservation(stores, (message) => syncHub.publish(message));
+            // The close rules read the account's presence from here on.
+            deviceIngest.watchAccount(stores.user);
             attachSettingsStores(
                 {
                     ...bootstrapped.stores,
@@ -1084,6 +1093,8 @@ async function main() {
         // no stop; from here its statements are refused, quietly.
         closeWebSocket();
         stopSupervisor();
+        stopDevicePruning();
+        deviceIngest.stop();
         installTempAutoAccept(null);
         setNoticePublisher(null);
         (await stoppingRetries)();

@@ -5,6 +5,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { createLink } from '../../../shared/link/link.ts';
+import { PROTOCOL } from '../../../shared/protocol/version.ts';
 import {
     createElectronTransport,
     type DesktopRpcReply,
@@ -38,7 +39,7 @@ function fakeAgent() {
 const hello = (fields = {}) =>
     JSON.stringify({
         t: 'hello',
-        protocol: 3,
+        protocol: PROTOCOL,
         serverVersion: '20261114.10',
         epoch: 'e1',
         seq: 0,

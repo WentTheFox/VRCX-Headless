@@ -10,6 +10,7 @@ import path from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { PROTOCOL } from '../../shared/protocol/version.ts';
 import { openDatabase } from '../src/db/database.ts';
 import { SESSION_TTL_MS, setServerTotp } from '../src/http-auth.ts';
 import { createHttpServer } from '../src/http-server.ts';
@@ -42,7 +43,7 @@ let syncClients = 0;
 /** A `/api/sync` address, each with its own client id so no connection replaces another. */
 function syncUrl(origin: string): string {
     syncClients += 1;
-    return `${origin.replace('http', 'ws')}/api/sync?protocol=3&client=test-client-${String(syncClients).padStart(4, '0')}`;
+    return `${origin.replace('http', 'ws')}/api/sync?protocol=${PROTOCOL}&client=test-client-${String(syncClients).padStart(4, '0')}`;
 }
 
 async function post(origin: string, route: string, body: any, headers: Record<string, string> = {}) {

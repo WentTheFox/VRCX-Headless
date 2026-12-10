@@ -55,6 +55,8 @@ import { handlePublicApi } from './public-api.ts';
 import { normalizeClientId } from './config-sync.ts';
 import { rpcReplacer } from '../../shared/protocol/codec.ts';
 import { Gateway } from './db/gateway.ts';
+import { createDeviceChannel, type DeviceChannel } from './device/channel.ts';
+import { handleDeviceRoute, isDeviceRoute } from './device/routes.ts';
 import { collectHealth, EventLoopDelay, healthLogFields } from './http/health.ts';
 import { RpcReliability } from './http/rpc-reliability.ts';
 import { CLOSE_CODES } from '../../shared/protocol/version.ts';
@@ -561,6 +563,8 @@ export interface HttpServerOptions {
     serverVersion?: string;
     /** Whether the server is signed in to VRChat, for `/api/health`. */
     signedIn?: () => boolean;
+    /** The desktops' channel (`/api/device/*`); made over this database when not given. */
+    deviceChannel?: DeviceChannel;
     oidc?: any;
     [key: string]: any;
 }
@@ -606,6 +610,8 @@ export async function createHttpServer(
     const reliability = new RpcReliability(handle);
     const eventLoop = new EventLoopDelay();
     eventLoop.start();
+    const deviceChannel =
+        options.deviceChannel ?? createDeviceChannel(() => handle.sql, { sessionMinor: options.serverVersion ?? null });
     const health = () =>
         collectHealth({
             loop: eventLoop,
@@ -614,10 +620,12 @@ export async function createHttpServer(
             requestsInFlight: () => reliability.inFlight,
             signedIn: options.signedIn,
             configRepository: handle.configRepository,
-            serverVersion: options.serverVersion ?? '0.0'
+            serverVersion: options.serverVersion ?? '0.0',
+            devices: () => deviceChannel.health()
         });
     const requestOptions = {
         ...options,
+        deviceChannel,
         originContext,
         reliability,
         health
@@ -678,6 +686,14 @@ export async function createHttpServer(
         // it is answered at once: the client retries it, knowing nothing ran.
         if ((gateState === 'pending' || shuttingDown) && isRpcPath(req.url)) {
             sendJson(res, 503, { ok: false, code: 'notStarted', error: 'The server is starting or stopping' });
+            return;
+        }
+        // A desktop's events are not processed before the stores are restored; it retries, as for any failure.
+        if (
+            (gateState !== 'ready' || shuttingDown) &&
+            isDeviceRoute(new URL(req.url ?? '/', 'http://localhost').pathname)
+        ) {
+            sendJson(res, 503, { ok: false, error: 'The server is starting or stopping' }, { 'Retry-After': '5' });
             return;
         }
         if (gateState === 'ready') {
@@ -1140,6 +1156,16 @@ async function handleRequest(
             // The rest of a rejected upload is not worth reading.
             res.once('finish', () => req.destroy());
         }
+        return;
+    }
+
+    if (isDeviceRoute(url.pathname) && options.deviceChannel) {
+        const reply = await handleDeviceRoute(req, url, {
+            handle,
+            channel: options.deviceChannel,
+            readBody: () => readJsonBody(req)
+        });
+        sendJson(res, reply.status, reply.body, reply.headers);
         return;
     }
 

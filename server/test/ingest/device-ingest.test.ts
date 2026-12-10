@@ -1,0 +1,168 @@
+/**
+ * Device ingest's ordering and cursor: a line is acknowledged once what it
+ * wrote has settled, a replayed line the server already has is dropped, the
+ * same line twice in one second counts twice, and only log lines move the
+ * cursor.
+ */
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { trackStatement } from '../../src/db/scopes.ts';
+import { hashLine, secondOf } from '../../src/ingest/device-ingest.ts';
+import { stateEvent } from '../device/fixtures.ts';
+import { FILE, ingestWorld, line, replayed } from './fixtures.ts';
+
+let world: Awaited<ReturnType<typeof ingestWorld>> | null = null;
+
+afterEach(async () => {
+    await world?.close();
+    world = null;
+});
+
+const T = '2026-12-10T10:00:00.000Z';
+const T1 = '2026-12-10T10:00:01.000Z';
+
+describe('device ingest', () => {
+    it('acknowledges a line only once every statement it caused has settled', async () => {
+        let settle: () => void;
+        const statement = new Promise<void>((resolve) => {
+            settle = resolve;
+        });
+        let acked = false;
+        // A statement the flow does not wait for, as upstream's update methods leave theirs.
+        world = await ingestWorld({
+            upstream: () => ({
+                parseRawGameLog: (dt, type) => ({ dt, type }),
+                addGameLogEntry: async () => {
+                    void trackStatement(statement);
+                },
+                locationStore: { lastLocation: { playerList: new Map() }, setLastLocation() {} },
+                runLastLocationResetFlow: async () => {}
+            })
+        });
+        const reply = world.send([line(T, 'event', 'x')]).then((result) => {
+            acked = true;
+            return result;
+        });
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(acked).toBe(false);
+        settle();
+        expect((await reply).body).toEqual({ acked: 1 });
+    });
+
+    it('drops a replayed line older than the cursor, and one already counted in its second', async () => {
+        world = await ingestWorld();
+        await world.send([line(T1, 'event', 'a')]);
+        expect(await world.rows('gamelog_event')).toBe(1);
+        const reply = await world.send([replayed(T, 'event', 'older'), replayed(T1, 'event', 'a')]);
+        expect(reply.body).toEqual({ acked: 3 });
+        expect(world.calls.map((call) => call.type)).toEqual(['event']);
+        // A replayed line in the cursor's second that the server has not seen is processed.
+        await world.send([replayed(T1, 'event', 'b')]);
+        expect(world.calls).toHaveLength(2);
+    });
+
+    it('processes two identical lines in one second once each', async () => {
+        world = await ingestWorld();
+        await world.send([line(T, 'event', 'same'), line(T, 'event', 'same')]);
+        expect(world.calls).toHaveLength(2);
+        const device = world.channel.registry.get(world.device.deviceId);
+        expect(device.cursorHashes).toEqual({ [hashLine([FILE, T, 'event', 'same'])]: 2 });
+
+        // A replay after a restart: the two are dropped, a third copy is new.
+        await world.channel.hello({ ...world.device, stream: 'stream-2' });
+        world.device.stream = 'stream-2';
+        const replay = [replayed(T, 'event', 'same'), replayed(T, 'event', 'same'), replayed(T, 'event', 'same')];
+        const reply = await world.channel.events({
+            deviceId: world.device.deviceId,
+            stream: 'stream-2',
+            first: 1,
+            gameRunning: false,
+            steamVRRunning: false,
+            events: replay.map((event, i) => Object.assign({}, event, { n: i + 1 }))
+        });
+        expect(reply.body).toEqual({ acked: 3 });
+        expect(world.calls).toHaveLength(3);
+    });
+
+    it('moves n but not the cursor for a state event', async () => {
+        world = await ingestWorld();
+        await world.send([line(T, 'event', 'a')]);
+        const reply = await world.channel.events({
+            deviceId: world.device.deviceId,
+            stream: world.device.stream,
+            first: 2,
+            gameRunning: false,
+            steamVRRunning: false,
+            events: [stateEvent(2, false, T1)]
+        });
+        expect(reply.body).toEqual({ acked: 2 });
+        const device = world.channel.registry.get(world.device.deviceId);
+        expect(device.cursorSecond).toBe(T);
+        expect(device.lastN).toBe(2);
+    });
+
+    it('acknowledges a line and moves the cursor with the game log disabled', async () => {
+        world = await ingestWorld();
+        world.settings.gameLogDisabled = true;
+        expect((await world.send([line(T1, 'event', 'a')])).body).toEqual({ acked: 1 });
+        expect(await world.rows('gamelog_event')).toBe(0);
+        expect(world.channel.registry.get(world.device.deviceId).cursorSecond).toBe(T1);
+    });
+
+    it('reads device-only types without passing them on, and notifications without processing them', async () => {
+        world = await ingestWorld();
+        const reply = await world.send([
+            line(T, 'avatar-change', 'Player', 'Avatar'),
+            line(T, 'vrc-quit'),
+            line(T, 'notification', '{}'),
+            { kind: 'notification-log', item: [FILE, T, 'notification', '{}'] } as any
+        ]);
+        expect(reply.body).toEqual({ acked: 4 });
+        expect(world.calls).toEqual([]);
+    });
+
+    it('carries the location from line to line in the device context, apart from the shared one', async () => {
+        world = await ingestWorld();
+        await world.send([
+            line(T, 'location', 'wrld_a:1', 'World A'),
+            line(T1, 'player-joined', 'Player 1', 'usr_1'),
+            line(T1, 'event', 'after')
+        ]);
+        expect(world.calls.map((call) => call.location)).toEqual(['wrld_a:1', 'wrld_a:1', 'wrld_a:1']);
+        expect(world.calls[2].players).toEqual(['usr_1']);
+        // The shared value is what it was.
+        expect(world.locationStore.lastLocation.location).toBe('shared');
+        expect(world.locationStore.lastLocation.playerList.size).toBe(0);
+        const device = world.channel.registry.get(world.device.deviceId);
+        expect(device.replayContext).toMatchObject({
+            location: 'wrld_a:1',
+            file: FILE,
+            players: [{ userId: 'usr_1' }]
+        });
+    });
+
+    it('sets aside a line past the 1,000 one second can count, and goes on to the next', async () => {
+        world = await ingestWorld();
+        const events = Array.from({ length: 1001 }, (_, i) => line(T, 'event', `e${i}`));
+        // Two batches: the server accepts at most 1,000 events in one.
+        await world.send(events.slice(0, 1000));
+        const reply = await world.send([...events.slice(1000), line(T1, 'event', 'next')]);
+        expect(reply.body).toEqual({ acked: 1002 });
+        expect(world.ingest.deadLetters.overflow).toBe(1);
+        expect(world.calls.filter((call) => call.type === 'event')).toHaveLength(1001);
+        expect(world.channel.registry.get(world.device.deviceId).cursorSecond).toBe(T1);
+        const health = await world.channel.health();
+        expect(health.devices[0].deadLetters.overflow).toMatchObject({ count: 1 });
+        expect(health.devices[0].fault).toBeNull();
+        // A thousand lines, each through the writer worker.
+    }, 30_000);
+});
+
+describe('secondOf', () => {
+    it('reads LogWatcher times and zone-less fixture times as UTC seconds', () => {
+        expect(secondOf('2026-02-21T14:30:12.345Z')).toBe('2026-02-21T14:30:12.000Z');
+        expect(secondOf('2026-02-21T14:30:12')).toBe('2026-02-21T14:30:12.000Z');
+        expect(secondOf('not a time')).toBeNull();
+        expect(secondOf('')).toBeNull();
+    });
+});

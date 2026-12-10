@@ -18,7 +18,7 @@ Patch-Name: preload-oidc-sign-in
  1 file changed, 3 insertions(+)
 
 diff --git a/src-electron/preload.js b/src-electron/preload.js
-index 5f7937238210560078fccb555e3606b10b8f5a0c..e16fa7080a9a135fd5ddb0575ed30e7bf31c690f 100644
+index 644e282fd995a64dc42465f33c491f49359bd99b..151a010b9a0471d35bfbc522dc0383f2fd36ad9b 100644
 --- a/src-electron/preload.js
 +++ b/src-electron/preload.js
 @@ -45,6 +45,9 @@ contextBridge.exposeInMainWorld('interopApi', {

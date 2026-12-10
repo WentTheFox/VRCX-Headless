@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { PROTOCOL } from '../../../shared/protocol/version.ts';
 import { createSyncHub } from '../../src/sync/hub.ts';
 import { FakeSocket } from './fake-socket.ts';
 
@@ -52,7 +53,7 @@ describe('sync hub', () => {
         h.connect(socket, { client: 'client-aaaa' });
         expect(socket.frames()[0]).toEqual({
             t: 'hello',
-            protocol: 3,
+            protocol: PROTOCOL,
             serverVersion: SERVER_VERSION,
             epoch: 'epoch-1',
             seq: 1,

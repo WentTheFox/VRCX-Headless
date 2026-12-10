@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import {
     AUTO_VRC_BACKUP_MAX_AGE_MS,
@@ -14,6 +14,7 @@ import {
     isAutoVrcBackupDue,
     latestVrcBackup,
     pruneAutoVrcBackups,
+    shouldShowAutoVrcBackupError,
     verifyVrcBackup
 } from '../vrcBackup';
 
@@ -182,5 +183,27 @@ describe('fitVrcBackupsToBudget', () => {
         expect(size(entries)).toBeLessThanOrEqual(MAX_VRC_BACKUPS_TOTAL_CHARS);
         // and the on-wire form (JSON-escaped string) stays under the 1 MiB RPC body limit
         expect(JSON.stringify({ value: JSON.stringify(entries) }).length).toBeLessThan(1024 * 1024);
+    });
+});
+
+describe('shouldShowAutoVrcBackupError', () => {
+    const saved = globalThis.VRCXStorage;
+    afterEach(() => {
+        globalThis.VRCXStorage = saved;
+    });
+
+    test('shows once, then not again on this device until a day has passed', async () => {
+        const machine = new Map();
+        globalThis.VRCXStorage = {
+            Get: vi.fn(async (key) => machine.get(key) ?? ''),
+            Set: vi.fn(async (key, value) => {
+                machine.set(key, value);
+            })
+        };
+
+        expect(await shouldShowAutoVrcBackupError(NOW)).toBe(true);
+        expect(await shouldShowAutoVrcBackupError(NOW + 60 * 60 * 1000)).toBe(false);
+        expect(await shouldShowAutoVrcBackupError(NOW + DAY - 1)).toBe(false);
+        expect(await shouldShowAutoVrcBackupError(NOW + DAY)).toBe(true);
     });
 });

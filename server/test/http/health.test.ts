@@ -10,7 +10,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 
 import { PROTOCOL } from '../../../shared/protocol/version.ts';
-import { openDatabase } from '../../src/db/database.ts';
+import { migrate, openDatabase } from '../../src/db/database.ts';
+import { addDeadLetter } from '../../src/device/store.ts';
 import { setServerTotp } from '../../src/http-auth.ts';
 import { EventLoopDelay } from '../../src/http/health.ts';
 import { createHttpServer } from '../../src/http-server.ts';
@@ -30,6 +31,8 @@ describe('/api/health', () => {
         dir = mkdtempSync(path.join(tmpdir(), 'vrcx-headless-health-'));
         handle = await openDatabase({ databasePath: path.join(dir, 'VRCX.sqlite3'), create: true });
         await handle.configRepository.init();
+        // The game-log tables a desktop's hello reads.
+        await migrate(handle);
         const secret = generateTotpSecret();
         await setServerTotp(handle, secret);
         ({ server, closeSockets } = await createHttpServer(handle, {
@@ -82,7 +85,7 @@ describe('/api/health', () => {
             requestsInFlight: 0,
             vrchat: { signedIn: false, lastPipelineFrameAgeMs: null },
             devices: [],
-            seat: null,
+            seat: { holder: null, waiting: [] },
             warnings: [],
             memory: { rss: expect.any(Number), heapUsed: expect.any(Number), heapTotal: expect.any(Number) }
         });
@@ -109,6 +112,45 @@ describe('/api/health', () => {
         }
         await new Promise((resolve) => setTimeout(resolve, 30));
         expect((await health()).eventLoop.maxMs).toBeGreaterThanOrEqual(90);
+    });
+
+    it('lists a desktop once it says hello, with its dead letters per kind', async () => {
+        const deviceId = '5f0c3a2e-1b2c-4d3e-8f4a-1234567890ab';
+        const response = await fetch(`${origin}/api/device/hello`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                deviceId,
+                name: 'Desk',
+                platform: 'windows',
+                stream: 's1',
+                gameRunning: true,
+                steamVRRunning: false
+            })
+        });
+        expect(response.status).toBe(200);
+        await addDeadLetter(handle.sql, { deviceId, stream: 's1', n: 1, line: [], kind: 'threw', error: 'first' }, 1);
+        await addDeadLetter(handle.sql, { deviceId, stream: 's1', n: 2, line: [], kind: 'threw', error: 'second' }, 2);
+        const result = await health();
+        expect(result.devices).toEqual([
+            {
+                id: deviceId,
+                name: 'Desk',
+                platform: 'windows',
+                lastContactAgeMs: expect.any(Number),
+                stream: 's1',
+                lastN: 0,
+                cursor: null,
+                session: 'idle',
+                seed: null,
+                holdsSeat: false,
+                gameRunning: true,
+                steamVRRunning: false,
+                deadLetters: { threw: { count: 2, newestError: 'second', newestAt: 2 } },
+                fault: null
+            }
+        ]);
+        expect(result.seat).toEqual({ holder: null, waiting: [] });
     });
 
     it('lists a sync client once it connects', async () => {
