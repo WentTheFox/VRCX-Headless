@@ -7,6 +7,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { IngestStopped } from '../../src/ingest/device-ingest.ts';
+import { stateEvent } from '../device/fixtures.ts';
 import { ingestWorld, line } from './fixtures.ts';
 
 let world: Awaited<ReturnType<typeof ingestWorld>> | null = null;
@@ -19,13 +20,15 @@ afterEach(async () => {
 const T = '2026-12-10T10:00:00.000Z';
 const T1 = '2026-12-10T10:00:01.000Z';
 const T2 = '2026-12-10T10:00:02.000Z';
+const T3 = '2026-12-10T10:00:03.000Z';
+const T4 = '2026-12-10T10:00:04.000Z';
 
 async function deadLetters() {
     return world.handle.sql.Execute('SELECT kind, n, attempts, line FROM device_dead_letter ORDER BY id');
 }
 
 describe('ingest failures', () => {
-    it('stores a line that throws as a dead letter, acknowledges it, and goes on from the context before it', async () => {
+    it('stores a line that throws as a dead letter, acknowledges it, and goes on from the context it left', async () => {
         world = await ingestWorld();
         const reply = await world.send([
             line(T, 'location', 'wrld_a:1', 'World A'),
@@ -67,6 +70,42 @@ describe('ingest failures', () => {
             { '@id': world.device.deviceId }
         );
         expect([lastN, cursorSecond]).toEqual([2, T1]);
+    });
+
+    // Upstream's memory is not put back on a desktop when a line throws, and its rows stay: a world change that throws
+    // after ending the instance has written the players' "left" rows and moved to the new world. Passing proves the
+    // server goes on from that state too: the next join is stored in the new world, and a player of the old instance
+    // leaving adds no second "left" row. Put back, the join would carry the old world and the leave be stored twice.
+    it.each([
+        ['with no session open', false],
+        ['in an open session', true]
+    ])('goes on from the state a line that throws left, %s', async (_, session) => {
+        world = await ingestWorld();
+        const { database } = world.handle;
+        const addLocation = database.addGamelogLocationToDatabase;
+        database.addGamelogLocationToDatabase = function (entry: { location: string }, ...rest: unknown[]) {
+            if (entry.location === 'wrld_b:1') {
+                throw new Error('Upstream threw after ending the instance');
+            }
+            return addLocation.call(this, entry, ...rest);
+        };
+        const opened = session ? [stateEvent(0, true, T)] : [];
+        await world.send([
+            ...opened,
+            line(T, 'location', 'wrld_a:1', 'World A'),
+            line(T1, 'player-joined', 'Player 1', 'usr_1'),
+            line(T2, 'location', 'wrld_b:1', 'World B'),
+            line(T3, 'player-joined', 'Player 2', 'usr_2'),
+            line(T4, 'player-left', 'Player 1', 'usr_1')
+        ]);
+        expect((await deadLetters()).map((letter) => letter[0])).toEqual(['threw']);
+        expect(
+            await world.handle.sql.Execute('SELECT type, display_name, location FROM gamelog_join_leave ORDER BY id')
+        ).toEqual([
+            ['OnPlayerJoined', 'Player 1', 'wrld_a:1'],
+            ['OnPlayerLeft', 'Player 1', 'wrld_a:1'],
+            ['OnPlayerJoined', 'Player 2', 'wrld_b:1']
+        ]);
     });
 
     // A write of a video line fails once. Upstream remembers the last video URL before writing, so without its

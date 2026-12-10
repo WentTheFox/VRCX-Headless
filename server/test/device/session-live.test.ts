@@ -263,7 +263,9 @@ describe('a session drives the server’s game state', () => {
         expect((await leftRows()).map((row) => row.slice(1))).toEqual([[T1, 'Player 1']]);
     });
 
-    it('puts the shared state back when a session’s line throws', async () => {
+    // A desktop does not put upstream's state back when a line throws, so neither does the server: passing proves the
+    // session goes on from the state the line left, and the line is set aside as a dead letter.
+    it('keeps the shared state a session’s line that throws left', async () => {
         world = await ingestWorld();
         await world.send([
             state(true, T),
@@ -277,7 +279,7 @@ describe('a session drives the server’s game state', () => {
             }
         };
         await world.send([line(T2, 'event', 'boom')]);
-        expect([...world.locationStore.lastLocation.playerList.keys()]).toEqual(['usr_1']);
+        expect([...world.locationStore.lastLocation.playerList.keys()]).toEqual([]);
         expect((await world.channel.health()).devices[0].deadLetters.threw).toMatchObject({ count: 1 });
     });
 

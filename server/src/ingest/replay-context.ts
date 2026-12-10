@@ -76,7 +76,7 @@ export function clearLastLocation(locationStore: LocationStoreLike): void {
 /**
  * Saves the shared `lastLocation` and travel destination, for a line run in
  * an open session: the returned function puts back a fresh copy, so a line
- * that fails is tried again, or skipped, from the state before it.
+ * whose write fails is tried again from the state before it.
  */
 export function saveLastLocation(locationStore: LocationStoreLike): () => void {
     const saved = fromLastLocation(locationStore.lastLocation, null);

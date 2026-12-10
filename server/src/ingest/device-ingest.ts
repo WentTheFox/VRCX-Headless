@@ -44,9 +44,9 @@
  *   device's next world join, a `vrc-quit` line, a new log file or the game stopped; then the world joins the API path
  *   wrote for the same visit are deleted (`api-row-cleanup.ts`), in the scope of the line or close that ended it.
  * - **A line that throws** (upstream code on content another player can influence) is stored as a dead letter of kind
- *   `threw`, logged, counted and acknowledged; what it wrote is rolled back, and the next line starts from the context,
- *   or the session's shared state, as it was before it. The dead letter and the line's place in the stream are stored
- *   together.
+ *   `threw`, logged, counted and acknowledged. As on a desktop, what it wrote before it threw stays, and the next line
+ *   starts from the context, or the session's shared state, as it left it. The dead letter is stored before the line's
+ *   place in the stream, so a kill between the two stores it again when the line is resent.
  * - **A full second.** A line past the 1,000 the cursor can count in one second is stored as a dead letter of kind
  *   `overflow`, unprocessed, and acknowledged. A replay brings it back, and it is set aside again.
  * - **A storage failure** is retried up to five times, from the context as it was before the line, waiting 1 s to 30 s;
@@ -189,7 +189,11 @@ export class IngestStopped extends Error {
     }
 }
 
-type LineOutcome = { kind: 'stored'; context: ReplayContext } | { kind: DeadLetterKind; err: unknown };
+type LineOutcome =
+    | { kind: 'stored'; context: ReplayContext }
+    /** `context` is null when the line could not be run at all */
+    | { kind: 'threw'; err: unknown; context: ReplayContext | null }
+    | { kind: Exclude<DeadLetterKind, 'threw'>; err: unknown };
 
 const DEAD_LETTER_MESSAGES: Record<DeadLetterKind, string> = {
     threw: 'A device line threw; stored as a dead letter',
@@ -358,9 +362,10 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
     /**
      * Runs work, then waits for every statement it caused: in the device's
      * replay context with the pipeline's frames held, or, for an open
-     * session, in the shared state, which is put back as it was if the work
-     * fails. Upstream's memory the work changed is put back too when one of
-     * its writes failed, so the retry writes what the attempt lost.
+     * session, in the shared state. When one of its writes failed, the shared
+     * state and upstream's memory are put back as they were, so the retry
+     * writes what the attempt lost; when the work threw, both stay as it left
+     * them, as on a desktop.
      *
      * @param file The log file the context is from afterwards
      * @returns The context it left, or how it failed
@@ -382,11 +387,17 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
         };
         const scope = new Scope('interactive');
         let restoreMemory: (() => void) | null = null;
+        let threw: unknown = null;
+        // The work's own throw is caught inside, so the state it left is read as a finished line's is.
         const inContext = () =>
             runAsServer(() =>
-                runInScope(scope, () => {
+                runInScope(scope, async () => {
                     restoreMemory = loaded.saveMemory();
-                    return runInIngestContext(context, work);
+                    try {
+                        await runInIngestContext(context, work);
+                    } catch (err) {
+                        threw = err ?? new Error('The line threw');
+                    }
                 })
             );
         // The API path writes nothing while a session is open, so a session's line needs no hold.
@@ -395,7 +406,6 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
         }
         try {
             let ran: { context: ReplayContext } | null = null;
-            let threw: unknown = null;
             let restore: (() => void) | null = null;
             try {
                 if (mode.live) {
@@ -415,14 +425,16 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
                 scope.closed = true;
             }
             const failed = await settled(scope);
-            // A failed statement is a storage failure even when the flow, awaiting it, threw it on.
+            // A failed statement is a storage failure even when the flow, awaiting it, threw it on. A line that threw
+            // keeps its rows and the state it left, as on a desktop; one that failed to store is tried again from the
+            // state before it.
             const outcome: LineOutcome =
                 failed !== null
                     ? { kind: 'storage', err: failed }
-                    : threw !== null
-                      ? { kind: 'threw', err: threw }
+                    : ran === null || threw !== null
+                      ? { kind: 'threw', err: threw, context: ran?.context ?? null }
                       : { kind: 'stored', context: ran.context };
-            if (outcome.kind !== 'stored') {
+            if (outcome.kind === 'storage' || ran === null) {
                 restore?.();
             }
             if (outcome.kind === 'storage') {
@@ -440,7 +452,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
      * Runs work as `runInDevice` does, trying a storage failure again from the
      * context as it was before, and storing what still fails as a dead letter.
      *
-     * @returns The context the work left, or null when it was set aside
+     * @returns The context the work left, also when it threw, or null when it was set aside unrun or unstored
      */
     const runWithRetries = async (
         device: DeviceEntry,
@@ -472,7 +484,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             outcome.err,
             outcome.kind === 'storage' ? retryDelays.length + 1 : 1
         );
-        return null;
+        return outcome.kind === 'threw' ? outcome.context : null;
     };
 
     /** Whether a device's lines run as upstream's live path: its session is open and is the server's game. */
