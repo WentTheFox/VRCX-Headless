@@ -70,13 +70,15 @@ beforeEach(() => {
             throw new Error(`vrcx:${command} failed in the fixture: ${res.out}`);
         }
     }
-});
+}, 60_000);
 
 afterEach(() => {
     rmSync(root, { recursive: true, force: true });
 });
 
-describe('vrcx-patches export and overlay edits', () => {
+// Each test starts several git and node processes, which are slow when the
+// whole suite runs at once.
+describe('vrcx-patches export and overlay edits', { timeout: 60_000 }, () => {
     it('keeps an edit made in overlay/ and copies it into vrcx/', () => {
         write('overlay/src/fork.js', 'export const fork = 2;\n');
         commitPatch();
