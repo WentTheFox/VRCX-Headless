@@ -67,7 +67,8 @@ function isThenable(value: unknown): value is PromiseLike<unknown> {
  * @param afterCommit The gateway's `afterCommit`; with a direct connection,
  *   whose statements are stored as they run, a function that calls at once
  * @param afterWrite Sees each gated write's result first, as the call that made it
- * @returns `stop` drops `changed` messages still waiting for their window
+ * @returns `stop` drops `changed` messages still waiting for their window; `publishChanged` announces a set changed
+ *   by a write that is not a gated method
  */
 export function installCommitGate(
     database: Record<string, Function>,
@@ -77,7 +78,7 @@ export function installCommitGate(
         afterWrite,
         changedWindowMs
     }: { afterCommit: AfterCommit; afterWrite?: AfterWrite; changedWindowMs?: number }
-): { stop(): void } {
+): { stop(): void; publishChanged(set: ChangedSet): void } {
     const changed: ChangedPublisher = createChangedPublisher(publish, { windowMs: changedWindowMs });
 
     for (const [method, entry] of Object.entries(DB_MANIFEST)) {
@@ -122,5 +123,12 @@ export function installCommitGate(
         };
     }
 
-    return { stop: () => changed.stop() };
+    return {
+        stop: () => changed.stop(),
+        /** A change the server made outside a gated method (an API world join replaced), announced once committed. */
+        publishChanged(set) {
+            const by = changedBy();
+            afterCommit(() => changed.publishChanged(set, by));
+        }
+    };
 }

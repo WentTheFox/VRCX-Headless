@@ -10,6 +10,7 @@ import type { SQLiteContract } from '../db/database.ts';
 import { createDeviceChannel, type DeviceChannel } from '../device/channel.ts';
 import { CloseRules, presenceOf } from '../device/close-rules.ts';
 import { holdIncomingFrames, releaseIncomingFrames } from '../globals.ts';
+import { apiRowToleranceMs } from './api-row-cleanup.ts';
 import { createBootRestore } from './boot-restore.ts';
 import { createDeviceIngest, type DeviceIngest, type UpstreamIngest } from './device-ingest.ts';
 import { guardIngestLookups, installLookupBudget, LookupBudget } from './lookup-budget.ts';
@@ -195,12 +196,17 @@ function startCloseRules(channel: DeviceChannel) {
 
 /**
  * @param userRequest Upstream's `userRequest`, whose lookups a device line starts without waiting
+ * @param gamelogChanged Tells clients the game log changed, when an API world join is replaced by a desktop's
  * @returns The channel for `createHttpServer`, `watchAccount` for upstream's user store once it exists, and `stop` for
  *   shutdown
  */
 export function startDeviceIngest(
     sql: () => SQLiteContract,
-    { sessionMinor, userRequest }: { sessionMinor: string | null; userRequest: Record<string, any> }
+    {
+        sessionMinor,
+        userRequest,
+        gamelogChanged
+    }: { sessionMinor: string | null; userRequest: Record<string, any>; gamelogChanged?: () => void }
 ): {
     channel: DeviceChannel;
     watchAccount(store: { currentUser: any }): void;
@@ -219,7 +225,9 @@ export function startDeviceIngest(
                 sql,
                 upstream: () => loadUpstreamIngest(userRequest),
                 holdFrames: holdIncomingFrames,
-                releaseFrames: releaseIncomingFrames
+                releaseFrames: releaseIncomingFrames,
+                gamelogChanged,
+                apiRowToleranceMs: apiRowToleranceMs()
             });
             return ingest;
         }

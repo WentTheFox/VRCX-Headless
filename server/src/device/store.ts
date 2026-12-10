@@ -12,6 +12,9 @@ import { log } from '../log.ts';
 import { runAsServer } from '../rpc-caller.ts';
 import { runAsSeparateCaller } from '../db/scopes.ts';
 
+/** A world join the device's log wrote whose visit has not ended yet: its location, from the row's time. */
+export type ReplayVisit = { location: string; from: string };
+
 /** Where the next replay of a device's log picks up its parse context. */
 export type ReplayContext = {
     location?: string | null;
@@ -28,6 +31,8 @@ export type ReplayContext = {
     lastLineAt?: string | null;
     /** The time of a live `vrc-quit` line after the location: the play is ending */
     quitAt?: string | null;
+    /** The visit an API world join to the same place may be replaced by, once it ends (`api-row-cleanup.ts`) */
+    visit?: ReplayVisit | null;
 };
 
 export type DeviceRecord = {

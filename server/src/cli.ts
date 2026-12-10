@@ -870,7 +870,11 @@ async function main() {
         const serverVersion = parseMajorMinor(buildServerVersion(readForkVersion(), readVersion())) ?? '0.0';
         const syncHub = createSyncHub({ serverVersion });
         // Lines from desktops, whose game-log rows the server stores; their sessions drive the game state.
-        const deviceIngest = startDeviceIngest(() => handle.sql, { sessionMinor: serverVersion, userRequest });
+        const deviceIngest = startDeviceIngest(() => handle.sql, {
+            sessionMinor: serverVersion,
+            userRequest,
+            gamelogChanged: () => handle.publishChanged?.('gamelog')
+        });
         // Wraps the User-Agent polyfill's constructor, before anything opens the pipeline.
         installPipelineTap(syncHub);
         void whenAccountInitialised();

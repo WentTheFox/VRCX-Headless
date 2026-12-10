@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { installCommitGate, type GatePublish } from '../commit/gate.ts';
+import type { ChangedSet } from '../commit/changed.ts';
 import { applyCommittedSetting } from '../commit/settings-apply.ts';
 import type { ConfigMessageBody } from '../config-sync.ts';
 import { apiRowRecorder } from '../device/api-rows.ts';
@@ -74,6 +75,8 @@ export type DatabaseHandle = {
     configRepository: any;
     /** Each config key's version and stored string; absent for a read-only open */
     configVersions?: ConfigVersionReader;
+    /** Tells clients to re-read a set, once the current call's writes commit; absent for a read-only open */
+    publishChanged?: (set: ChangedSet) => void;
     /**
      * With a direct connection, closes it at once. With the worker: stops
      * accepting statements, waits for those queued (at most `deadlineMs`),
@@ -155,6 +158,7 @@ export async function openDatabase(
     // dependencies at resolution time.
     const { database, dbVars } = await import('../../../vrcx/src/services/database/index.js');
     const { default: configRepository } = await import('../../../vrcx/src/services/config.js');
+    let publishChanged: ((set: ChangedSet) => void) | undefined;
     if (options.readOnly !== true) {
         // Beneath `feed-dedup`, so a duplicate it collapses publishes nothing.
         // Installed without a sync channel too (`pipeline`), so the world joins
@@ -164,6 +168,7 @@ export async function openDatabase(
             afterCommit: gateway === null ? (fn) => fn() : (fn) => gateway.afterCommit(fn),
             afterWrite: apiRowRecorder(sql)
         });
+        publishChanged = (set) => gate.publishChanged(set);
         const closeDatabase = close;
         close = (closeOptions) => {
             gate.stop();
@@ -201,6 +206,7 @@ export async function openDatabase(
         dbVars,
         configRepository,
         configVersions,
+        publishChanged,
         close
     };
 }

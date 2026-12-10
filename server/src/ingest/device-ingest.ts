@@ -33,6 +33,9 @@
  *   file (stamped with the old file's last line), at the game reported stopped (stamped with the device's time) and at
  *   an `initial` event reporting it stopped (stamped with the last line). An end with no location clears the context
  *   without writing. A new log file among replayed lines also closes the device's session.
+ * - **API world joins replaced.** Each world join a line writes opens a visit, kept with the context, that ends at the
+ *   device's next world join, a `vrc-quit` line, a new log file or the game stopped; then the world joins the API path
+ *   wrote for the same visit are deleted (`api-row-cleanup.ts`), in the scope of the line or close that ended it.
  * - **A line that throws** (upstream code on content another player can influence) is stored as a dead letter of kind
  *   `threw`, logged, counted and acknowledged; the next line starts from the context, or the session's shared state, as
  *   it was before it.
@@ -62,6 +65,7 @@ import { runAsServer } from '../rpc-caller.ts';
 import type { AddGameLogEntry, ParseRawGameLog } from '../upstream/game-log.d.ts';
 import type { RunUpdateIsGameRunningFlow, SetIsGameRunning, SetLastSession } from '../upstream/game.d.ts';
 import type { RunLastLocationResetFlow } from '../upstream/location.d.ts';
+import { createApiRowCleanup } from './api-row-cleanup.ts';
 import { runInIngestContext, type IngestContext } from './context.ts';
 import { liveLocation, replayLocation, type ParsedLine } from './location-rule.ts';
 import {
@@ -132,6 +136,10 @@ export type DeviceIngestOptions = {
     retryDelaysMs?: readonly number[];
     sleep?: (ms: number) => Promise<void>;
     now?: () => number;
+    /** Tells clients the game log changed: an API world join was replaced by the log's */
+    gamelogChanged?: () => void;
+    /** The tolerance on each side of a log visit an API world join is matched in; `VRCX_API_ROW_TOLERANCE_SECONDS` */
+    apiRowToleranceMs?: number;
 };
 
 export type DeviceIngest = EventSink & {
@@ -217,6 +225,11 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
      */
     const replayed = new Map<string, { stream: string | null; second: string | null; counts: Map<string, number> }>();
     let upstream: Promise<UpstreamIngest> | null = null;
+    const cleanup = createApiRowCleanup({
+        sql: options.sql,
+        changed: options.gamelogChanged,
+        toleranceMs: options.apiRowToleranceMs
+    });
 
     const loadUpstream = () => {
         upstream ??= Promise.resolve(options.upstream()).catch((err) => {
@@ -496,8 +509,15 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
         const runs = !DEVICE_ONLY_TYPES.has(type) && !notifies;
         // In a session, a live line from a new file goes on as upstream's live path does; the stop ends the play.
         const endsFile = newFile && !live;
-        const keep = (context: ReplayContext | null): ReplayContext => ({
+        // The device's visit ends at its next world join, a quit or a new file; only then can the API's be matched.
+        const openVisit = previous?.visit ?? null;
+        const visitEndsAt = newFile ? endedAt : type === 'location' || type === 'vrc-quit' ? dt : null;
+        const closesVisit = openVisit !== null && visitEndsAt !== null;
+        /** The location a `location` line wrote its world join for, which opens the next visit */
+        let joined: string | null = null;
+        const keep = (context: ReplayContext | null, visit: ReplayContext['visit'] = openVisit): ReplayContext => ({
             ...(context ?? emptyReplayContext(lineFile)),
+            visit,
             lastLineAt: dt,
             quitAt:
                 type === 'vrc-quit' && !event.replay
@@ -507,14 +527,14 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
                       : (previous?.quitAt ?? null)
         });
 
-        if (!runs && !quits && !notifies && !(endsFile && previous?.location)) {
+        if (!runs && !quits && !notifies && !closesVisit && !(endsFile && previous?.location)) {
             device.replayContext = keep(endsFile ? emptyReplayContext(lineFile) : previous);
             advanceCursor(device, second, hash, event.replay);
             return 'done';
         }
 
         const { parseRawGameLog, addGameLogEntry, locationStore } = loaded;
-        const work = async () => {
+        const lineWork = async () => {
             if (endsFile) {
                 await endInstance(loaded, endedAt);
             }
@@ -530,6 +550,9 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
                 return;
             }
             const gameLog = parseRawGameLog(dt, type, args) as ParsedLine;
+            if (type === 'location') {
+                joined = gameLog.location ?? '';
+            }
             if (live) {
                 // Upstream's live path: its own world change ends the instance, at the line's time.
                 await addGameLogEntry(gameLog, liveLocation(locationStore.lastLocation));
@@ -554,12 +577,20 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             }
             await addGameLogEntry(gameLog, location);
         };
+        const work = async () => {
+            joined = null;
+            await lineWork();
+            if (closesVisit) {
+                await cleanup.closeVisit(openVisit, visitEndsAt);
+            }
+        };
         const context = await runWithRetries(device, event, lineFile, loaded, work, { live });
         if (context !== null) {
-            device.replayContext = keep(context);
+            const visit = joined ? { location: joined, from: dt } : visitEndsAt !== null ? null : openVisit;
+            device.replayContext = keep(context, visit);
         } else if (endsFile || quits) {
             // The line was set aside, but the play it ended is over all the same.
-            device.replayContext = keep(emptyReplayContext(lineFile));
+            device.replayContext = keep(emptyReplayContext(lineFile), null);
         }
         advanceCursor(device, second, hash, event.replay);
         return 'done';
@@ -613,16 +644,23 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             return;
         }
         const at = event.initial ? (context.lastLineAt ?? event.at) : event.at;
-        const ended = await runWithRetries(device, event, context.file ?? null, loaded, () => endInstance(loaded, at));
+        const ended = await runWithRetries(device, event, context.file ?? null, loaded, async () => {
+            await endInstance(loaded, at);
+            await cleanup.closeVisit(context.visit, at);
+        });
         device.replayContext = { ...(ended ?? cleared), lastLineAt: context.lastLineAt ?? null, quitAt: null };
     };
 
-    /** Installs the instance rebuilt from the stored rows as `lastLocation`, and does what upstream's loader does. */
+    /**
+     * Installs the instance rebuilt from the stored rows as `lastLocation`, and does what upstream's loader does.
+     *
+     * @returns The visit the rebuilt instance is, or null
+     */
     const installRebuilt = async (device: DeviceEntry, loaded: UpstreamIngest, file: string | null) => {
         const { players } = loaded.game;
         const rebuilt = await rebuildContext(options.sql(), device.cursorSecond, players, file);
         if (rebuilt === null) {
-            return;
+            return null;
         }
         loaded.locationStore.setLastLocation(toLastLocation(rebuilt));
         for (const player of rebuilt.players as { userId?: string }[]) {
@@ -631,6 +669,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             }
         }
         players.loaded();
+        return rebuilt.visit ?? null;
     };
 
     /**
@@ -657,13 +696,18 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             return;
         }
         const { game, locationStore } = loaded;
+        let visit = decision.rule === 'context' ? (context?.visit ?? null) : null;
         const started = await runWithRetries(
             device,
             stateWork(device, open.at, true),
             file,
             loaded,
             async () => {
-                // An earlier play's instance must not be ended by this one: cleared, not reset.
+                // An earlier play's instance must not be ended by this one: cleared, not reset. Its visit ended by
+                // its last line.
+                if (decision.rule === 'nothing' && lastLineAt !== null) {
+                    await cleanup.closeVisit(context?.visit, lastLineAt);
+                }
                 clearLastLocation(locationStore);
                 await loaded.runLastLocationResetFlow(open.at);
                 await game.runUpdateIsGameRunningFlow(true, open.steamVRRunning);
@@ -676,12 +720,17 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
                 if (decision.rule === 'context') {
                     locationStore.setLastLocation(toLastLocation(context));
                 } else if (decision.rule === 'database') {
-                    await installRebuilt(device, loaded, file);
+                    visit = await installRebuilt(device, loaded, file);
                 }
             },
             { live: true }
         );
-        device.replayContext = { ...(started ?? emptyReplayContext(file)), lastLineAt, quitAt: null };
+        device.replayContext = {
+            ...(started ?? emptyReplayContext(file)),
+            lastLineAt,
+            quitAt: null,
+            visit: started === null ? null : visit
+        };
     };
 
     /**
@@ -710,6 +759,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             loaded,
             async () => {
                 await loaded.runLastLocationResetFlow(close.at);
+                await cleanup.closeVisit(context?.visit, close.at);
                 // Its own reset finds the instance ended already, and writes nothing.
                 await game.runUpdateIsGameRunningFlow(false, device.steamVRRunning);
                 if (!Number.isFinite(at)) {
@@ -782,6 +832,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
                 return;
             }
             const file = device.replayContext?.file ?? null;
+            let visit: ReplayContext['visit'] = null;
             const rebuilt = await runWithRetries(
                 device,
                 stateWork(device, new Date(now()).toJSON(), true),
@@ -789,7 +840,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
                 loaded,
                 async () => {
                     clearLastLocation(loaded.locationStore);
-                    await installRebuilt(device, loaded, file);
+                    visit = await installRebuilt(device, loaded, file);
                     // The game started when the session did, not when the server came back.
                     const startedAt = Date.parse(device.sessionStartedAt ?? '');
                     const user = loaded.game.currentUser();
@@ -801,7 +852,13 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
                 { live: true }
             );
             if (rebuilt !== null) {
-                device.replayContext = { ...device.replayContext, ...rebuilt };
+                // A visit stored with the context is the one still running; a context from before visits were kept
+                // takes the rebuilt instance's.
+                device.replayContext = {
+                    ...device.replayContext,
+                    ...rebuilt,
+                    visit: device.replayContext?.visit ?? visit
+                };
             }
             log.info('Device session instance rebuilt', {
                 deviceId: device.id,

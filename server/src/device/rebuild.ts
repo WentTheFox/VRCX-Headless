@@ -114,7 +114,9 @@ export function contextFromRows(
         date: Date.parse(rows.location.createdAt),
         file,
         players: list,
-        friends: list.filter((player) => resolver.isFriend(player.userId)).map((player) => player.userId)
+        friends: list.filter((player) => resolver.isFriend(player.userId)).map((player) => player.userId),
+        // The visit is still running: an API world join to it is matched once it ends.
+        visit: { location: rows.location.location, from: rows.location.createdAt }
     };
 }
 

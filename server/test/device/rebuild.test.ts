@@ -108,7 +108,8 @@ describe('rebuilding a session’s instance', () => {
             date: START,
             file: 'output_log.txt',
             players: [{ displayName: 'Player 1', userId: 'usr_1', joinTime: START + 1_000, lastAvatar: '' }],
-            friends: []
+            friends: [],
+            visit: { location: 'wrld_a:1', from: at(0) }
         });
     });
 });
