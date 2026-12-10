@@ -11,7 +11,6 @@ import type { SQLiteContract } from '../db/database.ts';
 import { createDeviceChannel, type DeviceChannel } from '../device/channel.ts';
 import { CloseRules, presenceOf } from '../device/close-rules.ts';
 import { holdIncomingFrames, releaseIncomingFrames } from '../globals.ts';
-import { log } from '../log.ts';
 import { createBootRestore } from './boot-restore.ts';
 import { createDeviceIngest, type DeviceIngest, type UpstreamIngest } from './device-ingest.ts';
 import { DryRunComparator, setDryRunComparator } from './dry-run.ts';
