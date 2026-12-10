@@ -8,9 +8,9 @@
  */
 const path = require('path');
 const fs = require('fs');
-const { LOCAL_UPDATE_SOURCE_URL, fetchLocalUpdateInfo } = require('./localUpdateSource');
+const { LOCAL_UPDATE_SOURCE_URL, fetchLocalUpdateInfo, installLocalUpdateInfoHandler } = require('./localUpdateSource');
 const { spawn } = require('child_process');
-const { app, BrowserWindow } = require('electron');
+const { app, BrowserWindow, ipcMain } = require('electron');
 const { buildWindowsUpdateScript } = require('./windowsUpdateScript');
 const { compareVersions } = require('./updateDownloadGuard');
 
@@ -494,6 +494,7 @@ async function checkAndInstallForkUpdateInner() {
  */
 function install(hostDeps) {
     host = hostDeps;
+    installLocalUpdateInfoHandler(ipcMain);
     return {
         showSplash,
         closeSplash,

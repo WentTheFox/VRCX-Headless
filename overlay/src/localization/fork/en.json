@@ -53,7 +53,7 @@
                     "retry": "Retry",
                     "check_now": "Check Now",
                     "repo": "Update from GitHub repository",
-                    "repo_locked": "Set by the server's operator (VRCX_UPDATE_REPO) and can't be changed here.",
+                    "repo_locked": "Set by the server's operator (VRCX_UPDATE_REPO), or in local mode by this build, and can't be changed here.",
                     "unsupported": "Self-update isn't available: this isn't an installed build (on Linux, it only works when running from the AppImage)."
                 },
                 "application": {
