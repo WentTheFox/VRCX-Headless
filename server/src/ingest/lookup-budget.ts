@@ -43,8 +43,6 @@ export class LookupBudget {
     #now: () => number;
     #recent: number[] = [];
     #missing = new Map<string, number>();
-    /** Lookups skipped and made, for health */
-    readonly counts = { replayed: 0, budget: 0, missing: 0, made: 0 };
 
     constructor({
         perMinute = positiveNumber(process.env.VRCX_INGEST_LOOKUPS_PER_MINUTE, DEFAULT_LOOKUPS_PER_MINUTE),
@@ -71,25 +69,21 @@ export class LookupBudget {
             return null;
         }
         if (context.replay === true) {
-            this.counts.replayed++;
             return SKIPPED_REPLAYED;
         }
         const now = this.#now();
         const missingSince = this.#missing.get(userId);
         if (missingSince !== undefined) {
             if (now - missingSince < this.missingForMs) {
-                this.counts.missing++;
                 return SKIPPED_MISSING;
             }
             this.#missing.delete(userId);
         }
         this.#recent = this.#recent.filter((at) => now - at < 60_000);
         if (this.#recent.length >= this.perMinute) {
-            this.counts.budget++;
             return SKIPPED_BUDGET;
         }
         this.#recent.push(now);
-        this.counts.made++;
         return null;
     }
 

@@ -223,7 +223,6 @@ describe('device ingest', () => {
         await world.send(events.slice(0, 1000));
         const reply = await world.send([...events.slice(1000), line(T1, 'event', 'next')]);
         expect(reply.body).toEqual({ acked: 1002 });
-        expect(world.ingest.deadLetters.overflow).toBe(1);
         expect(world.calls.filter((call) => call.type === 'event')).toHaveLength(1001);
         expect(world.channel.registry.get(world.device.deviceId).cursorSecond).toBe(T1);
         const health = await world.channel.health();

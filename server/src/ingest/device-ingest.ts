@@ -180,8 +180,6 @@ export type DeviceIngest = EventSink & {
     rebuildSession(device: DeviceEntry): Promise<void>;
     /** Why a device's events are refused, or null. */
     faultOf(deviceId: string): string | null;
-    /** Lines stored as dead letters since the server started, by kind. */
-    readonly deadLetters: Record<DeadLetterKind, number>;
 };
 
 /** Thrown when a dead letter cannot be stored: ingest stops, and the device keeps its events. */
@@ -294,7 +292,6 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
     const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
     const now = options.now ?? Date.now;
     const faults = new Map<string, string>();
-    const deadLetters: Record<DeadLetterKind, number> = { threw: 0, storage: 0, overflow: 0 };
     let upstream: Promise<UpstreamIngest> | null = null;
     const cleanup = createApiRowCleanup({
         sql: options.sql,
@@ -349,7 +346,6 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             log.error(stopped.message, { deviceId: device.id, n: event.n });
             throw stopped;
         }
-        deadLetters[kind]++;
     };
 
     /**
@@ -838,8 +834,6 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
     });
 
     return {
-        deadLetters,
-
         faultOf(deviceId) {
             return faults.get(deviceId) ?? null;
         },

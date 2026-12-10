@@ -211,7 +211,7 @@ describe('a session drives the server’s game state', () => {
         };
         await world.send([line(T2, 'event', 'boom')]);
         expect([...world.locationStore.lastLocation.playerList.keys()]).toEqual(['usr_1']);
-        expect(world.ingest.deadLetters.threw).toBe(1);
+        expect((await world.channel.health()).devices[0].deadLetters.threw).toMatchObject({ count: 1 });
     });
 
     it('waits another device’s lines while the session is open', async () => {

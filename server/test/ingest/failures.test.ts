@@ -37,7 +37,6 @@ describe('ingest failures', () => {
         expect(letters).toHaveLength(1);
         expect(letters[0].slice(0, 3)).toEqual(['threw', 2, 1]);
         expect(JSON.parse(letters[0][3])[2]).toBe('video-play');
-        expect(world.ingest.deadLetters.threw).toBe(1);
         // The next line ran in the context the location line left.
         expect(world.calls.at(-1)).toMatchObject({ type: 'event', location: 'wrld_a:1' });
         expect(world.channel.registry.get(world.device.deviceId).cursorSecond).toBe(T2);
@@ -109,7 +108,7 @@ describe('ingest failures', () => {
         expect(world.calls.filter((call) => call.type === 'event')).toHaveLength(6);
         const letters = await deadLetters();
         expect(letters.map((letter) => letter.slice(0, 3))).toEqual([['storage', 1, 6]]);
-        expect(world.ingest.deadLetters.storage).toBe(1);
+        expect((await world.channel.health()).devices[0].deadLetters.storage).toMatchObject({ count: 1 });
         expect(await world.rows('gamelog_join_leave')).toBe(1);
     });
 
