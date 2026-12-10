@@ -19,6 +19,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import type { GateMessage } from '../../src/commit/gate.ts';
 import { migrate, openDatabase } from '../../src/db/database.ts';
 import { batch, hello } from '../device/fixtures.ts';
 
@@ -290,13 +291,18 @@ export function fakeGameLog(
     return { addGameLogEntry, runLastLocationResetFlow, parseRawGameLog, settings, game, saveMemory, memory };
 }
 
-/** A scratch database behind the writer worker, as `serve` opens it: each statement is tracked by its call's scope. */
-export async function workerDatabase() {
+/**
+ * A scratch database behind the writer worker, as `serve` opens it: each statement is tracked by its call's scope.
+ *
+ * @param publish Given what the commit gate announces to clients, as the sync hub is in `serve`
+ */
+export async function workerDatabase(publish?: (message: any) => unknown) {
     const dir = mkdtempSync(path.join(tmpdir(), 'vrcx-ingest-'));
     const handle: any = await openDatabase({
         databasePath: path.join(dir, 'VRCX.sqlite3'),
         create: true,
-        connection: 'worker'
+        connection: 'worker',
+        publish
     });
     await migrate(handle);
     return {
@@ -308,9 +314,10 @@ export async function workerDatabase() {
     };
 }
 
-/** A scratch database with a channel whose sink is device ingest. */
+/** A scratch database with a channel whose sink is device ingest; `published` holds what the gate announced. */
 export async function ingestWorld(options: Partial<DeviceIngestOptions> = {}) {
-    const db = await workerDatabase();
+    const published: GateMessage[] = [];
+    const db = await workerDatabase((message) => published.push(message));
     const locationStore = fakeLocationStore();
     const calls: Calls = [];
     const fake = fakeGameLog(db.handle, locationStore, calls);
@@ -353,6 +360,7 @@ export async function ingestWorld(options: Partial<DeviceIngestOptions> = {}) {
     let next = 1;
     return {
         ...db,
+        published,
         channel,
         device,
         locationStore,

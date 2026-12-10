@@ -251,6 +251,8 @@ scenario('S9', 'A user-location frame arrives while a device session is open', a
     const client = await world.client(server);
     const lines = movedTo(fixtureLines(SHORT_SESSION)).filter((line) => line[2] !== 'vrc-quit');
     const location = lines.find((line) => line[2] === 'location')[3];
+    // Clients see the game log only as the server's row messages, the desktop's own included.
+    const stream = await client.sync();
     const device = await startedDevice(server, lines, RUNNING);
     // The device's initial event opened the session, in the instance its replay holds.
     expect(await deviceHealth(client, device.deviceId)).toMatchObject({
@@ -275,6 +277,13 @@ scenario('S9', 'A user-location frame arrives while a device session is open', a
         location
     ]);
     expect(String(joinedAt).slice(0, 19)).toBe(lines.find((line) => line[2] === 'location')[1].slice(0, 19));
+    // The client's stream carried the device's world join as a row, once.
+    await stream.waitForMessage('row', (message) => message.set === 'gamelog.location');
+    const announced = stream.messages
+        .filter((message) => message.t === 'row' && message.set === 'gamelog.location')
+        .flatMap((message) => message.rows);
+    expect(announced.map((row) => row.location)).toEqual([location]);
+    await stream.close();
 });
 
 scenario('S10', 'The device vanishes mid-session; later the fake shows the account offline', async () => {
