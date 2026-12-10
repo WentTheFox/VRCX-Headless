@@ -53,7 +53,7 @@
                     "retry": "Retry",
                     "check_now": "Check Now",
                     "repo": "Update from GitHub repository",
-                    "repo_locked": "Set by the server (VRCX_UPDATE_REPO) and can't be changed here.",
+                    "repo_locked": "Set by the server's operator (VRCX_UPDATE_REPO), or in local mode by this build, and can't be changed here.",
                     "unsupported": "Self-update isn't available: this isn't an installed build (on Linux, it only works when running from the AppImage)."
                 },
                 "application": {
@@ -121,13 +121,16 @@
         },
         "temp_auto_accept": {
             "header": "Auto-accept invite requests from specific friends",
-            "hint": "Pick friends whose invite requests are accepted automatically. Turns off again when the computer restarts.",
+            "hint": "Pick friends whose invite requests are accepted automatically. Switches itself off again later.",
             "open": "Choose friends…",
             "description": "While this is on, an invite request from any of these friends is accepted right away (you invite them to your current instance), whatever the settings above say. Useful if you might fall asleep and still want them to be able to join you. This app has to stay open for it to work.",
             "enable": "Auto-accept for these friends",
             "friends": "Friends",
             "friends_placeholder": "Choose friends",
-            "reset_hint": "This survives restarting or updating the app, but switches off and clears the list when the computer restarts. In a browser it lasts until the tab is closed."
+            "reset_hint": "This survives restarting or updating the app, but switches off and clears the list when the computer restarts. In a browser it lasts until the tab is closed.",
+            "description_server": "While this is on, an invite request from any of these friends is accepted right away (you invite them to your current instance), whatever the settings above say. Useful if you might fall asleep and still want them to be able to join you. Your VRCX server answers the requests, so it works with every app closed.",
+            "hours": "Switch off after (hours)",
+            "reset_hint_server": "Your VRCX server keeps this list, and it survives a server restart. It switches itself off {hours} hours after you turn it on."
         },
         "avatar": {
             "performance": {
@@ -203,9 +206,14 @@
     "message": {
         "vrcx_updater": {
             "fork_repo_invalid": "Enter a GitHub repository URL like https://github.com/owner/repo",
+            "fork_repo_refused": "The server didn't save the update repository: {message}",
             "fork_check_failed": "Couldn't check for a fork update: {message}",
             "fork_mismatch": "This client ({client}) doesn't match the connected server ({server}) and couldn't be updated automatically — this may cause issues until it's updated manually.",
             "fork_install_failed": "Fork update failed: {message} — the client version may now be mismatched with the server."
+        },
+        "settings": {
+            "save_failed": "Couldn't save {name}, so the saved value is shown again: {message}",
+            "save_failed_unread": "Couldn't save {name}, and couldn't read the saved value back, so what is shown may not be saved: {message}"
         },
         "registry": {
             "auto_restored": "VRChat settings were missing on this computer and were restored from backup",
@@ -242,6 +250,11 @@
         "headless_url_required": "Server URL is required.",
         "headless_connect_failed": "Could not connect.",
         "headless_code_mismatch": "That code didn't match.",
+        "headless_seat": "Game seat",
+        "headless_seat_free": "free",
+        "headless_seat_waiting": "{count} desktop(s) waiting",
+        "headless_release_seat": "Release seat",
+        "headless_release_seat_failed": "Could not release the seat.",
         "headless_api_keys": "API keys",
         "headless_api_keys_hint": "Create read-only keys for external tools. Requires the API to be enabled on the server.",
         "headless_api_keys_open": "Manage API keys",

@@ -1,12 +1,12 @@
 # Patches: the fork's edits to upstream VRCX
 
-`vrcx/` is upstream [VRCX](https://github.com/vrcx-team/VRCX), pinned as a submodule and never committed to from this repository. Every fork edit to one of upstream's files is a patch here: one `git format-patch` file per meaningful change, in a folder per topic, applied in [`series`](series) order by [`scripts/vrcx-patches.mjs`](../scripts/vrcx-patches.mjs). Fork-owned files that must sit inside upstream's tree live in [`../overlay/`](../overlay/) at the same path and are copied in.
+`vrcx/` is upstream [VRCX](https://github.com/vrcx-team/VRCX), pinned as a submodule and never committed to from this repository. Every fork edit to one of upstream's files is a patch here: one `git format-patch` file per meaningful change, in a folder per topic, applied in [`series`](series) order by [`scripts/vrcx-patches.mts`](../scripts/vrcx-patches.mts). Fork-owned files that must sit inside upstream's tree live in [`../overlay/`](../overlay/) at the same path and are copied in.
 
 ```bash
 pnpm run vrcx:apply          # vrcx/ = the pin + every patch (branch fork/patched) + overlay/
 pnpm run vrcx:status         # pin, patch count, whether vrcx/ is up to date
 pnpm run vrcx:which <path>   # the patches that touch an upstream path, e.g. src-electron/main.js
-pnpm run vrcx:export         # vrcx/'s commits -> patches/, edited overlay copies -> overlay/
+pnpm run vrcx:export         # vrcx/'s commits -> patches/, overlay edits synced (either side)
 pnpm run vrcx:check          # what CI runs: the pin is upstream, the queue applies, patches/ is canonical
 pnpm run vrcx:bump <ref>     # move the pin (AGENTS.md §6)
 ```
@@ -35,6 +35,7 @@ All of it happens in `vrcx/`, on `fork/patched`, with ordinary git; `export` tur
 - **Change a patch:** edit the file in `vrcx/`, `git -C vrcx commit --fixup=<the patch's commit>` (find it with `git -C vrcx log --grep "Patch-Name: <name>"`), then `GIT_SEQUENCE_EDITOR=: git -C vrcx rebase -i --autosquash <pin>` and `vrcx:export`. When a change alters what a patch is for, reword its message too.
 - **Add a patch:** commit in `vrcx/` with a message in the shape above, then `vrcx:export`. Pick the topic below whose line fits _why_ the edit exists, not which file it touches. If none fits, add a folder and a line here; don't let `other-features` grow. Prefer a one-line hook that imports a fork module from `overlay/` over a large inline edit (`fork-hooks`).
 - **Add a fork file inside upstream's tree:** create it in `overlay/<path>` (or in `vrcx/` and let `export` copy it back: `export` fails on new files in `vrcx/` until they are moved to `overlay/`). It needs no patch. An overlay file may not replace an upstream file; change those with a patch.
+- **Edit an overlay file:** edit it in `overlay/` or its copy in `vrcx/`, not both. `apply` records what it copied in (in `vrcx/.git`), so `export` copies a `vrcx/` edit back to `overlay/` and an `overlay/` edit into `vrcx/`, and `apply` copies an `overlay/` edit in as usual. When both sides changed, `export` and `apply` refuse and name the file: keep one edit and make the other side match it.
 - **Reorder or drop:** reorder or drop the commits in `vrcx/` (an interactive rebase onto the pin), then `vrcx:export`.
 - **A patch no longer applies** (after a pull, or `vrcx:bump`): `vrcx:apply` stops at it and names it. Resolve the conflict in `vrcx/` (the patch's message says what it is for), `git -C vrcx add`, `git -C vrcx am --continue`, then `vrcx:apply --resume` and `vrcx:export`. To give up: `vrcx:apply --force`.
 
@@ -59,5 +60,6 @@ The fork's English strings live in `overlay/src/localization/fork/en.json`, laid
 - `friends-and-users/`: Add a patch here when it changes friend sync, presence, the friend log, the sidebar, the user dialog or avatar lookups.
 - `current-instance/`: Add a patch here when it changes the Current Instance page or the instance card it shares with the profile tab (drift test: `src/components/__tests__/instanceCardDrift.test.js`).
 - `activity/`: Add a patch here when it changes the Activity tab's sessions, caches or counting.
+- `security/`: Add a patch here when it closes a security hole in upstream's own code. Offer it upstream, and drop it at the sync after upstream takes it.
 - `other-features/`: Add a patch here only when it fits no other topic.
 - `upstream-test-fixes/`: Add a patch here when it only makes upstream's own tests pass at the pinned commit (no fork logic). Upstream's formatting is never fixed (AGENTS.md §2, invariant 7).

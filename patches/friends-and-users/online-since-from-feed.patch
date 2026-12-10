@@ -6,7 +6,8 @@ Subject: Real "online for" and "in instance for" times after load
 A freshly loaded client rebuilt every friend with "now" as the time they came
 online and arrived in their instance, although the server's feed had the real
 times. Both are seeded from the newest feed rows, through two new database
-methods.
+methods. The seeding is exported so the resync's desktop form, which reloads
+friends without upstream's login flow, can run it too.
 
 Patch-Topic: friends-and-users
 Patch-Name: online-since-from-feed
@@ -16,7 +17,7 @@ Patch-Name: online-since-from-feed
  2 files changed, 138 insertions(+)
 
 diff --git a/src/coordinators/friendSyncCoordinator.js b/src/coordinators/friendSyncCoordinator.js
-index 7eaaced77cc42f8bdab91883f67e46397a5b56ed..e8396bae69a7a14ee817febcc19d968dc555fd62 100644
+index 7eaaced77cc42f8bdab91883f67e46397a5b56ed..09f2d210f89ca86d93b36562b3b4805cdd081026 100644
 --- a/src/coordinators/friendSyncCoordinator.js
 +++ b/src/coordinators/friendSyncCoordinator.js
 @@ -12,6 +12,68 @@ import { getCurrentUser } from './userCoordinator';
@@ -32,7 +33,7 @@ index 7eaaced77cc42f8bdab91883f67e46397a5b56ed..e8396bae69a7a14ee817febcc19d968d
 + *
 + * @param {ReturnType<typeof useFriendStore>} friendStore
 + */
-+async function seedFriendOnlineSince(friendStore) {
++export async function seedFriendOnlineSince(friendStore) {
 +    try {
 +        const online = [...friendStore.friends.values()].filter((ctx) => ctx.ref?.state === 'online');
 +        if (!online.length) {

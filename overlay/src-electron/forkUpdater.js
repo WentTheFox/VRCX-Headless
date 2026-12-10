@@ -8,9 +8,9 @@
  */
 const path = require('path');
 const fs = require('fs');
-const { LOCAL_UPDATE_SOURCE_URL, fetchLocalUpdateInfo } = require('./localUpdateSource');
+const { LOCAL_UPDATE_SOURCE_URL, fetchLocalUpdateInfo, installLocalUpdateInfoHandler } = require('./localUpdateSource');
 const { spawn } = require('child_process');
-const { app, BrowserWindow } = require('electron');
+const { app, BrowserWindow, ipcMain } = require('electron');
 const { buildWindowsUpdateScript } = require('./windowsUpdateScript');
 const { compareVersions } = require('./updateDownloadGuard');
 
@@ -300,6 +300,8 @@ async function checkAndInstallForkUpdateInner() {
                 return false;
             }
             info = body;
+            // The sync relay's version gate starts from this answer instead of asking again.
+            host.serverConnection.setServerVersion?.(sourceUrl, body.serverVersion);
         }
     } catch (err) {
         logFork(`Fork update check failed: ${err?.message ?? err}`);
@@ -492,6 +494,7 @@ async function checkAndInstallForkUpdateInner() {
  */
 function install(hostDeps) {
     host = hostDeps;
+    installLocalUpdateInfoHandler(ipcMain);
     return {
         showSplash,
         closeSplash,

@@ -1,45 +1,43 @@
 /**
- * Shared `POST /api/rpc` helper for every phase 4 client shim
- * (`database.ts`, `config.ts`, `webapi-target.ts`) — one place to change if
- * the wire contract (`server/src/rpc.ts`) ever does. Same-origin only (the
- * project's phase 4 decision: the server serves the built client itself, so
- * there is no cross-origin case to handle here — see `client-web/bootstrap.ts`).
- *
- * Arguments and results go through `server/src/rpc-codec.ts`, so a `Map`,
- * `Set` or `undefined` arrives as itself on both sides (see that file).
+ * Shared `POST /api/rpc` helper for every web client shim (`database.ts`,
+ * `config.ts`, `webapi-target.ts`): calls go through the sync link
+ * (`shared/link`), which encodes them with `shared/protocol/codec.ts` and
+ * refuses them while the client and server speak different protocols.
+ * Until the page installs its link, calls go through one of their own.
  */
-
-import { decodeRpcValue, rpcReplacer } from '../../server/src/rpc-codec.ts';
+import { randomId } from '../../shared/link/random-id.ts';
+import type { Link, RpcTarget } from '../../shared/link/link.ts';
+import { inertLinkActions } from '../../shared/link/actions.ts';
+import { createLink } from '../../shared/link/link.ts';
+import { createBrowserTransport } from '../../shared/link/transport-browser.ts';
 
 /**
  * Identifies this page to the server so settings sync (`config-sync.ts`) does
  * not echo this client's own writes back to it. One per page load, so two tabs
  * count as two clients.
  */
-export const clientId = (globalThis.crypto?.randomUUID?.() ?? `c${Math.random().toString(36).slice(2)}${Date.now()}`)
+export const clientId = randomId()
     .replaceAll(/[^A-Za-z0-9_-]/g, '')
     .slice(0, 64);
 
-export async function rpcCall(
-    target: 'db' | 'config' | 'webapi' | 'usercache' | 'entitycache',
-    method: string,
-    args: any[] = []
-): Promise<any> {
-    const response = await fetch('/api/rpc', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json', 'X-Vrcx-Client': clientId },
-        body: JSON.stringify({ target, method, args }, rpcReplacer)
+let link: Link | null = null;
+
+/** The link calls go through: the page's, once it is installed. */
+export function setRpcLink(next: Link) {
+    link = next;
+}
+
+/** A link used only for its RPC, never started: nothing in it is called but the transport. */
+function rpcOnlyLink(): Link {
+    return createLink({
+        transport: createBrowserTransport(),
+        clientId,
+        actions: inertLinkActions()
     });
-    if (response.status === 401) {
-        throw new Error('Not authenticated with the VRCX server');
-    }
-    if (response.status === 413) {
-        throw new Error(`RPC request too large: ${target}.${method}`);
-    }
-    const body = await response.json();
-    if (!body.ok) {
-        throw new Error(body.error ?? 'RPC call failed');
-    }
-    return decodeRpcValue(body.result);
+}
+
+/** @param extra Fields sent beside the arguments: `base` for a whole-value config write */
+export function rpcCall(target: RpcTarget, method: string, args: any[] = [], extra?: { base?: number }): Promise<any> {
+    link ??= rpcOnlyLink();
+    return link.rpc(target, method, args, extra);
 }

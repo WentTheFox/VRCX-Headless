@@ -18,10 +18,14 @@
  * independent of any client, so there's nothing for a browser tab to do
  * here.
  */
+import { isPipelineTokenRequest, LOCAL_AUTH_REPLY } from './pipeline-token.ts';
 import { rpcCall } from './rpc-client.ts';
 
 export const webApiTarget = {
     async Execute(options) {
+        if (isPipelineTokenRequest(options)) {
+            return { ...LOCAL_AUTH_REPLY };
+        }
         // §3.5's contract for the real WebApi.Execute (server/src/shims/webapi.ts)
         // is load-bearing here too: it must never throw, always resolving to
         // {Item1, Item2} even on failure, with Item2 a *string* — src/services/webapi.js:39

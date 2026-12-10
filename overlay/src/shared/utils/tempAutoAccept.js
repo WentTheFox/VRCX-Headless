@@ -2,19 +2,20 @@
  * Fork-only. The temporary "auto-accept invite requests from these friends"
  * list.
  *
- * It is never written to `configRepository`, so it is not a saved setting and
- * is not shared between devices or with the server. It survives an app
- * restart (a manual relaunch, a self-update) but not a system restart, and
- * has to be turned on again by hand after that: a normal persisted switch
- * would keep inviting people long after you forgot about it.
+ * It is not a saved setting: a normal persisted switch would keep inviting
+ * people long after you forgot about it.
  *
- * - Desktop client: kept by the main process in a file tied to the system's boot time
- *   (`src-electron/tempAutoAcceptStore.js`).
- * - Web client: kept in `sessionStorage`, so it survives a reload but not closing the tab; a page cannot tell when the
- *   system was last restarted.
+ * - Desktop client in local mode: kept by the main process in a file tied to the system's boot time
+ *   (`src-electron/tempAutoAcceptStore.js`), so it survives an app restart or update but not a system restart.
+ * - Without the Electron bridge: kept in `sessionStorage`, until the tab is closed.
  *
- * The headless server runs this same file but never has the list turned on,
- * so only the app you enabled it in answers the requests.
+ * This file is the list wherever the app answers invite requests itself: the
+ * desktop client in local mode, and the VRCX server, whose copy is the one
+ * that answers once clients are attached to it
+ * (`server/src/features/temp-auto-accept.ts` drives its refs, keeps it across
+ * restarts and switches it off after a set number of hours). The browser
+ * client and the desktop's headless mode replace this module with one that
+ * reads and changes the server's list (`client-web/shims/temp-auto-accept.ts`).
  */
 import { ref, watch } from 'vue';
 

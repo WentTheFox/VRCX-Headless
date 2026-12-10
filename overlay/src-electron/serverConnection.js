@@ -1,15 +1,18 @@
 'use strict';
 /**
- * Fork: the desktop client's connection to the headless server (phase 5):
- * the server list, TOTP pairing, the agent channel, the relayed pipeline
- * stream, the health check and the `vrcx-rpc` relay, with their IPC
- * handlers. Moved out of `main.js` unchanged (AGENTS.md §2, invariant 7);
+ * Fork: the desktop client's connection to the headless server: the server
+ * list, TOTP pairing, the relayed sync channel, the health check and the
+ * `vrcx-rpc` relay, with their IPC handlers. Moved out of `main.js` unchanged (AGENTS.md §2, invariant 7);
  * `main.js` requires it where the code used to be, and passes in the few
  * things it owns through `install()`.
  */
-const { ipcMain, shell } = require('electron');
+const { app, ipcMain, shell } = require('electron');
 const { WebSocket: WsClient } = require('ws');
 const { refreshWithRetry, isTransientStatus } = require('./sessionRetry');
+const fsPromises = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { createOutboxFiles, serverKey, vrcxDataPath } = require('./deviceOutbox');
 
 /**
  * What `main.js` owns and this module uses, set by `install()` before any
@@ -21,18 +24,17 @@ const { refreshWithRetry, isTransientStatus } = require('./sessionRetry');
  *     loadRealApp: () => void;
  *     loadServerSetup: () => void;
  *     restartApp: () => void;
- *     callDotNetMethodChecked: (className: unknown, methodName: unknown, args: unknown[]) => unknown;
  * }}
  */
 let host;
 
-// #region | Phase 5: headless server connection (agent channel + RPC relay)
+// #region | Fork: headless server connection (sync channel + RPC relay)
 //
 // "Always external" (decided with the user): this process never spawns or
 // embeds a server itself, it always connects to a `serve` instance running
 // elsewhere. The renderer never talks to that server directly — a fetch
 // from the renderer to a remote origin hits real browser CORS, which the
-// server has deliberately never had to answer (phase 4's own design note).
+// server has deliberately never had to answer.
 // Routing everything through the main process instead sidesteps that
 // entirely, using the exact same "renderer asks main, main does the real
 // work" shape `callDotNetMethod` above already uses for native calls.
@@ -53,27 +55,41 @@ let serverToken = null;
  * @type {{ url: string; token: string; label: string; isDefault: boolean }[]}
  */
 let servers = [];
-/** @type {import('ws').WebSocket | null} */
-let agentSocket = null;
-/** @type {NodeJS.Timeout | null} */
-let agentReconnectTimer = null;
 /**
- * The relayed pipeline connection (`client-desktop/shims/pipeline-relay.ts`)
- * — unlike `agentSocket`, this isn't kept alive by main.js itself; the
- * renderer's own `websocket.js` retry loop (unmodified) drives reconnects by
- * constructing a fresh relay `WebSocket` object, which calls
- * `vrcx-stream-connect` again. Only one at a time, same as the real pipeline
- * connection it replaces.
+ * The sync channel's socket (`/api/sync`), held here because only this
+ * process has the server token; the renderer's link (`shared/link`)
+ * decides when to open and close it. One at a time.
  *
  * @type {import('ws').WebSocket | null}
  */
-let streamSocket = null;
+let syncSocket = null;
+/** Characters forwarded to the renderer that it has not acknowledged yet. */
+let syncUnacked = 0;
+/** Raised by every open and close, so an open still waiting on the version gate knows it was superseded. */
+let syncGeneration = 0;
+/** Above this many unacknowledged characters the socket stops reading; the server then holds the rest. */
+const SYNC_PAUSE_AT = 8 * 1024 * 1024;
+/** Below this the socket reads again. */
+const SYNC_RESUME_BELOW = 4 * 1024 * 1024;
 /**
- * Names this app instance to the server (`X-Vrcx-Client` on RPC calls,
- * `?client=` on the stream socket) so settings sync does not echo this
- * instance's own config writes back to it. See `server/src/config-sync.ts`.
+ * The server's version as `/api/update-info` last reported it, for the
+ * version gate. `version` is null when the last ask got no version (no
+ * answer, or not a 200).
+ *
+ * @type {{ url: string; version: string | null; at: number } | null}
  */
-const rpcClientId = require('crypto').randomUUID();
+let knownServerVersion = null;
+/** How long a reported server version is trusted before the gate asks again. */
+const SERVER_VERSION_TTL_MS = 5 * 60 * 1000;
+/** How long a failed ask stands, so RPCs to a server without the route do not each ask again. */
+const SERVER_VERSION_FAILURE_TTL_MS = 30 * 1000;
+/**
+ * The `/api/update-info` request in flight, shared by the sync socket's
+ * gate, the RPC gate and the renderer's update check.
+ *
+ * @type {{ url: string; promise: Promise<{ status: number; body: any }> } | null}
+ */
+let updateInfoInFlight = null;
 /**
  * Updated opportunistically by every `vrcx-rpc` call and a periodic
  * health-check timer; pushed to the renderer on change (not every tick) so
@@ -173,15 +189,6 @@ async function fetchJson(url, options) {
 }
 
 /**
- * Opens the agent WebSocket to the currently configured server, answering
- * every forwarded `(className, methodName, args)` call with the *same*
- * `interopApi.callMethod` the renderer's own direct native calls already
- * use (`callDotNetMethod` above) — the agent channel is the server reaching
- * into this same capability, not a separate implementation of it.
- * Reconnects after 5s on close, mirroring `src/services/websocket.js`'s own
- * pipeline-reconnect interval, for as long as a server URL/token is set.
- */
-/**
  * Pushes `vrcx-server-status-changed` to the renderer only when
  * `serverReachable` actually flips, not on every check — the "Headless"
  * status-bar indicator (`src/components/HeadlessServerStatus.vue`) listens
@@ -248,127 +255,229 @@ function stopServerHealthCheck() {
     }
 }
 
-function connectAgentSocket() {
-    if (agentReconnectTimer) {
-        clearTimeout(agentReconnectTimer);
-        agentReconnectTimer = null;
-    }
-    if (agentSocket) {
-        agentSocket.removeAllListeners();
+/**
+ * Closes the sync socket, if one is open, without telling the renderer:
+ * the renderer asked for it, or the server it belonged to is gone.
+ */
+function closeSyncSocket() {
+    syncGeneration += 1;
+    if (syncSocket) {
+        syncSocket.removeAllListeners();
+        syncSocket.on('error', () => {});
         try {
-            agentSocket.close();
+            syncSocket.close();
         } catch {
             // already closed/closing
         }
-        agentSocket = null;
+        syncSocket = null;
     }
-    if (!serverUrl || !serverToken) {
-        return;
-    }
-    const wsUrl = `${serverUrl.replace(/^http/, 'ws')}/api/agent`;
-    const ws = new WsClient(wsUrl, {
-        headers: { Authorization: `Bearer ${serverToken}` }
-    });
-    ws.on('open', () => console.log('Connected to server agent channel'));
-    ws.on('message', async (data) => {
-        /** @type {{ requestId?: unknown; className?: unknown; methodName?: unknown; args?: unknown }} */
-        let message;
-        try {
-            message = JSON.parse(data.toString());
-        } catch {
-            return;
-        }
-        const { requestId, className, methodName, args } = message;
-        if (typeof requestId !== 'string') {
-            return;
-        }
-        try {
-            const result = await host.callDotNetMethodChecked(className, methodName, Array.isArray(args) ? args : []);
-            ws.send(JSON.stringify({ requestId, ok: true, result }));
-        } catch (err) {
-            ws.send(
-                JSON.stringify({
-                    requestId,
-                    ok: false,
-                    error: err?.message ?? String(err)
-                })
-            );
-        }
-    });
-    ws.on('close', () => {
-        if (agentSocket === ws) {
-            agentSocket = null;
-        }
-        if (serverUrl && serverToken) {
-            agentReconnectTimer = setTimeout(connectAgentSocket, 5000);
-        }
-    });
-    ws.on('error', (err) => {
-        console.error('Agent channel error:', err.message);
-    });
-    agentSocket = ws;
+    syncUnacked = 0;
 }
 
 /**
- * Closes the relayed pipeline socket, if one is open, without touching the
- * renderer's own reconnect loop: it notices the close and asks main to
- * connect again if it still needs the stream.
+ * @param {unknown} version
+ * @returns {[number, number] | null} MAJOR and MINOR of a `20261114.10.0`-shaped version
  */
-function closeStreamSocket() {
-    if (streamSocket) {
-        streamSocket.removeAllListeners();
-        try {
-            streamSocket.close();
-        } catch {
-            // already closed/closing
-        }
-        streamSocket = null;
-    }
+function majorMinor(version) {
+    const match = /^(\d+)\.(\d+)(?:\.|$)/.exec(String(version ?? ''));
+    return match ? [Number(match[1]), Number(match[2])] : null;
 }
 
 /**
- * `client-desktop/shims/pipeline-relay.ts`'s counterpart: opens the real
- * `/api/stream` connection here (where the server token actually lives) and
- * forwards every frame to the renderer's relayed `WebSocket` object
- * verbatim, so `src/services/websocket.js`'s unmodified `handlePipeline`
- * still does all the real work. Found live (2026-08-17): without this, the
- * desktop renderer connected straight to VRChat's real pipeline instead —
- * a second connection racing the server's own already-open one for the same
- * account's `/auth` token, intermittently invalidating each other and
- * producing a real "authToken doesn't correspond with an active session"
- * pipeline error.
+ * Records the server's version, as the fork updater learns it from
+ * `/api/update-info` before any window opens.
+ *
+ * @param {string} url
+ * @param {string} version
  */
-ipcMain.on('vrcx-stream-connect', () => {
-    closeStreamSocket();
-    if (!serverUrl || !serverToken) {
-        return;
+function setServerVersion(url, version) {
+    knownServerVersion = { url, version, at: Date.now() };
+}
+
+/**
+ * `GET /api/update-info` on a server (unauthenticated, the updater's 5 s
+ * timeout), joining a request already in flight to the same server, and
+ * recording the version it reports, or that it reported none.
+ *
+ * @param {string} url
+ * @returns {Promise<{ status: number; body: any }>} Rejects when no answer came
+ */
+function fetchServerUpdateInfo(url) {
+    if (updateInfoInFlight?.url === url) {
+        return updateInfoInFlight.promise;
     }
-    const wsUrl = `${serverUrl.replace(/^http/, 'ws')}/api/stream?client=${rpcClientId}`;
-    const ws = new WsClient(wsUrl, {
-        headers: { Authorization: `Bearer ${serverToken}` }
-    });
-    const send = (payload) => {
-        const mainWindow = host.getMainWindow();
-        if (streamSocket === ws && mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send('vrcx-stream-event', payload);
+    const promise = fetchJson(`${url}/api/update-info`, { signal: AbortSignal.timeout(5000) }).then(
+        (reply) => {
+            const version = reply.status === 200 ? reply.body?.serverVersion : null;
+            knownServerVersion = { url, version: typeof version === 'string' ? version : null, at: Date.now() };
+            return reply;
+        },
+        (err) => {
+            knownServerVersion = { url, version: null, at: Date.now() };
+            throw err;
+        }
+    );
+    const entry = { url, promise };
+    updateInfoInFlight = entry;
+    const clear = () => {
+        if (updateInfoInFlight === entry) {
+            updateInfoInFlight = null;
         }
     };
-    ws.on('open', () => send({ type: 'open' }));
-    ws.on('message', (data) => send({ type: 'message', data: data.toString() }));
+    promise.then(clear, clear);
+    return promise;
+}
+
+/**
+ * The active server's version: the recorded one while fresh, else asked
+ * for again. Null when it cannot be had.
+ *
+ * With `fetchIfStale: false`, a recorded version is used however old (the
+ * RPC gate, which must not wait on every call), but with none recorded it
+ * still waits for the ask: an app newer than its server must send no RPC
+ * before it knows. A failed ask is recorded too, for a shorter time.
+ *
+ * @param {{ fetchIfStale?: boolean }} [options]
+ * @returns {Promise<string | null>}
+ */
+async function activeServerVersion({ fetchIfStale = true } = {}) {
+    const url = serverUrl;
+    if (!url) {
+        return null;
+    }
+    const known = knownServerVersion?.url === url ? knownServerVersion : null;
+    if (known) {
+        const ttl = known.version === null ? SERVER_VERSION_FAILURE_TTL_MS : SERVER_VERSION_TTL_MS;
+        if (Date.now() - known.at < ttl || (!fetchIfStale && known.version !== null)) {
+            return known.version;
+        }
+    }
+    try {
+        const { status, body } = await fetchServerUpdateInfo(url);
+        if (status === 200 && typeof body?.serverVersion === 'string') {
+            return body.serverVersion;
+        }
+    } catch {
+        // Unreachable: the gate lets the connection try, and the server's own 4002 answers it.
+    }
+    return null;
+}
+
+/**
+ * Whether this app is a newer MINOR than the server: then it speaks a
+ * protocol the server does not, and must not write to it. An older app is
+ * left to the server's 4002 and the fork updater.
+ *
+ * @param {string | null} serverVersion
+ * @returns {boolean}
+ */
+function isNewerThanServer(serverVersion) {
+    const ours = majorMinor(app.getVersion());
+    const theirs = majorMinor(serverVersion);
+    if (!ours || !theirs) {
+        return false;
+    }
+    return ours[0] > theirs[0] || (ours[0] === theirs[0] && ours[1] > theirs[1]);
+}
+
+/**
+ * @param {Record<string, unknown>} payload
+ */
+function sendSyncEvent(payload) {
+    const mainWindow = host.getMainWindow();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('vrcx-sync-event', payload);
+    }
+}
+
+/**
+ * Opens `/api/sync` for the renderer's link (`shared/link/transport-electron.ts`)
+ * and relays it as strings: each text frame as a `message`, and `open` and
+ * `close` (with the code and reason) naming the query they belong to, so
+ * the renderer can tell an earlier socket's events from its own. Loads no
+ * shared fork code. The renderer cannot open it itself: the upgrade needs
+ * the bearer token this process holds.
+ *
+ * The renderer acknowledges what it has dispatched (`vrcx-sync-ack`).
+ * Past 8 MiB unacknowledged the socket stops reading, so a stalled
+ * renderer is the server's to handle (it closes a slow consumer) instead
+ * of growing this process's memory.
+ *
+ * @param {unknown} query The link's query string (protocol, client, epoch, after)
+ */
+async function openSyncSocket(query) {
+    closeSyncSocket();
+    const generation = syncGeneration;
+    if (!serverUrl || !serverToken || typeof query !== 'string') {
+        return;
+    }
+    const url = serverUrl;
+    const token = serverToken;
+    const serverVersion = await activeServerVersion();
+    if (generation !== syncGeneration || serverUrl !== url || serverToken !== token) {
+        return;
+    }
+    if (isNewerThanServer(serverVersion)) {
+        sendSyncEvent({ type: 'versionMismatch', query, client: 'newer', serverVersion });
+        return;
+    }
+    const ws = new WsClient(`${url.replace(/^http/, 'ws')}/api/sync?${query}`, {
+        headers: { Authorization: `Bearer ${token}` }
+    });
+    const send = (payload) => {
+        if (syncSocket === ws) {
+            sendSyncEvent(payload);
+        }
+    };
+    ws.on('open', () => send({ type: 'open', query }));
+    ws.on('message', (data, isBinary) => {
+        if (isBinary || syncSocket !== ws) {
+            return;
+        }
+        const text = data.toString();
+        syncUnacked += text.length;
+        send({ type: 'message', data: text });
+        if (syncUnacked > SYNC_PAUSE_AT && !ws.isPaused) {
+            ws.pause();
+        }
+    });
     ws.on('close', (code, reason) => {
-        send({ type: 'close', code, reason: reason?.toString() });
-        if (streamSocket === ws) {
-            streamSocket = null;
+        send({ type: 'close', query, code, reason: reason?.toString() ?? '' });
+        if (syncSocket === ws) {
+            syncSocket = null;
+            syncUnacked = 0;
         }
     });
     ws.on('error', (err) => {
-        console.error('Stream channel error:', err.message);
+        console.error('Sync channel error:', err.message);
     });
-    streamSocket = ws;
+    syncSocket = ws;
+    syncUnacked = 0;
+}
+
+/**
+ * @param {unknown} bytes Characters the renderer has dispatched
+ */
+function ackSync(bytes) {
+    if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes <= 0) {
+        return;
+    }
+    syncUnacked = Math.max(0, syncUnacked - bytes);
+    if (syncSocket && syncSocket.isPaused && syncUnacked < SYNC_RESUME_BELOW) {
+        syncSocket.resume();
+    }
+}
+
+ipcMain.on('vrcx-sync-connect', (_event, query) => {
+    void openSyncSocket(query);
 });
 
-ipcMain.on('vrcx-stream-close', () => {
-    closeStreamSocket();
+ipcMain.on('vrcx-sync-close', () => {
+    closeSyncSocket();
+});
+
+ipcMain.on('vrcx-sync-ack', (_event, bytes) => {
+    ackSync(bytes);
 });
 
 /**
@@ -637,8 +746,8 @@ function setDefaultServer(url) {
 
 /**
  * Shared by `connectToServer` and `confirmTotpSetup` — both end with "we
- * have a fresh session token for this server, remember it and open the
- * agent channel." Also the write path for `servers` (§ above) — every
+ * have a fresh session token for this server, remember it and start the
+ * health check." Also the write path for `servers` (§ above) — every
  * successful login/refresh keeps that list's copy of this server's token
  * in sync, not just the active `serverUrl`/`serverToken` cache.
  *
@@ -649,13 +758,12 @@ function completeSession(normalizedUrl, token) {
     serverUrl = normalizedUrl;
     serverToken = token;
     upsertServer(normalizedUrl, token);
-    connectAgentSocket();
     startServerHealthCheck();
 }
 
 /**
  * Drops the active connection without touching `servers`: this device no
- * longer holds a session for it, so the agent and stream sockets close and
+ * longer holds a session for it, so the sync socket closes and
  * the health check stops. The entry itself (URL, label, default flag) is
  * left for `logoutServer` to persist.
  */
@@ -664,8 +772,7 @@ function disconnectActiveServer() {
     serverToken = null;
     serverReachable = true;
     stopServerHealthCheck();
-    connectAgentSocket();
-    closeStreamSocket();
+    closeSyncSocket();
 }
 
 /**
@@ -981,33 +1088,252 @@ ipcMain.handle('vrcx-get-server-status', () => {
 
 // #endregion
 
-ipcMain.handle('vrcx-rpc', async (_event, target, method, args) => {
+const RPC_TIMEOUT_MIN_MS = 1_000;
+const RPC_TIMEOUT_MAX_MS = 120_000;
+const RPC_TIMEOUT_DEFAULT_MS = 60_000;
+/** The headers the renderer may set on an RPC. */
+const RPC_FORWARDED_HEADERS = ['X-Vrcx-Client', 'X-Vrcx-Request'];
+
+/**
+ * The renderer's RPC timeout, within 1 s to 2 minutes, or null for none:
+ * database maintenance, which may run for minutes, asks for none.
+ *
+ * @param {unknown} value
+ * @returns {number | null}
+ */
+function rpcTimeoutMs(value) {
+    if (value === null) {
+        return null;
+    }
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+        return RPC_TIMEOUT_DEFAULT_MS;
+    }
+    return Math.min(RPC_TIMEOUT_MAX_MS, Math.max(RPC_TIMEOUT_MIN_MS, value));
+}
+
+/**
+ * The headers to forward, or null when one is malformed: not a string, or
+ * holding a line break that would split it.
+ *
+ * @param {unknown} headers
+ * @returns {Record<string, string> | null}
+ */
+function forwardedRpcHeaders(headers) {
+    if (headers !== undefined && headers !== null && typeof headers !== 'object') {
+        return null;
+    }
+    const forwarded = {};
+    for (const name of RPC_FORWARDED_HEADERS) {
+        const value = headers?.[name];
+        if (value === undefined) {
+            continue;
+        }
+        if (typeof value !== 'string' || /[\r\n]/.test(value)) {
+            return null;
+        }
+        forwarded[name] = value;
+    }
+    return forwarded;
+}
+
+/** Network failures that mean the request never reached the server, so it was not run. */
+const REFUSED_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN']);
+
+/**
+ * @param {unknown} err A `fetch` failure
+ * @returns {'refused' | 'unknown'}
+ */
+function classifyRpcFailure(err) {
+    const cause = err instanceof Error ? err.cause : null;
+    const causes = Array.isArray(cause?.errors) ? cause.errors : [cause];
+    return causes.some((c) => REFUSED_CODES.has(c?.code)) ? 'refused' : 'unknown';
+}
+
+/**
+ * The renderer link's RPC (`shared/link/transport-electron.ts`): posts the
+ * body it encoded to `/api/rpc` with the bearer token and the headers it
+ * names, and answers `{ httpStatus, body }` (the reply's text), or
+ * `{ transportError: 'refused' | 'unknown', error }` when no reply came:
+ * `refused` only when the request cannot have reached the server. An app
+ * newer than its server is answered `versionMismatch` without a request;
+ * with the server's version not yet known, the call waits for the ask the
+ * sync socket's gate makes. Malformed input is answered `refused` and
+ * leaves the reachable state as it was.
+ */
+ipcMain.handle('vrcx-rpc', async (_event, body, headers, options) => {
     if (!serverUrl || !serverToken) {
-        return { ok: false, error: 'Not connected to a server' };
+        return { transportError: 'refused', error: 'Not connected to a server' };
+    }
+    if (typeof body !== 'string') {
+        return { transportError: 'refused', error: 'RPC body must be a string' };
+    }
+    const forwarded = forwardedRpcHeaders(headers);
+    if (!forwarded) {
+        return { transportError: 'refused', error: 'RPC headers must be strings without line breaks' };
+    }
+    const timeoutMs = rpcTimeoutMs(options?.timeoutMs);
+    if (isNewerThanServer(await activeServerVersion({ fetchIfStale: false }))) {
+        return { ok: false, error: 'versionMismatch' };
     }
     try {
-        const { status: httpStatus, body } = await fetchJson(`${serverUrl}/api/rpc`, {
+        const response = await fetch(`${serverUrl}/api/rpc`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
                 Authorization: `Bearer ${serverToken}`,
-                'X-Vrcx-Client': rpcClientId
+                ...forwarded
             },
-            body: JSON.stringify({ target, method, args })
+            body,
+            ...(timeoutMs === null ? {} : { signal: AbortSignal.timeout(timeoutMs) })
         });
-        // A real HTTP response — even a 401 — means the server itself was
-        // reachable; only the network-level catch below means it wasn't.
+        // A real HTTP response, even a 401, means the server was reachable.
         setServerReachable(true);
-        if (httpStatus === 401) {
-            return {
-                ok: false,
-                error: 'Not authenticated with the VRCX server'
-            };
+        return { httpStatus: response.status, body: await response.text() };
+    } catch (err) {
+        const kind = classifyRpcFailure(err);
+        setServerReachable(false);
+        return { transportError: kind, error: describeFetchError(err) };
+    }
+});
+
+// #region | Device channel: the desktop's game-log events and game state, and the outbox behind them
+
+/** A batch of 500 events may wait on the server's storage retries, so allow it time. */
+const DEVICE_TIMEOUT_MS = 60_000;
+
+/** @type {ReturnType<typeof createOutboxFiles> | null} */
+let outboxFiles = null;
+
+/** The outbox files live under VRCX's data folder, never the Electron profile, which Linux keeps in a cache folder. */
+function getOutboxFiles() {
+    outboxFiles ??= createOutboxFiles({ root: path.join(vrcxDataPath(), 'device-outbox'), fs: fsPromises });
+    return outboxFiles;
+}
+
+/**
+ * The active server's outbox key; the renderer may write only there, so a
+ * page left over from before a server switch cannot touch the new one's.
+ *
+ * @param {unknown} key
+ * @returns {string}
+ */
+function activeOutboxKey(key) {
+    if (!serverUrl || key !== serverKey(serverUrl)) {
+        throw new Error("Not the active server's outbox");
+    }
+    return key;
+}
+
+ipcMain.handle('vrcx-outbox-read', async () => {
+    if (!serverUrl) {
+        throw new Error('Not connected to a server');
+    }
+    const key = serverKey(serverUrl);
+    return { key, ...(await getOutboxFiles().read(key)) };
+});
+ipcMain.handle('vrcx-outbox-append', (_event, key, record, durable) =>
+    getOutboxFiles().append(activeOutboxKey(key), record, durable === true)
+);
+ipcMain.handle('vrcx-outbox-trim', (_event, key, seqs) => getOutboxFiles().trim(activeOutboxKey(key), seqs));
+
+/** @returns {'windows' | 'linux' | 'macos'} */
+function devicePlatform() {
+    if (process.platform === 'win32') {
+        return 'windows';
+    }
+    return process.platform === 'darwin' ? 'macos' : 'linux';
+}
+
+/**
+ * Posts to one of the server's `/api/device/*` routes with the bearer
+ * token, which those routes require: they refuse a cookie session, and this
+ * process never sends one. Answers `{ httpStatus, body, retryAfter }`, or
+ * `{ transportError, error }` when no reply came.
+ *
+ * @param {string} route
+ * @param {unknown} body
+ */
+async function postDevice(route, body) {
+    if (!serverUrl || !serverToken) {
+        return { transportError: 'refused', error: 'Not connected to a server' };
+    }
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+        return { transportError: 'refused', error: 'A device request body must be an object' };
+    }
+    try {
+        const response = await fetch(`${serverUrl}/api/device/${route}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${serverToken}` },
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(DEVICE_TIMEOUT_MS)
+        });
+        setServerReachable(true);
+        let reply = null;
+        try {
+            reply = await response.json();
+        } catch {
+            // Not JSON: the status says enough.
         }
-        return body ?? { ok: false, error: `Unexpected response (${httpStatus})` };
+        const retryAfter = Number(response.headers.get('retry-after'));
+        return {
+            httpStatus: response.status,
+            body: reply,
+            retryAfter: Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : null
+        };
     } catch (err) {
         setServerReachable(false);
-        return { ok: false, error: err?.message ?? String(err) };
+        return { transportError: classifyRpcFailure(err), error: describeFetchError(err) };
+    }
+}
+
+// The main process names the device: the renderer cannot read the host name.
+ipcMain.handle('vrcx-device-hello', (_event, body) =>
+    postDevice(
+        'hello',
+        typeof body === 'object' && body !== null
+            ? { ...body, name: os.hostname().slice(0, 64), platform: devicePlatform() }
+            : body
+    )
+);
+ipcMain.handle('vrcx-device-events', (_event, body) => postDevice('events', body));
+ipcMain.handle('vrcx-device-release-seat', (_event, body) => postDevice('release-seat', body));
+ipcMain.handle('vrcx-device-forget', (_event, body) => postDevice('forget', body));
+
+/** The server's `/api/health`, for the seat line in the status bar; null when it cannot be read. */
+ipcMain.handle('vrcx-server-health', async () => {
+    if (!serverUrl || !serverToken) {
+        return null;
+    }
+    try {
+        const { status, body } = await fetchJson(`${serverUrl}/api/health`, {
+            headers: { Authorization: `Bearer ${serverToken}` }
+        });
+        return status === 200 && body?.ok ? body.result : null;
+    } catch {
+        return null;
+    }
+});
+
+// #endregion
+
+/**
+ * The server's `GET /api/update-info`, unauthenticated and without an RPC,
+ * for the renderer's update check while its link refuses RPCs: an app older
+ * than its server must still find the release that matches it.
+ */
+ipcMain.handle('vrcx-server-update-info', async () => {
+    const url = serverUrl;
+    if (!url) {
+        return { ok: false, error: 'Not connected to a server' };
+    }
+    try {
+        const { status, body } = await fetchServerUpdateInfo(url);
+        if (status !== 200 || typeof body?.serverVersion !== 'string') {
+            return { ok: false, error: `The server answered ${status}` };
+        }
+        return { ok: true, result: body };
+    } catch (err) {
+        return { ok: false, error: describeFetchError(err) };
     }
 });
 
@@ -1070,7 +1396,8 @@ function install(hostDeps) {
         upsertServer,
         loadServers,
         getDefaultServer,
-        connectDefaultServer
+        connectDefaultServer,
+        setServerVersion
     };
 }
 

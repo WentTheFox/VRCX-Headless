@@ -3,8 +3,7 @@
 // DownloadUpdate downloads whatever URL it is given, checks it against a hash
 // it is also given, and installs it with no further confirmation. Both values
 // come from the headless server (the pre-window updater's GET
-// /api/update-info, the Settings page's `update` RPC), or arrive over the
-// agent channel, which forwards any native call. Over a plain-HTTP server
+// /api/update-info, the Settings page's `update` RPC). Over a plain-HTTP server
 // connection anyone who can answer for the server's address can supply both,
 // so the hash proves nothing about where the file came from.
 //

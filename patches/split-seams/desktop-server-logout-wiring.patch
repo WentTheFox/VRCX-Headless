@@ -17,7 +17,7 @@ Patch-Name: desktop-server-logout-wiring
  1 file changed, 1 insertion(+)
 
 diff --git a/src-electron/main.js b/src-electron/main.js
-index 61832ac49405edc4592b08c15a4c4e8bca8114a7..e865cc57d1f9940bdcf022385eaf20439aae27c7 100644
+index eb81d9305ba24559ae6ecfa5e87e859f44052e92..c0c042d8e4c7a11d1db746e981468e0e19f5dfde 100644
 --- a/src-electron/main.js
 +++ b/src-electron/main.js
 @@ -272,6 +272,7 @@ const serverConnection = require('./serverConnection').install({
@@ -25,6 +25,6 @@ index 61832ac49405edc4592b08c15a4c4e8bca8114a7..e865cc57d1f9940bdcf022385eaf2043
      getVRCXStorage: () => VRCXStorage,
      loadRealApp,
 +    loadServerSetup,
-     restartApp,
-     callDotNetMethodChecked
+     restartApp
  });
+ // Fork: opt-in headless mode (desktopMode.js) and the one-time move of the local database to a server.
