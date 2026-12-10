@@ -429,8 +429,16 @@ function caseOf(seed: number) {
     // The interruption lands on any event after the clean restart.
     const after = prefix.filter((event) => event.n > restartAt);
     const killPoint = KILL_POINTS[random.below(KILL_POINTS.length)];
-    // A failed write lands on a video line where it can: its retry reads upstream's memory of the video playing.
-    const videos = after.filter((event) => event.kind === 'log' && event.item[2] === 'video-play');
+    // A failed write lands on a video line where it can: its retry reads upstream's memory of the video playing. Not on
+    // a repeat of the video the interrupted process last saw, which upstream does not store, so writes nothing to fail.
+    /** A video line's URL, or null for any other event */
+    const videoUrl = (event: DeviceEventType) =>
+        event.kind === 'log' && event.item[2] === 'video-play' ? event.item[3] : null;
+    const videos = after.filter((event, i) => {
+        const url = videoUrl(event);
+        const previous = after.findLast((other, j) => j < i && videoUrl(other) !== null);
+        return url !== null && (previous === undefined || videoUrl(previous) !== url);
+    });
     // A game started or stopped is a few events among many: it is chosen on its own half of the time. A failed
     // write needs a write, which only a game stopped makes.
     const states = after.filter(
