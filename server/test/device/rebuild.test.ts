@@ -6,7 +6,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { contextFromRows, readSessionRows, rebuildContext } from '../../src/device/rebuild.ts';
+import { contextFromRows, readSessionRows, type PlayerResolver } from '../../src/device/rebuild.ts';
 import { installServerPlayerListGuard } from '../../src/device/server-player-list.ts';
 import { recordApiRow } from '../../src/device/store.ts';
 import { runAsRpcClient } from '../../src/rpc-caller.ts';
@@ -22,6 +22,11 @@ afterEach(async () => {
 const START = Date.UTC(2026, 11, 10, 8, 0, 0);
 const at = (ms: number) => new Date(START + ms).toJSON();
 const NEVER = { isFriend: () => false, userIdByName: () => '' };
+
+/** Reads the rows up to `cursor` and rebuilds the instance from them, as a session's rebuild does. */
+async function rebuildContext(cursor: string | null, resolver: PlayerResolver, file: string | null = null) {
+    return contextFromRows(await readSessionRows(db.handle.sql, cursor), resolver, file);
+}
 
 async function addLocation(createdAt: string, location: string) {
     await db.handle.sql.ExecuteNonQuery(
@@ -69,7 +74,7 @@ describe('rebuilding a session’s instance', () => {
         const apiId = await addLocation(at(2_000), 'wrld_api:1');
         await recordApiRow(db.handle.sql, { id: apiId, createdAt: at(2_000), kind: 'apiLocation' });
         await addJoinLeave(at(3_000), 'OnPlayerJoined', 'Player 2', 'usr_2', 'wrld_other:1');
-        const context = await rebuildContext(db.handle.sql, at(10_000), NEVER);
+        const context = await rebuildContext(at(10_000), NEVER);
         expect(context.location).toBe('wrld_a:1');
         expect(context.players.map((player: any) => player.userId)).toEqual(['usr_1']);
     });
@@ -80,17 +85,27 @@ describe('rebuilding a session’s instance', () => {
         await addJoinLeave(at(1_000), 'OnPlayerJoined', 'Player 1', 'usr_1');
         await addJoinLeave(at(5_000), 'OnPlayerJoined', 'Player 2', 'usr_2');
         await addLocation(at(9_000), 'wrld_b:1');
-        expect(await rebuildContext(db.handle.sql, null, NEVER)).toBeNull();
-        const context = await rebuildContext(db.handle.sql, at(1_000), NEVER);
+        expect(await rebuildContext(null, NEVER)).toBeNull();
+        const context = await rebuildContext(at(1_000), NEVER);
         expect(context.location).toBe('wrld_a:1');
         expect(context.players.map((player: any) => player.userId)).toEqual(['usr_1']);
+    });
+
+    // The cursor names a second; a row stamped within it, after the second's start, is a processed line's.
+    it('takes a row stamped within the cursor’s second, and none after it', async () => {
+        db = await workerDatabase();
+        await addLocation(at(1_500), 'wrld_a:1');
+        await addLocation(at(2_000), 'wrld_b:1');
+        expect((await readSessionRows(db.handle.sql, at(0))).location).toBeNull();
+        expect((await readSessionRows(db.handle.sql, at(1_000))).location?.createdAt).toBe(at(1_500));
+        expect((await readSessionRows(db.handle.sql, at(2_000))).location?.createdAt).toBe(at(2_000));
     });
 
     it('finds a player’s id by display name when the row has none', async () => {
         db = await workerDatabase();
         await addLocation(at(0), 'wrld_a:1');
         await addJoinLeave(at(1_000), 'OnPlayerJoined', 'Player 1', '');
-        const context = await rebuildContext(db.handle.sql, at(1_000), {
+        const context = await rebuildContext(at(1_000), {
             isFriend: () => false,
             userIdByName: (name) => (name === 'Player 1' ? 'usr_1' : '')
         });
@@ -101,7 +116,7 @@ describe('rebuilding a session’s instance', () => {
         db = await workerDatabase();
         await addLocation(at(0), 'wrld_a:1');
         await addJoinLeave(at(1_000), 'OnPlayerJoined', 'Player 1', 'usr_1');
-        const context = await rebuildContext(db.handle.sql, at(1_000), NEVER, 'output_log.txt');
+        const context = await rebuildContext(at(1_000), NEVER, 'output_log.txt');
         expect(context).toEqual({
             location: 'wrld_a:1',
             name: 'World',

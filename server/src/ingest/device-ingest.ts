@@ -63,9 +63,9 @@ import type { DeviceEventType } from '../../../shared/protocol/device.ts';
 import type { SQLiteContract } from '../db/database.ts';
 import { runInScope, Scope, settled } from '../db/scopes.ts';
 import type { DeviceEntry } from '../device/registry.ts';
-import { rebuildContext, type PlayerResolver } from '../device/rebuild.ts';
+import { contextFromRows, readSessionRows, type PlayerResolver, type SessionRows } from '../device/rebuild.ts';
 import type { DeviceRegistry } from '../device/registry.ts';
-import { decideSeed, newestDeviceLocationAt } from '../device/seed.ts';
+import { decideSeed } from '../device/seed.ts';
 import type { SessionClose, SessionOpen, Sessions } from '../device/session.ts';
 import type { EventSink } from '../device/sink.ts';
 import { addDeadLetter, type DeadLetterKind, type ReplayContext } from '../device/store.ts';
@@ -678,11 +678,21 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
     /**
      * Installs the instance rebuilt from the stored rows as `lastLocation`, and does what upstream's loader does.
      *
+     * @param rows The rows already read for the seed decision; read here when not given
      * @returns The visit the rebuilt instance is, or null
      */
-    const installRebuilt = async (device: DeviceEntry, loaded: UpstreamIngest, file: string | null) => {
+    const installRebuilt = async (
+        device: DeviceEntry,
+        loaded: UpstreamIngest,
+        file: string | null,
+        rows?: SessionRows
+    ) => {
         const { players } = loaded.game;
-        const rebuilt = await rebuildContext(options.sql(), device.cursorSecond, players, file);
+        const rebuilt = contextFromRows(
+            rows ?? (await readSessionRows(options.sql(), device.cursorSecond)),
+            players,
+            file
+        );
         if (rebuilt === null) {
             return null;
         }
@@ -704,9 +714,12 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
      */
     const openGame = async (device: DeviceEntry, open: SessionOpen) => {
         const context = device.replayContext;
-        const decision = await decideSeed({ context, initial: open.initial, at: open.at }, () =>
-            runAsServer(() => newestDeviceLocationAt(options.sql(), device.cursorSecond))
-        );
+        // Read once: rule 2 decides on the newest location, and the rebuild takes the same rows.
+        let rows: SessionRows | undefined;
+        const decision = await decideSeed({ context, initial: open.initial, at: open.at }, async () => {
+            rows = await runAsServer(() => readSessionRows(options.sql(), device.cursorSecond));
+            return rows.location?.createdAt ?? null;
+        });
         device.seed = decision;
         log.info('Device session seeded', { deviceId: device.id, ...decision });
         const file = context?.file ?? null;
@@ -744,7 +757,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
                 if (decision.rule === 'context') {
                     locationStore.setLastLocation(toLastLocation(context));
                 } else if (decision.rule === 'database') {
-                    visit = await installRebuilt(device, loaded, file);
+                    visit = await installRebuilt(device, loaded, file, rows);
                 }
             },
             { live: true }

@@ -20,8 +20,6 @@
  * upstream's `lastLocation`, or the instance is rebuilt from the stored rows,
  * or `lastLocation` stays empty and the context is cleared without writing.
  */
-import type { SQLiteContract } from '../db/database.ts';
-import { BEFORE_CURSOR_END } from './rebuild.ts';
 import type { ReplayContext } from './store.ts';
 
 export type SeedRule = 'context' | 'database' | 'nothing';
@@ -29,32 +27,12 @@ export type SeedRule = 'context' | 'database' | 'nothing';
 export type SeedDecision = { rule: SeedRule; reason: string };
 
 /**
- * The `created_at` of the newest `gamelog_location` row a device's log wrote:
- * highest id first, as upstream reads its newest rows, skipping the world
- * joins the API path stamped with the server's clock. Only rows of lines the
- * server has processed count, as for the rebuild (`rebuild.ts`).
- *
- * @param cursor The device's cursor second; null when none of its lines is processed
- */
-export async function newestDeviceLocationAt(sql: SQLiteContract, cursor: string | null): Promise<string | null> {
-    if (cursor === null) {
-        return null;
-    }
-    const rows = await sql.Execute(
-        'SELECT created_at FROM gamelog_location WHERE NOT EXISTS (SELECT 1 FROM device_api_location AS api ' +
-            'WHERE api.kind = @kind AND api.id = gamelog_location.id AND api.created_at = gamelog_location.created_at) ' +
-            `AND ${BEFORE_CURSOR_END} ORDER BY id DESC LIMIT 1`,
-        { '@kind': 'apiLocation', '@cursor': cursor }
-    );
-    return rows.length > 0 && typeof rows[0][0] === 'string' ? rows[0][0] : null;
-}
-
-/**
  * @param open.context The device's replay context as the open finds it
  * @param open.initial Whether the open came from an `initial` event or the keep-alive backstop, whose time is not the
  *   game's start
  * @param open.at When the game started, as the device reported it
- * @param newestLocationAt Reads the newest location row a device's log wrote; asked only when rule 2 can apply
+ * @param newestLocationAt Reads the newest location row a device's log wrote (`readSessionRows` in `rebuild.ts`); asked
+ *   only when rule 2 can apply
  */
 export async function decideSeed(
     open: { context: ReplayContext | null; initial: boolean; at: string },

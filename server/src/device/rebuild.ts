@@ -119,13 +119,3 @@ export function contextFromRows(
         visit: { location: rows.location.location, from: rows.location.createdAt }
     };
 }
-
-/** Reads and rebuilds in one: the context a session or a replay resumes from. */
-export async function rebuildContext(
-    sql: SQLiteContract,
-    cursor: string | null,
-    resolver: PlayerResolver,
-    file: string | null = null
-): Promise<ReplayContext | null> {
-    return contextFromRows(await readSessionRows(sql, cursor), resolver, file);
-}
