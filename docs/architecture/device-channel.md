@@ -224,7 +224,7 @@ Pruning runs at start and hourly (`pruneDeviceTables`): dead letters after 30 da
 
 ## Other consumers of the device state
 
-- **Current Instance.** The server's instance of `overlay/src/stores/currentInstance.js` is the only publisher of `VRCX_currentInstanceSnapshot`, with its clock set to the time of the device event being run (`server/src/ingest/event-clock.ts`), so leave times are when the game saw them, not when a late line arrived. Desktops only apply it (`client-web/shims/current-instance-sync.ts`).
+- **Current Instance.** The server's instance of `overlay/src/stores/currentInstance.js` is the only publisher of `VRCX_currentInstanceSnapshot`, with its clock set to the time of the device event being run (`server/src/ingest/event-clock.ts`), so leave times are when the game saw them, not when a late line arrived. Every client's store is a subscriber (`setPublisher(false)`, `client-web/shims/current-instance-sync.ts`): it builds no snapshot from its own state and shows the published one, even on a desktop whose game runs, since the server may be following another desktop that holds the game seat.
 - **Activity clock.** `server/src/shims/clock.ts` bounds a still-open activity session by the device registry: now while the seat holder is attached, its last contact otherwise; with no session open, the newest last contact of any desktop, and before any desktop is known, the time the server started.
 - **Health.** `/api/health` lists each device (stream, `lastN`, cursor, session state, seed, seat, game state, dead letters by kind, fault) and the seat with its waiting queue (`DeviceChannel.health`).
 
