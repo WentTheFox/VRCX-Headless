@@ -94,13 +94,17 @@ export async function processBatch(batch: DeviceBatchType, deps: BatchDeps): Pro
         await deps.registry.save(device);
         return { status: 200, body: { acked: device.lastN, wait: true } };
     }
+    let waiting = false;
     try {
         for (const event of batch.events) {
             if (event.n <= device.lastN) {
                 continue;
             }
             // oxlint-disable-next-line eslint/no-await-in-loop -- events are processed in number order, one at a time
-            await deps.sink.handle(device, event);
+            if ((await deps.sink.handle(device, event)) === 'wait') {
+                waiting = true;
+                break;
+            }
             device.lastN = event.n;
         }
     } finally {
@@ -108,5 +112,5 @@ export async function processBatch(batch: DeviceBatchType, deps: BatchDeps): Pro
         device.nextN = Math.max(device.nextN, device.lastN + 1);
         await deps.registry.save(device);
     }
-    return { status: 200, body: { acked: device.lastN } };
+    return { status: 200, body: waiting ? { acked: device.lastN, wait: true } : { acked: device.lastN } };
 }

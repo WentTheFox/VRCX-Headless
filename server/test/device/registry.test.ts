@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createDeviceChannel } from '../../src/device/channel.ts';
 import { MAX_DEVICES } from '../../src/device/registry.ts';
-import { getDevice, putDevice } from '../../src/device/store.ts';
+import { getDevice, putDevice, recordApiRow } from '../../src/device/store.ts';
 import { batch, hello, logEvent, scratchChannel } from './fixtures.ts';
 
 const NOW = Date.UTC(2026, 11, 10, 12, 0, 0);
@@ -70,6 +70,30 @@ describe('device registry', () => {
         await scratch.channel.hello(device);
         const reply = await scratch.channel.hello({ ...device, stream: 'stream-new' });
         expect(reply.body).toMatchObject({ cursor: new Date(NOW - DAY).toJSON(), lastN: 0 });
+    });
+
+    it('tells an unseen device to replay from the newest stored log row, at most 24 hours back', async () => {
+        const insert = (table: string, id: number, createdAt: string) =>
+            scratch.handle.sql.ExecuteNonQuery(`INSERT INTO ${table} (id, created_at) VALUES (@id, @createdAt)`, {
+                '@id': id,
+                '@createdAt': createdAt
+            });
+        const hoursAgo = (hours: number) => new Date(NOW - hours * 60 * 60 * 1000).toJSON();
+
+        // Only rows older than a day: the cursor is 24 hours back.
+        await insert('gamelog_location', 1, hoursAgo(30));
+        await insert('gamelog_event', 1, hoursAgo(26));
+        expect((await scratch.channel.hello(hello())).body).toMatchObject({ cursor: hoursAgo(24) });
+
+        // A row a log wrote within the day: the cursor is that row.
+        await insert('gamelog_join_leave', 1, hoursAgo(3));
+        await insert('gamelog_video_play', 1, hoursAgo(5));
+        expect((await scratch.channel.hello(hello())).body).toMatchObject({ cursor: hoursAgo(3) });
+
+        // A newer world join the server stamped from the API is not a log's row, and does not move it.
+        await insert('gamelog_location', 2, hoursAgo(1));
+        await recordApiRow(scratch.handle.sql, { id: 2, createdAt: hoursAgo(1), kind: 'apiLocation' });
+        expect((await scratch.channel.hello(hello())).body).toMatchObject({ cursor: hoursAgo(3) });
     });
 
     it('refuses a 17th device and still answers the ones it knows', async () => {
