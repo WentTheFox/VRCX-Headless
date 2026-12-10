@@ -4,7 +4,7 @@
  * stored as a dead letter; and if even the dead letter cannot be stored,
  * ingest stops and acknowledges nothing more.
  */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { IngestStopped } from '../../src/ingest/device-ingest.ts';
 import { stateEvent } from '../device/fixtures.ts';
@@ -13,6 +13,7 @@ import { ingestWorld, line } from './fixtures.ts';
 let world: Awaited<ReturnType<typeof ingestWorld>> | null = null;
 
 afterEach(async () => {
+    vi.restoreAllMocks();
     await world?.close();
     world = null;
 });
@@ -82,13 +83,16 @@ describe('ingest failures', () => {
     ])('goes on from the state a line that throws left, %s', async (_, session) => {
         world = await ingestWorld();
         const { database } = world.handle;
-        const addLocation = database.addGamelogLocationToDatabase;
-        database.addGamelogLocationToDatabase = function (entry: { location: string }, ...rest: unknown[]) {
-            if (entry.location === 'wrld_b:1') {
-                throw new Error('Upstream threw after ending the instance');
+        // The facade is upstream's one module object, shared by every test's database: the spy is restored after.
+        const addLocation = database.addGamelogLocationToDatabase.bind(database);
+        vi.spyOn(database, 'addGamelogLocationToDatabase').mockImplementation(
+            (entry: { location: string }, ...rest) => {
+                if (entry.location === 'wrld_b:1') {
+                    throw new Error('Upstream threw after ending the instance');
+                }
+                return addLocation(entry, ...rest);
             }
-            return addLocation.call(this, entry, ...rest);
-        };
+        );
         const opened = session ? [stateEvent(0, true, T)] : [];
         await world.send([
             ...opened,

@@ -79,6 +79,30 @@ describe('API world joins replaced by the log', () => {
         expect(gamelogChanged).toHaveBeenCalledTimes(1);
     });
 
+    // A world join that throws before its row is stored is a dead letter: the log has no row for the visit, so the
+    // visit it would have opened must not delete the API's. Passing proves the API's row survives the visit's end.
+    it('keeps the API join of a visit whose world join threw before it was stored', async () => {
+        await setUp();
+        const apiId = await apiJoin('wrld_a:1', at(5 * SECOND));
+        const { database } = world.handle;
+        const addLocation = database.addGamelogLocationToDatabase;
+        database.addGamelogLocationToDatabase = function (entry: { location: string }, ...rest: unknown[]) {
+            if (entry.location === 'wrld_a:1') {
+                throw new Error('Upstream threw before storing the world join');
+            }
+            return addLocation.call(this, entry, ...rest);
+        };
+        try {
+            await world.send([line(at(0), 'location', 'wrld_a:1', 'World A')]);
+        } finally {
+            // The facade is upstream's one module object, shared by every test's database.
+            database.addGamelogLocationToDatabase = addLocation;
+        }
+        await world.send([line(at(10 * MINUTE), 'location', 'wrld_b:2', 'World B')]);
+        expect(await locations()).toEqual([`${at(5 * SECOND)} wrld_a:1`, `${at(10 * MINUTE)} wrld_b:2`]);
+        expect(await apiRecords()).toEqual([apiId]);
+    });
+
     it('keeps a Quest visit to the same instance after the PC visit ended', async () => {
         const { gamelogChanged } = await setUp();
         await world.send([

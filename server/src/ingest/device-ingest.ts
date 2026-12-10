@@ -146,7 +146,15 @@ export type UpstreamIngest = {
 };
 
 /** How a piece of work runs: in an open session's shared state, or in the device's replay context. */
-type RunMode = { live: boolean; extra?: Partial<IngestContext> };
+type RunMode = {
+    live: boolean;
+    extra?: Partial<IngestContext>;
+    /** Whether work that throws keeps the state it left, as a game-log line on a desktop does; else it is put back */
+    keepThrown?: boolean;
+};
+
+/** What `runWithRetries` left: the context the work ended with, null when set aside, and whether it threw. */
+type RunResult = { context: ReplayContext | null; threw: boolean };
 
 type StateEvent = Extract<DeviceEventType, { kind: 'state' }>;
 
@@ -460,7 +468,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
                     : ran === null || threw !== null
                       ? { kind: 'threw', err: threw, context: ran?.context ?? null }
                       : { kind: 'stored', context: ran.context };
-            if (outcome.kind === 'storage' || ran === null) {
+            if (outcome.kind === 'storage' || ran === null || (outcome.kind === 'threw' && !mode.keepThrown)) {
                 restore?.();
             }
             if (outcome.kind === 'storage') {
@@ -478,7 +486,8 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
      * Runs work as `runInDevice` does, trying a storage failure again from the
      * context as it was before, and storing what still fails as a dead letter.
      *
-     * @returns The context the work left, also when it threw, or null when it was set aside unrun or unstored
+     * @returns The context the work left, or null when it was set aside; work
+     *   run with `keepThrown` that threw answers the context it left
      */
     const runWithRetries = async (
         device: DeviceEntry,
@@ -488,6 +497,19 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
         work: () => Promise<void>,
         mode: RunMode = { live: false }
     ): Promise<ReplayContext | null> => {
+        const { context, threw } = await runReporting(device, event, file, loaded, work, mode);
+        return threw && !mode.keepThrown ? null : context;
+    };
+
+    /** `runWithRetries`, saying whether the work threw. */
+    const runReporting = async (
+        device: DeviceEntry,
+        event: DeviceEventType,
+        file: string | null,
+        loaded: UpstreamIngest,
+        work: () => Promise<void>,
+        mode: RunMode = { live: false }
+    ): Promise<RunResult> => {
         let outcome = await runInDevice(device, event, file, loaded, work, mode);
         for (let retry = 0; outcome.kind === 'storage' && retry < retryDelays.length; retry++) {
             log.warn('A device line was not stored; trying again', {
@@ -501,7 +523,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             outcome = await runInDevice(device, event, file, loaded, work, mode);
         }
         if (outcome.kind === 'stored') {
-            return outcome.context;
+            return { context: outcome.context, threw: false };
         }
         await storeDeadLetter(
             device,
@@ -510,7 +532,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             outcome.err,
             outcome.kind === 'storage' ? retryDelays.length + 1 : 1
         );
-        return outcome.kind === 'threw' ? outcome.context : null;
+        return outcome.kind === 'threw' ? { context: outcome.context, threw: true } : { context: null, threw: false };
     };
 
     /** Whether a device's lines run as upstream's live path: its session is open and is the server's game. */
@@ -647,9 +669,15 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
                 await cleanup.closeVisit(openVisit, visitEndsAt, loaded.currentUserId());
             }
         };
-        const context = await runWithRetries(device, event, lineFile, loaded, work, { live });
-        if (context !== null) {
-            const visit = joined ? { location: joined, from: dt } : visitEndsAt !== null ? null : openVisit;
+        const { context, threw } = await runReporting(device, event, lineFile, loaded, work, {
+            live,
+            keepThrown: true
+        });
+        if (context !== null && !(threw && (endsFile || quits))) {
+            // A line that threw opens no visit: its world join may not be stored, and the visit's end would then
+            // delete the API's with no row of the log's in its place.
+            const opens = joined && !threw;
+            const visit = opens ? { location: joined, from: dt } : visitEndsAt !== null ? null : openVisit;
             device.replayContext = keep(context, visit);
         } else if (endsFile || quits) {
             // The line was set aside, but the play it ended is over all the same.

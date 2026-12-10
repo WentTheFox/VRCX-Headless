@@ -143,6 +143,36 @@ describe('a session left open across a restart', () => {
     });
 });
 
+describe('a rebuild that throws', () => {
+    // A rebuild is the server's own work, not a line of the desktop's: one that throws halfway must not leave a half-
+    // rebuilt instance. Passing proves the stored context and the shared instance stay as they were before it.
+    it('keeps the stored context and leaves the instance as it was', async () => {
+        world = await ingestWorld();
+        await world.send([
+            state(true, T),
+            { kind: 'log' as const, replay: false, item: ['output_log.txt', T, 'location', 'wrld_a:1', 'World A'] },
+            { kind: 'log' as const, replay: false, item: ['output_log.txt', T1, 'player-joined', 'Player 1', 'usr_1'] }
+        ]);
+        newProcess();
+        world.locationStore.setLastLocation({
+            date: null,
+            location: '',
+            name: '',
+            playerList: new Map(),
+            friendList: new Map()
+        });
+        world.game.players.loaded = () => {
+            throw new Error('Upstream threw after the instance was installed');
+        };
+        const { channel, ingest } = restarted();
+        const device = await ingest.restoreAtBoot(channel.registry);
+        const stored = structuredClone(device.replayContext);
+        await channel.inTurn(device.id, () => ingest.rebuildSession(device));
+        expect(device.replayContext).toEqual(stored);
+        expect(world.locationStore.lastLocation.location).toBe('');
+    });
+});
+
 describe('the length of a session left open across a restart', () => {
     it('is measured from the session’s start once rebuilt after sign-in', async () => {
         world = await ingestWorld();

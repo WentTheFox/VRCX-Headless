@@ -13,6 +13,7 @@ import { ingestWorld, line } from './fixtures.ts';
 let world: Awaited<ReturnType<typeof ingestWorld>> | null = null;
 
 afterEach(async () => {
+    vi.restoreAllMocks();
     await world?.close();
     world = null;
 });
@@ -73,17 +74,20 @@ describe("a device line's rows reach clients", () => {
     it('once for a row stored by an attempt whose later write failed', async () => {
         world = await ingestWorld();
         const { database } = world.handle;
-        const addLocation = database.addGamelogLocationToDatabase;
+        // The facade is upstream's one module object, shared by every test's database: the spy is restored after.
+        const addLocation = database.addGamelogLocationToDatabase.bind(database);
         let attempts = 0;
-        database.addGamelogLocationToDatabase = function (entry: { location: string }, ...rest: unknown[]) {
-            if (entry.location === 'wrld_b:1' && ++attempts === 1) {
-                // As the writer fails a statement: counted against the line, so the whole line is tried again.
-                const failure = Promise.reject(new Error('disk I/O error'));
-                failure.catch(() => {});
-                return trackStatement(failure);
+        vi.spyOn(database, 'addGamelogLocationToDatabase').mockImplementation(
+            (entry: { location: string }, ...rest) => {
+                if (entry.location === 'wrld_b:1' && ++attempts === 1) {
+                    // As the writer fails a statement: counted against the line, so the whole line is tried again.
+                    const failure = Promise.reject(new Error('disk I/O error'));
+                    failure.catch(() => {});
+                    return trackStatement(failure);
+                }
+                return addLocation(entry, ...rest);
             }
-            return addLocation.call(this, entry, ...rest);
-        };
+        );
         await world.send([
             line(T, 'location', 'wrld_a:1', 'World A'),
             line(T1, 'player-joined', 'Player 1', 'usr_1'),
