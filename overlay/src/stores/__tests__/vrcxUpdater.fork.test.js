@@ -382,6 +382,30 @@ describe('useVRCXUpdaterStore Check Now and the update repository', () => {
         expect(store.forkUpdateRepoUrl).toBe(`https://github.com/${defaultRepo}`);
     });
 
+    test('in local mode, shows the build repository locked from the start and never saves a typed one', async () => {
+        // Local mode's check always uses this build's repository, so an
+        // editable field would save a value the check then ignores. Passing
+        // proves the field is locked before any check runs, without asking
+        // GitHub at load, and a typed repository is not written.
+        window.vrcxDesktopAgent = { mode: 'local' };
+        mocks.configRepository.setString.mockResolvedValue(undefined);
+        mocks.configRepository.getString.mockImplementation((key, defaultValue) =>
+            Promise.resolve(key === 'VRCX_forkUpdateRepo' ? 'someone/elsewhere' : (defaultValue ?? ''))
+        );
+        try {
+            const store = await loadStore();
+
+            expect(store.forkUpdateRepoLocked).toBe(true);
+            expect(store.forkUpdateRepoUrl).toBe(`https://github.com/${defaultRepo}`);
+            expect(globalThis.updateService.getUpdateInfo).not.toHaveBeenCalled();
+
+            await store.checkForForkUpdate({ force: true, repoInput: 'https://github.com/someone/elsewhere' });
+            expect(mocks.configRepository.setString).not.toHaveBeenCalledWith('VRCX_forkUpdateRepo', expect.anything());
+        } finally {
+            delete window.vrcxDesktopAgent;
+        }
+    });
+
     test('on a server that lets clients choose, writes only a repository that differs from the one in effect', async () => {
         mocks.configRepository.setString.mockResolvedValue(undefined);
         globalThis.updateService.getUpdateInfo.mockResolvedValue(inSyncInfo(false));

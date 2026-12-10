@@ -112,6 +112,14 @@ export function useForkUpdater({
     }
 
     async function loadForkUpdateRepo() {
+        if (LINUX && window.vrcxDesktopAgent?.mode === 'local') {
+            // Local mode installs only this build's own releases, so a
+            // typed repository would be saved and then ignored.
+            forkUpdateRepoUrl.value = defaultForkRepoUrl;
+            forkUpdateRepoLocked.value = true;
+            forkRepoStateKnown = true;
+            return;
+        }
         if (isServerRepoSource()) {
             // Learn whether the server lets clients choose before showing a
             // stored value: a locked server keeps it but ignores it.
