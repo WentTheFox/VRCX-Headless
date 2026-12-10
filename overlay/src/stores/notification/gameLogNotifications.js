@@ -8,6 +8,7 @@
 import { database } from '../../services/database';
 import { watchState } from '../../services/watchState';
 import { parseLogNotification } from '../../shared/utils/gameLogNotification';
+import { isResyncing } from '../../shared/utils/resyncState';
 
 // Fork-only (CLAUDE.md §5): the game log as a second source for notifications.
 // Only the invite family is recovered from it; other types just get their delivery timing recorded.
@@ -95,6 +96,10 @@ export function useGameLogNotifications({
      */
     async function backfillNotificationsFromGameLog() {
         if (!(LINUX || WINDOWS)) {
+            return;
+        }
+        // A resync after a sync gap is not a login: the logs were replayed when the session began.
+        if (isResyncing()) {
             return;
         }
         try {

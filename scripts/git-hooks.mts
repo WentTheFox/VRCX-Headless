@@ -68,7 +68,12 @@ const CHECKS: Check[] = [
         cmd: 'pnpm',
         args: ['run', 'typecheck'],
         when: (files) =>
-            files.some((f) => /^(server|client-web|client-desktop|scripts)\/.*\.m?ts$/.test(f) || f === 'tsconfig.json')
+            files.some(
+                (f) =>
+                    /^(server|shared|client-web|client-desktop|scripts)\/.*\.m?ts$/.test(f) ||
+                    f === 'tsconfig.json' ||
+                    f === 'tsconfig.protocol.json'
+            )
     },
     {
         // Upstream's JSDoc types against the facades. The client shims are in
@@ -86,7 +91,7 @@ const CHECKS: Check[] = [
                     f === 'vrcx' ||
                     f === 'tsconfig.upstream-contract.json' ||
                     f === 'server/globals.d.ts' ||
-                    f === 'server/src/rpc-codec.ts'
+                    f.startsWith('shared/')
             )
     },
     {
@@ -121,13 +126,14 @@ const PUSH_ONLY = [
         name: 'server tests',
         cmd: 'pnpm',
         args: ['run', 'test:server'],
-        when: (files) => files.some((f) => f.startsWith('server/'))
+        when: (files) => files.some((f) => /^(server|shared)\//.test(f))
     },
     {
         name: 'app tests (~40s)',
         cmd: 'pnpm',
         args: ['test'],
-        when: (files) => files.some((f) => /^(overlay|patches|client-web|client-desktop)\//.test(f) || f === 'vrcx')
+        when: (files) =>
+            files.some((f) => /^(overlay|patches|shared|client-web|client-desktop)\//.test(f) || f === 'vrcx')
     },
     {
         name: 'integration tests (real server, fake VRChat)',

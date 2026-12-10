@@ -6,7 +6,8 @@ import { headlessAliasPlugin } from './vite-alias-plugin.ts';
 
 const repoRoot = resolve(import.meta.dirname, '..');
 
-export default defineConfig({
+/** What every server suite shares; `vitest.integration.config.ts` builds on it too. */
+export const baseConfig = defineConfig({
     // Vitest resolves through Vite, not through server/hooks.mts, so the alias
     // map is applied by a plugin instead. Both read server/aliases.ts, so the
     // two resolution paths cannot drift.
@@ -21,7 +22,6 @@ export default defineConfig({
         globals: true,
         environment: 'node',
         setupFiles: [resolve(import.meta.dirname, 'test/setup.ts')],
-        include: ['server/**/*.{test,spec}.ts'],
         // They start the real server: `vitest.integration.config.ts` runs them.
         exclude: [...configDefaults.exclude, 'server/test/**/*.integration.test.ts'],
         root: repoRoot
@@ -30,5 +30,24 @@ export default defineConfig({
         alias: {
             '@': resolve(repoRoot, 'vrcx', 'src')
         }
+    }
+});
+
+const PROTOCOL_TESTS = 'server/test/protocol/**/*.test.ts';
+
+export default defineConfig({
+    ...baseConfig,
+    test: {
+        ...baseConfig.test,
+        // The wire contract's tests are a project of their own, so they can be
+        // run alone (`--project protocol`). A project's include and exclude
+        // add to the shared ones, so the shared config sets no include.
+        projects: [
+            {
+                extends: true,
+                test: { name: 'server', include: ['server/**/*.{test,spec}.ts'], exclude: [PROTOCOL_TESTS] }
+            },
+            { extends: true, test: { name: 'protocol', include: [PROTOCOL_TESTS] } }
+        ]
     }
 });

@@ -12,7 +12,8 @@ import { CookieStore } from '../src/cookies.ts';
 import { callScope, runInScope, Scope } from '../src/db/scopes.ts';
 import { AUTH_ROUTE_REFUSAL, buildExecutePolicy, SCHEME_REFUSAL } from '../src/rpc-access.ts';
 import { NO_SAVED_PASSWORD, PASSWORD_PLACEHOLDER, redactSavedCredentials } from '../src/saved-credentials.ts';
-import { describeFetchError, WebApiShim } from '../src/shims/webapi.ts';
+import { runAsRpcClient } from '../src/rpc-caller.ts';
+import { describeFetchError, onClientSignedIn, WebApiShim } from '../src/shims/webapi.ts';
 
 const recorders = vi.hoisted(() => ({ users: vi.fn(), entities: vi.fn(), discordIds: vi.fn() }));
 vi.mock('../src/user-cache.ts', async (importOriginal) => ({
@@ -541,6 +542,22 @@ describe("WebApiShim and the server's session when a client logs in", () => {
 
         expect(JSON.parse(result.Item2).id).toBe('usr_fixture');
         expect(await jarUser(shim)).toBe('usr_fixture');
+    });
+
+    it("tells its listeners when a client's auth/user succeeds, so a signed-out server can restore at once", async () => {
+        const signedIn = vi.fn();
+        const stop = onClientSignedIn(signedIn);
+        try {
+            const shim = createShim();
+            await authUser(shim, { Authorization: basic(OWNER_PASSWORD, OWNER) }, false);
+            expect(signedIn).not.toHaveBeenCalled();
+            await runAsRpcClient('client-aaaa', () => authUser(shim, { Authorization: basic('x') }));
+            expect(signedIn).not.toHaveBeenCalled();
+            await runAsRpcClient('client-aaaa', () => authUser(shim, { Authorization: basic(PASSWORD) }));
+            expect(signedIn).toHaveBeenCalledTimes(1);
+        } finally {
+            stop();
+        }
     });
 
     it('adds an account that asks for a second factor', async () => {

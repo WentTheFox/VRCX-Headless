@@ -12,31 +12,79 @@
  *   {@link readConfigForClient} or the same key rules, so a secret has one place to be kept back. Saved logins are read
  *   redacted and written by merging (`saved-credentials.ts`).
  */
+import * as access from '../../shared/protocol/access.ts';
 import { log } from './log.ts';
 import { findStoredLogin, redactSavedCredentials } from './saved-credentials.ts';
 import { isClientUpdateRepoAllowed, REPO_CONFIG_KEY } from './update-release.ts';
 
-export const WEBAPI_METHODS: readonly string[] = ['Execute'];
+// The shared lists themselves, typed as plain strings for the checks below.
+export const WEBAPI_METHODS: readonly string[] = access.WEBAPI_METHODS;
+export const CONFIG_GETTERS: readonly string[] = access.CONFIG_GETTERS;
+export const CONFIG_SETTERS: readonly string[] = access.CONFIG_SETTERS;
+export const CONFIG_METHODS: readonly string[] = access.CONFIG_METHODS;
+export const UPDATE_METHODS: readonly string[] = access.UPDATE_METHODS;
+export const USERCACHE_METHODS: readonly string[] = access.USERCACHE_METHODS;
+export const ENTITYCACHE_METHODS: readonly string[] = access.ENTITYCACHE_METHODS;
+export const APIKEYS_METHODS: readonly string[] = access.APIKEYS_METHODS;
+export const REQUEST_METHODS: readonly string[] = access.REQUEST_METHODS;
 
-const CONFIG_TYPES = ['String', 'Bool', 'Int', 'Float', 'Object', 'Array'];
-export const CONFIG_GETTERS: readonly string[] = CONFIG_TYPES.map((type) => `get${type}`);
-export const CONFIG_SETTERS: readonly string[] = CONFIG_TYPES.map((type) => `set${type}`);
-export const CONFIG_METHODS: readonly string[] = ['init', 'remove', ...CONFIG_GETTERS, ...CONFIG_SETTERS];
-
-export const UPDATE_METHODS: readonly string[] = ['getUpdateInfo'];
-export const USERCACHE_METHODS: readonly string[] = ['get'];
-export const ENTITYCACHE_METHODS: readonly string[] = ['get', 'getFresh'];
-export const APIKEYS_METHODS: readonly string[] = ['list', 'create', 'revoke'];
-
-/** Per target, the methods a client may call; `db` is decided by `rpc-db-policy.ts` instead. */
-const TARGET_METHODS: Record<string, ReadonlySet<string>> = {
-    webapi: new Set(WEBAPI_METHODS),
-    config: new Set(CONFIG_METHODS),
-    update: new Set(UPDATE_METHODS),
-    usercache: new Set(USERCACHE_METHODS),
-    entitycache: new Set(ENTITYCACHE_METHODS),
-    apikeys: new Set(APIKEYS_METHODS)
+/**
+ * Per target, the methods a client may call: the shared lists themselves, so
+ * the request schema and this check read one array. `db` is decided by
+ * `rpc-db-policy.ts` instead.
+ */
+export const CLIENT_TARGET_METHODS: Readonly<Record<string, readonly string[]>> = {
+    webapi: WEBAPI_METHODS,
+    config: CONFIG_METHODS,
+    update: UPDATE_METHODS,
+    usercache: USERCACHE_METHODS,
+    entitycache: ENTITYCACHE_METHODS,
+    apikeys: APIKEYS_METHODS,
+    request: REQUEST_METHODS
 };
+
+/**
+ * Calls whose reply must never be written to the request record, because it
+ * carries a secret: a new API key, shown once. A repeat of one is told it was
+ * done, without the reply.
+ */
+export const DO_NOT_STORE_METHODS: readonly string[] = ['apikeys.create'];
+
+/**
+ * Whether `url` is one of VRChat's sign-in routes (`auth` and below), whose
+ * replies may carry a credential: on VRChat itself, or under the server's
+ * configured endpoint, compared as {@link isAuthRoute} compares them.
+ *
+ * @param endpointDomain The server's `AppDebug.endpointDomain`
+ */
+export function isCredentialRoute(url: unknown, endpointDomain: string): boolean {
+    const parsed = typeof url === 'string' ? URL.parse(url) : null;
+    if (!parsed) {
+        return false;
+    }
+    const path = normalizeRoutePath(parsed.pathname);
+    const under = (prefix: string) => path === prefix || path.startsWith(`${prefix}/`);
+    if (under(VRCHAT_AUTH_PATH)) {
+        return true;
+    }
+    const own = URL.parse(endpointDomain);
+    return !!own && parsed.origin === own.origin && under(normalizeRoutePath(`${own.pathname}/auth`));
+}
+
+/**
+ * Whether the reply to this call must not be stored in the request record.
+ *
+ * @param endpointDomain The server's `AppDebug.endpointDomain`
+ */
+export function isDoNotStore(target: string, method: string, args: unknown[], endpointDomain: string): boolean {
+    if (DO_NOT_STORE_METHODS.includes(`${target}.${method}`)) {
+        return true;
+    }
+    if (target === 'webapi' && method === 'Execute') {
+        return isCredentialRoute((args[0] as { url?: unknown } | undefined)?.url, endpointDomain);
+    }
+    return false;
+}
 
 /**
  * Whether a client may call `method` on `target`. For `db`, every facade
@@ -47,7 +95,7 @@ export function isMethodAllowed(target: string, method: string): boolean {
     if (target === 'db') {
         return !(method in Object.prototype);
     }
-    return Object.hasOwn(TARGET_METHODS, target) && TARGET_METHODS[target].has(method);
+    return Object.hasOwn(CLIENT_TARGET_METHODS, target) && CLIENT_TARGET_METHODS[target].includes(method);
 }
 
 /** The form `configRepository` stores a key in (`src/services/config.js`). */
@@ -263,8 +311,8 @@ export function isAuthRoute(url: unknown, endpointDomain: string): boolean {
 /**
  * Whether an `Execute` is upstream's pipeline token request
  * (`src/services/websocket.js`), which the server answers itself: the token
- * would be the server's VRChat session, and clients only append it to
- * `/api/stream/?auth=`, which the server ignores.
+ * would be the server's VRChat session, and clients only append it to the
+ * address of their stand-in socket, which never uses it.
  *
  * @param endpointDomain The server's `AppDebug.endpointDomain`
  */

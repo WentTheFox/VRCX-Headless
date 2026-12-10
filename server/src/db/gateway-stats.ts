@@ -1,7 +1,7 @@
 /**
  * Figures the database gateway keeps about itself: how many statements wait
  * and run, how long they take, and the longest the main thread's event loop
- * was held. There is no health endpoint yet, so they are logged at `debug`
+ * was held. `/api/health` reports them; they are also logged at `debug`
  * once a minute and read by the benchmarks (`gateway.stats()`).
  */
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';

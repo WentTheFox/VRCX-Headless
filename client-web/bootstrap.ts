@@ -7,7 +7,7 @@
  * moment it's imported — there is no hook inside it to gate on. So instead,
  * this file gates *whether `src/app.js` gets imported at all*: render a
  * minimal TOTP form, and only `import('../vrcx/src/app.js')` once `/api/login`
- * (phase 3) has set a valid session cookie. Everything the real app needs
+ * has set a valid session cookie. Everything the real app needs
  * (stores, `App.vue`, the router) stays completely untouched.
  *
  * Originally a static password form; replaced with a TOTP code (RFC 6238,
@@ -21,84 +21,19 @@
  * never has an opportunity to show the secret/QR again after the first
  * successful confirmation — rotating is `setup-totp`-CLI-only from then on.
  *
- * Also sets `AppDebug.websocketDomain` before that import, so
- * `src/services/websocket.js`'s unmodified `connectWebSocket()` — which
- * builds `new WebSocket(\`${AppDebug.websocketDomain}/?auth=${token}\`)` —
- * connects to this server's `/api/stream` relay (phase 3) instead of
- * VRChat's real pipeline directly. No WebSocket-constructor interception
- * needed here (unlike the server's `installWebSocketUserAgentPolyfill`):
- * `websocketDomain` is already a plain, mutable, upstream-provided override
- * knob, not a hardcoded literal. The `?auth=` token still gets appended
- * (from a real, RPC-proxied VRChat `/auth` call) and is harmless — the
- * server's upgrade handler only checks the path and the session cookie.
+ * Also puts the page on the sync link before that import
+ * (`shims/install-link.ts`): upstream's pipeline socket becomes a stand-in
+ * fed by `/api/sync`, and the link is started once the session exists.
  */
 // The package's types declare only the default export.
 // oxlint-disable-next-line import/no-named-as-default
 import qrcode from 'qrcode-generator';
 
-import { AppDebug } from '../vrcx/src/services/appConfig.js';
-import { clientId } from './shims/rpc-client.ts';
-import { createStreamReconnector } from './shims/stream-reconnect.ts';
-import { isInternalFrame, tapInternalFrame } from './shims/stream-frames.ts';
+import { installLink } from './shims/install-link.ts';
 
 const root = document.getElementById('root');
 
-AppDebug.websocketDomain = `${location.origin.replace(/^http/, 'ws')}/api/stream`;
-
-/**
- * `server/src/group-instance-relay.ts`'s client-side counterpart: the
- * server ships a synthetic pipeline-shaped frame
- * (`type: 'vrcx-headless-group-instances'`) over the same `/api/stream`
- * connection so the Groups sidebar (`groupStore.groupInstances`) gets
- * populated here too — that state is normally computed only by
- * `src/stores/updateLoop.js`'s server-only loop and never reaches any
- * client otherwise. Tapping the `WebSocket` constructor, rather than
- * editing `src/services/websocket.js`, mirrors the server's own
- * `pipeline-relay.ts` tap and is proven side-effect-free alongside that
- * file's own unmodified `.onmessage` handling (both listeners fire
- * independently on the same message).
- */
-function installGroupInstanceRelayTap() {
-    const NativeWebSocket = window.WebSocket;
-    const reconnector = createStreamReconnector();
-    window.addEventListener('online', () => reconnector.retryNow());
-    class TappedWebSocket extends NativeWebSocket {
-        constructor(url, protocols) {
-            const isStream = typeof url === 'string' && url.includes('/api/stream');
-            // Names this socket for settings sync, so the server skips it when
-            // relaying this page's own config writes.
-            super(isStream ? `${url}${url.includes('?') ? '&' : '?'}client=${clientId}` : url, protocols);
-            if (!isStream) {
-                return;
-            }
-            this.addEventListener('open', () => reconnector.onOpen());
-            // Without this the reconnector never arms: a dropped stream stayed
-            // down after upstream's single 5 s retry until the user pressed
-            // Refresh. The desktop relay wires both (`pipeline-relay.ts`).
-            this.addEventListener('close', () => reconnector.onClose());
-            // Synthetic server frames (settings sync, group instances) are applied
-            // here and kept from `.onmessage`: `handlePipeline` would log them.
-            let onmessage = null;
-            Object.defineProperty(this, 'onmessage', {
-                get: () => onmessage,
-                set: (handler) => {
-                    onmessage = handler;
-                    this.addEventListener('message', (event) => {
-                        if (!isInternalFrame(event.data)) {
-                            onmessage?.call(this, event);
-                        }
-                    });
-                },
-                configurable: true
-            });
-            this.addEventListener('message', (event) => {
-                tapInternalFrame(event.data);
-            });
-        }
-    }
-    window.WebSocket = TappedWebSocket;
-}
-installGroupInstanceRelayTap();
+const syncLink = installLink({ validate: Boolean(import.meta.env?.DEV) });
 
 const FORM_STYLE =
     'display:flex;flex-direction:column;gap:0.75rem;width:22rem;padding:2rem;border-radius:0.5rem;background:#25252b;';
@@ -345,6 +280,7 @@ async function refreshSession(): Promise<boolean> {
 }
 
 function startApp() {
+    void syncLink.start();
     import('../vrcx/src/app.js').catch((err) => {
         console.error('Could not load the app:', err);
     });

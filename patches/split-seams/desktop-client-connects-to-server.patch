@@ -7,8 +7,10 @@ The Electron client no longer opens VRCX.sqlite3 or talks to VRChat: the
 SQLite and WebApi .NET objects are not initialised, startup loads the real app
 when a stored server session is still valid and the server-setup page
 otherwise, and the renderer reaches the server through a new preload bridge
-(server list, TOTP pairing, RPC, the relayed pipeline stream). The connection
-code lives in src-electron/serverConnection.js.
+(server list, TOTP pairing, RPC, the relayed sync channel, whose socket the
+main process holds because only it has the server token, and the server's
+update info, which an app stopped for a version mismatch reads without an
+RPC). The connection code lives in src-electron/serverConnection.js.
 
 Electron's main process and preload are single entry files with no alias
 layer.
@@ -17,8 +19,8 @@ Patch-Topic: split-seams
 Patch-Name: desktop-client-connects-to-server
 ---
  src-electron/main.js    | 74 ++++++++++++++++++++++++++++++++++++-----
- src-electron/preload.js | 37 +++++++++++++++++++++
- 2 files changed, 103 insertions(+), 8 deletions(-)
+ src-electron/preload.js | 40 ++++++++++++++++++++++
+ 2 files changed, 106 insertions(+), 8 deletions(-)
 
 diff --git a/src-electron/main.js b/src-electron/main.js
 index 15eb3329b935c5aca3eb2f063d999a771f03dc8b..1841ec1fc4e8d5377c52c850f8bb26e5e60a1e4f 100644
@@ -129,10 +131,10 @@ index 15eb3329b935c5aca3eb2f063d999a771f03dc8b..1841ec1fc4e8d5377c52c850f8bb26e5
      // add proxy config, doesn't work, thanks electron
      // const proxy = VRCXStorage.Get('VRCX_Proxy');
 diff --git a/src-electron/preload.js b/src-electron/preload.js
-index 3b924fd70a0bec1b628ba83acb4bf4ded7f76536..a32580b812a5ebba7923d6e2de20fe377fdd2dae 100644
+index 3b924fd70a0bec1b628ba83acb4bf4ded7f76536..a82a6040885b4b98d118d4fab9dea5ddb08b979b 100644
 --- a/src-electron/preload.js
 +++ b/src-electron/preload.js
-@@ -38,6 +38,43 @@ contextBridge.exposeInMainWorld('interopApi', {
+@@ -38,6 +38,46 @@ contextBridge.exposeInMainWorld('interopApi', {
      }
  });
  
@@ -145,7 +147,10 @@ index 3b924fd70a0bec1b628ba83acb4bf4ded7f76536..a32580b812a5ebba7923d6e2de20fe37
 +    connectToServer: (url, code) => ipcRenderer.invoke('vrcx-connect-server', url, code),
 +    checkTotpSetupNeeded: (url) => ipcRenderer.invoke('vrcx-totp-setup', url),
 +    confirmTotpSetup: (url, secret, code) => ipcRenderer.invoke('vrcx-totp-confirm', url, secret, code),
-+    rpc: (target, method, args) => ipcRenderer.invoke('vrcx-rpc', target, method, args),
++    // The sync link's RPC (shared/link/transport-electron.ts): the body it encoded, and its headers.
++    rpc: (body, headers, options) => ipcRenderer.invoke('vrcx-rpc', body, headers, options),
++    // The server's update info without an RPC, for an app its link has stopped for a version mismatch.
++    getServerUpdateInfo: () => ipcRenderer.invoke('vrcx-server-update-info'),
 +    // Multi-server: src/components/HeadlessServerStatus.vue's post-auth
 +    // switcher panel, and client-desktop/setup.js's pre-auth picker. Adding
 +    // a *new* server reuses connectToServer/confirmTotpSetup above — see
@@ -164,12 +169,12 @@ index 3b924fd70a0bec1b628ba83acb4bf4ded7f76536..a32580b812a5ebba7923d6e2de20fe37
 +    importCaCert: () => ipcRenderer.invoke('vrcx-import-ca-cert'),
 +    removeCaCert: () => ipcRenderer.invoke('vrcx-remove-ca-cert'),
 +    getCaCertStatus: () => ipcRenderer.invoke('vrcx-get-ca-cert-status'),
-+    // Pipeline relay (client-desktop/shims/pipeline-relay.js): `send`, not
-+    // `invoke`, since these are fire-and-forget — the actual data comes back
-+    // asynchronously via onStreamEvent, not as this call's return value.
-+    streamConnect: () => ipcRenderer.send('vrcx-stream-connect'),
-+    streamClose: () => ipcRenderer.send('vrcx-stream-close'),
-+    onStreamEvent: (callback) => registerManagedListener('vrcx-stream-event', (_event, evt) => callback(evt)),
++    // Sync relay (shared/link/transport-electron.ts): `send`, not `invoke`;
++    // the socket's events come back through onSyncEvent.
++    syncConnect: (query) => ipcRenderer.send('vrcx-sync-connect', query),
++    syncClose: () => ipcRenderer.send('vrcx-sync-close'),
++    syncAck: (bytes) => ipcRenderer.send('vrcx-sync-ack', bytes),
++    onSyncEvent: (callback) => registerManagedListener('vrcx-sync-event', (_event, evt) => callback(evt)),
 +    checkForUpdate: () => ipcRenderer.invoke('vrcx-check-update')
 +});
 +

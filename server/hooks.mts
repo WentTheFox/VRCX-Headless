@@ -11,9 +11,9 @@
  * headless client registers its own (server/test/harness/client-aliases.ts).
  * Registered without data, the hook uses ./aliases.ts.
  *
- * It also forces `format: 'module'` for everything under `src/`, because the
- * root package.json has no `"type": "module"` and Node would otherwise parse
- * those ESM files as CommonJS.
+ * It also forces `format: 'module'` for everything under `vrcx/src/` and
+ * `shared/`, because neither has a package.json with `"type": "module"` and
+ * Node would otherwise parse those ESM files as CommonJS.
  */
 import { existsSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -22,7 +22,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as serverAliases from './aliases.ts';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const srcRoot = path.join(repoRoot, 'vrcx', 'src');
+/** Folders of ESM files with no `"type": "module"` package.json above them. */
+const forcedEsmRoots = [path.join(repoRoot, 'vrcx', 'src'), path.join(repoRoot, 'shared')];
 
 type AliasSet = {
     aliases: Record<string, string>;
@@ -120,9 +121,9 @@ export async function resolve(specifier: string, context: { parentURL?: string }
             const target = aliased && aliased !== parentPath ? aliased : resolved;
             return {
                 url: pathToFileURL(target).href,
-                // `vrcx/src/**` is ESM-by-convention but lives under a package.json
-                // with no "type" field, so Node needs to be told explicitly.
-                format: target.startsWith(srcRoot)
+                // ESM by convention, under a package.json with no "type"
+                // field, so Node needs to be told explicitly.
+                format: forcedEsmRoots.some((root) => target.startsWith(root))
                     ? target.endsWith('.ts')
                         ? 'module-typescript'
                         : 'module'

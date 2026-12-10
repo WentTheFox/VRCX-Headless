@@ -61,12 +61,20 @@ describe('server harness', () => {
     it("relays the fake's pipeline frames to a scripted client, past the origin check", async () => {
         const client = await connect(server);
         expect(await client.rpc('config', 'getString', ['lastUserLoggedIn', ''])).toBe(fake.account.id);
-        const stream = await client.stream();
-
         await waitFor(() => fake.sockets() > 0, 30_000);
+        // Refused with 503 until the server's account is ready.
+        let sync = null;
+        await waitFor(async () => {
+            sync = await client.connectSync().catch((err) => {
+                if (/refused: 503/.test(String(err))) return null;
+                throw err;
+            });
+            return sync !== null;
+        }, 120_000);
+
         fake.pushFrame({ type: 'friend-delete', content: { userId: 'usr_harness-frame' } });
-        const frame = await stream.waitForFrame((f) => f?.type === 'friend-delete', 10_000);
-        expect(JSON.parse(frame.content)).toEqual({ userId: 'usr_harness-frame' });
+        const message = await sync.waitForFrame((m) => m?.t === 'vrc' && m.raw.includes('friend-delete'), 10_000);
+        expect(JSON.parse(JSON.parse(message.raw).content)).toEqual({ userId: 'usr_harness-frame' });
 
         await client.close();
         expect(server.logs()).not.toMatch(/Cross-origin (request|socket) refused/);

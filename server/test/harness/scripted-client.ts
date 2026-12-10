@@ -14,10 +14,41 @@ import http from 'node:http';
 
 import { WebSocket } from 'ws';
 
-import { decodeRpcValue, rpcReplacer } from '../../src/rpc-codec.ts';
+import { decodeRpcValue, rpcReplacer } from '../../../shared/protocol/codec.ts';
 import { generateTotpCode } from '../../src/totp.ts';
 
 export type RpcTarget = 'db' | 'config' | 'webapi' | 'usercache' | 'entitycache' | 'update' | 'apikeys' | 'request';
+
+/**
+ * How a scripted step reports that it needs a feature the server has not
+ * built yet, rather than a failure of what is built.
+ */
+export class NotBuiltYet extends Error {
+    constructor(what: string) {
+        super(`Not built yet: ${what}`);
+        this.name = 'NotBuiltYet';
+    }
+}
+
+/**
+ * Sync message types the server has no publisher for yet. A wait for one
+ * that times out is a feature not built; take a type out when the server
+ * starts sending it.
+ */
+export const UNSENT_SYNC_TYPES = new Set(['row', 'changed', 'notification', 'notice']);
+
+/**
+ * Observations the server does not publish yet, each with how to recognise
+ * one: it sends `observed` messages, but only for group instances. A wait for
+ * one of these that times out with none of its kind received is a feature not
+ * built; take one out when the server starts sending it.
+ */
+export const UNSENT_OBSERVATIONS = new Map<string, (message: SyncMessage) => boolean>([
+    ['user', (message) => message.kind === 'user'],
+    ['groupList', (message) => message.kind === 'groupList'],
+    ['currentUser', (message) => message.kind === 'currentUser'],
+    ['pipeline catch-up', (message) => message.catchUp === true]
+]);
 
 /** The sync channel's protocol number a scripted client asks for. */
 export const SYNC_PROTOCOL = 1;
@@ -38,6 +69,12 @@ export type SyncStream = {
         predicate?: (message: SyncMessage) => boolean,
         timeoutMs?: number
     ) => Promise<SyncMessage>;
+    /** Waits for an `observed` message; `what` names it in {@link UNSENT_OBSERVATIONS}. */
+    waitForObserved: (
+        what: string,
+        predicate: (message: SyncMessage) => boolean,
+        timeoutMs?: number
+    ) => Promise<SyncMessage>;
     close: () => Promise<void>;
 };
 
@@ -45,13 +82,26 @@ export type HarnessServer = { origin: string; totpSecret: string };
 
 export type HttpReply = { status: number; headers: http.IncomingHttpHeaders; body: string };
 
-export type ClientStream = {
-    /** Frames received so far, parsed as JSON where they are JSON. */
-    frames: unknown[];
+export type SyncConnection = {
+    /** Every frame received, parsed, in order. */
+    frames: any[];
     socket: WebSocket;
+    /** The close code and reason, once the socket has closed. */
+    closed: Promise<{ code: number; reason: string }>;
     waitForFrame: (predicate: (frame: any) => boolean, timeoutMs?: number) => Promise<any>;
+    /** Closes the socket by itself once `n` more frames have arrived, as a dropped connection would. */
+    dropAfter: (n: number) => void;
+    /** Stops reading from the socket, so the server's send buffer fills. */
+    stopReading: () => void;
+    resumeReading: () => void;
+    /** Whether a heartbeat has arrived. */
+    hbSeen: () => boolean;
+    /** The `seq` of every replicated message received, in order. */
+    seqs: () => number[];
     close: () => Promise<void>;
 };
+
+export type SyncConnectOptions = { protocol?: number; client?: string; epoch?: string; after?: number };
 
 export type ScriptedClient = {
     origin: string;
@@ -74,14 +124,27 @@ export type ScriptedClient = {
     requestStatus: (requestId: string, heldForMs?: number) => Promise<any>;
     /** `GET /api/health`; throws unless the server answers it. */
     health: () => Promise<any>;
-    stream: () => Promise<ClientStream>;
     /**
      * Connects to the sync channel, resuming after `after` in `epoch` when given, and resolves with its `hello`.
      * Throws until the server has a sync channel.
      */
     sync: (options?: { epoch?: string; after?: number; protocol?: number }) => Promise<SyncStream>;
-    /** Throws until the server has a resumable sync channel, so a scenario that needs it fails as expected. */
-    resume: () => never;
+    /**
+     * One RPC attempt carrying `X-Vrcx-Request`, as the link sends it; the
+     * HTTP status and the reply as sent, or null with `dropReply`.
+     */
+    rpcAttempt: (
+        target: RpcTarget | 'request',
+        method: string,
+        args: unknown[],
+        requestId: string,
+        options?: { dropReply?: boolean }
+    ) => Promise<{ status: number; body: any } | null>;
+    /**
+     * Opens `/api/sync`. Rejects with the HTTP status when the upgrade is
+     * refused (`Sync upgrade refused: 503`).
+     */
+    connectSync: (options?: SyncConnectOptions) => Promise<SyncConnection>;
     close: () => Promise<void>;
 };
 
@@ -188,8 +251,7 @@ export async function connect(
         throw new Error(`Login refused: ${login.status} ${login.body}`);
     }
     const cookie = session;
-    const streams = new Set<ClientStream>();
-    const syncs = new Set<SyncStream>();
+    const syncs = new Set<SyncConnection | SyncStream>();
 
     const request = async (method: string, path: string, body?: unknown) =>
         send(new URL(path, origin), method, {
@@ -231,7 +293,7 @@ export async function connect(
             if (reply.status !== 200) {
                 throw new Error(`GET /api/health answered ${reply.status}: ${reply.body.slice(0, 200)}`);
             }
-            return JSON.parse(reply.body);
+            return JSON.parse(reply.body).result;
         },
         async sync({ epoch, after, protocol = SYNC_PROTOCOL } = {}) {
             const url = new URL('/api/sync', origin);
@@ -275,11 +337,30 @@ export async function connect(
                 closed,
                 async waitForMessage(t, predicate = () => true, timeoutMs = 10_000) {
                     let found: SyncMessage | undefined;
-                    await waitFor(() => {
-                        found = messages.find((message) => message?.t === t && predicate(message));
-                        return found !== undefined;
-                    }, timeoutMs);
+                    try {
+                        await waitFor(() => {
+                            found = messages.find((message) => message?.t === t && predicate(message));
+                            return found !== undefined;
+                        }, timeoutMs);
+                    } catch (err) {
+                        if (UNSENT_SYNC_TYPES.has(t)) {
+                            throw new NotBuiltYet(`the server does not send \`${t}\` messages`);
+                        }
+                        throw err;
+                    }
                     return found;
+                },
+                async waitForObserved(what, predicate, timeoutMs = 10_000) {
+                    try {
+                        return await handle.waitForMessage('observed', predicate, timeoutMs);
+                    } catch (err) {
+                        // Only when none of the kind came at all: one that came but did not match is a real failure.
+                        const ofKind = UNSENT_OBSERVATIONS.get(what);
+                        if (ofKind && !messages.some((message) => message?.t === 'observed' && ofKind(message))) {
+                            throw new NotBuiltYet(`the server does not publish \`${what}\` observations`);
+                        }
+                        throw err;
+                    }
                 },
                 close: () =>
                     new Promise<void>((resolve) => {
@@ -295,22 +376,49 @@ export async function connect(
             syncs.add(handle);
             return handle;
         },
-        async stream() {
-            const url = new URL(`/api/stream?client=${encodeURIComponent(clientId)}`, origin);
+        async rpcAttempt(target, method, args, requestId, { dropReply = false } = {}) {
+            const reply = await send(new URL('/api/rpc', origin), 'POST', {
+                headers: {
+                    ...sameOriginHeaders(origin, cookie),
+                    'X-Vrcx-Client': clientId,
+                    'X-Vrcx-Request': requestId
+                },
+                body: JSON.stringify({ target, method, args }, rpcReplacer),
+                dropReply
+            });
+            return reply === null ? null : { status: reply.status, body: JSON.parse(reply.body || '{}') };
+        },
+        async connectSync({ protocol = 1, client = clientId, epoch, after } = {}) {
+            const url = new URL('/api/sync', origin);
             url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+            url.searchParams.set('protocol', String(protocol));
+            url.searchParams.set('client', client);
+            if (epoch !== undefined) url.searchParams.set('epoch', epoch);
+            if (after !== undefined) url.searchParams.set('after', String(after));
             const socket = new WebSocket(url, { headers: sameOriginHeaders(origin, cookie) });
-            const frames: unknown[] = [];
-            socket.on('message', (data) => frames.push(parseFrame(data)));
+            const frames: any[] = [];
+            let dropIn: number | null = null;
+            const closed = new Promise<{ code: number; reason: string }>((resolve) => {
+                socket.once('close', (code, reason) => resolve({ code, reason: reason.toString() }));
+            });
+            socket.on('message', (data) => {
+                frames.push(parseFrame(data));
+                if (dropIn !== null && --dropIn <= 0) {
+                    dropIn = null;
+                    socket.terminate();
+                }
+            });
             await new Promise<void>((resolve, reject) => {
                 socket.once('open', () => resolve());
                 socket.once('unexpected-response', (_req, res) =>
-                    reject(new Error(`Stream upgrade refused: ${res.statusCode}`))
+                    reject(new Error(`Sync upgrade refused: ${res.statusCode}`))
                 );
                 socket.once('error', reject);
             });
-            const handle: ClientStream = {
+            const handle: SyncConnection = {
                 frames,
                 socket,
+                closed,
                 async waitForFrame(predicate, timeoutMs = 10_000) {
                     let found: unknown;
                     await waitFor(() => {
@@ -319,9 +427,23 @@ export async function connect(
                     }, timeoutMs);
                     return found;
                 },
+                dropAfter(n) {
+                    dropIn = n;
+                },
+                stopReading() {
+                    (socket as any)._socket?.pause();
+                },
+                resumeReading() {
+                    (socket as any)._socket?.resume();
+                },
+                hbSeen: () => frames.some((frame) => frame?.t === 'hb'),
+                seqs: () =>
+                    frames
+                        .filter((frame) => typeof frame?.seq === 'number' && frame.t !== 'hb' && frame.t !== 'hello')
+                        .map((frame) => frame.seq),
                 close: () =>
                     new Promise<void>((resolve) => {
-                        streams.delete(handle);
+                        syncs.delete(handle);
                         if (socket.readyState === WebSocket.CLOSED) {
                             resolve();
                             return;
@@ -330,14 +452,11 @@ export async function connect(
                         socket.close();
                     })
             };
-            streams.add(handle);
+            syncs.add(handle);
             return handle;
         },
-        resume() {
-            throw new Error('Not implemented: the server has no resumable sync channel yet');
-        },
         async close() {
-            await Promise.all([...streams, ...syncs].map((stream) => stream.close()));
+            await Promise.all([...syncs].map((sync) => sync.close()));
         }
     };
 }

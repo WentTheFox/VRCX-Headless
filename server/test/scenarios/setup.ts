@@ -24,6 +24,7 @@ import {
     type ScriptedClient,
     type ServerUnderTest,
     type StartServerOptions,
+    type SyncStream,
     type Template
 } from '../harness/index.ts';
 
@@ -157,4 +158,24 @@ export async function waitForSignedIn(client: ScriptedClient, timeoutMs = 120_00
 /** A pipeline frame's wait for the server's handlers: frames carry no acknowledgement. */
 export function settle(ms = 1_000): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Connects once the server's account is ready; until then the upgrade is refused with 503. */
+export async function syncWhenReady(
+    client: ScriptedClient,
+    options: { epoch?: string; after?: number } = {}
+): Promise<SyncStream> {
+    let stream: SyncStream | null = null;
+    await waitFor(async () => {
+        try {
+            stream = await client.sync(options);
+            return true;
+        } catch (err) {
+            if (/refused: 503/.test(String(err))) {
+                return false;
+            }
+            throw err;
+        }
+    }, 120_000);
+    return stream;
 }

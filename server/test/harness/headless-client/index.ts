@@ -7,11 +7,12 @@ import type { PageRpcCall } from './main.ts';
 import { fork, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import { decodeRpcValue } from '../../../src/rpc-codec.ts';
+import { decodeRpcValue } from '../../../../shared/protocol/codec.ts';
 import { generateTotpCode } from '../../../src/totp.ts';
 import { clientEnv, repoRoot } from '../launcher.ts';
 import { connect, waitFor, type HarnessServer } from '../scripted-client.ts';
 import type { ClientRecord } from './recorder.ts';
+import type { SyncCommand } from './main.ts';
 
 export type HeadlessClientKind = 'web' | 'desktop';
 
@@ -31,6 +32,8 @@ export type HeadlessClient = {
      */
     callFunction: (path: string, args?: unknown[]) => Promise<any>;
     callAction: (store: string, action: string, args?: unknown[]) => Promise<any>;
+    /** The web client only: drops its sync connection, or refuses or allows the next ones. */
+    syncControl: (command: SyncCommand) => Promise<void>;
     /** The RPCs the page has sent, oldest first, with the request id each carried. */
     rpcCalls: () => Promise<PageRpcCall[]>;
     /** Holds the reply of every call of an RPC method once the server has answered, until `releaseRpc`. */
@@ -166,6 +169,7 @@ export async function startHeadlessClient(
         setState: (path, value) => ask('setState', [path, value]),
         callFunction: (path, args = []) => ask('callFunction', [path, args]),
         callAction: (store, action, args = []) => ask('callAction', [store, action, args]),
+        syncControl: (command) => ask('syncControl', [command]),
         rpcCalls: () => ask('rpcCalls', []),
         holdRpc: (method) => ask('holdRpc', [method]),
         heldRpc: (method) => ask('heldRpc', [method]),

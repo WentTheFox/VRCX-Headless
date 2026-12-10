@@ -145,10 +145,10 @@ index 7c0cb58a4d82833dab7f648fb72e83f48713d25f..4b602d3d06dbe0255603937bbed686cd
  }
  
 diff --git a/src-electron/preload.js b/src-electron/preload.js
-index 651650dc9438c18c0288769a37e2004fdf0a474a..fd7fae4d1eac1886ffceeeff2b08b4cc4624a337 100644
+index de2221152ec2409aa67f9120d8b0004e0dc4ec22..ff05d943263109b191f99d7005b3a856ae1e47d7 100644
 --- a/src-electron/preload.js
 +++ b/src-electron/preload.js
-@@ -82,7 +82,7 @@ contextBridge.exposeInMainWorld('electron', {
+@@ -85,7 +85,7 @@ contextBridge.exposeInMainWorld('electron', {
      getClipboardText: () => ipcRenderer.invoke('app:getClipboardText'),
      getNoUpdater: () => ipcRenderer.invoke('app:getNoUpdater'),
      getCanSelfUpdate: () => ipcRenderer.invoke('app:getCanSelfUpdate'),

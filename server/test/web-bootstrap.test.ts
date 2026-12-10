@@ -14,6 +14,11 @@ vi.mock('../../vrcx/src/app.js', () => {
 });
 vi.mock('qrcode-generator', () => ({ default: vi.fn() }));
 
+const syncLink = vi.hoisted(() => ({ start: vi.fn(), installLink: vi.fn() }));
+vi.mock('../../client-web/shims/install-link.ts', () => ({
+    installLink: syncLink.installLink.mockImplementation(() => ({ start: syncLink.start }))
+}));
+
 function stubFetch(routes: Record<string, { status: number; body?: unknown }>) {
     vi.stubGlobal(
         'fetch',
@@ -32,6 +37,8 @@ describe('web client bootstrap', () => {
     beforeEach(() => {
         vi.resetModules();
         app.loaded.mockClear();
+        syncLink.start.mockClear();
+        syncLink.installLink.mockClear();
         document.body.innerHTML = '<div id="root"></div>';
     });
 
@@ -39,10 +46,23 @@ describe('web client bootstrap', () => {
         vi.unstubAllGlobals();
     });
 
-    it('starts the app when the session refresh succeeds', async () => {
+    it('starts the app and the sync link when the session refresh succeeds', async () => {
         stubFetch({ '/api/web/session/refresh': { status: 200 } });
         await import('../../client-web/bootstrap.ts');
         await vi.waitFor(() => expect(app.loaded).toHaveBeenCalledOnce());
+        expect(syncLink.installLink).toHaveBeenCalledOnce();
+        expect(syncLink.start).toHaveBeenCalledOnce();
+    });
+
+    it('installs the link before the app, and connects it only once there is a session', async () => {
+        stubFetch({
+            '/api/web/session/refresh': { status: 401 },
+            '/api/totp/setup': { status: 403 }
+        });
+        await import('../../client-web/bootstrap.ts');
+        await vi.waitFor(() => expect(document.querySelector('#root form')).not.toBeNull());
+        expect(syncLink.installLink).toHaveBeenCalledOnce();
+        expect(syncLink.start).not.toHaveBeenCalled();
     });
 
     it('shows the login form, not the app, without a session', async () => {

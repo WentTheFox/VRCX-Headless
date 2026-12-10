@@ -40,15 +40,23 @@ import { resolveDatabasePath } from './paths.ts';
 import { ask, askHidden } from './prompt.ts';
 import { warnPrimaryPasswordStored } from './rpc-access.ts';
 import {
+    accountReady,
+    isSignedIn,
     loginWithCredentials,
     logoutSession,
+    restoreNow,
     restoreSession,
     scheduleSessionRestoreRetries,
     startUpdateLoopOnce,
     superviseSession,
     waitForPipelineConnected,
+    whenAccountInitialised,
     wsState
 } from './session.ts';
+import { onClientSignedIn } from './shims/webapi.ts';
+import { createSyncHub } from './sync/hub.ts';
+import { installPipelineTap } from './sync/pipeline-tap.ts';
+import { parseMajorMinor } from '../../shared/protocol/version.ts';
 import { fenceSQLite } from './db/connection.ts';
 import { FENCE_MESSAGE, fenceFlag } from './db/fence.ts';
 import { generateTotpSecret, totpProvisioningUri, verifyTotpCode } from './totp.ts';
@@ -125,7 +133,7 @@ Transport:
   setup-totp           Set up the TOTP secret that protects the HTTP/WS
                         server (scan/enter it in a 2FA app, e.g. Bitwarden)
   serve                Start the HTTP/WS server (TOTP auth, /api/rpc,
-                        /api/stream) and the updateLoop daemon
+                        /api/sync) and the updateLoop daemon
 
 Options:
   --db=PATH            Use this database file instead of the resolved one
@@ -783,13 +791,36 @@ async function main() {
         ready.catch(() => {});
 
         let server: import('node:http').Server;
-        let streamClientCount: () => number;
+        let syncClientCount: () => number;
         let closeSockets: (force?: boolean) => void;
+        let beginShutdown: () => void;
+        let logHealthFields: Awaited<ReturnType<typeof createHttpServer>>['healthLogFields'];
         let useHttps: boolean;
 
+        const serverVersion = parseMajorMinor(buildServerVersion(readForkVersion(), readVersion())) ?? '0.0';
+        const syncHub = createSyncHub({ serverVersion });
+        // Wraps the User-Agent polyfill's constructor, before anything opens the pipeline.
+        installPipelineTap(syncHub);
+        void whenAccountInitialised();
+        // A client that signs the server's cookie jar in is not left waiting for the restore loop's next try.
+        onClientSignedIn(() => {
+            void restoreNow();
+        });
+
         try {
-            ({ server, streamClientCount, closeSockets, useHttps } = await createHttpServer(handle, {
+            ({
+                server,
+                syncClientCount,
+                closeSockets,
+                beginShutdown,
+                healthLogFields: logHealthFields,
+                useHttps
+            } = await createHttpServer(handle, {
                 tls,
+                syncHub,
+                accountReady,
+                signedIn: isSignedIn,
+                serverVersion,
                 trustProxy,
                 publicOrigin,
                 oidc,
@@ -864,7 +895,9 @@ async function main() {
             // never armed, and the boot retry loop is skipped when the login
             // itself succeeded, so nothing ever retried. Watching from the start
             // sees the false -> true -> false transitions.
-            stopSupervisor = superviseSession(stores, handle);
+            stopSupervisor = superviseSession(stores, handle, {
+                onReSignIn: () => syncHub.onResyncNeeded('pipeline')
+            });
 
             const user = await restoreSession(stores).catch(() => null);
             if (user?.id) {
@@ -889,6 +922,15 @@ async function main() {
             }
 
             markReady();
+            // The figures `/api/health` answers, for an operator reading the log rather than the endpoint.
+            const healthLog = setInterval(() => {
+                logHealthFields().then(
+                    (fields) => log.info('Health', fields),
+                    (err) => log.warn('Health figures not collected', { message: err.message })
+                );
+            }, 60_000);
+            healthLog.unref();
+            server.once('close', () => clearInterval(healthLog));
             console.log(`Serving on ${useHttps ? 'https' : 'http'}://${host}:${port}. Press Ctrl-C to stop.`);
 
             // One check at boot; after that the desktop clients' own update
@@ -938,7 +980,7 @@ async function main() {
         console.log(
             importWasStaged
                 ? '\nA database import is staged; stopping to apply it (a supervisor must restart this process).'
-                : `\nShutting down (${streamClientCount()} stream client(s) connected).`
+                : `\nShutting down (${syncClientCount()} sync client(s) connected).`
         );
         // `close()` only resolves once every connection has ended, and browser
         // tabs hold WebSocket and keep-alive connections open indefinitely, so
@@ -947,6 +989,8 @@ async function main() {
         // still open after a short grace.
         const servers = [server, publicServer].filter(Boolean);
         const closed = Promise.all(servers.map((s) => new Promise((resolve) => s.close(resolve))));
+        // A client's call arriving from here on is told nothing ran, so it retries against the next start.
+        beginShutdown();
         closeSockets();
         for (const s of servers) {
             s.closeIdleConnections();

@@ -127,10 +127,7 @@ export async function resolveRepo(): Promise<{ repo: string; locked: boolean }> 
 export async function warnIgnoredUpdateRepo(configRepository: {
     getString: (key: string, defaultValue?: string) => Promise<string>;
 }): Promise<void> {
-    if (isClientUpdateRepoAllowed()) {
-        return;
-    }
-    const saved = await configRepository.getString(REPO_CONFIG_KEY, '');
+    const saved = await ignoredUpdateRepo(configRepository);
     if (!saved) {
         return;
     }
@@ -140,6 +137,16 @@ export async function warnIgnoredUpdateRepo(configRepository: {
         adopt: `set VRCX_UPDATE_REPO=${parseRepoSlug(saved) ?? saved}`,
         restore: 'set VRCX_ALLOW_CLIENT_UPDATE_REPO=1 to let clients choose it again'
     });
+}
+
+/** The update repository a client stored that this server does not follow, or null. */
+export async function ignoredUpdateRepo(configRepository: {
+    getString: (key: string, defaultValue?: string) => Promise<string>;
+}): Promise<string | null> {
+    if (isClientUpdateRepoAllowed()) {
+        return null;
+    }
+    return (await configRepository.getString(REPO_CONFIG_KEY, '')) || null;
 }
 
 /** Keyed by `repo|prefix` */

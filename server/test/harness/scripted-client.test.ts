@@ -9,7 +9,7 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WebSocketServer } from 'ws';
 
-import { encodeRpcValue } from '../../src/rpc-codec.ts';
+import { encodeRpcValue } from '../../../shared/protocol/codec.ts';
 import { generateTotpSecret, verifyTotpCode } from '../../src/totp.ts';
 import { connect } from './scripted-client.ts';
 
@@ -118,14 +118,19 @@ describe('scripted client', () => {
         await expect.poll(() => seen.some((s) => s.path === '/api/rpc')).toBe(true);
     });
 
-    it('stream upgrades with the cookie and the origin headers, and buffers frames', async () => {
-        const client = await connect({ origin, totpSecret }, { clientId: 'client-b' });
-        const stream = await client.stream();
-
-        expect(await stream.waitForFrame((frame) => frame.type === 'hello', 5_000)).toEqual({ type: 'hello' });
+    it('connectSync sends the query and the browser headers, logs frames and sees heartbeats', async () => {
+        const client = await connect({ origin, totpSecret }, { clientId: 'client-c1' });
+        const sync = await client.connectSync({ epoch: 'e1', after: 4 });
         const upgrade = seen.find((s) => s.method === 'UPGRADE');
         expectBrowserHeaders(upgrade.headers);
-        expect(upgrade.path).toBe('/api/stream?client=client-b');
+        expect(upgrade.path).toBe('/api/sync?protocol=1&client=client-c1&epoch=e1&after=4');
+        for (const ws of wss.clients) {
+            ws.send(JSON.stringify({ t: 'vrc', seq: 5, raw: '{}' }));
+            ws.send(JSON.stringify({ t: 'hb', seq: 5 }));
+        }
+        await sync.waitForFrame((frame) => frame.t === 'hb');
+        expect(sync.hbSeen()).toBe(true);
+        expect(sync.seqs()).toEqual([4, 5]);
         await client.close();
     });
 
@@ -162,8 +167,13 @@ describe('scripted client', () => {
         await expect(client.sync({ protocol: 0 })).rejects.toThrow(/first message is not hello/);
     });
 
-    it('resume fails until the server has a resumable channel', async () => {
+    it('connectSync drops the connection after n frames', async () => {
         const client = await connect({ origin, totpSecret });
-        expect(() => client.resume()).toThrow(/Not implemented/);
+        const sync = await client.connectSync();
+        sync.dropAfter(1);
+        for (const ws of wss.clients) {
+            ws.send(JSON.stringify({ t: 'vrc', seq: 1, raw: '{}' }));
+        }
+        expect((await sync.closed).code).toBe(1006);
     });
 });

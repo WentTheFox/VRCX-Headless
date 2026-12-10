@@ -16,7 +16,7 @@ import { PASSWORD_PLACEHOLDER } from '../../src/saved-credentials.ts';
 import { generateTotpCode } from '../../src/totp.ts';
 import { fakeFriend, rawRequest, waitFor, type FakeRequest, type ServerUnderTest } from '../harness/index.ts';
 import { scenario } from './scenario.ts';
-import { scenarioServer, waitForSignedIn } from './setup.ts';
+import { scenarioServer, syncWhenReady, waitForSignedIn } from './setup.ts';
 
 const FRIEND = fakeFriend(1, { state: 'offline', location: 'offline' });
 
@@ -68,7 +68,7 @@ scenario('S36', 'A client reads cookies, a server-only key and the saved logins'
     const reader = await world.client(server);
     const writer = await world.client(server);
     await waitForSignedIn(reader);
-    const stream = await reader.stream();
+    const stream = await syncWhenReady(reader);
 
     // The VRChat cookie jar is the server's alone.
     await expect(reader.rpc('webapi', 'GetCookies')).rejects.toThrow(/Unknown RPC method: webapi\.GetCookies/);
@@ -90,12 +90,12 @@ scenario('S36', 'A client reads cookies, a server-only key and the saved logins'
     await writer.rpc('config', 'setString', ['VRCX_scenarioRelay', 'relayed value']);
     await writer.rpc('config', 'setString', ['savedCredentials', JSON.stringify(saved)]);
     await expect(writer.rpc('config', 'setString', ['VRCX_ServerApiKeys', '[]'])).rejects.toThrow(/server-only/);
-    const relayed = await stream.waitForFrame((frame) => frame?.key === 'VRCX_scenarioRelay');
+    const relayed = await stream.waitForMessage('config', (message) => message.key === 'VRCX_scenarioRelay');
     expect(relayed.value).toBe(await reader.rpc('config', 'getString', ['VRCX_scenarioRelay', '']));
-    const savedFrame = await stream.waitForFrame((frame) => frame?.key === 'savedCredentials');
+    const savedFrame = await stream.waitForMessage('config', (message) => message.key === 'savedCredentials');
     expect(savedFrame).not.toHaveProperty('value');
-    expect(stream.frames.some((frame: any) => /^VRCX_Server/i.test(frame?.key ?? ''))).toBe(false);
-    expect(JSON.stringify(stream.frames)).not.toContain(fake.account.password);
+    expect(stream.messages.some((message) => /^VRCX_Server/i.test(message.key ?? ''))).toBe(false);
+    expect(JSON.stringify(stream.messages)).not.toContain(fake.account.password);
     // The merge kept the password the server holds: the placeholder written back did not replace it.
     const after = JSON.parse(await reader.rpc('config', 'getString', ['savedCredentials', '{}']));
     expect(after[fake.account.id].loginParams.password).toBe(PASSWORD_PLACEHOLDER);
@@ -143,7 +143,7 @@ scenario('S37', 'A foreign-origin cookie request, then a revoked session across 
 
     // A refresh moves the old session's socket to the new session, and a second refresh of the old cookie inside
     // the window gets the same new one.
-    const stream = await client.stream();
+    const stream = await syncWhenReady(client);
     const sameOrigin = cookieHeaders(client.cookie, server.origin, 'same-origin');
     const first = await post('/api/web/session/refresh', sameOrigin);
     const second = await post('/api/web/session/refresh', sameOrigin);
@@ -161,10 +161,12 @@ scenario('S37', 'A foreign-origin cookie request, then a revoked session across 
     expect((await post('/api/rpc', renewedHeaders)).status).toBe(401);
 
     // The revocation is stored, so a restart does not revive the session.
+    // Asked once the server has started: until then every RPC is answered 503, signed in or not.
     const restarted = await world.restart(server);
-    expect((await post('/api/rpc', renewedHeaders)).status).toBe(401);
     const fresh = await world.client(restarted);
+    await waitForSignedIn(fresh);
     expect(await fresh.rpc('config', 'getString', ['lastUserLoggedIn', ''])).toEqual(expect.any(String));
+    expect((await post('/api/rpc', renewedHeaders)).status).toBe(401);
 });
 
 scenario('S42', 'Crafted arguments to the database methods that build SQL', async () => {

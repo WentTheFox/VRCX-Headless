@@ -18,7 +18,6 @@ import { rpcCall as webRpcCall } from '../../client-web/shims/rpc-client.ts';
 import { migrate, openDatabase } from '../src/db/database.ts';
 import { setServerTotp } from '../src/http-auth.ts';
 import { createHttpServer } from '../src/http-server.ts';
-import { decodeRpcValue, encodeRpcValue } from '../src/rpc-codec.ts';
 import { generateTotpCode, generateTotpSecret } from '../src/totp.ts';
 
 const TEST_USER_ID = 'usr_12345678-1234-1234-1234-123456789abc';
@@ -57,19 +56,25 @@ beforeAll(async () => {
             ...init,
             headers: { ...init.headers, Authorization: `Bearer ${token}` }
         });
-    // The desktop client's main process: JSON body, bearer token, parsed reply.
+    // The desktop client's main process (`src-electron/serverConnection.js`): the encoded body, the bearer token,
+    // the reply's status and text.
     globalThis.window.vrcxDesktopAgent = {
-        rpc: async (target, method, args) => {
+        rpc: async (body, headers) => {
             const response = await realFetch(`${origin}/api/rpc`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    Authorization: `Bearer ${token}`
+                    Authorization: `Bearer ${token}`,
+                    ...headers
                 },
-                body: JSON.stringify({ target, method, args })
+                body
             });
-            return response.json();
-        }
+            return { httpStatus: response.status, body: await response.text() };
+        },
+        syncConnect() {},
+        syncClose() {},
+        syncAck() {},
+        onSyncEvent() {}
     };
 });
 
@@ -79,29 +84,6 @@ afterAll(async () => {
     await new Promise((resolve) => server.close(resolve));
     handle?.close();
     rmSync(dir, { recursive: true, force: true });
-});
-
-describe('rpc-codec', () => {
-    it('round-trips Map, Set and undefined, nested', () => {
-        const value = [
-            undefined,
-            new Map([['a', new Set([1, undefined])]]),
-            { list: [undefined, null], skipped: undefined }
-        ];
-        const decoded = decodeRpcValue(JSON.parse(JSON.stringify(encodeRpcValue(value))));
-        expect(decoded).toHaveLength(3);
-        expect(decoded[0]).toBeUndefined();
-        expect(decoded[1]).toBeInstanceOf(Map);
-        expect([...decoded[1].get('a')]).toEqual([1, undefined]);
-        expect(decoded[2].list).toEqual([undefined, null]);
-        expect('skipped' in decoded[2]).toBe(false);
-    });
-
-    it('leaves untagged data alone', () => {
-        const value = { __rpcType: 'undefined', other: 1 };
-        expect(decodeRpcValue(value)).toEqual(value);
-        expect(decodeRpcValue([null, 'x', 3])).toEqual([null, 'x', 3]);
-    });
 });
 
 describe.each([

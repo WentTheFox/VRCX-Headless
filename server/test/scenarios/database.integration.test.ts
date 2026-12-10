@@ -36,6 +36,7 @@ import {
 } from '../harness/index.ts';
 import { calibrateLongStatement } from '../harness/long-statement.ts';
 import { scenario } from './scenario.ts';
+import { syncWhenReady } from './setup.ts';
 
 const STATEMENTS = 2_000;
 const LIMIT_MS = 500;
@@ -114,8 +115,8 @@ scenario('S13', '2,000 statements are issued in one turn', async () => {
 scenario('S27', 'One statement that takes 2 s runs while pipeline frames and client reads arrive', async () => {
     const count = calibrateLongStatement(STATEMENT_MS);
     const client = await connect(server);
-    const stream = await client.stream();
     await fake.waitForSocket(60_000);
+    const stream = await syncWhenReady(client);
     await waitForQuietLoop(server);
 
     // A frame's delay as seen from outside: from the fake sending it to a client receiving it from the server, which

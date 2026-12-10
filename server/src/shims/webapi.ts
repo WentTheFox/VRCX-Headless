@@ -28,6 +28,7 @@ import { recordFromResponse as recordEntityFromResponse } from '../entity-cache.
 import { recordFromResponse as recordUserFromResponse } from '../user-cache.ts';
 import { runAsSeparateCaller } from '../db/scopes.ts';
 import { log } from '../log.ts';
+import { currentCaller, SERVER_CALLER } from '../rpc-caller.ts';
 import type { ExecutePolicy } from '../rpc-access.ts';
 import { NO_SAVED_PASSWORD, PASSWORD_PLACEHOLDER } from '../saved-credentials.ts';
 import { vrchatApiOrigin } from '../vrchat-origin.ts';
@@ -157,6 +158,20 @@ export function describeFetchError(err: any): string {
     return detail && !base.includes(detail) ? `${base} (${detail})` : base;
 }
 
+const clientSignInListeners: Set<() => void> = new Set();
+
+/**
+ * Called when a client's proxied `GET auth/user` succeeds: the jar now holds
+ * a working session, which the server, if it is signed out, can restore at
+ * once (`restoreNow` in session.ts) instead of on its next retry.
+ *
+ * @returns Removes the listener
+ */
+export function onClientSignedIn(listener: () => void): () => void {
+    clientSignInListeners.add(listener);
+    return () => clientSignInListeners.delete(listener);
+}
+
 export class WebApiShim {
     #cookies: import('../cookies.ts').CookieStore;
     #userAgent: string;
@@ -221,6 +236,11 @@ export class WebApiShim {
             const id = JSON.parse(result.Item2)?.id;
             if (typeof id === 'string' && id) {
                 this.#sessionUser = { origin, id };
+                if (currentCaller() !== SERVER_CALLER) {
+                    for (const listener of clientSignInListeners) {
+                        listener();
+                    }
+                }
             }
         } catch {
             // not a user

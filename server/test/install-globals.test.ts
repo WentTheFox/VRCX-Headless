@@ -4,8 +4,12 @@ import { describe, expect, it, vi } from 'vitest';
 // which shim, not what the shims do (their own tests cover that).
 const mocks = vi.hoisted(() => ({
     installUnhandledRejectionReporting: vi.fn(),
-    installPipelineRelay: vi.fn()
+    installDesktopLink: vi.fn(),
+    startLink: vi.fn(),
+    rpcCall: vi.fn()
 }));
+vi.mock('../../client-web/shims/rpc-client.ts', () => ({ rpcCall: mocks.rpcCall }));
+vi.mock('../../client-desktop/shims/agent-rpc.ts', () => ({ rpcCall: mocks.rpcCall }));
 const sentinel = (name) => ({ sentinel: name });
 
 vi.mock('../../vrcx/src/shared/utils/unhandledRejectionReporting.js', () => ({
@@ -23,7 +27,9 @@ vi.mock('../../client-web/shims/webapi-target.ts', () => ({ webApiTarget: sentin
 vi.mock('../../client-desktop/shims/entity-cache-target.ts', () => ({
     entityCacheTarget: sentinel('desktop EntityCache')
 }));
-vi.mock('../../client-desktop/shims/pipeline-relay.ts', () => ({ installPipelineRelay: mocks.installPipelineRelay }));
+vi.mock('../../client-desktop/shims/install-link.ts', () => ({
+    installDesktopLink: mocks.installDesktopLink.mockImplementation(() => ({ start: mocks.startLink }))
+}));
 vi.mock('../../client-desktop/shims/update-service.ts', () => ({ updateService: sentinel('desktop updateService') }));
 vi.mock('../../client-desktop/shims/user-cache-target.ts', () => ({ userCacheTarget: sentinel('desktop UserCache') }));
 vi.mock('../../client-desktop/shims/webapi-target.ts', () => ({ webApiTarget: sentinel('desktop WebApi') }));
@@ -45,6 +51,29 @@ describe('installWebGlobals', () => {
     });
 });
 
+describe("the web client's WebApi", () => {
+    it('answers the pipeline token request itself, with no RPC', async () => {
+        const { webApiTarget } = await vi.importActual<typeof import('../../client-web/shims/webapi-target.ts')>(
+            '../../client-web/shims/webapi-target.ts'
+        );
+        window.WebApi = webApiTarget;
+        const reply = await window.WebApi.Execute({ url: 'https://api.vrchat.cloud/api/1/auth', method: 'GET' });
+        expect(JSON.parse(reply.Item2)).toEqual({ ok: true, token: 'headless' });
+        expect(mocks.rpcCall).not.toHaveBeenCalled();
+    });
+});
+
+describe("the desktop client's WebApi", () => {
+    it('answers the pipeline token request itself, with no RPC', async () => {
+        const { webApiTarget } = await vi.importActual<typeof import('../../client-desktop/shims/webapi-target.ts')>(
+            '../../client-desktop/shims/webapi-target.ts'
+        );
+        const reply = await webApiTarget.Execute({ url: 'https://api.vrchat.cloud/api/1/auth', method: 'GET' });
+        expect(JSON.parse(reply.Item2)).toEqual({ ok: true, token: 'headless' });
+        expect(mocks.rpcCall).not.toHaveBeenCalled();
+    });
+});
+
 describe('installDesktopGlobals', () => {
     it("replaces upstream's WebApi and SQLite, and keeps its native objects", () => {
         // What upstream's Electron branch of interopApi.js has installed by then.
@@ -62,7 +91,9 @@ describe('installDesktopGlobals', () => {
         expect(window.UserCache).toEqual(sentinel('desktop UserCache'));
         expect(window.EntityCache).toEqual(sentinel('desktop EntityCache'));
         expect(window.updateService).toEqual(sentinel('desktop updateService'));
-        expect(mocks.installPipelineRelay).toHaveBeenCalled();
+        // On the sync link, started at once: the main process holds the session.
+        expect(mocks.installDesktopLink).toHaveBeenCalled();
+        expect(mocks.startLink).toHaveBeenCalled();
         expect(mocks.installUnhandledRejectionReporting).toHaveBeenCalled();
     });
 
@@ -72,7 +103,7 @@ describe('installDesktopGlobals', () => {
         window.WebApi = nativeWebApi;
         window.SQLite = nativeSqlite;
         delete window.UserCache;
-        mocks.installPipelineRelay.mockClear();
+        mocks.installDesktopLink.mockClear();
         const getLocalUpdateInfo = vi.fn(async () => ({ serverVersion: 'local', release: null }));
         window.vrcxDesktopAgent = { mode: 'local', getLocalUpdateInfo };
         try {
@@ -86,6 +117,6 @@ describe('installDesktopGlobals', () => {
         expect(window.WebApi).toBe(nativeWebApi);
         expect(window.SQLite).toBe(nativeSqlite);
         expect(window.UserCache).toBeUndefined();
-        expect(mocks.installPipelineRelay).not.toHaveBeenCalled();
+        expect(mocks.installDesktopLink).not.toHaveBeenCalled();
     });
 });

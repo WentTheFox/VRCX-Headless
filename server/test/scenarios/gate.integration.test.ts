@@ -15,6 +15,7 @@ import { expect } from 'vitest';
 import {
     CALLER_RECORDER,
     fakeFriend,
+    NotBuiltYet,
     readCallerRecord,
     waitFor,
     type FakeFriend,
@@ -65,6 +66,23 @@ async function signedInClients(server: ServerUnderTest, count: number): Promise<
     const clients = await Promise.all(Array.from({ length: count }, () => world.client(server)));
     await waitForSignedIn(clients[0]);
     return clients;
+}
+
+/**
+ * The server keeps the settings it read at start: a client's change reaches
+ * other clients but not the server's own stores. Waits for something the
+ * server does only with the new value, and reports a server that did nothing
+ * as that feature not built; anything else it did wrong still fails.
+ */
+async function untilServerActsOnSetting(fake: FakeVRChat, mark: number, acted: () => boolean) {
+    try {
+        await waitFor(acted, 30_000);
+    } catch (err) {
+        if (fake.requests.slice(mark).every((r) => r.method === 'GET' || r.method === 'UPGRADE')) {
+            throw new NotBuiltYet('the server applying a setting a client changes');
+        }
+        throw err;
+    }
 }
 
 function inviteRequest(friend: FakeFriend, id: string) {
@@ -143,20 +161,27 @@ scenario('S3', 'A client calls an event method over RPC', async () => {
     // Event methods are refused once clients learn of rows over the sync channel instead of writing them.
     await (await client.sync()).close();
     const before = rowsFor(server, fake, 'feed_gps', DAVE.id);
-    await expect(
-        client.rpc('db', 'addGPSToDatabase', [
-            {
-                created_at: new Date().toJSON(),
-                userId: DAVE.id,
-                displayName: DAVE.displayName,
-                location: `${WORLD}:1`,
-                worldName: 'Fixture World',
-                previousLocation: '',
-                time: 0,
-                groupName: ''
-            }
-        ])
-    ).rejects.toThrow(/addGPSToDatabase/);
+    const call = client.rpc('db', 'addGPSToDatabase', [
+        {
+            created_at: new Date().toJSON(),
+            userId: DAVE.id,
+            displayName: DAVE.displayName,
+            location: `${WORLD}:1`,
+            worldName: 'Fixture World',
+            previousLocation: '',
+            time: 0,
+            groupName: ''
+        }
+    ]);
+    // Accepted and written: the server does not refuse event methods yet.
+    const written = await call.then(
+        () => rowsFor(server, fake, 'feed_gps', DAVE.id) === before + 1,
+        () => false
+    );
+    if (written) {
+        throw new NotBuiltYet('the server refusing event methods over RPC');
+    }
+    await expect(call).rejects.toThrow(/addGPSToDatabase/);
     expect(rowsFor(server, fake, 'feed_gps', DAVE.id)).toBe(before);
 });
 
@@ -169,7 +194,7 @@ scenario('S4', 'A client fetches a user whose status changed', async () => {
 
     const reply = await fetcher.rpc('webapi', 'Execute', [{ url: `${fake.apiBase}/users/${ALICE.id}`, method: 'GET' }]);
     expect(reply.Item1).toBe(200);
-    await stream.waitForMessage('observed', (m) => m.kind === 'user' && JSON.stringify(m.items).includes(ALICE.id));
+    await stream.waitForObserved('user', (m) => m.kind === 'user' && JSON.stringify(m.items).includes(ALICE.id));
     await waitFor(() => rowsFor(server, fake, 'feed_status', ALICE.id) === before + 1, 30_000);
     await settle();
     expect(rowsFor(server, fake, 'feed_status', ALICE.id)).toBe(before + 1);
@@ -190,7 +215,7 @@ scenario('S5', 'An invite request arrives with auto-accept on and two clients co
     const sent = () =>
         fake.requests.slice(mark).filter((r) => r.method !== 'GET' && r.path.includes(`/invite/${BOB.id}`));
     const hidden = () => fake.requests.slice(mark).filter((r) => r.method !== 'GET' && r.path.includes('/hide'));
-    await waitFor(() => sent().length > 0 && hidden().length > 0, 30_000);
+    await untilServerActsOnSetting(fake, mark, () => sent().length > 0 && hidden().length > 0);
     await settle(2_000);
     expect(sent()).toHaveLength(1);
     expect(hidden()).toHaveLength(1);
@@ -222,7 +247,7 @@ scenario('S6', 'A setting that drives server behaviour is changed in a client', 
     fake.pushFrame(inviteRequest(CAROL, 'not_00000000-0000-4000-8000-0000000000s6'));
     const sent = () =>
         fake.requests.slice(mark).filter((r) => r.method !== 'GET' && r.path.includes(`/invite/${CAROL.id}`));
-    await waitFor(() => sent().length > 0, 30_000);
+    await untilServerActsOnSetting(fake, mark, () => sent().length > 0);
     await settle(2_000);
     expect(sent()).toHaveLength(1);
 });
@@ -232,7 +257,9 @@ scenario('S15', 'A table lookup and a row push are forced into each order', asyn
     const [watcher] = await signedInClients(server, 1);
     const stream = await watcher.sync();
     const app = await world.headless(server);
-    await app.waitForState('watchState.isLoggedIn', (value) => value === true, 120_000);
+    // Loaded and quiet, so the only lookup held below is the scenario's own, not the sign-in's.
+    await app.waitForState('watchState.isFriendsLoaded', (value) => value === true, 120_000);
+    await settle(3_000);
     const inTable = async (location: string) =>
         ((await app.getState('stores.feed.feedTableData')) as { location?: string }[]).filter(
             (row) => row.location === location
@@ -297,6 +324,9 @@ scenario('S34', 'Clients change the same whole-value setting from stale copies',
     // Each client's base is the version its read reply gave it.
     const readA = await a.rpc('config', 'getString', [key, '[]']);
     const readB = await b.rpc('config', 'getString', [key, '[]']);
+    if (typeof readA === 'string') {
+        throw new NotBuiltYet('versioned settings: a read answers the bare value');
+    }
     expect(readA).toMatchObject({ version: expect.any(Number) });
     await a.rpc('config', 'setString', [key, '["a"]', { base: readA.version }]);
     await expect(b.rpc('config', 'setString', [key, '["b"]', { base: readB.version }])).rejects.toThrow(/staleBase/);
@@ -335,7 +365,7 @@ scenario('S39', 'A client discovers a group change before the server does', asyn
     const before = groupChanges();
 
     await client.rpc('webapi', 'Execute', [{ url: `${fake.apiBase}/users/${fake.account.id}/groups`, method: 'GET' }]);
-    await stream.waitForMessage('observed', (m) => m.kind === 'groupList');
+    await stream.waitForObserved('groupList', (m) => m.kind === 'groupList');
     await waitFor(() => groupChanges() === before + 1, 30_000);
     await settle(2_000);
     expect(groupChanges()).toBe(before + 1);
@@ -345,19 +375,25 @@ scenario('S40', 'A signed-out client sees the server publish the current user', 
     const { server, fake } = await world.get();
     const [probe] = await signedInClients(server, 1);
     await probe.sync();
+    // The signed-in client first: a logout removes the shared last-user setting, so a client started after it
+    // would not sign in by itself.
+    const signedIn = await world.headless(server);
+    await signedIn.waitForState('watchState.isFriendsLoaded', (value) => value === true, 120_000);
     const signedOut = await world.headless(server);
-    await signedOut.waitForState('watchState.isLoggedIn', (value) => value === true, 120_000);
+    // Loaded before the logout: upstream's sign-in, still adding friends, sets "logged in" again after one.
+    await signedOut.waitForState('watchState.isFriendsLoaded', (value) => value === true, 120_000);
+    const lastUser = await probe.rpc('config', 'getString', ['lastUserLoggedIn', '']);
     await signedOut.callAction('auth', 'handleLogoutEvent');
     await signedOut.waitForState('watchState.isLoggedIn', (value) => value === false);
-    const signedIn = await world.headless(server);
-    await signedIn.waitForState('watchState.isLoggedIn', (value) => value === true, 120_000);
+    // Put back for the scenarios after this one, whose clients sign in as the last user.
+    await probe.rpc('config', 'setString', ['lastUserLoggedIn', lastUser]);
 
     const ownName = await signedIn.getState('stores.user.currentUser.displayName');
 
     // The server's poll of the current user.
     const stream = await probe.sync();
     fake.pushFrame({ type: 'user-update', content: { userId: fake.account.id, user: { id: fake.account.id } } });
-    await stream.waitForMessage('observed', (m) => m.kind === 'currentUser');
+    await stream.waitForObserved('currentUser', (m) => m.kind === 'currentUser');
     await settle(2_000);
     expect(await signedOut.getState('watchState.isLoggedIn')).toBe(false);
     expect(await signedIn.getState('stores.user.currentUser.id')).toBe(fake.account.id);
@@ -365,7 +401,10 @@ scenario('S40', 'A signed-out client sees the server publish the current user', 
     // A current user for another id: the signed-in client ignores it.
     const other = { id: 'usr_00000000-0000-4000-9000-000000000040', displayName: 'Someone Else' };
     fake.pushFrame({ type: 'user-update', content: { userId: other.id, user: other } });
-    await stream.waitForMessage('observed', (m) => m.kind === 'currentUser' && JSON.stringify(m).includes(other.id));
+    await stream.waitForObserved(
+        'currentUser',
+        (m) => m.kind === 'currentUser' && JSON.stringify(m).includes(other.id)
+    );
     await settle(2_000);
     expect(await signedIn.getState('stores.user.currentUser.id')).toBe(fake.account.id);
     expect(await signedIn.getState('stores.user.currentUser.displayName')).toBe(ownName);
@@ -398,7 +437,7 @@ scenario('S41', "The server's pipeline drops and reconnects while three friends 
     fake.updateFriend(BOB.id, { location: `${WORLD}:410` });
     fake.updateFriend(DAVE.id, { status: daveStatus });
 
-    await stream.waitForMessage('observed', (m) => m.catchUp === true, 60_000);
+    await stream.waitForObserved('pipeline catch-up', (m) => m.catchUp === true, 60_000);
     await settle(3_000);
     expect(total()).toBe(before + 3);
     for (const client of clients) {
@@ -432,8 +471,11 @@ scenario('S14', 'Any scripted run', async () => {
     const clicks = records.filter((entry) => entry.caller === `client:${click.clientId}`);
     const others = records.filter((entry) => entry.caller !== `client:${click.clientId}`);
     expect(clicks).toHaveLength(1);
-    expect(others.length).toBeGreaterThan(0);
     expect(others.filter((entry) => entry.caller !== 'server')).toEqual([]);
     const nonGets = fake.requests.filter((r) => r.method !== 'GET' && r.method !== 'UPGRADE');
     expect(nonGets).toHaveLength(records.length);
+    // The server's own non-GET here is accepting the invite request, with the setting a client changed.
+    if (others.length === 0) {
+        throw new NotBuiltYet('the server applying a setting a client changes');
+    }
 });

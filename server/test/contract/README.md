@@ -13,6 +13,9 @@ A contract test compares something the fork relies on with what upstream's code 
 | Access lists           | `../rpc-client-calls.test.ts`                                                                                                                                                                                                                  |
 | Native answers         | the server's half: `../native-answers.test.ts`, on `module-closure.ts` (the files the server can load, by its own resolve hook). The web client's half: `scripts/check-web-app-api.mts` on a built bundle, in CI's client bundle job           |
 | Loaded modules         | `../boot.integration.test.ts`, on `boot-checks.ts` (unit tests in `boot-checks.test.ts`) and `../harness/one-copy.ts`: no missing module or export, no view module, declared dependencies at the lockfile's versions, one copy of each package |
+| Relay policy           | `relay-policy.test.ts`: every `handlePipeline` label on exactly one list of `shared/protocol/relay-policy.ts`                                                                                                                                  |
+| Router reload          | `router-reload.test.ts`: the table reload in `client-web/shims/table-reload.ts` against the Feed and Game Log loaders                                                                                                                          |
+| Login loaders          | `login-loaders.test.ts`: every upstream `watch` on `isLoggedIn`, `isFriendsLoaded` or `isFavoritesLoaded` against the resync's decisions in `client-web/shims/resync-loaders.ts`                                                               |
 | Headless client boot   | `../headless-client-boot.integration.test.ts`                                                                                                                                                                                                  |
 
 The two boot tests run in `pnpm run test:integration`; the rest in `pnpm run test:server`.
@@ -22,12 +25,12 @@ The two boot tests run in `pnpm run test:integration`; the rest in `pnpm run tes
 Each is added with the feature whose table it checks:
 
 - with the database manifest: **Manifest**;
-- with the row router and its table reload: **Row router**, **Router reload**;
-- with the pipeline relay: **Relay policy**, **Automatic requests**;
+- with the row router: **Row router**;
+- with the pipeline relay: **Automatic requests**;
 - with REST observation: **REST observation**;
 - with server-side game-log ingest: **Game-log types**, **Ingest location**;
 - with the friend-log rules: **Friend-log types**;
-- with the resync: **Login loaders**, **Alert sinks**;
+- with the resync: **Alert sinks**;
 - with shared settings: **Settings table**, **Settings watchers**, **Config keys**;
 - with the temporary auto-accept list: **Auto-accept shim**;
 - with relayed toasts: **Relayed toasts**.
