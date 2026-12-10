@@ -560,8 +560,8 @@ scenario(
             type: 'user-location',
             content: { userId: fake.account.id, location, travelingToLocation: '' }
         });
-        // A player joining and leaving now is stored. The close ended the instance, so until the next location line
-        // the session has none, as upstream's has none after a game start.
+        // A player joining and leaving now is stored in the instance the device is still in: the reopened session is
+        // seeded with the location the close kept, though not with its players, whose stays the close ended.
         const file = lines.at(-1)[0];
         const newcomer = ['Fixture S32 Newcomer', 'usr_00000000-0000-4000-d000-000000000032'];
         again.queueLines([
@@ -573,9 +573,12 @@ scenario(
         await settle(2_000);
         expect(countRows(server, `SELECT 1 FROM gamelog_location`)).toBe(apiRowsBefore);
         expect(
-            queryRows(server, `SELECT type FROM gamelog_join_leave WHERE display_name = ? ORDER BY id`, [
+            queryRows(server, `SELECT type, location FROM gamelog_join_leave WHERE display_name = ? ORDER BY id`, [
                 newcomer[0]
-            ]).map((row) => row.type)
-        ).toEqual(['OnPlayerJoined', 'OnPlayerLeft']);
+            ]).map((row) => [row.type, row.location])
+        ).toEqual([
+            ['OnPlayerJoined', location],
+            ['OnPlayerLeft', location]
+        ]);
     }
 );

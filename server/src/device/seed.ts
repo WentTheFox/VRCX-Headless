@@ -8,7 +8,8 @@
  *
  * 1. **The replay context**, when its location came from the play now running: the device's newest log file, with no
  *    `vrc-quit` line after the location. That is the case after a first connect with the game running, and after a
- *    reconnect that follows a close by a rule: the lines just processed are this play's.
+ *    reconnect that follows a close by a rule or a person, which keeps the location and drops the players whose stays
+ *    it ended: the lines just processed, if any, are this play's.
  * 2. **The database**, for a start the device saw happen (not an `initial` event, whose time is when the reader looked),
  *    when the newest location row a device's log wrote is at or after the start. The instance is then rebuilt from the
  *    stored rows.

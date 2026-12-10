@@ -813,7 +813,14 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             },
             { live: true, extra: { serverClose: close.seen === 'server' } }
         );
-        device.replayContext = { ...emptyReplayContext(file), lastLineAt: context?.lastLineAt ?? null, visit: null };
+        const cleared = { ...emptyReplayContext(file), lastLineAt: context?.lastLineAt ?? null, visit: null };
+        // Closed by a rule or a person, the game may still be running in the same instance: the location is kept, so
+        // a reopen with nothing new in the log seeds it from the context. The players are not, as the close ended
+        // their stays and wrote their "left" rows.
+        device.replayContext =
+            close.seen === 'server' && context?.location && !context.quitAt
+                ? { ...cleared, location: context.location, name: context.name, date: context.date }
+                : cleared;
     };
 
     sessions.useGame({
