@@ -165,13 +165,13 @@ scenario('S7', 'The server is killed and restarted in the middle of a recorded g
     const before = gameLogTotals(server);
     const device = await startedDevice(server, lines.slice(0, cut), RUNNING);
 
-    // The resend after the restart waits for the rows the first half stored.
-    untilIngestStores();
     const restarted = await world.restart(server);
     const again = device.restart();
     await again.start();
     again.queueLines(lines.slice(cut));
     await again.flush();
+
+    untilIngestStores();
 
     await waitFor(
         () => added(gameLogTotals(restarted), before).gamelog_join_leave >= expectedRows(lines).gamelog_join_leave,
@@ -435,7 +435,8 @@ scenario('S33', 'A device sends a video line with a malformed URL', async () => 
     // The line is logged with its time and counted in health. This is the dry run: it stores no game-log row.
     expect(server.logs()).toContain(at);
     const health = await client.health();
-    expect(JSON.stringify(health)).toMatch(/dead/i);
+    const mine = health.devices.find((entry: { id: string }) => entry.id === device.deviceId);
+    expect(mine.deadLetters.threw?.count).toBe(1);
     expect(malformed.n).toBeLessThan(after.n);
 });
 
@@ -459,12 +460,12 @@ scenario('S30', 'More than 500 game-log rows since the current location, then th
     }
     const device = await startedDevice(server, lines, RUNNING);
 
-    untilIngestStores();
     const restarted = await large.restart(server);
     const again = device.restart();
     await again.start();
     again.queueLines(stayers.map(([name, id]) => [file, format(Date.now() - 1_000), 'player-left', name, id]));
     await again.flush();
+    untilIngestStores();
     for (const [name] of stayers) {
         await waitFor(() => leftRows(restarted, name).length === 1, 30_000);
     }

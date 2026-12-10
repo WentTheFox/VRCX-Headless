@@ -28,8 +28,6 @@ export type DeviceHealth = {
     lastN: number;
     /** The time of the newest line stored from this device */
     cursor: string | null;
-    /** Log file name to the byte offset after the last line stored */
-    cursorPositions: Record<string, number> | null;
     session: 'open' | 'idle';
     holdsSeat: boolean;
     gameRunning: boolean;
@@ -141,7 +139,6 @@ export function createDeviceChannel(sql: () => SQLiteContract, options: DeviceCh
                     stream: device.stream,
                     lastN: device.lastN,
                     cursor: device.cursorSecond,
-                    cursorPositions: device.cursorPositions,
                     session: device.sessionOpen ? 'open' : 'idle',
                     holdsSeat: holder?.id === device.id,
                     gameRunning: device.gameRunning,

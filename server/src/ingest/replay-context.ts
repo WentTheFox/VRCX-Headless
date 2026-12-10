@@ -1,7 +1,7 @@
 /**
  * A device's replay context: the location, its log file and the player list
- * of lines processed with no session open, kept apart from the shared
- * `locationStore.lastLocation`.
+ * its lines leave, kept apart from the shared `locationStore.lastLocation`
+ * while the server does not yet hold sessions itself.
  *
  * The API path keeps writing the shared value while no session is open (a
  * `user-location` frame runs `runSetCurrentUserLocationFlow`, which sets
@@ -10,7 +10,8 @@
  * instance's rows with it. Upstream's handlers read and write `lastLocation`
  * themselves, so for each such line the shared value is saved, the device's
  * context installed in its place, the line run, the result copied back, and
- * the shared value restored. Lines of every device take turns here, and the
+ * the shared value restored, with the travel destination a line run with
+ * the game running sets. Lines of every device take turns here, and the
  * pipeline's frames are held while one runs, so nothing else sees the
  * device's context.
  */
@@ -20,6 +21,11 @@ import type { ReplayContext } from '../device/store.ts';
 export type LocationStoreLike = {
     lastLocation: any;
     setLastLocation(value: unknown): void;
+    /** Set by a line run with the game running; restored after it, and not kept with the context */
+    lastLocationDestination?: string;
+    lastLocationDestinationTime?: number;
+    setLastLocationDestination?(value: string): void;
+    setLastLocationDestinationTime?(value: number): void;
 };
 
 type Player = { displayName?: string; userId?: string; joinTime?: number; lastAvatar?: string };
@@ -80,12 +86,17 @@ export function runInReplayContext<T>(
 ): Promise<{ result: T; context: ReplayContext }> {
     const run = async () => {
         const shared = locationStore.lastLocation;
+        const destination = locationStore.lastLocationDestination;
+        const destinationTime = locationStore.lastLocationDestinationTime;
         locationStore.setLastLocation(toLastLocation(context));
         try {
             const result = await fn();
             return { result, context: fromLastLocation(locationStore.lastLocation, file) };
         } finally {
             locationStore.setLastLocation(shared);
+            // A world change with the game running clears the destination; it is the API path's.
+            locationStore.setLastLocationDestination?.(destination);
+            locationStore.setLastLocationDestinationTime?.(destinationTime);
         }
     };
     const result = turn.then(run, run);

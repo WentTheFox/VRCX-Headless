@@ -16,10 +16,17 @@
  *   so a clock change on the device cannot drop them.
  * - **Type classes** (`types.ts`): a device-only type is read, not passed on; `vrc-quit` ends the device's play.
  *   `notification` lines and `notification-log` events move `n` only: the desktop still writes them.
- * - **No session open.** The server's game state is not driven by devices yet, so every line runs with the server's
- *   `isGameRunning` false, in the device's replay context (`replay-context.ts`), with the pipeline's frames held.
+ * - **The device's game state.** Each line runs in the device's replay context (`replay-context.ts`), with the pipeline's
+ *   frames held and upstream's `isGameRunning` set, for that line only, to the device's game state as its `state`
+ *   events report it, as the desktop runs it: with the game running a world change ends the last instance (its "left"
+ *   rows and its time) and the store's location is passed on; with it stopped the location is carried from line to
+ *   line, as upstream's start-up replay does. A change of game state ends the device's play as the desktop's
+ *   game-running flow does, with an empty context. The desktop's rows of that end are stamped with its own clock, so
+ *   the dry run counts them as explained until the server closes sessions itself.
  * - **A line that throws** (upstream code on content another player can influence) is stored as a dead letter of kind
  *   `threw`, logged, counted and acknowledged; the next line starts from the context as it was before it.
+ * - **A full second.** A line past the 1,000 the cursor can count in one second is stored as a dead letter of kind
+ *   `overflow`, unprocessed, and acknowledged. A replay brings it back, and it is set aside again.
  * - **A storage failure** is retried up to five times, from the context as it was before the line, waiting 1 s to 30 s;
  *   then it is stored as a dead letter of kind `storage` and acknowledged. Ingest stops, acknowledging nothing more,
  *   only when the dead letter cannot be stored either.
@@ -41,21 +48,25 @@ import { runAsServer } from '../rpc-caller.ts';
 import type { AddGameLogEntry, ParseRawGameLog } from '../upstream/game-log.d.ts';
 import { runInIngestContext, type IngestContext } from './context.ts';
 import { dryRunComparator, type DryRunComparator } from './dry-run.ts';
-import { replayLocation, type ParsedLine } from './location-rule.ts';
-import { runInReplayContext, type LocationStoreLike } from './replay-context.ts';
+import { liveLocation, replayLocation, type ParsedLine } from './location-rule.ts';
+import { emptyReplayContext, runInReplayContext, type LocationStoreLike } from './replay-context.ts';
 import { DEVICE_ONLY_TYPES } from './types.ts';
 
-/** The most lines one second of a device's cursor may count; a batch that needs more is refused. */
+/** The most lines one second of a device's cursor may count; a line past it is stored as a dead letter, unprocessed. */
 export const MAX_CURSOR_SECOND_LINES = 1000;
 
 /** The waits before each retry of a line whose statements failed. */
 export const STORAGE_RETRY_DELAYS_MS: readonly number[] = [1_000, 2_000, 5_000, 15_000, 30_000];
+
+/** The part of upstream's game store a line reads. */
+export type GameStoreLike = { isGameRunning: boolean; setIsGameRunning(value: boolean): void };
 
 /** What ingest calls of upstream's code, loaded once the server's stores exist. */
 export type UpstreamIngest = {
     parseRawGameLog: ParseRawGameLog;
     addGameLogEntry: AddGameLogEntry;
     locationStore: LocationStoreLike;
+    gameStore: GameStoreLike;
 };
 
 export type DeviceIngestOptions = {
@@ -89,6 +100,12 @@ export class IngestStopped extends Error {
 
 type LineOutcome = { kind: 'stored'; context: ReplayContext } | { kind: DeadLetterKind; err: unknown };
 
+const DEAD_LETTER_MESSAGES: Record<DeadLetterKind, string> = {
+    threw: 'A device line threw; stored as a dead letter',
+    storage: 'A device line was not stored',
+    overflow: 'A device line was set aside: its second holds too many lines'
+};
+
 function errorText(err: unknown): string {
     return err instanceof Error ? err.message : String(err);
 }
@@ -107,6 +124,21 @@ export function hashLine(item: readonly string[]): string {
     return createHash('sha256').update(JSON.stringify(item)).digest('hex').slice(0, 16);
 }
 
+/** Runs `fn` with upstream's `isGameRunning` set to `running`, and puts the server's own value back after. */
+async function underGameState<T>(gameStore: GameStoreLike, running: boolean, fn: () => Promise<T>): Promise<T> {
+    const shared = gameStore.isGameRunning;
+    if (shared !== running) {
+        gameStore.setIsGameRunning(running);
+    }
+    try {
+        return await fn();
+    } finally {
+        if (gameStore.isGameRunning !== shared) {
+            gameStore.setIsGameRunning(shared);
+        }
+    }
+}
+
 function countOf(hashes: Record<string, number> | null): number {
     return Object.values(hashes ?? {}).reduce((sum, count) => sum + count, 0);
 }
@@ -119,7 +151,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
     const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
     const now = options.now ?? Date.now;
     const faults = new Map<string, string>();
-    const deadLetters: Record<DeadLetterKind, number> = { threw: 0, storage: 0 };
+    const deadLetters: Record<DeadLetterKind, number> = { threw: 0, storage: 0, overflow: 0 };
     /**
      * Per device, how many of each line the current replay has matched against
      * the cursor's second. Kept in memory: a restart starts a fresh replay.
@@ -196,7 +228,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
         attempts: number
     ) => {
         const item = event.kind === 'state' ? null : event.item;
-        log.warn(kind === 'threw' ? 'A device line threw; stored as a dead letter' : 'A device line was not stored', {
+        log.warn(DEAD_LETTER_MESSAGES[kind], {
             deviceId: device.id,
             n: event.n,
             file: item?.[0] ?? null,
@@ -239,7 +271,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
     const runLine = async (
         device: DeviceEntry,
         event: Extract<DeviceEventType, { kind: 'log' }>,
-        { parseRawGameLog, addGameLogEntry, locationStore }: UpstreamIngest
+        { parseRawGameLog, addGameLogEntry, locationStore, gameStore }: UpstreamIngest
     ): Promise<LineOutcome> => {
         const [file, dt, type, ...args] = event.item;
         const context: IngestContext = {
@@ -251,6 +283,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             item: event.item
         };
         const scope = new Scope('interactive');
+        const running = device.replayContext?.gameRunning === true;
         let carried = '';
         options.holdFrames?.();
         try {
@@ -258,13 +291,18 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             let threw: unknown = null;
             try {
                 ran = await runInReplayContext(locationStore, device.replayContext, file || null, () =>
-                    runAsServer(() =>
-                        runInScope(scope, () =>
-                            runInIngestContext(context, async () => {
-                                const gameLog = parseRawGameLog(dt, type, args) as ParsedLine;
-                                carried = replayLocation(device.replayContext?.location, gameLog);
-                                await addGameLogEntry(gameLog, carried);
-                            })
+                    underGameState(gameStore, running, () =>
+                        runAsServer(() =>
+                            runInScope(scope, () =>
+                                runInIngestContext(context, async () => {
+                                    const gameLog = parseRawGameLog(dt, type, args) as ParsedLine;
+                                    carried = replayLocation(device.replayContext?.location, gameLog);
+                                    await addGameLogEntry(
+                                        gameLog,
+                                        running ? liveLocation(locationStore.lastLocation) : carried
+                                    );
+                                })
+                            )
                         )
                     )
                 );
@@ -283,8 +321,11 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             if (threw !== null) {
                 return { kind: 'threw', err: threw };
             }
-            // With no session open the location is carried from line to line, as upstream's start-up replay does.
-            return { kind: 'stored', context: { ...ran.context, location: carried } };
+            if (running) {
+                return { kind: 'stored', context: { ...ran.context, gameRunning: true } };
+            }
+            // With the game stopped the location is carried from line to line, as upstream's start-up replay does.
+            return { kind: 'stored', context: { ...ran.context, location: carried, gameRunning: false } };
         } finally {
             options.releaseFrames?.();
         }
@@ -305,13 +346,13 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             second === device.cursorSecond &&
             countOf(device.cursorHashes) >= MAX_CURSOR_SECOND_LINES
         ) {
-            const fault = `More than ${MAX_CURSOR_SECOND_LINES} lines in the second ${second}: the batch is refused`;
-            if (faults.get(device.id) !== fault) {
-                log.warn('Device events refused', { deviceId: device.id, n: event.n, message: fault });
-            }
-            faults.set(device.id, fault);
-            return 'wait';
+            // Refusing it would hold the device's stream on this line for good: it is set aside instead, and the
+            // cursor's second keeps the count it has.
+            const err = new Error(`More than ${MAX_CURSOR_SECOND_LINES} lines in the second ${second}`);
+            await storeDeadLetter(device, event, 'overflow', err, 1);
+            return 'done';
         }
+        // A fault from a dead letter that could not be stored clears once a line gets this far again.
         faults.delete(device.id);
 
         const previousFile = device.replayContext?.file ?? null;
@@ -371,7 +412,16 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
                 // The desktop writes notifications itself.
                 return 'done';
             }
+            const wasRunning = device.replayContext?.gameRunning === true;
             const result = await stateSink.handle(device, event);
+            if (result === 'done' && event.gameRunning !== wasRunning) {
+                // As the desktop's game-running flow: the last instance ends, at the desktop's clock.
+                comparator()?.noteSessionEnd(device.id, device.replayContext);
+                device.replayContext = {
+                    ...emptyReplayContext(device.replayContext?.file ?? null),
+                    gameRunning: event.gameRunning
+                };
+            }
             if (!event.gameRunning) {
                 comparator()?.closePlay(device.id);
             }

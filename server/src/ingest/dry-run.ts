@@ -12,6 +12,10 @@
  *   by the table's unique key and held until the other side arrives, for at most the settle window (2 minutes), or
  *   until the device's play closes. A key found on one side only, or with different columns, is logged at `warn` as
  *   `ingest dry-run difference`, with the line, its file and number, and both rows.
+ * - **Explained.** When a device's game starts or stops, the desktop's game-running flow ends the instance it had: a
+ *   "left" row for each player still there and the location's time, stamped with the desktop's clock, so no line of the
+ *   server's can match them. Until the server closes sessions itself, such rows of the desktop's that arrive within the
+ *   settle window of that change are counted as explained, not as differences.
  *
  * The counters are in memory only and start again at zero after a restart; the
  * `warn` lines are the record. At shutdown, comparisons still waiting are
@@ -90,6 +94,11 @@ type Side = { row: Entry; context: IngestContext | null; explained: boolean };
 
 type Pending = { table: string; key: unknown[]; server?: Side; desktop?: Side; deadline: number };
 
+/** An instance a device's change of game state ended: its location, when it was entered, and who was still there. */
+type SessionEnd = { location: string; createdAt: string | null; players: Set<string>; until: number };
+
+type ContextLike = { location?: string | null; date?: number | null; players?: unknown[] } | null | undefined;
+
 /** Only what the table stores, so a client's extra fields do not count as a difference. */
 function columns(set: RowSetType | null, entry: Entry): Entry {
     if (set === null) {
@@ -129,6 +138,7 @@ export class DryRunComparator {
     /** Keys already compared, kept a window so a repeat of either side (an ignored insert) is not a new difference */
     #settled = new Map<string, number>();
     #timer: ReturnType<typeof setInterval> | null = null;
+    #sessionEnds: SessionEnd[] = [];
 
     constructor({ settleMs = SETTLE_WINDOW_MS, now = Date.now }: { settleMs?: number; now?: () => number } = {}) {
         this.settleMs = settleMs;
@@ -153,7 +163,49 @@ export class DryRunComparator {
 
     /** A row the desktop wrote. */
     desktop(table: string, key: unknown[], row: Entry) {
-        this.#arrive('desktop', table, key, { row, context: null, explained: false });
+        this.#arrive('desktop', table, key, { row, context: null, explained: this.#endsSession(table, key, row) });
+    }
+
+    /**
+     * A device's game started or stopped: the instance in its context ends on
+     * the desktop, by its game-running flow, at the desktop's clock.
+     */
+    noteSessionEnd(_deviceId: string, context: ContextLike) {
+        if (!context?.location) {
+            return;
+        }
+        const players = new Set(
+            (context.players ?? []).map((player) => String((player as { userId?: string })?.userId ?? ''))
+        );
+        this.#sessionEnds.push({
+            location: context.location,
+            createdAt: typeof context.date === 'number' && context.date > 0 ? new Date(context.date).toJSON() : null,
+            players,
+            until: this.#now() + this.settleMs
+        });
+        // The desktop may have noticed the stop, and written its rows, before the server reached the state event.
+        for (const pending of this.#pending.values()) {
+            if (pending.desktop !== undefined && pending.server === undefined) {
+                pending.desktop.explained ||= this.#endsSession(pending.table, pending.key, pending.desktop.row);
+            }
+        }
+    }
+
+    /** Whether a desktop row is one a recent change of game state wrote. */
+    #endsSession(table: string, key: unknown[], row: Entry): boolean {
+        const now = this.#now();
+        this.#sessionEnds = this.#sessionEnds.filter((end) => end.until > now);
+        return this.#sessionEnds.some((end) => {
+            if (table === 'gamelog_location.time') {
+                return end.createdAt !== null && key[0] === end.createdAt;
+            }
+            return (
+                table === 'gamelog_join_leave' &&
+                row.type === 'OnPlayerLeft' &&
+                row.location === end.location &&
+                end.players.has(String(row.userId ?? ''))
+            );
+        });
     }
 
     /** Comparisons waiting, for tests and health. */
@@ -201,6 +253,10 @@ export class DryRunComparator {
             }
             this.counts.serverOnly++;
             this.#report('serverOnly', pending);
+            return;
+        }
+        if (desktop?.explained) {
+            this.counts.explained++;
             return;
         }
         this.counts.desktopOnly++;

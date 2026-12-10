@@ -10,17 +10,20 @@ import { createDeviceIngest, type UpstreamIngest } from './device-ingest.ts';
 import { DryRunComparator, setDryRunComparator } from './dry-run.ts';
 import { guardIngestLookups, installLookupBudget, LookupBudget } from './lookup-budget.ts';
 
-/** Upstream's game-log entry points and location store, loaded when the first line arrives. */
+/** Upstream's game-log entry points and its location and game stores, loaded when the first line arrives. */
 async function loadUpstreamIngest(): Promise<UpstreamIngest> {
-    const [{ addGameLogEntry }, { default: gameLogService }, { useLocationStore }] = await Promise.all([
-        import('../../../vrcx/src/coordinators/gameLogCoordinator.js'),
-        import('../../../vrcx/src/services/gameLog.js'),
-        import('../../../vrcx/src/stores/location.js')
-    ]);
+    const [{ addGameLogEntry }, { default: gameLogService }, { useLocationStore }, { useGameStore }] =
+        await Promise.all([
+            import('../../../vrcx/src/coordinators/gameLogCoordinator.js'),
+            import('../../../vrcx/src/services/gameLog.js'),
+            import('../../../vrcx/src/stores/location.js'),
+            import('../../../vrcx/src/stores/game.js')
+        ]);
     return {
         addGameLogEntry,
         parseRawGameLog: (dt, type, args) => gameLogService.parseRawGameLog(dt, type, args),
-        locationStore: useLocationStore()
+        locationStore: useLocationStore(),
+        gameStore: useGameStore()
     };
 }
 

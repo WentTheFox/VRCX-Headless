@@ -141,7 +141,6 @@ describe('/api/health', () => {
                 stream: 's1',
                 lastN: 0,
                 cursor: null,
-                cursorPositions: null,
                 session: 'idle',
                 holdsSeat: false,
                 gameRunning: true,

@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { trackStatement } from '../../src/db/scopes.ts';
 import { hashLine, secondOf } from '../../src/ingest/device-ingest.ts';
 import { stateEvent } from '../device/fixtures.ts';
-import { FILE, ingestWorld, line, replayed } from './fixtures.ts';
+import { fakeGameStore, FILE, ingestWorld, line, replayed } from './fixtures.ts';
 
 let world: Awaited<ReturnType<typeof ingestWorld>> | null = null;
 
@@ -35,7 +35,8 @@ describe('device ingest', () => {
                 addGameLogEntry: async () => {
                     void trackStatement(statement);
                 },
-                locationStore: { lastLocation: { playerList: new Map() }, setLastLocation() {} }
+                locationStore: { lastLocation: { playerList: new Map() }, setLastLocation() {} },
+                gameStore: fakeGameStore()
             })
         });
         const reply = world.send([line(T, 'event', 'x')]).then((result) => {
@@ -140,17 +141,21 @@ describe('device ingest', () => {
         });
     });
 
-    it('refuses a batch that would count more than 1,000 lines in one second', async () => {
+    it('sets aside a line past the 1,000 one second can count, and goes on to the next', async () => {
         world = await ingestWorld();
         const events = Array.from({ length: 1001 }, (_, i) => line(T, 'event', `e${i}`));
         // Two batches: the server accepts at most 1,000 events in one.
         await world.send(events.slice(0, 1000));
-        const reply = await world.send(events.slice(1000));
-        expect(reply.body).toEqual({ acked: 1000, wait: true });
-        expect(world.ingest.faultOf(world.device.deviceId)).toMatch(/More than 1000 lines/);
+        const reply = await world.send([...events.slice(1000), line(T1, 'event', 'next')]);
+        expect(reply.body).toEqual({ acked: 1002 });
+        expect(world.ingest.deadLetters.overflow).toBe(1);
+        expect(world.calls.filter((call) => call.type === 'event')).toHaveLength(1001);
+        expect(world.channel.registry.get(world.device.deviceId).cursorSecond).toBe(T1);
         const health = await world.channel.health();
-        expect(health.devices[0].fault).toMatch(/More than 1000 lines/);
-    });
+        expect(health.devices[0].deadLetters.overflow).toMatchObject({ count: 1 });
+        expect(health.devices[0].fault).toBeNull();
+        // A thousand lines, each through the writer worker.
+    }, 30_000);
 });
 
 describe('secondOf', () => {

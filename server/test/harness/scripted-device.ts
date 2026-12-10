@@ -195,7 +195,11 @@ function lineTime(line: DeviceLine): number {
     return Date.parse(/(?:Z|[+-]\d\d:?\d\d)$/.test(value) ? value : `${value}Z`);
 }
 
-type SendResult = { status: number; body: string } | null;
+type SendResult = { status: number; body: string; retryAfter?: string | string[] | null } | null;
+
+/** How often, and how far apart, a request answered 503 with Retry-After is tried again: up to a minute. */
+const READY_RETRIES = 120;
+const READY_RETRY_MS = 500;
 
 function post(url: URL, headers: Record<string, string>, body: string, dropReply = false): Promise<SendResult> {
     return new Promise((resolve, reject) => {
@@ -227,7 +231,9 @@ function post(url: URL, headers: Record<string, string>, body: string, dropReply
                 let text = '';
                 res.setEncoding('utf8');
                 res.on('data', (chunk) => (text += chunk));
-                res.once('end', () => resolve({ status: res.statusCode ?? 0, body: text }));
+                res.once('end', () =>
+                    resolve({ status: res.statusCode ?? 0, body: text, retryAfter: res.headers['retry-after'] ?? null })
+                );
             });
         }
         req.end(body);
@@ -283,7 +289,17 @@ export function createScriptedDevice(options: ScriptedDeviceOptions): ScriptedDe
         const body = raw ?? JSON.stringify(payload);
         const entry: DeviceRequest = { route, body: JSON.parse(body), status: null, reply: null };
         requests.push(entry);
-        const result = await post(new URL(route, server.origin), { Authorization: `Bearer ${token}` }, body, dropReply);
+        let result = await post(new URL(route, server.origin), { Authorization: `Bearer ${token}` }, body, dropReply);
+        // A server still starting answers 503 with Retry-After: the reader waits and tries again, as for any failed
+        // request. Bounded, so a server that never becomes ready fails the step.
+        for (
+            let attempt = 0;
+            result?.status === 503 && result.retryAfter != null && attempt < READY_RETRIES;
+            attempt++
+        ) {
+            await new Promise((resolve) => setTimeout(resolve, READY_RETRY_MS));
+            result = await post(new URL(route, server.origin), { Authorization: `Bearer ${token}` }, body, dropReply);
+        }
         if (result === null) {
             return null;
         }

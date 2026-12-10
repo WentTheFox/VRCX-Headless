@@ -4,10 +4,11 @@
  * server ignores them.
  *
  * - `device`: one row per desktop that has said hello, kept until it is forgotten. Its cursor is where the desktop's log
- *   replay resumes: a byte position per log file (`cursor_positions`, JSON object of file name to offset), plus
- *   `cursor_second`, the time of the last line the server has, which the pruning of `device_api_location` compares rows
- *   against. Until a position cursor is adopted the replay is matched by time: `cursor_hashes` counts the lines, by
- *   hash, already processed in that second (a JSON object of hash to count).
+ *   replay resumes, matched by time: `cursor_second`, the time of the newest line the server has processed, and
+ *   `cursor_hashes`, the lines already processed in that second, by hash (a JSON object of hash to count).
+ *   `cursor_second` stays whatever the cursor becomes: the pruning of `device_api_location` compares rows against it.
+ *   `cursor_positions` is reserved for a byte position per log file, the cursor decision record 0011 proposes; nothing
+ *   reads or writes it until that record is adopted.
  * - `device_dead_letter`: a line the server could not process, kept 30 days so an operator can see what was lost and why.
  * - `device_api_location`: game-log rows the server stamped with its own clock rather than a log's. `apiLocation` is a
  *   world join the API path wrote (a `gamelog_location` id); `serverClose` is a "left" row of a session the server
@@ -33,11 +34,6 @@ const CREATE_API_LOCATION =
 /** Creates the three tables if they are missing; safe to run at every start. */
 export async function ensureDeviceTables(sql: SQLiteContract): Promise<void> {
     await sql.ExecuteNonQuery(CREATE_DEVICE);
-    // A `device` table made before the column was added gets it; nothing older than that was released.
-    const columns = await sql.Execute("SELECT name FROM pragma_table_info('device')");
-    if (!columns.some((row) => row[0] === 'cursor_hashes')) {
-        await sql.ExecuteNonQuery('ALTER TABLE `device` ADD COLUMN `cursor_hashes` TEXT');
-    }
     await sql.ExecuteNonQuery(CREATE_DEAD_LETTER);
     await sql.ExecuteNonQuery(CREATE_API_LOCATION);
 }

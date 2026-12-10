@@ -26,6 +26,8 @@ let streams: Map<string, Stream>;
 let seen: { path: string; authorization?: string; body: any }[];
 let refuseAll = false;
 let stuckAcks = false;
+let notReady = 0;
+let notReadyRetryAfter = true;
 
 function reply(res: http.ServerResponse, status: number, body: unknown) {
     res.writeHead(status, { 'Content-Type': 'application/json' });
@@ -87,6 +89,15 @@ beforeAll(async () => {
                 reply(res, 200, { ok: true, token: TOKEN });
                 return;
             }
+            if (notReady > 0) {
+                notReady--;
+                res.writeHead(503, {
+                    'Content-Type': 'application/json',
+                    ...(notReadyRetryAfter ? { 'Retry-After': '1' } : {})
+                });
+                res.end(JSON.stringify({ ok: false, error: 'Starting' }));
+                return;
+            }
             if (refuseAll || req.headers.authorization !== `Bearer ${TOKEN}`) {
                 reply(res, 404, { ok: false, error: 'Not found' });
                 return;
@@ -105,6 +116,8 @@ beforeEach(() => {
     seen = [];
     refuseAll = false;
     stuckAcks = false;
+    notReady = 0;
+    notReadyRetryAfter = true;
 });
 
 const line = (second: number): string[] => [
@@ -267,6 +280,22 @@ describe('scripted device', () => {
         expect(seen.at(-1).body).toMatchObject({ first: 1, events: [] });
         expect(await device.releaseSeat()).toEqual({ released: true });
         expect(await device.forget()).toEqual({ forgotten: false });
+    });
+
+    it('tries a request again while the server answers that it is still starting', async () => {
+        const device = createScriptedDevice({ server: { origin, totpSecret } });
+        await device.hello();
+        notReady = 2;
+        await expect(device.hello()).resolves.toMatchObject({ seat: true });
+        expect(seen.filter((entry) => entry.path === '/api/device/hello')).toHaveLength(4);
+    });
+
+    it('does not retry a 503 without Retry-After', async () => {
+        const device = createScriptedDevice({ server: { origin, totpSecret } });
+        await device.hello();
+        notReady = 1;
+        notReadyRetryAfter = false;
+        await expect(device.hello()).rejects.toThrow(DeviceRequestError);
     });
 
     it('fails every call while the server has no device routes', async () => {

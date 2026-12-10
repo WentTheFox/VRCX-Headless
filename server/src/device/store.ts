@@ -24,6 +24,8 @@ export type ReplayContext = {
     players?: unknown[];
     /** The user ids of the players who are friends */
     friends?: string[];
+    /** Whether the device's game was running, as of the last `state` event processed */
+    gameRunning?: boolean;
 };
 
 export type DeviceRecord = {
@@ -37,7 +39,7 @@ export type DeviceRecord = {
     nextN: number;
     /** The time of the newest line stored from this device, as game-log rows stamp it */
     cursorSecond: string | null;
-    /** Log file name to the byte offset just after the last line the server has */
+    /** Reserved for a byte position per log file, a cursor not yet adopted: always null for now */
     cursorPositions: Record<string, number> | null;
     /** How many times each line, by hash, was processed in the cursor's second */
     cursorHashes: Record<string, number> | null;
@@ -47,7 +49,8 @@ export type DeviceRecord = {
     sessionMinor: string | null;
 };
 
-export type DeadLetterKind = 'threw' | 'storage';
+/** `threw`: upstream code threw on it; `storage`: its writes kept failing; `overflow`: its second was full. */
+export type DeadLetterKind = 'threw' | 'storage' | 'overflow';
 
 export type DeadLetter = {
     deviceId: string;
