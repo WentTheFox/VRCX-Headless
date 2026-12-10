@@ -12,9 +12,22 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { encodeRpcValue } from '../../shared/protocol/codec.ts';
 import { migrate, openDatabase, type DatabaseHandle } from '../src/db/database.ts';
 import type { Gateway } from '../src/db/gateway.ts';
-import { lookup, prune, RECORD_LIFETIME_MS, RECORD_TRUSTED_FOR_MS, recordPending } from '../src/db/rpc-request.ts';
+import {
+    lookup,
+    prune,
+    RECORD_LIFETIME_MS,
+    RECORD_TRUSTED_FOR_MS,
+    recordPending,
+    recordRefused
+} from '../src/db/rpc-request.ts';
 import { createHttpServer } from '../src/http-server.ts';
-import { LARGE_REPLY_BYTES, LARGE_REPLY_KEPT_MS, recordKind, RpcReliability } from '../src/http/rpc-reliability.ts';
+import {
+    LARGE_REPLIES_MAX_BYTES,
+    LARGE_REPLY_BYTES,
+    LARGE_REPLY_KEPT_MS,
+    recordKind,
+    RpcReliability
+} from '../src/http/rpc-reliability.ts';
 import { log } from '../src/log.ts';
 import { isDoNotStore } from '../src/rpc-access.ts';
 import { dispatchRpc } from '../src/rpc.ts';
@@ -314,6 +327,35 @@ describe('replies not stored in full', () => {
         });
     });
 
+    it('drops expired large replies on a short timer, not only at the hourly prune', async () => {
+        const swept = new RpcReliability(handle, { now: () => clock, largeSweepMs: 10 });
+        await swept.start();
+        try {
+            replaceMethod('setUserMemo', async () => 'x'.repeat(LARGE_REPLY_BYTES + 1));
+            await send(swept, memo('a'), newId());
+            expect(swept.largeReplyBytes).toBeGreaterThan(LARGE_REPLY_BYTES);
+            clock += LARGE_REPLY_KEPT_MS;
+            await vi.waitFor(() => expect(swept.largeReplyBytes).toBe(0));
+        } finally {
+            swept.stop();
+        }
+    });
+
+    it('caps the memory large replies use, dropping the oldest first', async () => {
+        const size = LARGE_REPLY_BYTES + 1;
+        const capped = new RpcReliability(handle, { now: () => clock, largeMaxBytes: 2 * size + 100 });
+        expect(LARGE_REPLIES_MAX_BYTES).toBe(32 * 1024 * 1024);
+        replaceMethod('setUserMemo', async () => 'x'.repeat(LARGE_REPLY_BYTES + 1));
+        const ids = [newId(), newId(), newId()];
+        for (const id of ids) {
+            // oxlint-disable-next-line eslint/no-await-in-loop -- one reply after another, oldest first
+            await send(capped, memo('a'), id);
+        }
+        expect(capped.largeReplyBytes).toBeLessThanOrEqual(2 * size + 100);
+        expect((await send(capped, memo('a'), ids[0])).body).toMatchObject({ code: 'bodyUnavailable' });
+        expect((await send(capped, memo('a'), ids[2])).body).toMatchObject({ ok: true });
+    });
+
     it('records a do-not-store reply as done with no body, and answers its repeat doneNoBody', async () => {
         const id = newId();
         const create = { target: 'apikeys', method: 'create', args: [{ name: 'test', scopes: ['profile:read'] }] };
@@ -371,7 +413,7 @@ describe('when the record and the run could disagree', () => {
         const execute = gateway.ExecuteNonQuery.bind(gateway);
         vi.spyOn(gateway, 'ExecuteNonQuery').mockImplementation(async (sql, args) => {
             const result = await execute(sql, args);
-            if (sql.startsWith('INSERT OR IGNORE INTO rpc_request')) {
+            if (sql.startsWith('INSERT INTO rpc_request')) {
                 setImmediate(() => void execute('INSERT INTO no_such_table (v) VALUES (1)', null).catch(() => {}));
             }
             return result;
@@ -440,6 +482,32 @@ describe('request.status', () => {
         await prune(gateway, clock);
         expect(await lookup(gateway, id)).toBeNull();
         expect((await status(reliability, id, 25 * HOUR)).body.result).toEqual({ state: 'expired' });
+    });
+
+    it('never refuses an id and stores its write too, when the write arrives during the lookup', async () => {
+        const id = newId();
+        const asked = reliability.status(id, 1000);
+        const written = send(reliability, memo('a'), id);
+        expect(await asked).toEqual({ state: 'none' });
+        expect((await written).body).toMatchObject({ ok: false, code: 'idMismatch' });
+        expect(await memoRows()).toEqual([]);
+        expect(await lookup(gateway, id)).toMatchObject({ state: 'refused' });
+    });
+
+    it('rolls back a wrapped write whose id was refused after its lookup, and refuses it', async () => {
+        const id = newId();
+        const racing = new RpcReliability(handle, {
+            now: () => clock,
+            dispatch: async (...args) => {
+                // A status question's refusal, committed between the write's lookup and its transaction.
+                await recordRefused(gateway, id, clock);
+                return dispatchRpc(...args);
+            }
+        });
+        const reply = await send(racing, memo('a'), id);
+        expect(reply.body).toMatchObject({ ok: false, code: 'idMismatch' });
+        expect(await memoRows()).toEqual([]);
+        expect(await lookup(gateway, id)).toMatchObject({ state: 'refused' });
     });
 
     it('answers interrupted for a pending row with no run', async () => {

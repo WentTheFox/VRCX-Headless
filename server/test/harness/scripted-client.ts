@@ -38,6 +38,14 @@ export class NotBuiltYet extends Error {
  */
 export const UNSENT_SYNC_TYPES = new Set(['row', 'changed', 'notification', 'notice']);
 
+/**
+ * Observations the server does not publish yet, each with how to recognise
+ * one. A wait for one of these that times out with none of its kind received
+ * is a feature not built. Empty: the server publishes every kind it observes,
+ * and tags its own catch-up.
+ */
+export const UNSENT_OBSERVATIONS = new Map<string, (message: SyncMessage) => boolean>();
+
 /** The sync channel's protocol number a scripted client asks for. */
 export const SYNC_PROTOCOL = PROTOCOL;
 
@@ -55,6 +63,12 @@ export type SyncStream = {
     waitForMessage: (
         t: string,
         predicate?: (message: SyncMessage) => boolean,
+        timeoutMs?: number
+    ) => Promise<SyncMessage>;
+    /** Waits for an `observed` message; `what` names it in {@link UNSENT_OBSERVATIONS}. */
+    waitForObserved: (
+        what: string,
+        predicate: (message: SyncMessage) => boolean,
         timeoutMs?: number
     ) => Promise<SyncMessage>;
     close: () => Promise<void>;
@@ -340,6 +354,18 @@ export async function connect(
                         throw err;
                     }
                     return found;
+                },
+                async waitForObserved(what, predicate, timeoutMs = 10_000) {
+                    try {
+                        return await handle.waitForMessage('observed', predicate, timeoutMs);
+                    } catch (err) {
+                        // Only when none of the kind came at all: one that came but did not match is a real failure.
+                        const ofKind = UNSENT_OBSERVATIONS.get(what);
+                        if (ofKind && !messages.some((message) => message?.t === 'observed' && ofKind(message))) {
+                            throw new NotBuiltYet(`the server does not publish \`${what}\` observations`);
+                        }
+                        throw err;
+                    }
                 },
                 close: () =>
                     new Promise<void>((resolve) => {

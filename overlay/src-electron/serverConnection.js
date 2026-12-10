@@ -1169,12 +1169,16 @@ const RPC_TIMEOUT_DEFAULT_MS = 60_000;
 const RPC_FORWARDED_HEADERS = ['X-Vrcx-Client', 'X-Vrcx-Request'];
 
 /**
- * The renderer's RPC timeout, within 1 s to 2 minutes.
+ * The renderer's RPC timeout, within 1 s to 2 minutes, or null for none:
+ * database maintenance, which may run for minutes, asks for none.
  *
  * @param {unknown} value
- * @returns {number}
+ * @returns {number | null}
  */
 function rpcTimeoutMs(value) {
+    if (value === null) {
+        return null;
+    }
     if (typeof value !== 'number' || !Number.isFinite(value)) {
         return RPC_TIMEOUT_DEFAULT_MS;
     }
@@ -1254,7 +1258,7 @@ ipcMain.handle('vrcx-rpc', async (_event, body, headers, options) => {
                 ...forwarded
             },
             body,
-            signal: AbortSignal.timeout(timeoutMs)
+            ...(timeoutMs === null ? {} : { signal: AbortSignal.timeout(timeoutMs) })
         });
         // A real HTTP response, even a 401, means the server was reachable.
         setServerReachable(true);

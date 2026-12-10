@@ -15,14 +15,7 @@ import path from 'node:path';
 
 import { expect, test } from 'vitest';
 
-import {
-    DEFAULT_ACCOUNT,
-    fakeFriend,
-    NotBuiltYet,
-    waitFor,
-    type ScriptedClient,
-    type ServerUnderTest
-} from '../harness/index.ts';
+import { DEFAULT_ACCOUNT, fakeFriend, waitFor, type ScriptedClient, type ServerUnderTest } from '../harness/index.ts';
 import { scenario } from './scenario.ts';
 import { countRows, scenarioServer, settle, syncWhenReady, userTable, waitForSignedIn } from './setup.ts';
 
@@ -97,7 +90,8 @@ scenario('S12', 'The server is stopped and started', async () => {
     await waitForSignedIn(client);
     const stream = await client.sync();
     const app = await world.headless(server);
-    await app.waitForState('watchState.isLoggedIn', (value) => value === true, 120_000);
+    // Signed in and loaded: a sign-in whose friends list fails to load signs out again, as upstream's does.
+    await app.waitForState('watchState.isFriendsLoaded', (value) => value === true, 120_000);
 
     const restarted = await world.restart(server);
     // A new epoch: the scripted client is told to resync, and the app's link resyncs on its own.
@@ -123,12 +117,25 @@ scenario('S19', "A client's write is stored and its reply is dropped", async () 
 
         await client.rpc(target, method, [...args], { requestId, dropReply: true });
         await waitFor(() => writtenRows(server, note) === 1, 30_000);
-        // The retry gets the stored reply; the write is not run again.
-        const status = await client.requestStatus(requestId);
+        // The retry gets the stored reply; the write is not run again. The row can commit a moment before the
+        // request is recorded done, and until then it is still running.
+        let status = await client.requestStatus(requestId);
+        await waitFor(async () => (status = await client.requestStatus(requestId)).state !== 'running', 10_000);
         expect(status).toMatchObject({ state: 'done' });
         await client.rpc(target, method, [...args], { requestId });
         expect(writtenRows(server, note), write).toBe(1);
     }
+
+    // The app's link retries a write whose reply it lost with the same id, and is answered from the record.
+    const app = await world.headless(server);
+    await app.waitForState('watchState.isLoggedIn', (value) => value === true, 120_000);
+    const [, appMethod, appArgs] = userWrite('fixture S19 app', 'addFriendLogHistoryArray');
+    await app.dropRpcReply(appMethod);
+    await app.callFunction(`database.${appMethod}`, [...appArgs]);
+    const attempts = (await app.rpcCalls()).filter((c) => c.method === appMethod);
+    expect(attempts.length).toBeGreaterThan(1);
+    expect(new Set(attempts.map((c) => c.requestId)).size).toBe(1);
+    expect(writtenRows(server, 'fixture S19 app')).toBe(1);
 });
 
 scenario('S20', "The server is killed during a client's write", async () => {
@@ -195,77 +202,92 @@ scenario('S21', 'The server is killed during a proxied request to VRChat that is
     expect(arrived).toBeLessThanOrEqual(1);
 });
 
-scenario('S22', 'The server stays unreachable past the retry window', async () => {
-    const server = await world.own();
-    const client = await world.client(server);
-    await waitForSignedIn(client);
-    expect(await client.requestStatus(randomUUID(), 1_000)).toMatchObject({ state: 'none' });
-    const app = await world.headless(server);
-    await app.waitForState('watchState.isLoggedIn', (value) => value === true, 120_000);
-    const toasts = async (pattern: RegExp) =>
-        (await app.getRecords()).filter((r) => r.kind === 'toast' && pattern.test(r.text ?? ''));
-    /** The request id of the app's last config write. */
-    const lastWriteId = async () => (await app.rpcCalls()).findLast((c) => c.method === 'setString')?.requestId;
-    const statusAsked = async (requestId: string) =>
-        (await app.rpcCalls()).some((c) => c.target === 'request' && c.method === 'status' && c.args[0] === requestId);
-    const write = (value: string) => app.callAction('generalSettings', 'setAutoAcceptInviteRequests', [value]);
+scenario(
+    'S22',
+    'The server stays unreachable past the retry window',
+    async () => {
+        const server = await world.own();
+        const client = await world.client(server);
+        await waitForSignedIn(client);
+        expect(await client.requestStatus(randomUUID(), 1_000)).toMatchObject({ state: 'none' });
+        const app = await world.headless(server);
+        await app.waitForState('watchState.isLoggedIn', (value) => value === true, 120_000);
+        let current = server;
+        const toasts = async (pattern: RegExp) =>
+            (await app.getRecords()).filter(
+                (r) => r.kind === 'toast' && pattern.test(`${r.title ?? ''} ${r.text ?? ''}`)
+            );
+        /** The request id of the app's last config write. */
+        const lastWriteId = async () => (await app.rpcCalls()).findLast((c) => c.method === 'setString')?.requestId;
+        const statusAsked = async (requestId: string) =>
+            (await app.rpcCalls()).some(
+                (c) => c.target === 'request' && c.method === 'status' && c.args[0] === requestId
+            );
+        // Through the settings repository the stores call, whose promise the link settles.
+        const write = (value: string) =>
+            app.callFunction('configRepository.setString', ['VRCX_autoAcceptInviteRequests', value]);
+        /** Starts a write whose reply is lost once the server has been killed, so no retry can reach it. */
+        const writeLosingReply = async (value: string) => {
+            await app.holdRpc('setString');
+            await app.dropRpcReply('setString');
+            const call = write(value).then(
+                () => 'resolved',
+                (err: Error) => err.message
+            );
+            await waitFor(async () => (await app.heldRpc('setString')) > 0, 10_000);
+            const requestId = await lastWriteId();
+            await current.kill();
+            await app.releaseRpc('setString');
+            return { requestId, call };
+        };
 
-    // The link numbers each write with a request id, which its retries repeat.
-    await write('Off');
-    if (!(await lastWriteId())) {
-        throw new NotBuiltYet("request ids and retries in the app's link");
-    }
+        // Signed in and loaded, so the outage below cuts no sign-in short (that would log the app out).
+        await app.waitForState('watchState.isFriendsLoaded', (value) => value === true, 120_000);
+        await settle(3_000);
 
-    // (a) No attempt reached the server: the call rejects and "not saved" is raised once.
-    let current = server;
-    await current.kill();
-    await expect(write('All')).rejects.toBeInstanceOf(Error);
-    await waitFor(async () => (await toasts(/not saved/i)).length > 0, 90_000);
-    expect(await toasts(/not saved/i)).toHaveLength(1);
-    current = await world.restart(current);
-    await app.waitForState('wsState.connected', (value) => value === true, 60_000);
+        // (a) No attempt reached the server: the call rejects and "not saved" is raised once.
+        await current.kill();
+        await expect(write('All')).rejects.toBeInstanceOf(Error);
+        await waitFor(async () => (await toasts(/not saved/i)).length > 0, 90_000);
+        expect(await toasts(/not saved/i)).toHaveLength(1);
+        current = await world.restart(current);
+        await app.waitForState('wsState.connected', (value) => value === true, 60_000);
 
-    // (b) The write reached the server and its reply was lost, then the server went away past the retry window:
-    // the outcome is unknown until reconnect, when `request.status` settles it as saved.
-    await app.dropRpcReply('setString');
-    const pending = write('Friends').then(
-        () => 'resolved',
-        () => 'rejected'
-    );
-    await waitFor(async () => (await lastWriteId()) !== undefined, 10_000);
-    const lostReply = await lastWriteId();
-    expect(lostReply).toEqual(expect.any(String));
-    await current.kill();
-    await pending;
-    current = await world.restart(current);
-    await waitFor(() => statusAsked(lostReply), 90_000);
-    expect(
-        (await (await world.client(current)).rpc('config', 'getString', ['VRCX_autoAcceptInviteRequests', ''])).value
-    ).toBe('Friends');
-    expect(await toasts(/not saved/i)).toHaveLength(1);
+        // (b) The write reached the server and its reply was lost, then the server went away past the retry window:
+        // the outcome is unknown until reconnect, when `request.status` settles it as saved.
+        const { requestId: lostReply, call: pending } = await writeLosingReply('Friends');
+        expect(lostReply).toEqual(expect.any(String));
+        expect(await pending).toMatch(/may not be saved/);
+        current = await world.restart(current);
+        await waitFor(() => statusAsked(lostReply), 90_000);
+        await waitFor(async () => (await toasts(/change was saved/i)).length > 0, 30_000);
+        expect(
+            (await (await world.client(current)).rpc('config', 'getString', ['VRCX_autoAcceptInviteRequests', '']))
+                .value
+        ).toBe('Friends');
+        expect(await toasts(/not saved/i)).toHaveLength(1);
 
-    // (c) As (b), but the server comes back only after its record of the write has been pruned: the link's clock
-    // has moved on 25 hours, `request.status` answers expired, and the link asks the user to check, never "not saved".
-    await current.stop();
-    const saved = path.join(current.scratch.dir, 'before-c');
-    cpSync(current.scratch.dataDir, saved, { recursive: true });
-    current = await world.restart(current);
-    await app.waitForState('wsState.connected', (value) => value === true, 60_000);
-    await app.dropRpcReply('setString');
-    const lostAgain = write('Off').catch(() => {});
-    await waitFor(async () => (await lastWriteId()) !== lostReply, 10_000);
-    const pruned = await lastWriteId();
-    await current.kill();
-    await lostAgain;
-    // The record is gone, as pruning leaves it.
-    rmSync(current.scratch.dataDir, { recursive: true, force: true });
-    cpSync(saved, current.scratch.dataDir, { recursive: true });
-    await app.advanceClock(25 * 60 * 60 * 1000);
-    current = await world.restart(current);
-    await waitFor(() => statusAsked(pruned), 90_000);
-    await waitFor(async () => (await toasts(/check/i)).length > 0, 30_000);
-    expect(await toasts(/not saved/i)).toHaveLength(1);
-});
+        // (c) As (b), but the server comes back only after its record of the write has been pruned: the link's clock
+        // has moved on 25 hours, `request.status` answers expired, and the link asks the user to check, never "not saved".
+        await current.stop();
+        const saved = path.join(current.scratch.dir, 'before-c');
+        cpSync(current.scratch.dataDir, saved, { recursive: true });
+        current = await world.restart(current);
+        await app.waitForState('wsState.connected', (value) => value === true, 60_000);
+        const { requestId: pruned, call: lostAgain } = await writeLosingReply('Off');
+        expect(pruned).not.toBe(lostReply);
+        expect(await lostAgain).toMatch(/may not be saved/);
+        // The record is gone, as pruning leaves it.
+        rmSync(current.scratch.dataDir, { recursive: true, force: true });
+        cpSync(saved, current.scratch.dataDir, { recursive: true });
+        await app.advanceClock(25 * 60 * 60 * 1000);
+        current = await world.restart(current);
+        await waitFor(() => statusAsked(pruned), 90_000);
+        await waitFor(async () => (await toasts(/check whether/i)).length > 0, 30_000);
+        expect(await toasts(/not saved/i)).toHaveLength(1);
+    },
+    900_000
+);
 
 scenario('S29', "The server restarts while a desktop's game is running, and a request in flight is lost", async () => {
     const server = await world.own();
@@ -273,7 +295,7 @@ scenario('S29', "The server restarts while a desktop's game is running, and a re
     await waitForSignedIn(client);
     await client.sync();
     const desktop = await world.headless(server, 'desktop');
-    await desktop.waitForState('watchState.isLoggedIn', (value) => value === true, 120_000);
+    await desktop.waitForState('watchState.isFriendsLoaded', (value) => value === true, 120_000);
     // A game session with players, as the desktop's LogWatcher hands it to the stores.
     await desktop.setState('stores.game.isGameRunning', true);
     const location = 'wrld_00000000-0000-4000-8000-0000000000d1:29001~region(eu)';
@@ -296,7 +318,9 @@ scenario('S29', "The server restarts while a desktop's game is running, and a re
     const read = async () => ({
         players: await desktop.getState('stores.location.lastLocation.playerList'),
         photonLobby: await desktop.getState('stores.photon.photonLobby'),
-        lastAvatars: await desktop.getState('stores.gameLog.state.lastLocationAvatarList')
+        // Each player's avatar lives in these two maps: upstream leaves a player's `lastAvatar` empty.
+        lastAvatars: await desktop.getState('stores.gameLog.state.lastLocationAvatarList'),
+        photonLobbyAvatars: await desktop.getState('stores.photon.photonLobbyAvatars')
     });
     const before = await read();
     expect([...before.players.values()].map((player: any) => player.displayName)).toEqual(['Player 001', 'Player 002']);
@@ -337,12 +361,15 @@ scenario('S35', 'A client resumes after a gap whose replay exceeds half the send
     expect(again.socket.readyState).toBe(again.socket.OPEN);
 });
 
-test("the app's link resuming over the replay limit catches up once, with no reconnect loop", async () => {
+test("the app's link resuming over the replay limit resyncs once, with no reconnect loop", async () => {
     const { server, fake } = await world.get();
     const app = await world.headless(server);
     await app.waitForState('watchState.isFriendsLoaded', (value) => value === true, 120_000);
     await app.waitForState('sync.hellos', (value) => value >= 1, 60_000);
     await app.waitForState('wsState.connected', (value) => value === true, 60_000);
+    // A first connection made after sign-in resyncs too; count from here.
+    await settle(1_000);
+    const resyncs = await app.getState('sync.resyncs');
 
     // Drop the connection and keep it down while more than a resume may replay is published.
     await app.syncControl('block');
@@ -354,11 +381,11 @@ test("the app's link resuming over the replay limit catches up once, with no rec
     await app.waitForState('sync.hellos', (value) => value === 2, 30_000);
     await app.waitForState('sync.link.state', (value) => value === 'connected', 10_000);
     expect(await app.getState('sync.refusedResumes')).toBe(1);
-    await app.waitForState('sync.catchUps', (value) => value === 1, 10_000);
+    await app.waitForState('sync.resyncs', (value) => value === resyncs + 1, 30_000);
     // No loop: still the one connection a while later, and the pipeline shows connected.
     await settle(3_000);
     expect(await app.getState('sync.hellos')).toBe(2);
-    expect(await app.getState('sync.catchUps')).toBe(1);
+    expect(await app.getState('sync.resyncs')).toBe(resyncs + 1);
     expect(await app.getState('wsState.connected')).toBe(true);
-    expect(app.logs()).not.toMatch(/Catch-up after a sync gap failed|out of sequence/);
+    expect(app.logs()).not.toMatch(/resync failed|out of sequence/);
 });

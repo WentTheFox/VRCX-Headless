@@ -13,6 +13,7 @@
  * the context bridge ("An object could not be cloned").
  */
 import type { Link, RpcTarget } from '../../shared/link/link.ts';
+import { inertLinkActions } from '../../shared/link/actions.ts';
 import { createLink } from '../../shared/link/link.ts';
 import { createElectronTransport } from '../../shared/link/transport-electron.ts';
 
@@ -36,29 +37,17 @@ export function rpcLinkState(): Link['state'] | null {
     return link?.state ?? null;
 }
 
-const noop = () => {};
+/** The installed link, or null before one is installed: for a test harness to read its position. */
+export function installedRpcLink(): Link | null {
+    return link;
+}
 
 /** A link used only for its RPC, never started. */
 function rpcOnlyLink(): Link {
     return createLink({
         transport: createElectronTransport(window.vrcxDesktopAgent),
         clientId,
-        actions: {
-            applyVrcFrame: noop,
-            applyConfig: noop,
-            applyObserved: noop,
-            applyNotification: noop,
-            applyNotice: noop,
-            applyRow: noop,
-            applyChanged: noop,
-            setPipelineConnected: noop,
-            isSignedIn: () => false,
-            onStateChange: noop,
-            interimCatchUp: noop,
-            toast: noop,
-            onProtocolMismatch: noop,
-            onSessionEnded: noop
-        }
+        actions: inertLinkActions()
     });
 }
 

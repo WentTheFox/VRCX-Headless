@@ -2,7 +2,8 @@
  * The link's half of the resume property: whatever the server replays and
  * wherever the connection drops, the actions see every `seq` once, in order.
  * The fake hub serves a correct replay or refuses (as the real one may);
- * the link must neither skip nor repeat. Seeded, so a failure reproduces.
+ * the link must neither skip nor repeat, and a resync's reload stands for
+ * the frames it holds back. Seeded, so a failure reproduces.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -33,7 +34,15 @@ describe('link resume property', () => {
         const next = random(seed);
         const transport = new FakeTransport();
         const applied: number[] = [];
-        const actions = fakeActions({ applyVrcFrame: (raw) => applied.push(Number(raw)) });
+        // A resync's reload reads the state every frame so far describes: it stands for them all.
+        const coverUpTo = (seq: number) => {
+            for (let covered = (applied.at(-1) ?? 0) + 1; covered <= seq; covered++) applied.push(covered);
+        };
+        const actions = fakeActions({
+            applyVrcFrame: (raw) => applied.push(Number(raw)),
+            isSignedIn: () => true,
+            reloadCurrentUser: async () => coverUpTo(link.lastSeq)
+        });
         const link = createLink({ transport, actions, clientId: 'client-aaaa', log: quietLog, random: next });
         await link.start();
         // The server's whole history, which a refused resume skips past (a catch-up covers it).
@@ -62,10 +71,9 @@ describe('link resume property', () => {
             } else {
                 transport.hello({ seq: published, resumed: false });
                 resumedFrom = published;
-                // What the catch-up stands for: the link continues from the server's seq.
-                for (let seq = applied.length ? applied.at(-1) + 1 : 1; seq <= published; seq++) applied.push(seq);
             }
         }
+        await vi.advanceTimersByTimeAsync(0);
         expect(applied).toEqual(Array.from({ length: published }, (_, i) => i + 1));
         expect(resumedFrom).toBeLessThanOrEqual(published);
     });

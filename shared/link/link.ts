@@ -4,15 +4,18 @@
  * gap itself, and hands each message to the action that applies it. Both
  * clients use it, each with its own transport and actions.
  *
- * The link owns the order of things: connect, resume or catch up, dispatch,
+ * The link owns the order of things: connect, resume or resync, dispatch,
  * reconnect with back-off. Every call into upstream is an action the client
  * passed in, so nothing here imports upstream.
  */
-import { decodeRpcValue, rpcReplacer } from '../protocol/codec.ts';
 import type { ProtocolCloseReasonType } from '../protocol/messages.ts';
 import { CLOSE_CODES, PROTOCOL } from '../protocol/version.ts';
 import type { LinkActions, LinkState } from './actions.ts';
+import { createResync } from './resync.ts';
+import { createLinkRpc, type RpcTarget } from './rpc.ts';
 import type { LinkTransport } from './transport.ts';
+
+export type { RpcTarget };
 
 /** Messages that carry a `seq`; the link checks each is the one after the last. */
 const REPLICATED = new Set(['vrc', 'observed', 'row', 'changed', 'notification', 'notice', 'config']);
@@ -23,8 +26,7 @@ export const LINK_TIMINGS = {
     backoffFirstMs: 1_000,
     backoffMaxMs: 10_000,
     /** Each back-off delay is moved by up to this fraction either way, so clients do not reconnect in step. */
-    jitter: 0.2,
-    rpcTimeoutMs: 60_000
+    jitter: 0.2
 };
 
 export type LinkTimers = {
@@ -46,8 +48,6 @@ function parseReason(reason: string): ProtocolCloseReasonType | null {
     }
 }
 
-export type RpcTarget = 'db' | 'config' | 'webapi' | 'update' | 'usercache' | 'entitycache' | 'apikeys';
-
 export type Link = ReturnType<typeof createLink>;
 
 export function createLink({
@@ -57,6 +57,7 @@ export function createLink({
     validate = false,
     timers = defaultTimers,
     random = Math.random,
+    now,
     log = console,
     debugState = () => ({})
 }: {
@@ -67,6 +68,8 @@ export function createLink({
     validate?: boolean;
     timers?: LinkTimers;
     random?: () => number;
+    /** The wall clock the RPC's kept ids are aged by. */
+    now?: () => number;
     log?: Pick<Console, 'error' | 'warn'>;
     /** What the client adds to the link's debug state, such as the row router's counters. */
     debugState?: () => Record<string, unknown>;
@@ -78,13 +81,27 @@ export function createLink({
     let attempt = 0;
     /** A gap or silence reconnect has been tried at once; the next waits for the back-off. */
     let immediateRetryUsed = false;
-    let lastCatchUp: { epoch: string | null; seq: number } | null = null;
-    let catchUpRunning = false;
-    let catchUpAgain = false;
     let started = false;
     let reconnectTimer: unknown = null;
     let silenceTimer: unknown = null;
     let parseServerMessage: ((value: unknown) => { success: boolean; error?: unknown }) | null = null;
+    const resync = createResync({
+        actions,
+        deliver: (message) => dispatch(message),
+        position: () => ({ epoch, seq: lastSeq }),
+        timers,
+        random,
+        log
+    });
+    const rpcEngine = createLinkRpc({
+        transport,
+        clientId,
+        toast: (level, text) => actions.toast(level, text),
+        state: () => state,
+        timers,
+        now,
+        log
+    });
 
     function setState(next: LinkState) {
         if (state !== next) {
@@ -173,6 +190,7 @@ export function createLink({
         silenceTimer = null;
         reconnectTimer = null;
         transport.close();
+        resync.stop();
         actions.setPipelineConnected(false);
         setState('versionMismatch');
         actions.onProtocolMismatch(reason);
@@ -184,6 +202,7 @@ export function createLink({
         silenceTimer = null;
         reconnectTimer = null;
         transport.close();
+        resync.stop();
         actions.setPipelineConnected(false);
         setState('stopped');
         after?.();
@@ -218,33 +237,6 @@ export function createLink({
         }
     }
 
-    /**
-     * Runs one catch-up at a time, and none when nothing has arrived since the
-     * last: two triggers for the same gap (a refused resume and a resync, say)
-     * catch up once.
-     */
-    function catchUp() {
-        if (catchUpRunning) {
-            catchUpAgain = true;
-            return;
-        }
-        if (lastCatchUp && lastCatchUp.epoch === epoch && lastCatchUp.seq === lastSeq) {
-            return;
-        }
-        lastCatchUp = { epoch, seq: lastSeq };
-        catchUpRunning = true;
-        Promise.resolve()
-            .then(() => actions.interimCatchUp())
-            .catch((err) => log.error('Catch-up after a sync gap failed', err))
-            .finally(() => {
-                catchUpRunning = false;
-                if (catchUpAgain) {
-                    catchUpAgain = false;
-                    catchUp();
-                }
-            });
-    }
-
     function onHello(hello: Record<string, any>) {
         if (hello.protocol !== PROTOCOL) {
             enterVersionMismatch({
@@ -265,9 +257,11 @@ export function createLink({
         }
         setState('connected');
         actions.setPipelineConnected(true);
-        // The first connection needs nothing: the sign-in loads the state.
-        if (!hello.resumed && !firstConnection) {
-            catchUp();
+        // Changes whose outcome was unknown when their retries ran out are settled now the server is back.
+        rpcEngine.onConnected();
+        // A first connection before sign-in needs nothing: the sign-in loads the state.
+        if (!hello.resumed && (!firstConnection || actions.isSignedIn())) {
+            resync.start();
         }
     }
 
@@ -339,7 +333,9 @@ export function createLink({
                 } else {
                     inOrder();
                     lastSeq = message.seq;
-                    dispatch(message);
+                    if (!resync.hold(message, text.length)) {
+                        dispatch(message);
+                    }
                 }
             }
         } finally {
@@ -378,68 +374,25 @@ export function createLink({
         }
     }
 
-    /** Asks for a catch-up from outside the channel, such as when the stand-in had to drop held frames. */
-    function requestCatchUp() {
-        catchUp();
+    /** Asks for a resync from outside the channel, such as when the stand-in had to drop held frames. */
+    function requestResync() {
+        resync.start();
     }
 
     /**
+     * One RPC, with a request id and retries (`rpc.ts`). Refused at once once the link has stopped.
+     *
      * @param extra Fields of the request beside its arguments: `base`, the version a whole-value setting was read at
      * @throws An error with the reply's `code`, and `current` with `staleBase`, when the server gave them
      */
-    async function rpc(
-        target: RpcTarget,
-        method: string,
-        args: unknown[] = [],
-        extra: { base?: number } = {}
-    ): Promise<any> {
-        if (state === 'versionMismatch') {
-            throw new Error('versionMismatch: this client and the server speak different protocols');
-        }
-        if (state === 'stopped') {
-            throw new Error('The sync link has stopped; reload to reconnect to the VRCX server');
-        }
-        const body = JSON.stringify({ target, method, args, ...extra }, rpcReplacer);
-        const result = await transport.rpc(
-            body,
-            { 'X-Vrcx-Client': clientId },
-            { timeoutMs: LINK_TIMINGS.rpcTimeoutMs }
-        );
-        if (result.kind === 'refused') {
-            throw new Error(`Could not reach the VRCX server for ${target}.${method}`);
-        }
-        if (result.kind === 'unknown') {
-            throw new Error(`Lost the VRCX server's answer to ${target}.${method}: ${result.error}`);
-        }
-        if (result.status === 401) {
-            throw new Error('Not authenticated with the VRCX server');
-        }
-        if (result.status === 413) {
-            throw new Error(`RPC request too large: ${target}.${method}`);
-        }
-        let reply: { ok?: boolean; result?: unknown; error?: string; code?: string; current?: unknown };
-        try {
-            reply = JSON.parse(result.body);
-        } catch {
-            throw new Error(`RPC ${target}.${method} answered ${result.status} without JSON`);
-        }
-        if (!reply?.ok) {
-            const err = new Error(reply?.error ?? 'RPC call failed') as Error & { code?: string; current?: unknown };
-            if (typeof reply?.code === 'string') {
-                err.code = reply.code;
-            }
-            if (reply?.current !== undefined) {
-                err.current = reply.current;
-            }
-            throw err;
-        }
-        return decodeRpcValue(reply.result);
+    function rpc(target: RpcTarget, method: string, args: unknown[] = [], extra: { base?: number } = {}): Promise<any> {
+        return rpcEngine.call(target, method, args, extra);
     }
 
     return {
         start,
         nudge,
-        requestCatchUp,
+        requestResync,
         rpc,
         stop: () => stop(),
         get state() {

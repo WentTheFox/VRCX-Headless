@@ -1,0 +1,91 @@
+name: Soak
+
+# The soak (server/test/soak/soak.ts): the real `serve` against the fake
+# VRChat for an hour, restarted every five minutes, with a browser and a
+# desktop headless client following it. It fails on a duplicate row, a client
+# left behind after the last restart, or the server's memory growing by 20 MB
+# or more. Never on a pull request: nightly and by hand. A failure opens, or
+# comments on, one issue labelled `soak`.
+#
+# Locally: pnpm run soak -- --minutes=3 --restart-every=1
+on:
+  schedule:
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: Minutes to run (at most 75, inside the job's 90-minute limit)
+        type: number
+        default: 60
+      restart-every:
+        description: Minutes between restarts
+        type: number
+        default: 5
+
+permissions:
+  contents: read
+
+# One run at a time, queued rather than cancelled, so two failing runs can't
+# both find no open issue and each create one.
+concurrency:
+  group: soak
+  cancel-in-progress: false
+
+jobs:
+  soak:
+    name: Soak
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: ./.github/actions/install-deps
+      - name: Run the soak
+        env:
+          MINUTES: ${{ inputs.minutes || 60 }}
+          RESTART_EVERY: ${{ inputs.restart-every || 5 }}
+        run: |
+          # The boot, the clients' sign-in and the checks need about a quarter of an hour on top.
+          if [ "$MINUTES" -gt 75 ]; then
+              echo "::error::minutes must be at most 75 to finish inside the job's 90-minute limit (got $MINUTES)"
+              exit 1
+          fi
+          pnpm run soak -- --minutes="$MINUTES" --restart-every="$RESTART_EVERY" --out=soak-report.json
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: always()
+        with:
+          name: soak-report
+          path: soak-report.json
+          if-no-files-found: warn
+      - name: Open or comment on the soak issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          {
+              echo "The soak failed on $(date -u +%Y-%m-%d) ([run]($RUN_URL)); the report is the run's \`soak-report\` artifact."
+              if [ -f soak-report.json ]; then
+                  echo
+                  echo '```json'
+                  # An issue body or comment is limited to 65536 characters.
+                  head -c 60000 soak-report.json
+                  echo
+                  echo '```'
+              fi
+          } > body.md
+          existing=$(gh issue list --state open --label soak --limit 1 --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+              gh issue comment "$existing" --body-file body.md
+          else
+              gh label create soak --description 'The nightly soak failed' --force
+              gh issue create --title 'Soak failure' --label soak --body-file body.md
+          fi

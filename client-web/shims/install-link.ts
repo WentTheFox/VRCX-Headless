@@ -11,7 +11,7 @@ import { createPipelineStandIn, STAND_IN_SENTINEL } from '../../shared/link/stan
 import { createBrowserTransport } from '../../shared/link/transport-browser.ts';
 import { AppDebug } from '../../vrcx/src/services/appConfig.js';
 import { rowRouter } from './database.ts';
-import { buildWebLinkActions, setPipelineConnected } from './link-actions.ts';
+import { buildWebLinkActions, loadGroupInstancesOnSignIn, setPipelineConnected } from './link-actions.ts';
 import { clientId, setRpcLink } from './rpc-client.ts';
 
 /** A reload at most this often on a protocol mismatch, so a server serving a stale bundle cannot loop the page. */
@@ -41,25 +41,27 @@ export function installLink({
     let link: Link | null = null;
     const standIn = createPipelineStandIn({
         NativeWebSocket: WebSocketImpl,
-        onHoldOverflow: () => link?.requestCatchUp(),
+        onHoldOverflow: () => link?.requestResync(),
         onOpened: () => void setPipelineConnected(link?.state === 'connected').catch(() => {})
     });
+    const actions = wrapActions(
+        buildWebLinkActions({
+            standIn,
+            rowRouter,
+            // The server serves the bundle of its own version, so a reload loads a matching client.
+            onProtocolMismatch: reloadForNewBundle,
+            // As a refused session does at start-up: the page asks for a code again.
+            onSessionEnded: () => globalThis.location.reload()
+        })
+    );
     link = createLink({
         transport: createBrowserTransport({ WebSocketImpl }),
-        actions: wrapActions(
-            buildWebLinkActions({
-                standIn,
-                rowRouter,
-                // The server serves the bundle of its own version, so a reload loads a matching client.
-                onProtocolMismatch: reloadForNewBundle,
-                // As a refused session does at start-up: the page asks for a code again.
-                onSessionEnded: () => globalThis.location.reload()
-            })
-        ),
+        actions,
         clientId,
         validate,
         debugState: () => rowRouter.debugState()
     });
+    loadGroupInstancesOnSignIn(() => actions.loadGroupInstances());
     setRpcLink(link);
     globalThis.WebSocket = standIn.WebSocket as unknown as typeof WebSocket;
     AppDebug.websocketDomain = STAND_IN_SENTINEL;

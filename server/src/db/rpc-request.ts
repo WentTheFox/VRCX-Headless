@@ -62,11 +62,16 @@ function replyParams(reply: StoredReply) {
     };
 }
 
+const INSERT_DONE =
+    'INTO rpc_request (id, digest, state, status, ok, reply, no_body, created_at) ' +
+    "VALUES (@id, @digest, 'done', @status, @ok, @reply, @noBody, @now)";
+
 /**
- * Records a finished request. Called inside the transaction of the write it
- * records, so the two are stored together or not at all; also used, on its
- * own, for a request whose transaction rolled back or that never reached one.
- * An id already recorded keeps its row.
+ * Records a finished request inside the transaction of the write it records,
+ * so the two are stored together or not at all. An id that already has a row
+ * (refused, say, by a status question that got there first) fails the insert,
+ * and with it the transaction: the write is not stored under an id the client
+ * was told was not saved.
  */
 export async function recordInTransaction(
     sql: SQLiteContract,
@@ -75,11 +80,31 @@ export async function recordInTransaction(
     reply: StoredReply,
     now: number = Date.now()
 ): Promise<void> {
-    await sql.ExecuteNonQuery(
-        'INSERT OR IGNORE INTO rpc_request (id, digest, state, status, ok, reply, no_body, created_at) ' +
-            "VALUES (@id, @digest, 'done', @status, @ok, @reply, @noBody, @now)",
-        { '@id': id, '@digest': digest, '@now': now, ...replyParams(reply) }
-    );
+    await sql.ExecuteNonQuery(`INSERT ${INSERT_DONE}`, {
+        '@id': id,
+        '@digest': digest,
+        '@now': now,
+        ...replyParams(reply)
+    });
+}
+
+/**
+ * Records a request whose transaction rolled back, or that never reached one.
+ * An id already recorded keeps its row.
+ */
+export async function recordFailed(
+    sql: SQLiteContract,
+    id: string,
+    digest: string,
+    reply: StoredReply,
+    now: number = Date.now()
+): Promise<void> {
+    await sql.ExecuteNonQuery(`INSERT OR IGNORE ${INSERT_DONE}`, {
+        '@id': id,
+        '@digest': digest,
+        '@now': now,
+        ...replyParams(reply)
+    });
 }
 
 /** Records a request about to run that cannot share a transaction with its record. */

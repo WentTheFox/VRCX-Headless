@@ -1,7 +1,8 @@
 /**
  * The desktop client's link actions: the web client's
  * (`client-web/shims/link-actions.ts`), with the desktop's own answers to
- * a protocol mismatch and an ended session.
+ * a protocol mismatch and an ended session, and the resync's desktop form
+ * while its game is running.
  */
 import { toast } from 'vue-sonner';
 
@@ -55,6 +56,11 @@ export function buildDesktopLinkActions({
         onStateChange,
         clientId,
         rowRouter,
+        // The resync's desktop form keeps the instance state a running game's log built.
+        isGameRunning: async () => {
+            const { useGameStore } = await import('../../vrcx/src/stores/game.js');
+            return Boolean(useGameStore().isGameRunning);
+        },
         onProtocolMismatch: (reason) => {
             void onDesktopProtocolMismatch(reason).catch((err) =>
                 console.error('Version mismatch handling failed:', err)

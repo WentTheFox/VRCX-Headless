@@ -8,6 +8,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { STAND_IN_SENTINEL } from '../../../shared/link/stand-in.ts';
 import { AppDebug } from '../../../vrcx/src/services/appConfig.js';
+import { watchState } from '../../../vrcx/src/services/watchState.js';
+import { setResyncing } from '../../../vrcx/src/shared/utils/resyncState.js';
 
 const wsState = vi.hoisted(() => ({ connected: false }));
 vi.mock('../../../vrcx/src/services/websocket.js', () => ({ wsState }));
@@ -29,6 +31,9 @@ class FakeSocket extends EventTarget {
 
 afterEach(() => {
     vi.unstubAllGlobals();
+    watchState.isLoggedIn = false;
+    watchState.isFriendsLoaded = false;
+    setResyncing(false);
 });
 
 describe('installLink', () => {
@@ -75,5 +80,38 @@ describe('installLink', () => {
         } finally {
             vi.useRealTimers();
         }
+    });
+
+    it('loads the group instances once each sign-in finishes, but not again during a resync, which loads them itself', async () => {
+        const { installLink } = await import('../../../client-web/shims/install-link.ts');
+        const loadGroupInstances = vi.fn(async () => {});
+        installLink({
+            WebSocketImpl: FakeSocket as any,
+            wrapActions: (actions) => ({ ...actions, loadGroupInstances })
+        });
+        const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+        watchState.isLoggedIn = true;
+        await tick();
+        expect(loadGroupInstances).not.toHaveBeenCalled();
+        watchState.isFriendsLoaded = true;
+        await tick();
+        expect(loadGroupInstances).toHaveBeenCalledOnce();
+
+        // A full resync clears and sets "friends loaded" again.
+        setResyncing(true);
+        watchState.isFriendsLoaded = false;
+        await tick();
+        watchState.isFriendsLoaded = true;
+        await tick();
+        setResyncing(false);
+        expect(loadGroupInstances).toHaveBeenCalledOnce();
+
+        watchState.isLoggedIn = false;
+        watchState.isFriendsLoaded = false;
+        await tick();
+        watchState.isLoggedIn = true;
+        watchState.isFriendsLoaded = true;
+        await tick();
+        expect(loadGroupInstances).toHaveBeenCalledTimes(2);
     });
 });

@@ -34,6 +34,7 @@ const passing = (waitsFor: ScenarioFeature): ScenarioRow => ({ waitsFor, state: 
 
 export const SCENARIOS = {
     S1: passing('commit-gate'),
+    // Passes: the server is the one writer, and the app's resync rebuilds quietly.
     S2: passing('commit-gate'),
     S3: passing('commit-gate'),
     S4: passing('commit-gate'),
@@ -45,7 +46,7 @@ export const SCENARIOS = {
     S10: expected('device-ingest'),
     // Passes: a client that stops reading is closed with 4001.
     S11: { waitsFor: 'sync-channel', state: 'passing' },
-    S12: expected('sync-channel'),
+    S12: passing('sync-channel'),
     // S13 and S27 pass: statements run in the writer worker, off the server's event loop.
     S13: { ...passing('database-worker'), largeDatabase: true },
     S14: expected('commit-gate'),
@@ -53,17 +54,19 @@ export const SCENARIOS = {
     S16: passing('commit-gate'),
     S17: expected('device-ingest'),
     S18: expected('device-ingest'),
+    // Pass: a repeat gets the stored reply, and the app's link retries with the same request id.
     S19: passing('sync-channel'),
     // Pass: a repeat after a restart is answered from the request record.
     S20: { waitsFor: 'sync-channel', state: 'passing' },
     S21: { waitsFor: 'sync-channel', state: 'passing' },
-    S22: expected('sync-channel'),
+    // Passes: a change the link could not confirm is reported, then settled once the server is back.
+    S22: passing('sync-channel'),
     S23: expected('device-ingest'),
     S24: expected('device-ingest'),
     S25: expected('device-ingest-dry-run'),
     S26: expected('device-ingest-dry-run'),
     S27: { ...passing('database-worker'), largeDatabase: true },
-    S29: expected('sync-channel'),
+    S29: passing('sync-channel'),
     S30: { ...expected('device-ingest'), largeDatabase: true },
     S31: expected('device-ingest'),
     S32: expected('device-ingest'),

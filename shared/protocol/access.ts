@@ -33,3 +33,6 @@ export const APIKEYS_METHODS = ['list', 'create', 'revoke'] as const;
 
 /** Asks the server what became of an earlier request; served once requests are recorded. */
 export const REQUEST_METHODS = ['status'] as const;
+
+/** `db` methods that may run longer than any timeout, so the link sends them with none. */
+export const DB_MAINTENANCE_METHODS: readonly string[] = ['vacuum', 'optimize'];

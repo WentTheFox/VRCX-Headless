@@ -25,5 +25,10 @@ export interface LinkTransport {
     close: (code?: number) => void;
     /** Tells a relaying transport that `bytes` of received frames have been dispatched. */
     ack: (bytes: number) => void;
-    rpc: (body: string, headers: Record<string, string>, options: { timeoutMs: number }) => Promise<RpcTransportResult>;
+    /** `timeoutMs` null: no timeout, for database maintenance that may run for minutes. */
+    rpc: (
+        body: string,
+        headers: Record<string, string>,
+        options: { timeoutMs: number | null }
+    ) => Promise<RpcTransportResult>;
 }
