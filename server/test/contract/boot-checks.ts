@@ -128,6 +128,10 @@ export function viewModuleProblems(records: ModuleRecord[], upstreamSrc: string)
  * imports from a directory the image leaves out passes both and fails only when the image
  * starts. The paths the runtime stage copies from the build context are read from the
  * Dockerfile; `node_modules` comes from another stage and is not checked here.
+ *
+ * It covers the modules the boot loaded on the main thread before the boot test stopped
+ * the server: not a module first imported later, nor one only the database writer worker
+ * loads, and it reads neither `.dockerignore` nor where each `COPY` puts its files.
  */
 export function imageCopyProblems(records: ModuleRecord[], repoRoot: string, dockerfile: string): string[] {
     const stage = dockerfile.split(/^FROM\s/m).find((part) => /\sAS\s+runtime\s*$/im.test(part.split('\n')[0]));
