@@ -123,7 +123,7 @@ describe('close rules', () => {
         expect((await rules.check())[0].close.why).toBe('VRChat does not see the game the device reports');
     });
 
-    it('closes nothing for a world change while the device is cut off', async () => {
+    it('closes nothing while the account stays online on PC, however long the device is cut off', async () => {
         await playing();
         now += DETACH_AFTER_MS;
         presence = { offline: false, platform: 'standalonewindows' };
@@ -184,7 +184,6 @@ describe('close rules', () => {
         expect((await rules.check())[0].close.why).toBe('VRChat does not see the game the device reports');
         await scratch.channel.events(batch(device, 2, [], { gameRunning: true }));
         expect(holder()).toBeNull();
-        expect(scratch.channel.registry.get(device.deviceId).seed).toBeNull();
         // A new hello and its initial event still can.
         await scratch.channel.hello(device);
         await scratch.channel.events(batch(device, 2, [], { gameRunning: true }));

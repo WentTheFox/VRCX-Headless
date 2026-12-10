@@ -86,7 +86,7 @@ const settled = (channel: { inTurn: (id: string, fn: () => Promise<void>) => Pro
     channel.inTurn(world.device.deviceId, async () => {});
 
 describe('a session left open across a restart', () => {
-    it('sets the game-running flag before sign-in, without the flow, and is detached', async () => {
+    it('sets the game-running flag at the restore, without the flow, and is detached', async () => {
         world = await ingestWorld();
         await world.send([state(true, T)]);
         newProcess();

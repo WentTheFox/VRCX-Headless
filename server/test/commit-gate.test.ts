@@ -303,7 +303,7 @@ describe('the caller a change is credited to', () => {
         expect(runAsRpcClient(CLIENT, () => changedBy())).toBe(CLIENT);
     });
 
-    it('has no ingest context while the server ingests no device lines', () => {
+    it('has no ingest context outside a device line', () => {
         expect(currentIngestContext()).toBeNull();
     });
 });
