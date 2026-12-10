@@ -424,7 +424,8 @@ describe('the resync', () => {
         // The retry is due, but the abandoned step has not settled: it waits rather than run beside it.
         await vi.advanceTimersByTimeAsync(RESYNC_LIMITS.retryFirstMs * (1 + RESYNC_LIMITS.jitter));
         expect(reloads).toBe(1);
-        await vi.advanceTimersByTimeAsync(MAX_RESYNC_MS);
+        await vi.advanceTimersByTimeAsync(RESYNC_LIMITS.abandonedWaitMs / 2);
+        expect(reloads).toBe(1);
         release();
         await vi.advanceTimersByTimeAsync(0);
         expect(reloads).toBe(2);
@@ -456,5 +457,62 @@ describe('the resync', () => {
         expect(warn).not.toHaveBeenCalled();
         link.stop();
         expect(isResyncing()).toBe(false);
+    });
+
+    // An abandoned step that later fails: its run has already failed and scheduled its retry. Passing proves the
+    // late failure starts no second retry, delivers nothing, raises no alert unmuted, and leaves nothing unhandled
+    // (an unhandled rejection fails the run).
+    it('ignores an abandoned step that later fails', async () => {
+        let fail: (err: Error) => void = () => {};
+        let reloads = 0;
+        const { steps, transport, link, toast, warn } = await onRealMute({
+            reloadCurrentUser: () => {
+                reloads += 1;
+                steps.push('reloadCurrentUser');
+                return reloads === 1
+                    ? new Promise<void>((_resolve, reject) => {
+                          fail = reject;
+                      })
+                    : Promise.resolve();
+            }
+        });
+        link.requestResync();
+        await vi.advanceTimersByTimeAsync(0);
+        transport.send(config(11, 'missed'));
+        await vi.advanceTimersByTimeAsync(RESYNC_LIMITS.runMs);
+        expect(toast).toHaveBeenCalledOnce();
+        fail(new Error('request failed late'));
+        await vi.advanceTimersByTimeAsync(RESYNC_LIMITS.retryFirstMs * (1 + RESYNC_LIMITS.jitter));
+        expect(reloads).toBe(2);
+        // A second retry chain, started by the late failure, would reload again.
+        await vi.advanceTimersByTimeAsync(RESYNC_LIMITS.retryMaxMs * 2);
+        expect(reloads).toBe(2);
+        expect(steps.filter((step) => step.startsWith('config '))).toEqual(['config missed muted=true']);
+        expect(steps.filter((step) => step.endsWith('muted=false'))).toEqual([]);
+        expect(steps.at(-1)).toBe('setResyncing(false)');
+        expect(warn).not.toHaveBeenCalled();
+    });
+
+    // A step that never settles. Passing proves the retry starts anyway once its wait for the abandoned step runs
+    // out, rather than never, and delivers what it held muted.
+    it('starts the retry when an abandoned step never settles', async () => {
+        let reloads = 0;
+        const { steps, transport, link } = await onRealMute({
+            reloadCurrentUser: () => {
+                reloads += 1;
+                steps.push('reloadCurrentUser');
+                return reloads === 1 ? new Promise<void>(() => {}) : Promise.resolve();
+            }
+        });
+        link.requestResync();
+        await vi.advanceTimersByTimeAsync(0);
+        transport.send(config(11, 'missed'));
+        await vi.advanceTimersByTimeAsync(RESYNC_LIMITS.runMs);
+        await vi.advanceTimersByTimeAsync(RESYNC_LIMITS.retryFirstMs * (1 + RESYNC_LIMITS.jitter));
+        expect(reloads).toBe(1);
+        await vi.advanceTimersByTimeAsync(RESYNC_LIMITS.abandonedWaitMs);
+        expect(reloads).toBe(2);
+        expect(steps.filter((step) => step.startsWith('config '))).toEqual(['config missed muted=true']);
+        expect(steps.at(-1)).toBe('setResyncing(false)');
     });
 });

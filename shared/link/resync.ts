@@ -25,7 +25,10 @@
  * keeps starting again, is abandoned as failed: it takes no further step and
  * delivers nothing, and the mute ends, since a step that never settles must
  * not silence alerts for good. Its retry waits for the abandoned step to
- * settle before its own first step, so two rebuilds never run at once. The
+ * settle before its own first step, so two rebuilds do not run at once; but
+ * for at most `abandonedWaitMs`, since a step that never settles would
+ * otherwise stop every retry while the toast says one is coming. A step
+ * still going after that may then run beside the retry's own. The
  * mute's own last-resort timer (`resyncState.js`) is longer, so it never ends
  * the mute of a run that is still rebuilding.
  */
@@ -43,6 +46,8 @@ export const RESYNC_LIMITS = {
     signInSettleMs: 120_000,
     /** A run still rebuilding this long after it muted alerts is abandoned as failed, and retried. */
     runMs: 240_000,
+    /** How long a retry waits for an abandoned run's step to settle before it starts anyway: past the RPC window. */
+    abandonedWaitMs: 90_000,
     retryFirstMs: 2_000,
     retryMaxMs: 60_000,
     /** Each retry delay is moved by up to this fraction either way. */
@@ -188,7 +193,7 @@ export function createResync({
             }
             // A step of an abandoned run may still be going: never two rebuilds at once.
             if (abandonedRebuild !== null) {
-                await abandonedRebuild;
+                await settledOrAfter(abandonedRebuild, RESYNC_LIMITS.abandonedWaitMs);
             }
             if (!live()) {
                 return;
@@ -245,6 +250,16 @@ export function createResync({
                 running = false;
             }
         }
+    }
+
+    /** Resolves once `promise` settles, or after `ms`, whichever is first. */
+    function settledOrAfter(promise: Promise<unknown>, ms: number): Promise<void> {
+        let timer: unknown = null;
+        const timeout = new Promise<void>((resolve) => {
+            timer = timers.setTimeout(resolve, ms);
+        });
+        // The abandoned rebuild never rejects: its run caught the failure.
+        return Promise.race([promise.then(() => undefined), timeout]).finally(() => timers.clearTimeout(timer));
     }
 
     /** A run failed or was abandoned: unmutes, keeps holding, and schedules the retry. */
