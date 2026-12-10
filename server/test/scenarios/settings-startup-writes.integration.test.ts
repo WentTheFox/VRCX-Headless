@@ -160,3 +160,20 @@ test('a starting client writes only the listed init-time config keys', async () 
     const second = await startClient(server);
     expect(unexpectedWrites(await configWrites(second), after, false)).toEqual([]);
 });
+
+test('a setting changed in one web client applies live in the other, with no echo and no reload prompt', async () => {
+    const { server } = await world.get();
+    // Two web clients: the desktop headless client's RPCs are not recorded.
+    const changer = await startClient(server);
+    const other = await startClient(server);
+    const field = 'stores.generalSettings.autoAcceptInviteRequests';
+    const next = (await other.getState(field)) === 'All' ? 'Off' : 'All';
+    const writesBefore = (await configWrites(other)).length;
+
+    await changer.callAction('generalSettings', 'setAutoAcceptInviteRequests', [next]);
+    await other.waitForState(field, (value) => value === next, 30_000);
+    await settle(1_000);
+    expect(await configWrites(other)).toHaveLength(writesBefore);
+    const prompts = (await other.getRecords()).filter((record) => record.text?.includes('changed in another'));
+    expect(prompts).toEqual([]);
+});

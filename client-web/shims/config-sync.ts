@@ -3,11 +3,11 @@
  * wrote a setting, the server published it on `/api/sync`, and this module
  * applies it. Shared by the web and desktop clients.
  *
- * Upstream's settings stores read their config once at startup into Pinia
- * refs, so refreshing the config cache alone changes nothing on screen. The
- * default response is therefore a persistent "reload to apply" toast. A
- * setting that *can* apply itself live opts in with `registerLiveSetting`;
- * when every changed key was handled that way no toast is shown.
+ * Every key refreshes the config cache. A key in the settings table is then
+ * applied live to this page's stores (`settings-live.ts`), unless its effect
+ * restyles or reloads the page, which a persistent "reload to apply" toast
+ * asks for. A key registered with `registerLiveSetting` uses its own handler.
+ * Any other key is read where it is used, so the refreshed cache is enough.
  */
 import { toast } from 'vue-sonner';
 
@@ -17,6 +17,7 @@ import { SETTINGS_KEYS_BY_KEY } from '../../shared/protocol/settings-keys.ts';
 
 import type { ClientConfigRepository } from './config.ts';
 import { setStaleBaseHandler } from './config-repository.ts';
+import { settingsLive } from './settings-live.ts';
 
 const TOAST_ID = 'headless-config-changed';
 const TOAST_DEBOUNCE_MS = 400;
@@ -148,9 +149,25 @@ export function handleConfigFrame(frame: { key?: unknown; method?: unknown; valu
         // A late message: this client already holds this version or a newer one.
         return;
     }
-    if (!applyLive(frame.key, frame.value, removed) && isSetting(frame.key)) {
-        promptReload();
+    applySetting(frame.key, removed, hasValue ? frame.value : undefined);
+}
+
+/** A registered handler, else the table's live apply, else (a restyle, or a failed apply) the reload prompt. */
+function applySetting(key: string, removed: boolean, value: unknown) {
+    if (applyLive(key, value, removed) || !isSetting(key)) {
+        return;
     }
+    settingsLive.apply(key, removed, value).then(
+        (result) => {
+            if (result === 'reload') {
+                promptReload();
+            }
+        },
+        (err) => {
+            console.warn(`Could not apply ${key} from another device; reload to apply it`, err);
+            promptReload();
+        }
+    );
 }
 
 /**
@@ -159,9 +176,7 @@ export function handleConfigFrame(frame: { key?: unknown; method?: unknown; valu
  * cache; this shows it.
  */
 export function handleStaleBase(key: string, current: { value: unknown; version: number }) {
-    if (!applyLive(key, current.value, false)) {
-        promptReload();
-    }
+    applySetting(key, false, current.value);
 }
 
 setStaleBaseHandler(handleStaleBase);

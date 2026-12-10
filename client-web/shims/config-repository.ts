@@ -41,6 +41,21 @@ function normalize(key: unknown): string {
     return String(key).toLowerCase();
 }
 
+let writesMuted = 0;
+
+/**
+ * Runs `fn` with this client's config writes kept local: a store field set
+ * while applying another device's change cannot echo it back to the server.
+ */
+export async function withConfigWritesMuted<T>(fn: () => T | Promise<T>): Promise<T> {
+    writesMuted += 1;
+    try {
+        return await fn();
+    } finally {
+        writesMuted -= 1;
+    }
+}
+
 function isWholeValue(key: unknown): boolean {
     return SETTINGS_KEYS_BY_KEY.get(normalize(key))?.wholeValue === true;
 }
@@ -253,6 +268,10 @@ export class SharedClientConfigRepository {
      * @returns False when the server refused it as stale; the cache then holds the server's value
      */
     async #write(method: string, args: any[]): Promise<boolean> {
+        if (writesMuted > 0) {
+            // Applying another device's change: the cache follows, and nothing is sent back.
+            return true;
+        }
         const key = args[0];
         const base = isWholeValue(key) ? this.#versions.get(normalize(key)) : undefined;
         try {

@@ -24,7 +24,7 @@ export type SettingsHelpers = {
     appCjkFontPacks: readonly string[];
     appCjkFontPackDefaultKey: string;
     languageCodes: readonly string[];
-    themeConfig: Readonly<Record<string, { isDark?: boolean }>>;
+    themeConfig: Readonly<Record<string, { isDark?: unknown }>>;
     searchLimitMin: number;
     searchLimitMax: number;
     defaultSearchLimit: number;

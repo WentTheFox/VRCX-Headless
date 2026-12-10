@@ -20,21 +20,21 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe('handleConfigFrame', () => {
-    it('refreshes the config cache and asks for a reload', () => {
-        handleConfigFrame({ key: 'VRCX_hideNicknames', method: 'setBool', value: true, version: 2 });
-        expect(configRepository.applyRemote).toHaveBeenCalledWith('VRCX_hideNicknames', false, true, true, 2);
-        vi.advanceTimersByTime(500);
+    it('refreshes the config cache and asks for a reload for a setting that restyles the page', async () => {
+        handleConfigFrame({ key: 'VRCX_ThemeMode', method: 'setString', value: 'dark', version: 2 });
+        expect(configRepository.applyRemote).toHaveBeenCalledWith('VRCX_ThemeMode', false, true, 'dark', 2);
+        await vi.advanceTimersByTimeAsync(500);
         expect(toast.info).toHaveBeenCalledTimes(1);
         const [, options] = toast.info.mock.calls[0];
         expect(options.duration).toBe(Infinity);
         expect(options.action.label).toBe('Reload');
     });
 
-    it('shows one toast for a burst of changes', () => {
-        for (const key of ['VRCX_hideNicknames', 'VRCX_dtHour12', 'VRCX_desktopToast']) {
+    it('shows one toast for a burst of changes', async () => {
+        for (const key of ['VRCX_ThemeMode', 'VRCX_fontFamily', 'VRCX_appLanguage']) {
             handleConfigFrame({ key, method: 'setString', value: 'x' });
         }
-        vi.advanceTimersByTime(500);
+        await vi.advanceTimersByTimeAsync(500);
         expect(toast.info).toHaveBeenCalledTimes(1);
     });
 
@@ -80,17 +80,17 @@ describe('registerLiveSetting', () => {
         off();
     });
 
-    it('still prompts when a handler declines or throws, or other keys changed', () => {
-        const off = registerLiveSetting(/^VRCX_desktopToast/, () => false);
-        handleConfigFrame({ key: 'VRCX_desktopToast', method: 'setString', value: 'x' });
-        vi.advanceTimersByTime(500);
+    it('falls back to the table when a handler declines or throws', async () => {
+        const off = registerLiveSetting(/^VRCX_ThemeMode/, () => false);
+        handleConfigFrame({ key: 'VRCX_ThemeMode', method: 'setString', value: 'x' });
+        await vi.advanceTimersByTimeAsync(500);
         expect(toast.info).toHaveBeenCalledTimes(1);
         off();
-        const off2 = registerLiveSetting('VRCX_hideNicknames', () => {
+        const off2 = registerLiveSetting('VRCX_fontFamily', () => {
             throw new Error('nope');
         });
-        handleConfigFrame({ key: 'VRCX_hideNicknames', method: 'setBool', value: true });
-        vi.advanceTimersByTime(500);
+        handleConfigFrame({ key: 'VRCX_fontFamily', method: 'setString', value: 'x' });
+        await vi.advanceTimersByTimeAsync(500);
         expect(toast.info).toHaveBeenCalledTimes(2);
         off2();
     });
