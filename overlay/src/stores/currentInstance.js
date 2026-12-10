@@ -6,8 +6,11 @@
 // mirrors it into one shared config key (`VRCX_currentInstanceSnapshot`). With
 // a headless server, the server's own instance of this store is the only
 // publisher: it runs the desktop's game-log lines, so the list is right with
-// the desktop closed, and every client applies the key as it changes. A local
-// desktop publishes to its own settings.
+// the desktop closed, and every client applies the key as it changes. A
+// client's store is then a subscriber, even on a desktop whose game runs: it
+// builds no snapshot from its own state, which may not be the instance the
+// server follows (another desktop can hold the game seat). A local desktop
+// publishes to its own settings.
 //
 // Event-driven, no polling: a Vue `watch` on the live state publishes (debounced),
 // and the config relay pushes remote changes in.
@@ -90,17 +93,19 @@ export const useCurrentInstanceStore = defineStore('CurrentInstance', () => {
     /** The last snapshot this client wrote, so going offline can re-mark it. */
     let lastPublished = null;
     let publishTimer = null;
-    // Whether this store writes the snapshot key. A client of a headless server
-    // does not: the server publishes, and a second writer would race it.
-    let publisher = true;
+    // Whether this store builds and writes the snapshot. A client of a headless
+    // server does not: the server publishes, and a second writer would race it.
+    const publisher = ref(true);
     // The time leave and update times are stamped with: the server's is the
     // time of the game-log line it is running, not when it ran it.
     let clock = () => Date.now();
 
-    // Only a client that is itself in a real instance has live data to share.
-    // Web clients and a desktop client with the game closed never qualify, so
-    // they can never overwrite someone else's snapshot with an empty one.
-    const isLive = computed(() => gameStore.isGameRunning && isRealInstance(locationStore.lastLocation.location));
+    // Only a publisher that is itself in a real instance has live data to share.
+    // Web clients, a server's clients and a desktop with the game closed never
+    // qualify, so they never overwrite the published snapshot with their own.
+    const isLive = computed(
+        () => publisher.value && gameStore.isGameRunning && isRealInstance(locationStore.lastLocation.location)
+    );
 
     // Upstream deletes a player from `playerList` the moment they leave. To keep
     // them in the list (faded, with their time in the instance) this store
@@ -168,7 +173,7 @@ export const useCurrentInstanceStore = defineStore('CurrentInstance', () => {
     function publish(next) {
         lastPublished = next;
         snapshot.value = next;
-        if (!publisher) {
+        if (!publisher.value) {
             return;
         }
         clearTimeout(publishTimer);
@@ -209,7 +214,7 @@ export const useCurrentInstanceStore = defineStore('CurrentInstance', () => {
                 // The next session starts from scratch, whatever it joins.
                 knownPlayers.clear();
                 knownLocation = '';
-                if (lastPublished) {
+                if (lastPublished && publisher.value) {
                     publish({ ...lastPublished, gameRunning: false, updatedAt: clock() });
                 }
             }
@@ -222,7 +227,7 @@ export const useCurrentInstanceStore = defineStore('CurrentInstance', () => {
         }
         snapshot.value = normalizeSnapshot(await configRepository.getObject(CURRENT_INSTANCE_KEY, null));
         // A publisher started after a restart still marks the stored instance offline when its game closes.
-        if (publisher && !isLive.value && lastPublished === null) {
+        if (publisher.value && !isLive.value && lastPublished === null) {
             lastPublished = snapshot.value;
             // Stored while the game ran, but it does not run now: it stopped while nothing was publishing.
             if (snapshot.value?.gameRunning && !gameStore.isGameRunning) {
@@ -231,11 +236,16 @@ export const useCurrentInstanceStore = defineStore('CurrentInstance', () => {
         }
     }
 
-    /** @param {boolean} enabled Whether this store writes the snapshot key */
+    /**
+     * @param {boolean} enabled Whether this store builds and writes the snapshot; a subscriber only shows the
+     *   published one
+     */
     function setPublisher(enabled) {
-        publisher = enabled;
+        publisher.value = enabled;
         if (!enabled) {
             clearTimeout(publishTimer);
+            lastPublished = null;
+            resetLeaverTracking();
         }
     }
 
@@ -245,8 +255,8 @@ export const useCurrentInstanceStore = defineStore('CurrentInstance', () => {
     }
 
     /**
-     * Another client published a snapshot. Ignored while this client has live
-     * data of its own.
+     * Another client, or the server, published a snapshot. Ignored while this
+     * store publishes live data of its own.
      *
      * @param {any} value
      */

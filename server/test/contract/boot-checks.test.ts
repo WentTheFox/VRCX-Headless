@@ -8,6 +8,7 @@ import type { ModuleRecord } from '../harness/one-copy.ts';
 import {
     bootLogProblems,
     dependencyProblems,
+    imageCopyProblems,
     lockedVersion,
     settleThenStop,
     viewModuleProblems
@@ -170,5 +171,57 @@ describe('settleThenStop', () => {
         await expect(settleThenStop(server, 2_000)).rejects.toThrow(
             /serve exited \(1\) within 2000 ms[\s\S]*late failure/
         );
+    });
+});
+
+describe('imageCopyProblems', () => {
+    const dockerfile = [
+        'FROM node:24 AS build',
+        'COPY . .',
+        'FROM node:24-slim AS runtime',
+        'COPY --from=build /app/node_modules ./node_modules',
+        'COPY server/ ./server/',
+        'COPY shared ./shared',
+        'COPY vrcx/src ./vrcx/src',
+        'CMD ["node", "server/src/cli.ts"]'
+    ].join('\n');
+    const loaded = (...files: string[][]) =>
+        files.map((parts) => record('x', url('server', 'src', 'cli.ts'), url(...parts)));
+
+    // Passing proves the modules the boot loaded from copied directories, from node_modules (another stage) and
+    // the test's own recorder pass, and that nothing else is flagged.
+    it('passes modules the runtime stage copies, or that come from node_modules', () => {
+        const records = [
+            ...loaded(['server', 'src', 'cli.ts'], ['shared', 'protocol', 'version.ts'], ['vrcx', 'src', 'app.js']),
+            ...loaded(['node_modules', 'vue', 'index.js'], ['server', 'node_modules', 'zod', 'index.js']),
+            ...loaded(['server', 'test', 'harness', 'recorder.ts']),
+            record('node:fs', url('server', 'src', 'cli.ts'), 'node:fs')
+        ];
+        expect(imageCopyProblems(records, root, dockerfile)).toEqual([]);
+    });
+
+    // The failure that once shipped: a server module importing a helper from a directory the image leaves out.
+    // Passing proves that file is named, once.
+    it('names a loaded file outside what the runtime stage copies', () => {
+        const records = loaded(
+            ['server', 'src', 'cli.ts'],
+            ['client-web', 'shims', 'settings-helpers.ts'],
+            ['client-web', 'shims', 'settings-helpers.ts']
+        );
+        expect(imageCopyProblems(records, root, dockerfile)).toEqual([
+            'the image does not copy client-web/shims/settings-helpers.ts'
+        ]);
+    });
+
+    // Passing proves the check fails closed on a Dockerfile it cannot read the copies from, and on no records.
+    it('fails closed', () => {
+        const records = loaded(['server', 'src', 'cli.ts']);
+        expect(imageCopyProblems(records, root, 'FROM node:24\nCOPY . .')).toEqual([
+            'no runtime stage in the Dockerfile'
+        ]);
+        expect(imageCopyProblems(records, root, 'FROM node:24 AS runtime\nCOPY --from=build /a /a')).toEqual([
+            'no COPY from the build context in the runtime stage'
+        ]);
+        expect(() => imageCopyProblems([], root, dockerfile)).toThrow(/found no/);
     });
 });

@@ -78,3 +78,4 @@ fork-hooks/resync-alert-mute.patch
 fork-hooks/resync-request-toasts.patch
 fork-hooks/old-print-cleanup-on-server.patch
 split-seams/logwatcher-whole-lines.patch
+split-seams/now-playing-line-memory.patch

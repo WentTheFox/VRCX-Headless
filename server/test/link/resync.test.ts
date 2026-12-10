@@ -10,6 +10,7 @@ import { createLink } from '../../../shared/link/link.ts';
 import { RESYNC_FAILED_TOAST, RESYNC_LIMITS } from '../../../shared/link/resync.ts';
 import { untilSignInSettled } from '../../../client-web/shims/link-actions.ts';
 import { watchState } from '../../../vrcx/src/services/watchState.js';
+import { isResyncing, MAX_RESYNC_MS, setResyncing } from '../../../vrcx/src/shared/utils/resyncState.js';
 import { fakeActions, FakeTransport, quietLog } from './fakes.ts';
 
 beforeEach(() => {
@@ -370,5 +371,148 @@ describe('the resync', () => {
         await vi.advanceTimersByTimeAsync(0);
         link.stop();
         expect(steps).toEqual(['setResyncing(true)', 'setResyncing(false)']);
+    });
+
+    // The alert mute (`resyncState.js`) has a last-resort timer that clears the flag, so a mute nobody ends cannot
+    // silence alerts until a reload. A rebuild still running when that timer fires would then apply what it held with
+    // alerts live, raising old events as new. The resync's own run limit is shorter, so it always ends a run first.
+    it("ends a run before the alert mute's last-resort timer could", () => {
+        expect(RESYNC_LIMITS.runMs).toBeLessThan(MAX_RESYNC_MS);
+    });
+
+    /** A link whose resync mutes through the real flag, recording whether each delivery happened muted. */
+    async function onRealMute(overrides: Record<string, any> = {}) {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const toast = vi.fn();
+        const link = await connected({
+            toast,
+            setResyncing: (on: boolean) => {
+                setResyncing(on);
+                link.steps.push(`setResyncing(${on})`);
+            },
+            applyVrcFrame: (raw: string) => link.steps.push(`vrc ${raw} muted=${isResyncing()}`),
+            applyConfig: (message: any) => link.steps.push(`config ${message.key} muted=${isResyncing()}`),
+            ...overrides
+        });
+        return { ...link, toast, warn };
+    }
+
+    // A rebuild step that hangs (a request that never answers). Passing proves the run is abandoned at its limit and
+    // retried, its held messages delivered only by the retry and only while muted, the abandoned run takes no further
+    // step, the retry never runs beside it, and the mute's last-resort timer never fires.
+    it('abandons a run past its time limit and retries it, never delivering what it held unmuted', async () => {
+        let release: () => void = () => {};
+        let reloads = 0;
+        const { steps, transport, link, toast, warn } = await onRealMute({
+            reloadCurrentUser: () => {
+                reloads += 1;
+                steps.push('reloadCurrentUser');
+                return reloads === 1
+                    ? new Promise<void>((resolve) => {
+                          release = resolve;
+                      })
+                    : Promise.resolve();
+            }
+        });
+        link.requestResync();
+        await vi.advanceTimersByTimeAsync(0);
+        transport.send(config(11, 'missed'));
+        await vi.advanceTimersByTimeAsync(RESYNC_LIMITS.runMs);
+        expect(isResyncing()).toBe(false);
+        expect(toast).toHaveBeenCalledWith('warning', RESYNC_FAILED_TOAST);
+
+        // The retry is due, but the abandoned step has not settled: it waits rather than run beside it.
+        await vi.advanceTimersByTimeAsync(RESYNC_LIMITS.retryFirstMs * (1 + RESYNC_LIMITS.jitter));
+        expect(reloads).toBe(1);
+        await vi.advanceTimersByTimeAsync(RESYNC_LIMITS.abandonedWaitMs / 2);
+        expect(reloads).toBe(1);
+        release();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(reloads).toBe(2);
+        expect(steps.filter((step) => step === 'runInitFriendsListFlow')).toHaveLength(1);
+        expect(steps.filter((step) => step.startsWith('config '))).toEqual(['config missed muted=true']);
+        expect(steps.at(-1)).toBe('setResyncing(false)');
+        expect(warn).not.toHaveBeenCalled();
+    });
+
+    // A run starts again whenever a new gap opens while it rebuilds; one that keeps starting again must also end at
+    // the limit. Passing proves the limit covers the whole run, not each rebuild, and that, however long the gaps
+    // go on, nothing is delivered unmuted and the mute's last-resort timer never fires.
+    it('ends a run that keeps starting again at the same limit', async () => {
+        let seq = 11;
+        const { steps, transport, link, toast, warn } = await onRealMute({
+            reloadCurrentUser: async () => {
+                steps.push('reloadCurrentUser');
+                // Each reload takes a while, and a new gap opens before it ends.
+                await new Promise<void>((resolve) => setTimeout(resolve, 10_000));
+                transport.send({ t: 'vrc', seq: seq++, raw: 'during' });
+                link.requestResync();
+            }
+        });
+        link.requestResync();
+        await vi.advanceTimersByTimeAsync(RESYNC_LIMITS.runMs);
+        expect(toast).toHaveBeenCalledWith('warning', RESYNC_FAILED_TOAST);
+        await vi.advanceTimersByTimeAsync(MAX_RESYNC_MS * 2);
+        expect(steps.filter((step) => step.endsWith('muted=false'))).toEqual([]);
+        expect(warn).not.toHaveBeenCalled();
+        link.stop();
+        expect(isResyncing()).toBe(false);
+    });
+
+    // An abandoned step that later fails: its run has already failed and scheduled its retry. Passing proves the
+    // late failure starts no second retry, delivers nothing, raises no alert unmuted, and leaves nothing unhandled
+    // (an unhandled rejection fails the run).
+    it('ignores an abandoned step that later fails', async () => {
+        let fail: (err: Error) => void = () => {};
+        let reloads = 0;
+        const { steps, transport, link, toast, warn } = await onRealMute({
+            reloadCurrentUser: () => {
+                reloads += 1;
+                steps.push('reloadCurrentUser');
+                return reloads === 1
+                    ? new Promise<void>((_resolve, reject) => {
+                          fail = reject;
+                      })
+                    : Promise.resolve();
+            }
+        });
+        link.requestResync();
+        await vi.advanceTimersByTimeAsync(0);
+        transport.send(config(11, 'missed'));
+        await vi.advanceTimersByTimeAsync(RESYNC_LIMITS.runMs);
+        expect(toast).toHaveBeenCalledOnce();
+        fail(new Error('request failed late'));
+        await vi.advanceTimersByTimeAsync(RESYNC_LIMITS.retryFirstMs * (1 + RESYNC_LIMITS.jitter));
+        expect(reloads).toBe(2);
+        // A second retry chain, started by the late failure, would reload again.
+        await vi.advanceTimersByTimeAsync(RESYNC_LIMITS.retryMaxMs * 2);
+        expect(reloads).toBe(2);
+        expect(steps.filter((step) => step.startsWith('config '))).toEqual(['config missed muted=true']);
+        expect(steps.filter((step) => step.endsWith('muted=false'))).toEqual([]);
+        expect(steps.at(-1)).toBe('setResyncing(false)');
+        expect(warn).not.toHaveBeenCalled();
+    });
+
+    // A step that never settles. Passing proves the retry starts anyway once its wait for the abandoned step runs
+    // out, rather than never, and delivers what it held muted.
+    it('starts the retry when an abandoned step never settles', async () => {
+        let reloads = 0;
+        const { steps, transport, link } = await onRealMute({
+            reloadCurrentUser: () => {
+                reloads += 1;
+                steps.push('reloadCurrentUser');
+                return reloads === 1 ? new Promise<void>(() => {}) : Promise.resolve();
+            }
+        });
+        link.requestResync();
+        await vi.advanceTimersByTimeAsync(0);
+        transport.send(config(11, 'missed'));
+        await vi.advanceTimersByTimeAsync(RESYNC_LIMITS.runMs);
+        await vi.advanceTimersByTimeAsync(RESYNC_LIMITS.retryFirstMs * (1 + RESYNC_LIMITS.jitter));
+        expect(reloads).toBe(1);
+        await vi.advanceTimersByTimeAsync(RESYNC_LIMITS.abandonedWaitMs);
+        expect(reloads).toBe(2);
+        expect(steps.filter((step) => step.startsWith('config '))).toEqual(['config missed muted=true']);
+        expect(steps.at(-1)).toBe('setResyncing(false)');
     });
 });

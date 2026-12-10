@@ -1,6 +1,7 @@
 import { ref } from 'vue';
 import { defineStore } from 'pinia';
 
+import { createOptimisticSetting } from '../../shared/utils/optimisticSetting';
 import { normalizeTrayDotRules } from '../../shared/utils/trayDot';
 
 import configRepository from '../../services/config';
@@ -20,10 +21,26 @@ export const useTrayDotSettingsStore = defineStore('TrayDotSettings', () => {
         loaded.value = true;
     }
 
-    /** @param {unknown} next */
+    // The value the initialiser reads, without showing it: a newer edit may be on screen by the time it arrives.
+    const readStoredRules = async () =>
+        normalizeTrayDotRules(await configRepository.getString('VRCX_trayDotRules', null));
+
+    const saveRules = createOptimisticSetting({
+        name: 'the tray dot rules',
+        show: (value) => {
+            rules.value = value;
+        },
+        write: (value) => configRepository.setString('VRCX_trayDotRules', JSON.stringify(value)),
+        readStored: readStoredRules
+    });
+
+    /**
+     * Shows the new rules at once; a write that fails or is refused shows the stored rules again.
+     *
+     * @param {unknown} next
+     */
     async function setTrayDotRules(next) {
-        rules.value = normalizeTrayDotRules(next);
-        await configRepository.setString('VRCX_trayDotRules', JSON.stringify(rules.value));
+        await saveRules(normalizeTrayDotRules(next));
     }
 
     initTrayDotSettings();

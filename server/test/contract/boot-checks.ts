@@ -122,6 +122,60 @@ export function viewModuleProblems(records: ModuleRecord[], upstreamSrc: string)
     return [...problems].toSorted();
 }
 
+/**
+ * The repository files `serve` loaded that the server image's runtime stage does not copy.
+ * A unit test or a local boot finds every file in the checkout, so a server module that
+ * imports from a directory the image leaves out passes both and fails only when the image
+ * starts. The paths the runtime stage copies from the build context are read from the
+ * Dockerfile; `node_modules` comes from another stage and is not checked here.
+ *
+ * It covers the modules the boot loaded on the main thread before the boot test stopped
+ * the server: not a module first imported later, nor one only the database writer worker
+ * loads, and it reads neither `.dockerignore` nor where each `COPY` puts its files.
+ */
+export function imageCopyProblems(records: ModuleRecord[], repoRoot: string, dockerfile: string): string[] {
+    const stage = dockerfile.split(/^FROM\s/m).find((part) => /\sAS\s+runtime\s*$/im.test(part.split('\n')[0]));
+    if (!stage) {
+        return ['no runtime stage in the Dockerfile'];
+    }
+    const copied = stage
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line.startsWith('COPY ') && !line.includes('--from='))
+        .map((line) => line.split(/\s+/)[1].replace(/\/$/, ''));
+    if (copied.length === 0) {
+        return ['no COPY from the build context in the runtime stage'];
+    }
+    const loaded = expectFound(
+        records.flatMap(({ url }) => {
+            if (!url.startsWith('file:')) {
+                return [];
+            }
+            const relative = path.relative(repoRoot, fileURLToPath(url)).split(path.sep).join('/');
+            if (
+                relative.startsWith('..') ||
+                path.isAbsolute(relative) ||
+                relative.split('/').includes('node_modules')
+            ) {
+                return [];
+            }
+            return [relative];
+        }),
+        'loaded modules in the repository'
+    );
+    const problems = new Set<string>();
+    for (const relative of loaded) {
+        // The test preloads its module recorder; the image never loads it.
+        if (relative.startsWith('server/test/')) {
+            continue;
+        }
+        if (!copied.some((source) => relative === source || relative.startsWith(`${source}/`))) {
+            problems.add(`the image does not copy ${relative}`);
+        }
+    }
+    return [...problems].toSorted();
+}
+
 export type LockfileImporter = { dependencies?: Record<string, { specifier: string; version: string }> };
 
 /** A lockfile version without its peer suffix: `3.5.46(typescript@6.0.3)` is `3.5.46`. */

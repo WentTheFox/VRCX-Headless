@@ -41,6 +41,8 @@ export function useGameLogNotifications({
      * keyed on the notification id, so replaying the same log any number of times changes nothing.
      *
      * @param {{ dt: string; json: string }} gameLog
+     * @returns {Promise<object | undefined>} The notification it recovered and added, so the server can take back
+     *   exactly that one when the line's writes fail (`server/src/ingest/line-memory.ts`)
      */
     async function handleGameLogNotification(gameLog) {
         if (!watchState.isLoggedIn) {
@@ -74,7 +76,8 @@ export function useGameLogNotifications({
             console.warn('Recovered a notification the pipeline never delivered, from the game log:', json);
             if (Date.now() - Date.parse(gameLog.dt) < GAME_LOG_LIVE_WINDOW_MS) {
                 handleNotification({ json, fromGameLog: true });
-                return;
+                // Added just now, with no await since it was found missing: it is this call's.
+                return notificationTable.value.data.find((n) => n.id === json.id);
             }
             const ref = applyNotification(json);
             if (!unseenNotifications.value.includes(ref.id)) {
@@ -83,6 +86,7 @@ export function useGameLogNotifications({
             database.addNotificationToDatabase(ref);
             notificationTable.value.data.push(ref);
             uiStore.notifyMenu('notification', ref.type);
+            return ref;
         } catch (err) {
             console.error('Failed to process a game log notification:', err);
         }
