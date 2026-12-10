@@ -1,0 +1,43 @@
+/**
+ * Fork-owned. A setting the fork's Settings controls show as changed at once,
+ * before the write reaches the server. When the write fails or the server
+ * refuses it, the control would keep showing a value nobody stored, so the
+ * stored value is read back and shown instead, unless the person has made a
+ * newer edit meanwhile, whose own write decides what is shown.
+ *
+ * @template T
+ * @param {{
+ *     name: string;
+ *     show: (value: T) => void;
+ *     write: (value: T) => Promise<unknown>;
+ *     readStored: () => Promise<T>;
+ * }} setting
+ * @returns {(value: T) => Promise<void>} Shows and writes a value; settles once the write, or the read-back, has
+ *   finished, and never rejects
+ */
+export function createOptimisticSetting({ name, show, write, readStored }) {
+    let edits = 0;
+    return async (value) => {
+        const edit = ++edits;
+        show(value);
+        try {
+            await write(value);
+            return;
+        } catch (err) {
+            console.error(`Could not save ${name}; showing the stored value again`, err);
+        }
+        if (edit !== edits) {
+            return;
+        }
+        let stored;
+        try {
+            stored = await readStored();
+        } catch (err) {
+            console.error(`Could not read ${name} back after a failed save`, err);
+            return;
+        }
+        if (edit === edits) {
+            show(stored);
+        }
+    };
+}
