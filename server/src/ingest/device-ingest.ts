@@ -17,7 +17,8 @@
  * - **Type classes** (`types.ts`): a device-only type is read, not passed on; `vrc-quit` ends the device's play.
  * - **Notifications.** A `notification` line and a `notification-log` event go to upstream's game-log notification source
  *   (`handleGameLogNotification`), which records when the game received each one and recovers an invite the pipeline
- *   never delivered. They move `n`; only the line moves the cursor.
+ *   never delivered. They move `n`; only the line moves the cursor. Until the server has signed in to VRChat the source
+ *   does nothing, so a notification is answered `wait` and stays in the device's outbox, with what follows it.
  * - **An open session is the server's game.** When the device's session opens (`server/src/device/session.ts`), the
  *   server clears `lastLocation` without writing, ends nothing at the start's time, runs upstream's game-running flow
  *   and sets the times it takes from its own clock to the device's; then it seeds the instance (`seed.ts`): from the
@@ -116,6 +117,11 @@ export type UpstreamIngest = {
     gameLogDisabled?: () => boolean;
     /** The fork's game-log notification source: a notification the game received, from a line or the backfill */
     handleGameLogNotification?: (gameLog: { dt: string; json: string }) => Promise<void> | void;
+    /**
+     * Whether the notification source acts on a notification now: it does nothing until the server has signed in to
+     * VRChat, so a notification waits, unacknowledged, until then
+     */
+    notificationsReady?: () => boolean;
 };
 
 /** How a piece of work runs: in an open session's shared state, or in the device's replay context. */
@@ -478,6 +484,9 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             advanceCursor(device, second, hash, event.replay);
             return 'done';
         }
+        if (type === 'notification' && loaded.notificationsReady?.() === false) {
+            return 'wait';
+        }
 
         const previousFile = device.replayContext?.file ?? null;
         const lineFile = file || previousFile;
@@ -703,12 +712,19 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
         const onlineFor = game.currentUser()?.$online_for;
         const startedAt =
             typeof onlineFor === 'number' && onlineFor > 0 ? onlineFor : Date.parse(device.sessionStartedAt ?? '');
+        const swappedAt = game.currentUser()?.$previousAvatarSwapTime;
         await runWithRetries(
             device,
             stateWork(device, close.at, false),
             file,
             loaded,
             async () => {
+                // Upstream counts the current avatar's wear time to `Date.now()` (`addAvatarWearTime`): moved by the
+                // close's lateness, so a stop processed after an outage counts to the close's time, not the server's.
+                const wearer = game.currentUser();
+                if (wearer && typeof swappedAt === 'number' && swappedAt > 0 && Number.isFinite(at)) {
+                    wearer.$previousAvatarSwapTime = swappedAt + (Date.now() - at);
+                }
                 await loaded.runLastLocationResetFlow(close.at);
                 // Its own reset finds the instance ended already, and writes nothing.
                 await game.runUpdateIsGameRunningFlow(false, device.steamVRRunning);
@@ -789,7 +805,12 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
                 loaded,
                 async () => {
                     clearLastLocation(loaded.locationStore);
-                    await installRebuilt(device, loaded, file);
+                    // The saved context says whether the session was in an instance at its last processed line. One
+                    // that was not (it opened with no instance, or its play ended) has none to rebuild: the newest
+                    // stored location is an earlier play's, whose "left" rows a close stamped after the cursor.
+                    if (device.replayContext?.location) {
+                        await installRebuilt(device, loaded, file);
+                    }
                     // The game started when the session did, not when the server came back.
                     const startedAt = Date.parse(device.sessionStartedAt ?? '');
                     const user = loaded.game.currentUser();
@@ -822,6 +843,9 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
                 return handleLog(device, event);
             }
             if (event.kind === 'notification-log') {
+                if ((await loadUpstream()).notificationsReady?.() === false) {
+                    return 'wait';
+                }
                 await handleNotificationLog(device, event);
                 return 'done';
             }

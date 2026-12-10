@@ -15,6 +15,13 @@
  * - `first ≤ lastN`, an overlap: a retry. The events already processed are skipped and the rest processed;
  * - `first > lastN + 1`, a gap, or a stream the server does not know: the server has lost state (a restore, an import),
  *   so it answers `restart` and the desktop replays from its log on a new stream.
+ *
+ * The device's record (`lastN`, the cursor, the replay context) is saved after
+ * each event, not once per batch: a server killed mid-batch would otherwise
+ * run every event before the kill a second time when the desktop resends them,
+ * and a live line is not checked against the cursor. A kill between an event's
+ * last statement and its save still runs that one event again; its rows are
+ * kept once by the tables' unique keys.
  */
 import type { DeviceBatchReplyType, DeviceBatchType } from '../../../shared/protocol/device.ts';
 import type { DeviceRegistry } from './registry.ts';
@@ -111,6 +118,8 @@ export async function processBatch(batch: DeviceBatchType, deps: BatchDeps): Pro
                 break;
             }
             device.lastN = event.n;
+            // oxlint-disable-next-line eslint/no-await-in-loop -- saved before the next event runs
+            await deps.registry.save(device);
         }
     } finally {
         // What was processed stays acknowledged even when a later event failed.

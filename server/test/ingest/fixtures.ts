@@ -22,7 +22,7 @@ import path from 'node:path';
 import { migrate, openDatabase } from '../../src/db/database.ts';
 import { batch, hello } from '../device/fixtures.ts';
 
-export type Calls = { type: string; location: string; players: string[] }[];
+export type Calls = { type: string; dt?: string; location: string; players: string[] }[];
 
 /** Upstream's `lastLocation`, as the shared store holds it. */
 export function fakeLocationStore(): LocationStoreLike {
@@ -39,6 +39,8 @@ export type FakeGame = UpstreamGame & {
     gameStore: UpstreamGame['gameStore'] & { lastSession: { durationMs: number; offlineAt: number } | null };
     user: Record<string, any>;
     flowCalls: { running: boolean; steamVR: boolean }[];
+    /** The time each stop counted for the current avatar, as upstream's `addAvatarWearTime` counts it */
+    wearTimes: number[];
     friends: Set<string>;
     names: Map<string, string>;
     lookedUp: string[];
@@ -49,8 +51,9 @@ export type FakeGame = UpstreamGame & {
  * A stand-in for upstream's game state: the game store, the current user's
  * session times, and `runUpdateIsGameRunningFlow` as upstream runs it. On a
  * change it sets the flag, marks the user's session started or stopped at the
- * server's clock (and on a stop stores the session's length to that clock),
- * then runs the reset flow with no time.
+ * server's clock (and on a stop stores the session's length to that clock,
+ * and counts the avatar's wear time to it, as `addAvatarWearTime` does), then
+ * runs the reset flow with no time.
  */
 export function fakeGame(
     configRepository: { setString(key: string, value: string): Promise<void> },
@@ -73,6 +76,7 @@ export function fakeGame(
         gameStore,
         user,
         flowCalls: [],
+        wearTimes: [],
         friends: new Set(),
         names: new Map(),
         lookedUp: [],
@@ -92,6 +96,9 @@ export function fakeGame(
                     user.$offline_for = null;
                     user.$previousAvatarSwapTime = now;
                 } else {
+                    if (user.$previousAvatarSwapTime && user.currentAvatar) {
+                        game.wearTimes.push(Date.now() - user.$previousAvatarSwapTime);
+                    }
                     if (user.$online_for > 0) {
                         gameStore.setLastSession(now - user.$online_for, now);
                         await configRepository.setString('VRCX_lastGameSessionMs', String(now - user.$online_for));
@@ -133,8 +140,14 @@ export function fakeGameLog(
     calls: Calls,
     { running = false }: { running?: boolean } = {}
 ) {
-    const settings: { gameLogDisabled: boolean; during?: (gameLog: any) => Promise<void> | void } = {
-        gameLogDisabled: false
+    const settings: {
+        gameLogDisabled: boolean;
+        /** Whether the server has signed in, so the notification source acts */
+        signedIn: boolean;
+        during?: (gameLog: any) => Promise<void> | void;
+    } = {
+        gameLogDisabled: false,
+        signedIn: true
     };
     async function runLastLocationResetFlow(dt?: string) {
         const at = dt ?? new Date().toJSON();
@@ -170,7 +183,7 @@ export function fakeGameLog(
         }
         await settings.during?.(gameLog);
         const players = locationStore.lastLocation.playerList as Map<string, any>;
-        calls.push({ type: gameLog.type, location, players: [...players.keys()] });
+        calls.push({ type: gameLog.type, dt: gameLog.dt, location, players: [...players.keys()] });
         switch (gameLog.type) {
             case 'location':
                 if (game.gameStore.isGameRunning) {
@@ -294,6 +307,7 @@ export async function ingestWorld(options: Partial<DeviceIngestOptions> = {}) {
         ...fake,
         locationStore,
         gameLogDisabled: () => fake.settings.gameLogDisabled,
+        notificationsReady: () => fake.settings.signedIn,
         async handleGameLogNotification(gameLog: { dt: string; json: string }) {
             notifications.push(gameLog);
             // As the fork's source does: it records when the game received the notification.

@@ -35,7 +35,8 @@ async function loadUpstreamIngest(userRequest: Record<string, any>): Promise<Ups
         { useFriendStore },
         { useInstanceStore },
         { useVrStore },
-        { useNotificationStore }
+        { useNotificationStore },
+        { watchState }
     ] = await Promise.all([
         import('../../../vrcx/src/coordinators/gameLogCoordinator.js'),
         import('../../../vrcx/src/coordinators/locationCoordinator.js'),
@@ -50,7 +51,8 @@ async function loadUpstreamIngest(userRequest: Record<string, any>): Promise<Ups
         import('../../../vrcx/src/stores/friend.js'),
         import('../../../vrcx/src/stores/instance.js'),
         import('../../../vrcx/src/stores/vr.js'),
-        import('../../../vrcx/src/stores/notification/index.js')
+        import('../../../vrcx/src/stores/notification/index.js'),
+        import('../../../vrcx/src/services/watchState.js')
     ]);
     const advancedSettings = useAdvancedSettingsStore();
     const gameStore = useGameStore();
@@ -62,6 +64,7 @@ async function loadUpstreamIngest(userRequest: Record<string, any>): Promise<Ups
     return {
         gameLogDisabled: () => advancedSettings.gameLogDisabled === true,
         handleGameLogNotification: (gameLog) => notificationStore.handleGameLogNotification(gameLog),
+        notificationsReady: () => watchState.isLoggedIn === true,
         addGameLogEntry,
         runLastLocationResetFlow,
         parseRawGameLog: (dt, type, args) => gameLogService.parseRawGameLog(dt, type, args),

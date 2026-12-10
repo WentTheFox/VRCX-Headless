@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { trackStatement } from '../../src/db/scopes.ts';
 import { hashLine, secondOf } from '../../src/ingest/device-ingest.ts';
-import { stateEvent } from '../device/fixtures.ts';
+import { batch, stateEvent } from '../device/fixtures.ts';
 import { fakeGame, FILE, ingestWorld, line, replayed } from './fixtures.ts';
 
 let world: Awaited<ReturnType<typeof ingestWorld>> | null = null;
@@ -127,6 +127,33 @@ describe('device ingest', () => {
         // Both were stored before they were acknowledged; only the line moved the cursor.
         expect(await world.rows('notification_delivery')).toBe(2);
         expect(world.channel.registry.get(world.device.deviceId).cursorSecond).toBe(T);
+    });
+
+    it('keeps a notification, and what follows it, waiting until the server has signed in', async () => {
+        world = await ingestWorld();
+        // The events from the notification on, numbered from 2, as the device sends them again.
+        const waiting = () =>
+            batch(world.device, 2, [
+                { ...line(T, 'notification', '{"id":"not_line"}'), n: 2 },
+                { ...line(T1, 'event', 'after'), n: 3 },
+                { kind: 'notification-log', n: 4, item: [FILE, T1, 'notification', '{"id":"not_backfill"}'] }
+            ]);
+        world.settings.signedIn = false;
+        const before = await world.send([
+            line(T, 'event', 'before'),
+            line(T, 'notification', '{"id":"not_line"}'),
+            line(T1, 'event', 'after')
+        ]);
+        expect(before.body).toEqual({ acked: 1, wait: true });
+        const backfill = await world.channel.events(waiting());
+        expect(backfill.body).toEqual({ acked: 1, wait: true });
+        expect(world.notifications).toEqual([]);
+
+        world.settings.signedIn = true;
+        const after = await world.channel.events(waiting());
+        expect(after.body).toEqual({ acked: 4 });
+        expect(world.notifications.map((entry) => entry.json)).toEqual(['{"id":"not_line"}', '{"id":"not_backfill"}']);
+        expect(await world.rows('gamelog_event')).toBe(2);
     });
 
     it('hands no notification line on with the game log disabled, but still a backfilled one', async () => {
