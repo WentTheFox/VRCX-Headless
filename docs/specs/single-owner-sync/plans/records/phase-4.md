@@ -2,7 +2,7 @@
 
 [Plan](../phase-4-device-channel.md) · [Tests](../../09-tests.md) · [Delivery plan](../../10-delivery-plan.md)
 
-The record of phase 4's acceptance (P4-13). Written on 10 December 2026 on `feat/device-release-b`, which holds P4-09 to P4-12 and the change that stores each device line with its place in the stream in one transaction. No release candidate is tagged yet, so everything that needs the tagged 4A and 4B builds, a real desktop or the owner's play is listed below as an owner check, not done. **Not reviewed by the owner yet.**
+The record of phase 4's acceptance (P4-13). Written on 10 December 2026 on `feat/device-release-b`, which holds P4-09 to P4-12 and the change that saves each device line's place in the stream as soon as the line is stored, before the next line runs. No release candidate is tagged yet, so everything that needs the tagged 4A and 4B builds, a real desktop or the owner's play is listed below as an owner check, not done. **Not reviewed by the owner yet.**
 
 ## 1. Status
 
@@ -26,7 +26,7 @@ To be filled in from the owner's dry-run notes: the sessions played (dates, leng
 
 Run on this branch, one suite at a time with `--maxWorkers=2`; the results are in the pull request. The scenarios run in `pnpm run test:integration` with `VRCX_SCENARIO_RUN=all`.
 
-The idempotent-ingest property (`server/test/ingest/idempotent.property.test.ts`) now opens the database once per server process, and kills the second process on a random line either inside that line's transaction (after its statements, before the save of the stream's `lastN` and cursor) or once it has committed. It asserts that no flow call repeats at all, where before it allowed the interrupted line to run twice. With the line and its saved position stored separately, as before this branch, 9 of the 20 seeds fail it, every one a kill after the line's statements were stored.
+The idempotent-ingest property (`server/test/ingest/idempotent.property.test.ts`) opens the database once per server process and interrupts the second process on a random event, a line or a game started or stopped, at one of four points: at its first write, at the save of the stream's `lastN` and cursor, once that save is stored, or with its first write failing once. Killed before the save, the event runs again and only its first attempt may repeat (for a game started or stopped, all of it or nothing); killed after the save, nothing repeats. The fixed seeds reach every point on lines and on state events. Interrupting inside a game start or stop showed that the seat saved the session as open or closed before its game flow ran, so a restart in between lost the flow; the seat no longer saves on its own. Side effects of a line that runs again are listed in `docs/known-limitations.md`.
 
 ## 4. The 40-player instance
 

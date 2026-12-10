@@ -40,6 +40,10 @@ The server stores the game log from the lines a desktop sends over the device ch
 - **Time read by the game-running flow.** A few values upstream's game-running flow sets from the clock keep the server's time rather than the desktop's; the now-playing ticker uses the wall clock.
 - **Notifications before the server signs in.** The server's notification source acts only while the server is signed in to VRChat, so a notification line, or one the desktop reads from its logs, waits in the desktop's outbox until then, and the game-log lines after it wait with it. A server that cannot sign in stores no more of that desktop's game log until it can.
 - **A server killed mid-line.** The line the server was running when it was killed runs again when the desktop resends it. Its rows are stored once, but what it does besides (a recovered invite's alert, for one) can happen twice.
+- **A failed write repeats a line's side effects.** A device line whose write fails is run again whole, up to five more times. Its rows are stored once, but what it does besides (a lookup, an alert) can happen on every attempt.
+- **A line that throws keeps what it did.** As on a desktop, a game-log line whose handling throws keeps the rows it wrote and the state it left (a world change that threw after ending the instance has ended it), and is stored as a dead letter.
+- **A dead letter stored twice.** A line's dead letter is stored before its place in the stream is saved, so a server killed between the two stores it again when the desktop resends the line.
+- **A replayed video line holds the pipeline.** Upstream looks up a video's title from YouTube as it stores the line. For a replayed line the server holds VRChat's pipeline events meanwhile, for up to the lookup's 30-second timeout; they are processed, late, once it ends.
 
 ### Upstream's self-updater is disabled
 
