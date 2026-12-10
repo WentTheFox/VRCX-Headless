@@ -385,6 +385,14 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
         // A fault from a dead letter that could not be stored clears once a line gets this far again.
         faults.delete(device.id);
 
+        const loaded = await loadUpstream();
+        if (loaded.gameLogDisabled?.()) {
+            // Upstream returns before the line touches anything. The context stays as the last line processed left
+            // it, file and time included, so the play it holds ends where that line was once lines are read again.
+            advanceCursor(device, second, hash, event.replay);
+            return 'done';
+        }
+
         const previous = device.replayContext;
         const previousFile = previous?.file ?? null;
         const lineFile = file || previousFile;
@@ -417,13 +425,6 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             return 'done';
         }
 
-        const loaded = await loadUpstream();
-        if (loaded.gameLogDisabled?.()) {
-            // Upstream returns before the line touches anything; so do the session rules.
-            device.replayContext = keep(previous);
-            advanceCursor(device, second, hash, event.replay);
-            return 'done';
-        }
         const { parseRawGameLog, addGameLogEntry, locationStore } = loaded;
         const context = await runWithRetries(device, event, lineFile, loaded, async () => {
             if (newFile) {
@@ -479,13 +480,17 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
         if (context === null) {
             return;
         }
+        const loaded = await loadUpstream();
+        if (loaded.gameLogDisabled?.()) {
+            // Upstream's game-running flow returns at once with the game log disabled, and ends nothing.
+            return;
+        }
         const cleared = { ...emptyReplayContext(context.file ?? null), lastLineAt: context.lastLineAt ?? null };
         if (!context.location) {
             device.replayContext = cleared;
             return;
         }
         const at = event.initial ? (context.lastLineAt ?? event.at) : event.at;
-        const loaded = await loadUpstream();
         const ended = await runWithRetries(device, event, context.file ?? null, loaded, () =>
             endInstance(loaded, at, event.initial ? 'past' : 'stop')
         );

@@ -8,7 +8,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { stateEvent } from '../device/fixtures.ts';
-import { ingestWorld, line, lineIn, replayed } from './fixtures.ts';
+import { FILE, ingestWorld, line, lineIn, replayed } from './fixtures.ts';
 
 const T = '2026-12-10T10:00:00.000Z';
 const T1 = '2026-12-10T10:00:01.000Z';
@@ -141,6 +141,32 @@ describe('past sessions in a replay', () => {
         world.settings.gameLogDisabled = true;
         await world.send([replayed(T3, 'location', 'wrld_b:1', 'World B')]);
         expect(await leftRows()).toEqual([]);
-        expect(device().replayContext).toMatchObject({ location: 'wrld_a:1', lastLineAt: T3 });
+        expect(device().replayContext).toMatchObject({ location: 'wrld_a:1', lastLineAt: T1 });
+    });
+
+    it('keeps the context as it was while the game log is disabled, and ends its play at its own last line', async () => {
+        world = await ingestWorld();
+        await world.send([
+            replayed(T, 'location', 'wrld_a:1', 'World A'),
+            replayed(T1, 'player-joined', 'Player 1', 'usr_1')
+        ]);
+        world.settings.gameLogDisabled = true;
+        await world.send([lineIn(NEXT_FILE, T3, 'event', 'skipped'), lineIn(NEXT_FILE, T9, 'event', 'skipped')]);
+        expect(device().replayContext).toMatchObject({ location: 'wrld_a:1', file: FILE, lastLineAt: T1 });
+        world.settings.gameLogDisabled = false;
+        await world.send([lineIn(NEXT_FILE, '2026-12-10T10:00:10.000Z', 'event', 'read again')]);
+        expect(await leftRows()).toEqual([[T1, 'Player 1', 'wrld_a:1', 0]]);
+    });
+
+    it('ends nothing at a stop, and keeps the session, while the game log is disabled', async () => {
+        world = await ingestWorld();
+        await world.send([state(true, T), replayed(T, 'location', 'wrld_a:1', 'World A')]);
+        await world.send([replayed(T1, 'player-joined', 'Player 1', 'usr_1')]);
+        world.settings.gameLogDisabled = true;
+        await world.send([lineIn(NEXT_FILE, T3, 'event', 'skipped')]);
+        expect(device().sessionOpen).toBe(true);
+        await world.send([state(false, T9)]);
+        expect(await leftRows()).toEqual([]);
+        expect(device().replayContext).toMatchObject({ location: 'wrld_a:1', players: [{ userId: 'usr_1' }] });
     });
 });

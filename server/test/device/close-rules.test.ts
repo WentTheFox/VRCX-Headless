@@ -153,4 +153,41 @@ describe('close rules', () => {
         expect(sessionCloseMinutes({ VRCX_SESSION_CLOSE_MINUTES: '3' })).toBe(3);
         expect(sessionCloseMinutes({ VRCX_SESSION_CLOSE_MINUTES: 'soon' })).toBe(MINUTES);
     });
+
+    it('does not let a keep-alive reopen a session a rule closed', async () => {
+        const device = hello({ name: 'PC', gameRunning: true });
+        await scratch.channel.hello(device);
+        await scratch.channel.events(batch(device, 1, [stateEvent(1, true)], { gameRunning: true }));
+        presence = { offline: true, platform: null };
+        await rules.check();
+        now += N;
+        await scratch.channel.events(batch(device, 2, [], { gameRunning: true }));
+        expect((await rules.check())[0].close.why).toBe('VRChat does not see the game the device reports');
+        await scratch.channel.events(batch(device, 2, [], { gameRunning: true }));
+        expect(holder()).toBeNull();
+        expect(scratch.channel.registry.get(device.deviceId).seed).toBeNull();
+        // A new hello and its initial event still can.
+        await scratch.channel.hello(device);
+        await scratch.channel.events(batch(device, 2, [], { gameRunning: true }));
+        expect(holder()).toBe(device.deviceId);
+    });
+
+    it('does not let a keep-alive take back a released seat', async () => {
+        const device = hello({ gameRunning: true });
+        await scratch.channel.hello(device);
+        await scratch.channel.events(batch(device, 1, [], { gameRunning: true }));
+        expect(holder()).toBe(device.deviceId);
+        await scratch.channel.releaseSeat(device.deviceId);
+        await scratch.channel.events(batch(device, 1, [], { gameRunning: true }));
+        expect(holder()).toBeNull();
+    });
+
+    it('takes no account of another device that reported its game running and then went quiet', async () => {
+        const other = hello({ name: 'Laptop', gameRunning: true });
+        await scratch.channel.hello(other);
+        now += DETACH_AFTER_MS;
+        await playing();
+        now += DETACH_AFTER_MS;
+        expect(await rules.check()).toEqual([]);
+    });
 });

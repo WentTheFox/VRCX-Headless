@@ -22,7 +22,7 @@
  */
 import { log } from '../log.ts';
 import type { DeviceEntry, DeviceRegistry } from './registry.ts';
-import type { SessionClose, Sessions } from './session.ts';
+import { DETACH_AFTER_MS, type SessionClose, type Sessions } from './session.ts';
 
 export const CHECK_INTERVAL_MS = 30_000;
 
@@ -132,7 +132,16 @@ export class CloseRules {
             if (this.#offlineSince !== null) {
                 return { why: 'VRChat shows the account offline', at: serverTime };
             }
-            const other = this.#options.registry.list().find((device) => device.id !== holder.id && device.gameRunning);
+            // Only a device in touch now: one that reported its game running and then went quiet proves nothing.
+            const other = this.#options.registry
+                .list()
+                .find(
+                    (device) =>
+                        device.id !== holder.id &&
+                        device.gameRunning &&
+                        device.lastContact !== null &&
+                        now - device.lastContact < DETACH_AFTER_MS
+                );
             if (other !== undefined) {
                 return { why: `the game is running on ${other.name ?? other.id}`, at: other.stateAt ?? serverTime };
             }

@@ -9,7 +9,7 @@ import { DryRunComparator, setDryRunComparator } from '../../src/ingest/dry-run.
 import { log } from '../../src/log.ts';
 import { runAsRpcClient } from '../../src/rpc-caller.ts';
 import { stateEvent } from '../device/fixtures.ts';
-import { fakeGameLog, fakeLocationStore, FILE, ingestWorld, line } from './fixtures.ts';
+import { fakeGameLog, fakeLocationStore, FILE, ingestWorld, line, lineIn, replayed } from './fixtures.ts';
 
 let world: Awaited<ReturnType<typeof ingestWorld>> | null = null;
 let comparator: DryRunComparator;
@@ -252,5 +252,34 @@ describe('ingest dry run', () => {
         now += comparator.settleMs;
         comparator.sweep();
         expect(comparator.counts).toMatchObject({ explained: 2, desktopOnly: 0 });
+    });
+
+    it('reports a "left" row the server adds at the end of a play when the desktop already ended that player there', async () => {
+        let now = 0;
+        comparator = new DryRunComparator({ now: () => now });
+        setDryRunComparator(comparator);
+        world = await ingestWorld({ dryRun: true });
+        await world.send([
+            replayed(T, 'location', 'wrld_a:1', 'World A'),
+            replayed(T1, 'player-joined', 'Player 1', 'usr_1')
+        ]);
+        // The desktop saw the player leave; the server, missing that line, ends them again when the play ends.
+        await runAsRpcClient('desktop-1', () =>
+            world.handle.database.addGamelogJoinLeaveToDatabase({
+                created_at: T2,
+                type: 'OnPlayerLeft',
+                displayName: 'Player 1',
+                location: 'wrld_a:1',
+                userId: 'usr_1',
+                time: 1000
+            })
+        );
+        await world.send([lineIn('output_log_2026-12-10_11-00-00.txt', T3, 'event', 'the next launch')]);
+        now += comparator.settleMs;
+        comparator.sweep();
+        const serverOnly = differences().filter(([, detail]) => detail.kind === 'serverOnly');
+        expect(serverOnly.map(([, detail]) => detail.server)).toContainEqual(
+            expect.objectContaining({ type: 'OnPlayerLeft', displayName: 'Player 1', created_at: T1 })
+        );
     });
 });

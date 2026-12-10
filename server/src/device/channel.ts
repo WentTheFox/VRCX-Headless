@@ -99,7 +99,13 @@ export function createDeviceChannel(sql: () => SQLiteContract, options: DeviceCh
         ): Promise<boolean> {
             return queue.run(deviceId, async () => {
                 const device = registry.get(deviceId);
-                return device !== undefined && stillApplies(device) && (await sessions.close(device, close));
+                if (device === undefined || !stillApplies(device) || !(await sessions.close(device, close))) {
+                    return false;
+                }
+                // The game-running state the device last said hello with is what the rule overruled: the keep-alive
+                // backstop must not reopen the session on it. The device's next hello and `initial` event can.
+                device.runningAtHello = false;
+                return true;
             });
         },
 
@@ -130,7 +136,13 @@ export function createDeviceChannel(sql: () => SQLiteContract, options: DeviceCh
         releaseSeat(deviceId: string): Promise<ReleaseSeatReplyType> {
             return queue.run(deviceId, async () => {
                 await registry.load();
-                return { released: await seat.release(deviceId) };
+                const released = await seat.release(deviceId);
+                const device = registry.get(deviceId);
+                if (released && device !== undefined) {
+                    // As for a close rule: the keep-alive backstop must not take the seat straight back.
+                    device.runningAtHello = false;
+                }
+                return { released };
             });
         },
 

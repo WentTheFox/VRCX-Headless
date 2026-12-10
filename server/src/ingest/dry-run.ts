@@ -16,9 +16,10 @@
  *   the desktop's game-running flow ends the same instance at its own clock, a moment from the device's time the server
  *   stamps it with: those rows are paired with the server's when their times are within a few seconds. When a play ends
  *   unwatched, or a replayed world change ends an instance, the desktop's own start-up replay writes nothing, and a row
- *   of the server's with no match is counted as explained. When a session opens, the desktop's flow ends whatever
- *   instance its store held, which the server clears without writing; those rows of the desktop's, arriving within the
- *   settle window, are counted as explained too.
+ *   of the server's with no match is counted as explained, unless the desktop wrote a "left" row of its own for that
+ *   player and location: the server's is then an extra or stale one, and reported. When a session opens, the desktop's
+ *   flow ends whatever instance its store held, which the server clears without writing; those rows of the desktop's,
+ *   arriving within the settle window, are counted as explained too.
  *
  * The counters are in memory only and start again at zero after a restart; the
  * `warn` lines are the record. At shutdown, comparisons still waiting are
@@ -167,6 +168,8 @@ export class DryRunComparator {
     #settled = new Map<string, number>();
     #timer: ReturnType<typeof setInterval> | null = null;
     #sessionEnds: SessionEnd[] = [];
+    /** The players, by location, the desktop wrote a "left" row for, and when */
+    #desktopLeft = new Map<string, number>();
 
     constructor({ settleMs = SETTLE_WINDOW_MS, now = Date.now }: { settleMs?: number; now?: () => number } = {}) {
         this.settleMs = settleMs;
@@ -195,6 +198,9 @@ export class DryRunComparator {
 
     /** A row the desktop wrote. */
     desktop(table: string, key: unknown[], row: Entry) {
+        if (table === 'gamelog_join_leave' && row.type === 'OnPlayerLeft') {
+            this.#desktopLeft.set(JSON.stringify([row.location ?? null, row.displayName ?? null]), this.#now());
+        }
         this.#arrive('desktop', table, key, { row, context: null, explained: this.#endsSession(table, key, row) });
     }
 
@@ -315,7 +321,7 @@ export class DryRunComparator {
             return;
         }
         if (server !== undefined) {
-            if (server.explained) {
+            if (server.explained && !this.#desktopEndedToo(server.row)) {
                 this.counts.explained++;
                 return;
             }
@@ -342,6 +348,18 @@ export class DryRunComparator {
         });
     }
 
+    /**
+     * Whether the desktop already wrote a "left" row for the player and
+     * location of a server row that ends a play: the server's is then an extra
+     * or stale one, not an end the desktop never saw.
+     */
+    #desktopEndedToo(row: Entry): boolean {
+        return (
+            row.type === 'OnPlayerLeft' &&
+            this.#desktopLeft.has(JSON.stringify([row.location ?? null, row.displayName ?? null]))
+        );
+    }
+
     /** Settles every comparison whose window has passed. */
     sweep() {
         const now = this.#now();
@@ -355,21 +373,29 @@ export class DryRunComparator {
                 this.#settled.delete(keyText);
             }
         }
+        for (const [player, at] of this.#desktopLeft) {
+            if (now - at >= 2 * this.settleMs) {
+                this.#desktopLeft.delete(player);
+            }
+        }
     }
 
     /**
      * The device's play closed (a `vrc-quit` line, a change of log file, or
      * the game reported stopped): the rows the server computed from it are
      * settled now. The desktop's wait their window, since the server may not
-     * have reached their lines yet, and so do the server's rows of a stop,
-     * which the desktop writes when its own loop sees it.
+     * have reached their lines yet; so do the server's rows of a stop, which
+     * the desktop writes when its own loop sees it, and those of a play the
+     * desktop did not watch, which count as explained only if the desktop
+     * writes no "left" row of its own for the same player meanwhile.
      */
     closePlay(deviceId: string) {
         for (const [keyText, pending] of this.#pending) {
             if (
                 pending.desktop === undefined &&
                 pending.server?.context?.deviceId === deviceId &&
-                pending.server.near !== true
+                pending.server.near !== true &&
+                !pending.server.explained
             ) {
                 this.#settle(keyText, pending);
             }
