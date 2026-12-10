@@ -14,7 +14,8 @@
  *
  * Every change obeys one version rule: an entry is replaced only by one at
  * the same or a newer version. A key this client is writing is not touched
- * by a snapshot until the write's reply arrives.
+ * by a snapshot until the write's reply arrives. The one exception is a
+ * resync's snapshot, which replaces everything (see {@link ConfigCache.loadSnapshot}).
  */
 import { MAX_SNAPSHOT_KEY_LENGTH, type ConfigSnapshotType } from '../protocol/messages.ts';
 
@@ -119,23 +120,17 @@ export class ConfigCache {
     #entries = new Map<string, Entry>();
     /** Writes this client has sent and not yet heard back about, per key. */
     #inFlight = new Map<string, number>();
+    /**
+     * Keys written since the snapshot on its way was asked for, or still being written then: the snapshot may
+     * have been read before their write was stored, so it says nothing about them. Null with no snapshot asked for.
+     */
+    #writtenSinceSnapshot: Set<string> | null = null;
     /** Set once a snapshot has loaded: a key it did not list is then known not to be stored. */
     #complete = false;
 
-    get complete(): boolean {
-        return this.#complete;
-    }
-
-    /**
-     * The version this client holds for `key`: 0 for a key a loaded snapshot
-     * did not list, undefined when it has heard none.
-     */
-    versionOf(key: unknown): number | undefined {
-        const held = this.#entries.get(normalizeConfigKey(key));
-        if (held !== undefined) {
-            return held.version;
-        }
-        return this.#complete ? 0 : undefined;
+    /** The version this client holds for `key`, 0 for one it holds none for. */
+    versionOf(key: unknown): number {
+        return this.#entries.get(normalizeConfigKey(key))?.version ?? 0;
     }
 
     /**
@@ -156,17 +151,40 @@ export class ConfigCache {
         return { hit: true, value: typed(held.stored, defaultValue) };
     }
 
+    /** Call as the snapshot is asked for: keys written from now until it loads are left as this client has them. */
+    startSnapshot() {
+        this.#writtenSinceSnapshot = new Set(this.#inFlight.keys());
+    }
+
     /**
-     * Applies a snapshot. An entry replaces the held one only at the same or a
-     * newer version, and never while this client is writing the key. A held key
-     * the snapshot does not list is not stored on the server, unless this client
-     * holds a version for it (from a newer change than the snapshot read).
+     * Applies a snapshot. A key written since {@link startSnapshot} is left
+     * alone. Otherwise, by default, an entry replaces the held one only at the
+     * same or a newer version, since `config` messages applied while the
+     * snapshot was on its way can be newer; and a held key the snapshot does not
+     * list is not stored on the server, unless this client holds a version for
+     * it (from a newer change than the snapshot read).
+     *
+     * With `replace`, the snapshot is taken whole, held versions and all: for a
+     * resync, which holds back every `config` message until the snapshot has
+     * loaded and then applies them under the version rule. After a database
+     * import or a restored backup the server's versions start again lower than
+     * the ones held, and only this brings the client to the new database.
      *
      * @returns The keys whose value changed from what this client held
      */
-    loadSnapshot(snapshot: ConfigSnapshotType): ConfigChange[] {
+    loadSnapshot(snapshot: ConfigSnapshotType, { replace = false } = {}): ConfigChange[] {
         const changes: ConfigChange[] = [];
         const listed = new Set<string>();
+        const offer = (key: string, next: Entry) => {
+            if (this.#inFlight.has(key) || this.#writtenSinceSnapshot?.has(key)) {
+                return;
+            }
+            const held = this.#entries.get(key);
+            if (!replace && held !== undefined && held.version > next.version) {
+                return;
+            }
+            this.#set(key, next, changes);
+        };
         for (const [key, entry] of Object.entries(snapshot.keys)) {
             const normalized = normalizeConfigKey(key);
             listed.add(normalized);
@@ -178,30 +196,22 @@ export class ConfigCache {
             } else {
                 next = { kind: 'present', stored: entry.value, version: entry.version };
             }
-            this.#offer(normalized, next, changes);
+            offer(normalized, next);
         }
         for (const [key, held] of this.#entries) {
-            if (!listed.has(key) && held.version === 0) {
-                this.#offer(key, MISSING, changes);
+            if (!listed.has(key) && (replace || held.version === 0)) {
+                offer(key, MISSING);
             }
         }
+        this.#writtenSinceSnapshot = null;
         this.#complete = true;
         return changes;
     }
 
-    #offer(key: string, next: Entry, changes: ConfigChange[]) {
-        if (this.#inFlight.has(key)) {
-            return;
-        }
-        const held = this.#entries.get(key);
-        if (held !== undefined && held.version > next.version) {
-            return;
-        }
-        const before = held ?? (this.#complete ? MISSING : undefined);
+    #set(key: string, next: Entry, changes: ConfigChange[]) {
+        const before = this.#entries.get(key) ?? (this.#complete ? MISSING : undefined);
         this.#entries.set(key, next);
-        // A value this client never held (read over RPC, known only by version) has not changed at the same version.
-        const unknownBefore = before?.kind === 'remote' && before.version === next.version;
-        if (before !== undefined && !unknownBefore && !sameValue(before, next)) {
+        if (before !== undefined && !sameValue(before, next)) {
             changes.push(
                 next.kind === 'present'
                     ? { key, removed: false, value: next.stored ?? '' }
@@ -238,6 +248,7 @@ export class ConfigCache {
     beginWrite(key: unknown, stored: string | null) {
         const normalized = normalizeConfigKey(key);
         this.#inFlight.set(normalized, (this.#inFlight.get(normalized) ?? 0) + 1);
+        this.#writtenSinceSnapshot?.add(normalized);
         this.#setLocal(normalized, stored);
     }
 
@@ -291,9 +302,7 @@ export class ConfigCache {
     noteVersion(key: unknown, version: number) {
         const normalized = normalizeConfigKey(key);
         const held = this.#entries.get(normalized);
-        if (held === undefined) {
-            this.#entries.set(normalized, { kind: 'remote', stored: null, version });
-        } else if (held.version < version) {
+        if (held !== undefined && held.version < version) {
             this.#entries.set(normalized, { ...held, version });
         }
     }

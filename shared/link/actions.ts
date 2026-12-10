@@ -50,7 +50,10 @@ export type LinkActions = {
     setResyncing: (resyncing: boolean) => void;
     /** Waits for this device's outbox to reach the server; at once until devices have one. */
     waitForOutbox: () => Promise<void>;
-    /** Re-reads every cached setting and applies each difference, as a `config` message would. */
+    /**
+     * Takes the settings snapshot again in place of the cached one, and applies each difference, as a `config` message
+     * would.
+     */
     rereadConfig: () => Promise<void>;
     /** Whether this is a desktop whose game is running, when the resync starts. */
     isGameRunning: () => Promise<boolean>;

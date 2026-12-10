@@ -11,8 +11,10 @@
  * the first read takes it with one `config.snapshot` call, which every read
  * waits for, and `config` messages and this client's writes keep it current.
  * A value over 64 KiB and the saved logins are read over RPC every time. If
- * the snapshot cannot be taken, every read goes over RPC until a resync takes
- * it again.
+ * the snapshot cannot be taken, the reads waiting for it fail as any RPC does,
+ * and the next read asks for it again. A resync's snapshot replaces what the
+ * client holds, so a client left open across a database import shows the new
+ * database's settings.
  *
  * Every read reply and write reply carries the key's version; the cache keeps
  * it beside the value and the getters return only the value. A write of a
@@ -111,7 +113,7 @@ export type { ConfigChange };
 
 export class SharedClientConfigRepository {
     #cache = new ConfigCache();
-    /** The first snapshot, which every read waits for; started by the first read. */
+    /** The first snapshot, which every read waits for; started by the first read, and again after one failed. */
     #ready: Promise<void> | null = null;
     #rpc: ConfigRpc;
 
@@ -121,41 +123,49 @@ export class SharedClientConfigRepository {
 
     async init() {}
 
-    /** The version this client holds for `key`, or undefined when it has heard none. */
-    versionOf(key: string): number | undefined {
+    /** The version this client holds for `key`, 0 for one it holds none for. */
+    versionOf(key: string): number {
         return this.#cache.versionOf(key);
     }
 
     #whenReady(): Promise<void> {
-        this.#ready ??= this.#loadFirstSnapshot();
+        if (this.#ready === null) {
+            const ready = (async () => {
+                try {
+                    await this.#takeSnapshot(false);
+                } catch (err) {
+                    // The next read asks again.
+                    if (this.#ready === ready) {
+                        this.#ready = null;
+                    }
+                    throw err;
+                }
+            })();
+            this.#ready = ready;
+        }
         return this.#ready;
     }
 
-    async #loadFirstSnapshot(): Promise<void> {
-        try {
-            await this.#takeSnapshot();
-        } catch (err) {
-            console.warn('Could not load the settings snapshot; reading each setting from the server', err);
-        }
-    }
-
-    async #takeSnapshot(): Promise<ConfigChange[]> {
+    async #takeSnapshot(replace: boolean): Promise<ConfigChange[]> {
+        this.#cache.startSnapshot();
         const reply = await this.#rpc('snapshot', []);
         if (!isSnapshot(reply)) {
             throw new Error('The server answered config.snapshot with no keys');
         }
-        return this.#cache.loadSnapshot(reply);
+        return this.#cache.loadSnapshot(reply, { replace });
     }
 
     /**
-     * Takes the snapshot again, as after a gap in the sync channel when other
-     * clients' writes may have been missed.
+     * Takes the snapshot again after a gap in the sync channel, when other
+     * clients' writes may have been missed or the server's database replaced.
+     * The resync holds `config` messages meanwhile, so the snapshot replaces
+     * what this client holds.
      *
      * @returns Each key whose value changed from what this client held
      * @throws When the snapshot cannot be taken; the cache is left as it was
      */
     async refreshSnapshot(): Promise<ConfigChange[]> {
-        const changes = await this.#takeSnapshot();
+        const changes = await this.#takeSnapshot(true);
         this.#ready = Promise.resolve();
         return changes;
     }
@@ -240,8 +250,7 @@ export class SharedClientConfigRepository {
         for (let attempt = 1; ; attempt += 1) {
             // oxlint-disable-next-line eslint/no-await-in-loop -- each read follows an outdated reply
             const { value, version } = unwrapRead(await this.#rpc(method, [key, defaultValue]));
-            const held = this.#cache.versionOf(key);
-            if (version === null || held === undefined || version >= held) {
+            if (version === null || version >= this.#cache.versionOf(key)) {
                 if (version !== null) {
                     this.#cache.noteVersion(key, version);
                 }

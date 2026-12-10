@@ -64,21 +64,20 @@ describe.each([
         expect(calls('getString')).toHaveLength(4);
     });
 
-    it('reads each key from the server, logging once, when the snapshot fails', async () => {
+    // Per-key reads go to the same server over the same link, so a snapshot that failed is asked for again by the
+    // next read rather than replaced by one request per read for the rest of the session.
+    it('fails the reads waiting for a failed snapshot, and asks for it again on the next read', async () => {
         const config = new Repository();
-        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-        rpcCall.mockImplementation(async (_target, method, args) => {
-            if (method === 'snapshot') {
-                throw new Error('offline');
-            }
-            return { value: `server ${args[0]}`, version: 1 };
+        rpcCall.mockImplementation(async () => {
+            throw new Error('offline');
         });
-        expect(await config.getString('a', '')).toBe('server a');
-        expect(await config.getString('a', '')).toBe('server a');
+        await expect(Promise.all([config.getString('a', ''), config.getBool('b', false)])).rejects.toThrow('offline');
         expect(calls('snapshot')).toHaveLength(1);
-        expect(calls('getString')).toHaveLength(2);
-        expect(warn).toHaveBeenCalledOnce();
-        warn.mockRestore();
+        serve({ a: { value: 'stored a', version: 1 } });
+        expect(await config.getString('a', '')).toBe('stored a');
+        expect(await config.getBool('b', false)).toBe(false);
+        expect(calls('snapshot')).toHaveLength(2);
+        expect(calls('getString')).toHaveLength(0);
     });
 
     it('takes the snapshot again on a resync, and lists what changed', async () => {
@@ -95,6 +94,24 @@ describe.each([
             { key: 'vrcx_c', removed: false, value: 'c' }
         ]);
         expect(await config.getString('VRCX_a', '')).toBe('new');
+    });
+
+    // A client left open across a database import or restore: the server restarts with versions that start
+    // again lower, and the resync's snapshot must still give the new database's settings.
+    it("shows the replaced database's settings after a resync, though their versions are lower", async () => {
+        const config = new Repository();
+        serve({ vrcx_a: { value: 'old', version: 7 }, vrcx_gone: { value: 'x', version: 3 } });
+        expect(await config.getString('VRCX_a', '')).toBe('old');
+        serve({ vrcx_a: { value: 'imported', version: 0 } });
+        expect(await config.refreshSnapshot()).toEqual([
+            { key: 'vrcx_a', removed: false, value: 'imported' },
+            { key: 'vrcx_gone', removed: true }
+        ]);
+        expect(await config.getString('VRCX_a', '')).toBe('imported');
+        expect(await config.getString('VRCX_gone', 'none')).toBe('none');
+        expect(config.applyRemote('VRCX_a', false, true, 'changed', 1)).toBe(true);
+        expect(await config.getString('VRCX_a', '')).toBe('changed');
+        expect(calls('getString')).toHaveLength(0);
     });
 
     it('serves its own write as stored, under any letter case and through any getter', async () => {
@@ -228,6 +245,21 @@ describe.each([
         answerFirst({ value: '["old"]', version: 1 });
         expect(await read).toBe('[]');
         expect(reads).toBe(2);
+    });
+
+    // A key whose read replies stay older than the version held must not be read again for ever: after three
+    // replies the server's answer is taken, with its version as the base of the next write.
+    it("takes the server's answer after three replies older than the version held", async () => {
+        const config = new Repository();
+        serve({ vrcx_autostatechangegroups: { version: 2 } }, (method) =>
+            method === 'getString' ? { value: '["server"]', version: 1 } : { version: 2 }
+        );
+        expect(await config.getString('VRCX_autoStateChangeGroups', '[]')).toBe('["server"]');
+        expect(calls('getString')).toHaveLength(3);
+        await config.setString('VRCX_autoStateChangeGroups', '["mine"]');
+        expect(rpcCall).toHaveBeenLastCalledWith('config', 'setString', ['VRCX_autoStateChangeGroups', '["mine"]'], {
+            base: 1
+        });
     });
 
     it("takes the server's value when a whole-value write was stale, and does not fail the setter", async () => {

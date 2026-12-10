@@ -175,6 +175,40 @@ describe('version rule', () => {
     });
 });
 
+// A resync's snapshot is taken while the link holds every incoming `config` message, so it is the server's
+// whole state at one point. After a database import or a restored backup the server's versions start again
+// lower than the ones this client held; a resync must still show the new database's settings, not keep the
+// old ones until the page is reloaded.
+describe('a snapshot that replaces', () => {
+    it("takes the server's value and version even when lower than the held ones, and clears unlisted keys", () => {
+        const cache = new ConfigCache();
+        cache.loadSnapshot({ keys: { a: { value: 'old a', version: 7 }, b: { value: 'old b', version: 4 } } });
+        const changes = cache.loadSnapshot({ keys: { a: { value: 'new a', version: 0 } } }, { replace: true });
+        expect(cache.read('getString', 'a', null)).toEqual({ hit: true, value: 'new a' });
+        expect(cache.versionOf('a')).toBe(0);
+        expect(cache.read('getString', 'b', 'none')).toEqual({ hit: true, value: 'none' });
+        expect(cache.versionOf('b')).toBe(0);
+        expect(changes).toEqual([
+            { key: 'a', removed: false, value: 'new a' },
+            { key: 'b', removed: true }
+        ]);
+        // The new database's later changes are then applied as they come.
+        expect(cache.applyConfigMessage('b', false, true, 'later', 1)).toBe(true);
+        expect(cache.read('getString', 'b', null)).toEqual({ hit: true, value: 'later' });
+    });
+
+    it('leaves a key alone whose write began while the snapshot was on its way, though its reply came first', () => {
+        const cache = new ConfigCache();
+        cache.loadSnapshot({ keys: { a: { value: 'one', version: 1 } } });
+        cache.startSnapshot();
+        cache.beginWrite('a', 'two');
+        cache.recordWrite('a', 'two', 2);
+        cache.loadSnapshot({ keys: { a: { value: 'one', version: 1 } } }, { replace: true });
+        expect(cache.read('getString', 'a', null)).toEqual({ hit: true, value: 'two' });
+        expect(cache.versionOf('a')).toBe(2);
+    });
+});
+
 describe('recordWrite', () => {
     it.each([
         ['setString', 'text', 'getString', 'text'],
