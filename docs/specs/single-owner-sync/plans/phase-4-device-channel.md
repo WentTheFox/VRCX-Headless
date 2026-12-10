@@ -438,7 +438,7 @@ The first five are open decisions P4-Q1 to P4-Q5 in [10 §8](../10-delivery-plan
 3. **P4-Q3**, before P4-05: the lookup budget (proposed 30 a minute, `VRCX_INGEST_LOOKUPS_PER_MINUTE`) and the known-missing cache's lifetime (proposed 24 hours, `VRCX_INGEST_MISSING_USER_HOURS`), [06 §13](../06-device-channel.md).
 4. **P4-Q4**, before P4-05: are dry-run differences only logged and counted (this plan, and [06 §4.1](../06-device-channel.md)'s recommendation), or also stored in a fork table so they survive the mid-session restart on the checklist? Storing them adds a table that P4-10 must drop.
 5. **P4-Q5**, before P4-06: N for close rules 4 and 5 (proposed 10 minutes, `VRCX_SESSION_CLOSE_MINUTES`) and the §5.8 tolerance (proposed 60 s, `VRCX_API_ROW_TOLERANCE_SECONDS`), [06 §13](../06-device-channel.md).
-6. Before P4-04: the start-up backup path ([06 §7](../06-device-channel.md), open question). Accept that `checkAutoBackupRestoreVrcRegistry` takes a due backup at start without the device condition, or move the condition into a fork helper the patch calls from both paths? Recommended, by 06 §7: accept it and say so in the patch's message (P4-04). It has no id in 10 §8 yet (§5).
+6. Before P4-04: the start-up backup path ([06 §7](../06-device-channel.md)). Accept that `checkAutoBackupRestoreVrcRegistry` takes a due backup at start without the device condition, or move the condition into a fork helper the patch calls from both paths? Decided by the owner on 10 December 2026: accepted. A due backup is taken at start-up as it is now, and P4-04's patch message says so and why it is safe. It has no id in 10 §8 (§5).
 7. Decisions D2, D3, D4, D8 and D13 do not block this phase. D12 was decided on 9 December 2026 (the chosen plan is kept); its smaller plan stays the fallback of risk 2.
 
 ## 5. Spec discrepancies
@@ -452,12 +452,12 @@ Checked against the corrected spec on 9 December 2026.
 3. **What the dry run does with sessions.** [06 §4.1](../06-device-channel.md), [10 §2](../10-delivery-plan.md) item 4.2 and the release A table, and [09 §5](../09-tests.md) say sessions are tracked in the registry only, every line is an idle replay, a live stop event closes the replay context's play at its `at`, and the in-session path first runs in release B (open decision P4-Q1).
 4. **How the dry run captures and compares.** [06 §4.1](../06-device-channel.md) and [09 §5](../09-tests.md) name the capture point, the unique key, the settle window, the health counters and what survives a restart (open decision P4-Q4).
 5. **Config writes in the dry run.** The release A tables of [10 §2](../10-delivery-plan.md) and [09 §5](../09-tests.md) have the row "config writes from device lines: refused".
-6. **The start-up backup path.** [06 §7](../06-device-channel.md) describes it and leaves accept-or-move as an open question, recommending accept (§4, open question 6).
+6. **The start-up backup path.** [06 §7](../06-device-channel.md) describes it; the owner accepted it on 10 December 2026 (§4, open question 6).
 7. **`/api/health` before 2.8.** [10 §2](../10-delivery-plan.md) item 4.1 says the registry adds the device section to 2.8's health.
 8. **Batch size.** [appendix B §2](../appendix-b-schemas.md) says the 1,000 cap is the server's and the reader sends at most 500.
 9. **Unspecified numbers.** [06 §13](../06-device-channel.md) gives the proposed values and environment variable names (open decisions P4-Q3 and P4-Q5).
 
 **Still open:**
 
-1. **The start-up backup question has no decision id.** [06 §7](../06-device-channel.md) records it as an open question, but [10 §8](../10-delivery-plan.md) does not list it, though it blocks the wording of P4-04's patch message. Fix: add it to 10 §8 (for example as P4-Q6) with 06 §7's recommendation.
+1. **The start-up backup question has no decision id.** [06 §7](../06-device-channel.md) records it, decided by the owner on 10 December 2026, but [10 §8](../10-delivery-plan.md) does not list it. Fix: add it to 10 §8 (for example as P4-Q6) with the owner's answer.
 2. **09 §5 cites the plan's numbering.** It calls the in-session dry run "phase-4 plan, risk 1" and the stored differences "open question 4"; the ids are now P4-Q1 and P4-Q4 ([10 §8](../10-delivery-plan.md)). Wording only.

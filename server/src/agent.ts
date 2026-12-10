@@ -7,28 +7,11 @@
  * re-login.
  *
  * The wire shape mirrors `src-electron`'s own IPC dispatcher —
- * `(className, methodName, args) → result` — just carried over a WebSocket
- * instead of Electron's `ipcMain`/`ipcRenderer`. `server/src/globals.ts`'s
- * `AppApi`/`LogWatcher`/`Discord`/`AssetBundleManager` polyfills call
- * `desktopAgent.call(...)` when a client is connected, falling back to their
- * existing no-op behaviour otherwise — this module's only job is the
- * request/response correlation over that one connection.
- *
- * Extends `EventEmitter` solely to emit `'attach'`: real `src/**` call sites
- * (e.g. `discordPresence.js`'s `setIsDiscordActive`) often guard a forwarded
- * call behind "only if this differs from what we last told the native side"
- * — a private, unreachable flag whose value has nothing to do with which
- * *agent* is actually attached. When a new agent replaces a dead one, that
- * flag is still whatever it was, so the call gets silently skipped and the
- * new agent's own native object never learns the real state. Found live
- * (2026-08-17): Discord.SetActive(true) never reached a second, reconnected
- * agent, even though SetAssets kept arriving every tick — the native side's
- * RichPresence client never got created because its `_active` flag was
- * never flipped. `createAgentAwarePolyfill` (`server/src/globals.ts`)
- * listens for `'attach'` and replays the last-forwarded args of each listed
- * state setter (`REPLAYED_AGENT_METHODS`) to the new agent, bypassing the
- * stale upstream guard entirely rather than trying to reach into a store
- * closure we don't own.
+ * `(className, methodName, args) → result` — carried over a WebSocket. The
+ * server's native stand-ins (`server/src/globals.ts`) no longer forward
+ * calls here: they answer from `server/src/native-answers.ts`, and the
+ * desktop drives its own outputs. What remains is the connection itself,
+ * whose presence bounds the activity clock (`getPresenceHorizon`).
  */
 import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';

@@ -1,8 +1,7 @@
 /**
- * `server/src/globals.ts`'s agent-aware `AppApi`/`LogWatcher`/`Discord`/
- * `AssetBundleManager` polyfills — with no desktop agent connected these
- * answer from the native answer table, and with one connected, calls must
- * forward through `desktopAgent.call`.
+ * `server/src/globals.ts`'s `AppApi`/`LogWatcher`/`Discord`/
+ * `AssetBundleManager` stand-ins answer from the native answer table, and
+ * never forward to a desktop agent, attached or not.
  */
 import { readFileSync } from 'node:fs';
 import net from 'node:net';
@@ -30,20 +29,16 @@ import {
     setUnlistedNativeMethod
 } from '../src/globals.ts';
 
-describe('agent-aware globals', () => {
+describe('native stand-in globals', () => {
     afterEach(() => {
         delete globalThis.AppApi;
         delete globalThis.LogWatcher;
         delete globalThis.Discord;
         delete globalThis.AssetBundleManager;
-        // Each install adds one; drop them so they do not pile up across tests.
-        desktopAgent.removeAllListeners('attach');
         vi.restoreAllMocks();
     });
 
-    it('answers from the native answer table when no agent is connected', async () => {
-        vi.spyOn(desktopAgent, 'isConnected').mockReturnValue(false);
-        const call = vi.spyOn(desktopAgent, 'call');
+    it('answers from the native answer table', async () => {
         installLogWatcherPolyfill();
         installAppApiPolyfill();
         installDiscordPolyfill();
@@ -52,20 +47,27 @@ describe('agent-aware globals', () => {
         await expect(globalThis.AppApi.VrcClosedGracefully()).resolves.toBe(true);
         await expect(globalThis.AppApi.IsGameRunning()).resolves.toBe(false);
         await expect(globalThis.Discord.SetActive(true)).resolves.toBeUndefined();
-        expect(call).not.toHaveBeenCalled();
     });
 
-    it('forwards a listed method to an attached agent rather than answering from the table', async () => {
+    it('forwards nothing to an attached desktop agent', async () => {
         vi.spyOn(desktopAgent, 'isConnected').mockReturnValue(true);
         const call = vi.spyOn(desktopAgent, 'call').mockResolvedValue(false);
         installAppApiPolyfill();
+        installLogWatcherPolyfill();
+        installDiscordPolyfill();
+        installAssetBundleManagerPolyfill();
 
-        await expect(globalThis.AppApi.VrcClosedGracefully()).resolves.toBe(false);
-        expect(call).toHaveBeenCalledWith('AppApiElectron', 'VrcClosedGracefully', []);
+        await expect(globalThis.AppApi.VrcClosedGracefully()).resolves.toBe(true);
+        await expect(globalThis.LogWatcher.GetLogLines()).resolves.toEqual([]);
+        await globalThis.Discord.SetActive(true);
+        await globalThis.Discord.SetAssets('', '', '', '', '', '', '', 0, 0, '', '', 0, 0, false, '');
+        await globalThis.AssetBundleManager.GetCacheSize();
+        desktopAgent.emit('attach');
+
+        expect(call).not.toHaveBeenCalled();
     });
 
     it('rejects a method missing from the answer table under the tests', async () => {
-        vi.spyOn(desktopAgent, 'isConnected').mockReturnValue(false);
         installAppApiPolyfill();
 
         await expect(globalThis.AppApi.NotARealMethod()).rejects.toThrow(
@@ -74,7 +76,6 @@ describe('agent-aware globals', () => {
     });
 
     it('logs a method missing from the answer table once in production, and answers undefined', async () => {
-        vi.spyOn(desktopAgent, 'isConnected').mockReturnValue(false);
         const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
         installAppApiPolyfill();
         setUnlistedNativeMethod('warn');
@@ -88,84 +89,11 @@ describe('agent-aware globals', () => {
         }
     });
 
-    it('forwards to the agent when one is connected', async () => {
-        vi.spyOn(desktopAgent, 'isConnected').mockReturnValue(true);
-        const call = vi.spyOn(desktopAgent, 'call').mockResolvedValue(['line one', 'line two']);
-        installLogWatcherPolyfill();
-
-        const result = await globalThis.LogWatcher.GetLogLines();
-
-        expect(call).toHaveBeenCalledWith('LogWatcher', 'GetLogLines', []);
-        expect(result).toEqual(['line one', 'line two']);
-    });
-
-    it('forwards Discord calls with their arguments intact', async () => {
-        vi.spyOn(desktopAgent, 'isConnected').mockReturnValue(true);
-        const call = vi.spyOn(desktopAgent, 'call').mockResolvedValue(true);
-        installDiscordPolyfill();
-
-        const result = await globalThis.Discord.SetActive(true);
-
-        expect(call).toHaveBeenCalledWith('Discord', 'SetActive', [true]);
-        expect(result).toBe(true);
-    });
-
-    it('forwards AssetBundleManager calls', async () => {
-        vi.spyOn(desktopAgent, 'isConnected').mockReturnValue(true);
-        const call = vi.spyOn(desktopAgent, 'call').mockResolvedValue(1024);
-        installAssetBundleManagerPolyfill();
-
-        const result = await globalThis.AssetBundleManager.GetCacheSize();
-
-        expect(call).toHaveBeenCalledWith('AssetBundleManager', 'GetCacheSize', []);
-        expect(result).toBe(1024);
-    });
-
-    it('AppApi forwards as the concrete AppApiElectron class, not the abstract AppApi base', async () => {
-        vi.spyOn(desktopAgent, 'isConnected').mockReturnValue(true);
-        const call = vi.spyOn(desktopAgent, 'call').mockResolvedValue(undefined);
-        installAppApiPolyfill();
-
-        await globalThis.AppApi.CheckGameRunning();
-
-        expect(call).toHaveBeenCalledWith('AppApiElectron', 'CheckGameRunning', []);
-    });
-
-    it('AppApi.GetVersion stays a real override, never forwarded', async () => {
+    it('AppApi.GetVersion answers the server version', async () => {
         globalThis.VERSION = '2026.99.99-test';
-        vi.spyOn(desktopAgent, 'isConnected').mockReturnValue(true);
-        const call = vi.spyOn(desktopAgent, 'call');
         installAppApiPolyfill();
 
-        const result = await globalThis.AppApi.GetVersion();
-
-        expect(result).toBe('2026.99.99-test');
-        expect(call).not.toHaveBeenCalled();
-    });
-
-    it('replays only listed state setters to a newly attached agent', async () => {
-        desktopAgent.removeAllListeners('attach');
-        vi.spyOn(desktopAgent, 'isConnected').mockReturnValue(true);
-        const call = vi.spyOn(desktopAgent, 'call').mockResolvedValue(undefined);
-        installDiscordPolyfill();
-        installAppApiPolyfill();
-
-        await globalThis.Discord.SetActive(true);
-        await globalThis.AppApi.GetLaunchCommand();
-        await globalThis.AppApi.ExecuteVrOverlayFunction('alert', '{}');
-        call.mockClear();
-        desktopAgent.emit('attach');
-
-        expect(call.mock.calls).toEqual([['Discord', 'SetActive', [true]]]);
-        desktopAgent.removeAllListeners('attach');
-    });
-
-    it('propagates a rejected agent call rather than swallowing it', async () => {
-        vi.spyOn(desktopAgent, 'isConnected').mockReturnValue(true);
-        vi.spyOn(desktopAgent, 'call').mockRejectedValue(new Error('native call exploded'));
-        installLogWatcherPolyfill();
-
-        await expect(globalThis.LogWatcher.Get()).rejects.toThrow('native call exploded');
+        await expect(globalThis.AppApi.GetVersion()).resolves.toBe('2026.99.99-test');
     });
 });
 

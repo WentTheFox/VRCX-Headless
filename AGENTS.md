@@ -80,7 +80,8 @@ This is headless mode. The Electron client also has a **local mode** (`VRCX_Desk
 | Settings (`configRepository`) | **server** | Shared across devices; the server's own keys are hidden from clients (`server/src/rpc-access.ts`) |
 | Served web client bundle | **server**, installed at runtime | `server/src/web-bundle.ts` pulls a newer PATCH's bundle from release assets and serves only a bundle of the server's own MINOR; the image's `build/html-web` is the fallback (§9) |
 | Rendering, dialogs, search, dashboards | **client** | |
-| Game log, VR overlay, Discord RPC, registry, screenshots, game launch | **desktop client** | Provided to the server over the agent channel |
+| Game log, VR overlay, registry, screenshots, game launch | **desktop client** | Run on the desktop; the server's native stand-ins give fixed answers (§3.7) |
+| Discord RPC, automatic VRChat settings backup | **desktop client** | Driven by the desktop itself (`client-desktop/shims/update-loop.ts`); the backup is stored in the shared settings |
 | `VRCXStorage` (`VRCX.json`) | **desktop client** | Machine-local (window geometry etc.) |
 | Device channel (`/api/device/*`), bearer-only | **desktop client** | Game-log lines and game state, numbered and acknowledged; the server keeps the registry and the game seat (`server/src/device/`). A browser's cookie is refused |
 | Request record (`rpc_request`) | **server** | A repeat of an `/api/rpc` request with the same `X-Vrcx-Request` id is answered from the record instead of running twice; kept 24 hours (`server/src/http/rpc-reliability.ts`) |
@@ -195,7 +196,7 @@ All in `server/src/globals.ts`:
 | `CloseEvent` | `websocket.js` reconnect | polyfill |
 | `navigator.onLine` | auto-login sees "offline" forever | `true` |
 | `speechSynthesis` | notification TTS | permanent stub (§9) |
-| `AppApi`, `LogWatcher`, `Discord`, `AssetBundleManager` | bare globals across `src/**` | `Proxy`: forwards to a connected desktop agent; answers from `server/src/native-answers.ts` when no agent is attached; `GetVersion()` returns `VERSION` |
+| `AppApi`, `LogWatcher`, `Discord`, `AssetBundleManager` | bare globals across `src/**` | `Proxy`: fixed answers from `server/src/native-answers.ts`; nothing is forwarded, even to an attached desktop; `GetVersion()` returns `VERSION` |
 | `VRCXStorage` | desktop-owned, but read by several stores | in-memory `Map` stub |
 | `document` | a few stores; `@vue/runtime-dom` feature-checks `createElement` | minimal polyfill |
 | `history` | vue-router reads `history.state` once the `document` polyfill makes it think it's in a browser | polyfill (`mountHeadlessApp()` uses memory history) |
@@ -222,7 +223,7 @@ Where the split happens; inspect these on every upstream sync.
 | Pipeline WS | `src/services/websocket.js` (`handlePipeline`) | unmodified, the account's only pipeline connection; what its catch-up fetches after the pipeline reconnects or the server signs in again reaches clients as `observed` messages tagged `catchUp`, applied with alerts muted, not as a resync | `shared/link` over `/api/sync`; upstream's socket is a stand-in that never closes (`shared/link/stand-in.ts`), installed by `client-web/bootstrap.ts`. A gap it cannot resume is rebuilt quietly, signed in, by `shared/link/resync.ts` (upstream's sign-in loaders: `client-web/shims/resync-loaders.ts`) | `shared/link` with the Electron transport; `src-electron/serverConnection.js` holds the `/api/sync` socket (bearer token) and relays strings with a bounded queue. A second, direct VRChat connection would invalidate the server's session |
 | Daemon | `src/stores/updateLoop.js` | VRChat-API polling runs here only | no-op, `client-web/shims/update-loop.ts` | in headless mode `client-desktop/shims/update-loop.ts` (via `update-loop-dispatch.js`; local mode keeps upstream's loop) runs only the local checks upstream gates on `LINUX` (game/SteamVR running, `LogWatcher.GetLogLines`, `vrInit`) |
 | Native globals | `src/plugins/interopApi.js` | n/a | `WEB` branch calls `installWebGlobals()` (`client-web/shims/install-globals.ts`) | Electron branch calls `installDesktopGlobals()` (`client-desktop/shims/install-globals.ts`): in headless mode RPC `WebApi`, no `SQLite`, the sync link; in local mode nothing, upstream's lines stand; `AppApi` etc. stay native |
-| Native capabilities → server | `Dotnet/AppApi/**`, `LogWatcher.cs`, `Discord.cs`, `AssetBundleManager.cs` | agent-aware `Proxy` polyfills (§3.7) | n/a | `server/src/agent.ts` ↔ `/api/agent` WS ↔ `interopApi.callMethod` |
+| Native capabilities → server | `Dotnet/AppApi/**`, `LogWatcher.cs`, `Discord.cs`, `AssetBundleManager.cs` | `Proxy` polyfills with fixed answers, nothing forwarded (§3.7) | n/a | `server/src/agent.ts` ↔ `/api/agent` WS, whose connection only bounds the activity clock |
 
 ### Alias map (`server/aliases.ts`)
 

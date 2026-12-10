@@ -47,7 +47,7 @@ Everything here is on top of upstream VRCX, which keeps working as before. This 
 - **Seen-avatars index** (`seen_avatars`), shown on a user's Avatars tab ahead of the external avatar database.
 - **avtrDB lookups** done server-side with a compliant User-Agent (`AVTRDB_CONTACT`), with readable errors when the provider blocks a request.
 - **Game log as a second notification source**, so notifications still arrive when the VRChat pipeline is down.
-- **Automatic VRChat settings backup**, stored server-side.
+- **Automatic VRChat settings backup**, taken by the desktop that has VRChat's settings, stored on the server and shared.
 - **Automatic database safety backups**: before `serve` opens `VRCX.sqlite3` and runs migrations, it writes a gzip-compressed copy to `backups/` next to the database and keeps the newest few (`VRCX_DB_BACKUPS`, default 5, `0` disables). The HTTP listener comes up first and holds requests until the database is ready, so a restart does not refuse connections during the copy.
 - **Fork update checker**: Settings shows the upstream VRCX version the fork is based on, and the server operator can set the repository to update from (`VRCX_UPDATE_REPO`).
 - **Browser requests checked for origin**: the server refuses a browser's state-changing request that does not come from its own pages. Over HTTPS or on `localhost`, browsers need no setting behind a reverse proxy. Over plain HTTP at another address (a LAN IP, say) the server checks `Origin` instead, so behind a plain-HTTP proxy that rewrites `Host`, set `VRCX_PUBLIC_ORIGIN` to the public URL (see [Behind a reverse proxy](./server/README.md#behind-a-reverse-proxy)).
