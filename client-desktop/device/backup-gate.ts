@@ -3,8 +3,9 @@
  * backup. The backup is stored in the shared settings, and its last-backup
  * date is shared too, so a device that cannot take a real backup must not
  * try: it would at best store nothing and at worst hold the slot. Only a
- * device with VRChat's registry folder that ran the game in the last 24
- * hours qualifies; a PC without VRChat therefore never takes one.
+ * device with VRChat's registry folder that holds the game seat or ran the
+ * game in the last 24 hours qualifies; a PC without VRChat therefore never
+ * takes one.
  *
  * When the game last ran is machine-local (`VRCXStorage`), written by the
  * desktop's update loop while `AppApi.IsGameRunning()` is true.
@@ -38,18 +39,22 @@ export async function noteGameRunning(isGameRunning: boolean, now: number = Date
  *
  * @param vrcxStore The store holding `tryAutoBackupVrcRegistry`
  * @param now Epoch ms
+ * @param holdsSeat Whether the server's last `hello` reply gave this device the game seat
  * @returns Whether the device qualified
  */
 export async function maybeAutoBackup(
     vrcxStore: { tryAutoBackupVrcRegistry: () => Promise<void> },
-    now: number = Date.now()
+    now: number = Date.now(),
+    holdsSeat = false
 ): Promise<boolean> {
     if (!(await AppApi.HasVRChatRegistryFolder())) {
         return false;
     }
-    const lastRunningAt = Number(await VRCXStorage.Get(LAST_GAME_RUNNING_KEY));
-    if (!Number.isFinite(lastRunningAt) || lastRunningAt <= 0 || now - lastRunningAt > RECENT_PLAY_MS) {
-        return false;
+    if (!holdsSeat) {
+        const lastRunningAt = Number(await VRCXStorage.Get(LAST_GAME_RUNNING_KEY));
+        if (!Number.isFinite(lastRunningAt) || lastRunningAt <= 0 || now - lastRunningAt > RECENT_PLAY_MS) {
+            return false;
+        }
     }
     await vrcxStore.tryAutoBackupVrcRegistry();
     return true;

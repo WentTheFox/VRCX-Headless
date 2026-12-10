@@ -253,5 +253,38 @@ describe('the stored outbox', () => {
             })
         ).rejects.toThrow('no stream');
         await expect(outbox.placeCarried([])).rejects.toThrow('no stream');
+        await expect(outbox.insertAhead(0, [])).rejects.toThrow('no stream');
+    });
+
+    it('puts lines ahead of the unsent events, moving them up, and keeps the move until they are acknowledged', async () => {
+        // Small segments, so the moved events and the record that moves them sit in different files.
+        const outbox = await openOutbox(run(200));
+        await outbox.useStream('stream-a');
+        await outbox.append(log(1));
+        await outbox.append(log(2));
+        await outbox.ackThrough(1);
+        await outbox.append(state(3), { keep: true });
+        await outbox.insertAhead(1, []);
+        await outbox.insertAhead(1, [
+            { event: log(2, 'player-joined'), keep: false },
+            { event: log(3, 'player-joined'), keep: false }
+        ]);
+        expect(numbers(outbox.peek(10))).toEqual([2, 3, 4, 5]);
+        expect(outbox.peek(10).map((event) => event.kind === 'log' && event.item[2])).toEqual([
+            'player-joined',
+            'player-joined',
+            'location',
+            false
+        ]);
+        expect(outbox.highestN()).toBe(5);
+        await outbox.append(log(6));
+
+        // Acknowledging the inserted lines must not delete the record that renumbered the events after them.
+        await outbox.ackThrough(3);
+        const again = await openOutbox(run(200));
+        await again.ackThrough(3);
+        expect(numbers(again.peek(10))).toEqual([4, 5, 6]);
+        expect(again.peek(10)[1]).toMatchObject({ kind: 'state', n: 5 });
+        expect(again.highestN()).toBe(6);
     });
 });

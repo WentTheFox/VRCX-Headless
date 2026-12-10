@@ -6,7 +6,13 @@ const mocks = vi.hoisted(() => ({
     installUnhandledRejectionReporting: vi.fn(),
     installDesktopLink: vi.fn(),
     startLink: vi.fn(),
-    rpcCall: vi.fn()
+    rpcCall: vi.fn(),
+    installDeviceReader: vi.fn(() => ({ sentinel: 'device reader' })),
+    reconnect: vi.fn()
+}));
+vi.mock('../../client-desktop/device/reader.ts', () => ({
+    installDeviceReader: mocks.installDeviceReader,
+    currentDeviceChannel: () => Promise.resolve({ sender: { reconnect: mocks.reconnect } })
 }));
 vi.mock('../../client-web/shims/rpc-client.ts', () => ({ rpcCall: mocks.rpcCall }));
 vi.mock('../../client-desktop/shims/agent-rpc.ts', () => ({ rpcCall: mocks.rpcCall }));
@@ -95,6 +101,28 @@ describe('installDesktopGlobals', () => {
         expect(mocks.installDesktopLink).toHaveBeenCalled();
         expect(mocks.startLink).toHaveBeenCalled();
         expect(mocks.installUnhandledRejectionReporting).toHaveBeenCalled();
+    });
+
+    it('installs the device reader over the native LogWatcher, and says hello again when the link reconnects', async () => {
+        const nativeLogWatcher = { native: 'LogWatcher' };
+        window.LogWatcher = nativeLogWatcher;
+        window.vrcxDesktopAgent = { outboxRead: vi.fn() };
+        mocks.installDesktopLink.mockClear();
+        try {
+            installDesktopGlobals();
+        } finally {
+            delete window.vrcxDesktopAgent;
+        }
+        expect(window.LogWatcher).toEqual({ sentinel: 'device reader' });
+        expect(mocks.installDeviceReader).toHaveBeenCalledWith(expect.objectContaining({ native: nativeLogWatcher }));
+
+        const { wrapActions } = mocks.installDesktopLink.mock.calls[0][0];
+        const onStateChange = vi.fn();
+        const actions = wrapActions({ onStateChange });
+        actions.onStateChange('reconnecting');
+        actions.onStateChange('connected');
+        expect(onStateChange).toHaveBeenCalledTimes(2);
+        await vi.waitFor(() => expect(mocks.reconnect).toHaveBeenCalledOnce());
     });
 
     it('leaves the native SQLite and WebApi alone in local mode, and checks for updates through the main process', async () => {

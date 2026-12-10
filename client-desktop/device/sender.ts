@@ -52,6 +52,21 @@ export type GameState = { gameRunning: boolean; steamVRRunning: boolean };
  */
 export type ReplayFromCursor = (cursor: string) => Promise<{ newestAt: string | null }>;
 
+/** What the reader may do after a successful `hello`, before its `initial` event. */
+export type HelloContext = {
+    reply: DeviceHelloReplyType;
+    /** Whether this `hello` started a new stream and the log was replayed into it. */
+    replayed: boolean;
+    /**
+     * Stores log lines the server lacks ahead of every unsent event, numbered
+     * from `lastN + 1`; the unsent events move up after them.
+     */
+    insertAhead(events: UnnumberedEvent[]): Promise<void>;
+};
+
+/** The most events one record of lines put ahead carries, well inside the main process's limit for one append. */
+const INSERT_AHEAD_CHUNK = 1000;
+
 export type Timers = {
     setTimeout(callback: () => void, ms: number): unknown;
     clearTimeout(handle: unknown): void;
@@ -64,6 +79,10 @@ export type SenderOptions = {
     gameState: () => GameState;
     replay?: ReplayFromCursor;
     onHello?: (reply: DeviceHelloReplyType) => void;
+    /** A `hello` was refused or not answered. */
+    onHelloFailed?: () => void;
+    /** Runs after each successful `hello` and any replay, before the `initial` event. */
+    afterHello?: (context: HelloContext) => Promise<void>;
     newStreamId?: () => string;
     now?: () => Date;
     timers?: Timers;
@@ -252,12 +271,14 @@ export function createDeviceSender(options: SenderOptions): DeviceSender {
             reply = await transport.hello({ deviceId: identity.deviceId, stream, ...gameState() });
         } catch (err) {
             noteFailure({ transportError: 'unknown', error: String(err) }, 'hello');
+            options.onHelloFailed?.();
             return false;
         }
         const parsed =
             'httpStatus' in reply && reply.httpStatus === 200 ? DeviceHelloReply.safeParse(reply.body) : null;
         if (!parsed?.success) {
             noteFailure(reply, 'hello');
+            options.onHelloFailed?.();
             return false;
         }
         const answer = parsed.data;
@@ -267,7 +288,8 @@ export function createDeviceSender(options: SenderOptions): DeviceSender {
         cursor = answer.cursor;
         await outbox.ackThrough(lastN);
         options.onHello?.(answer);
-        if (outbox.replayPending()) {
+        const replayed = outbox.replayPending();
+        if (replayed) {
             replaying = true;
             let newestAt: string | null = null;
             try {
@@ -277,15 +299,24 @@ export function createDeviceSender(options: SenderOptions): DeviceSender {
                 await serial(discardUnfinishedReplay);
                 noteFailure({ transportError: 'replay', error: String(err) }, 'replay');
                 return false;
-            } finally {
-                replaying = false;
             }
             if (outbox.stream() !== stream) {
                 // The outbox filled during the replay and started another stream, which needs its own.
+                replaying = false;
                 return false;
             }
-            await serial(() => placeCarried(newestAt));
+            try {
+                // A live line read between the replay's end and this is numbered, not dropped: the replay is over.
+                await serial(() => placeCarried(newestAt));
+            } finally {
+                replaying = false;
+            }
         }
+        await options.afterHello?.({
+            reply: answer,
+            replayed,
+            insertAhead: (events) => serial(() => insertAhead(events))
+        });
         await serial(() => storeNumbered(stateEvent(true), false));
         needHello = false;
         failures = 0;
@@ -309,6 +340,20 @@ export function createDeviceSender(options: SenderOptions): DeviceSender {
             placed.push({ event: { ...entry.event, n: takeNumber() }, keep: entry.keep });
         }
         await outbox.placeCarried(placed);
+    }
+
+    async function insertAhead(events: UnnumberedEvent[]) {
+        // Chunks follow one another: each goes after the one before and moves the unsent events up again.
+        for (let start = 0; start < events.length; start += INSERT_AHEAD_CHUNK) {
+            const chunk = events.slice(start, start + INSERT_AHEAD_CHUNK);
+            const after = lastN + start;
+            const numbered: OutboxEntry[] = chunk.map((event, i) => ({
+                event: { ...event, n: after + 1 + i },
+                keep: false
+            }));
+            // oxlint-disable-next-line eslint/no-await-in-loop -- each chunk is numbered after the last
+            await outbox.insertAhead(after, numbered);
+        }
     }
 
     async function send(events: OutboxEntry['event'][]) {

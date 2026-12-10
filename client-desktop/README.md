@@ -57,6 +57,15 @@ The desktop sends its game-log lines and game state to the server over the devic
 - **Replay:** after the server answers `restart`, or the outbox overflows, the desktop starts a new stream and replays the log from the server's cursor. Until that replay starts, live log lines are not stored, and a replay that fails or is cut short has the lines it stored discarded before the next one. No line is lost only because the device reader replays across log files from the server's cursor, and the server's cursor (a time and a hash of the line) skips lines it has already seen.
 - The stream id and the device id are kept in `VRCX.json` (`VRCX_DeviceStreams`, `VRCX_DeviceId`). Deleting a server's outbox folder loses only the unsent game-state events; the log is replayed.
 
+## Device reader (headless mode)
+
+In headless mode `window.LogWatcher` is the device reader (`client-desktop/device/reader.ts`), which wraps the native LogWatcher: upstream gets the same lines as before, and each line is also copied to the outbox. Screenshots, stickers and the other desktop-only line types stay out of it, except VRChat quitting.
+
+- It runs from start-up, signed in or not, and whether or not the server can be reached: game-state changes and log lines are stored from the first second. Upstream is handed log lines only while signed in, as before.
+- It reads the log from one second before the server's cursor. If the server cannot be reached at start, it reads from the newest line it stored instead (`VRCX_DeviceReaderCursors` in `VRCX.json`), and when the server answers it reads again only the lines the server lacks and puts them ahead of what it stored.
+- After an overflow or a `restart` it reads every log file written since the server's cursor, so the replay crosses from one VRChat session's file to the next.
+- It needs a preload with the device channel; with an older one the native LogWatcher is left in place.
+
 ## Troubleshooting (Linux)
 
 **Opens to the setup screen although it was paired.** The _default_ server (★) is probably the unreachable one, e.g. an old test server. Pick another entry, and use **Set default**.

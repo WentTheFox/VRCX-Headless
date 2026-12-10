@@ -36,6 +36,11 @@
  * forwarding them: Discord presence every three seconds, which goes to the
  * Discord app on this PC, and the automatic VRChat settings backup every
  * hour, on a device that can take a real one (`client-desktop/device/backup-gate.ts`).
+ *
+ * The device reader (`client-desktop/device/reader.ts`) is drained on every
+ * tick, signed in or not, so game state and log lines reach the device
+ * outbox from start-up; upstream gets the lines only while signed in, as it
+ * did when this loop read the native queue only then.
  */
 import { defineStore } from 'pinia';
 
@@ -45,6 +50,7 @@ import { useDiscordPresenceSettingsStore } from '../../vrcx/src/stores/settings/
 import { useVrStore } from '../../vrcx/src/stores/vr.js';
 import { useVrcxStore } from '../../vrcx/src/stores/vrcx.js';
 import { maybeAutoBackup, noteGameRunning } from '../device/backup-gate.ts';
+import { currentDeviceChannel } from '../device/reader.ts';
 import { installCurrentInstanceSync } from '../../client-web/shims/current-instance-sync.ts';
 import { watchState } from '../../vrcx/src/services/watchState.js';
 
@@ -65,14 +71,18 @@ export const useUpdateLoopStore = defineStore('UpdateLoop', () => {
 
     async function localMachineLoop() {
         try {
+            const channel = await currentDeviceChannel();
+            // The reader samples the game state itself, and stores a change even while signed out.
+            const game = channel
+                ? await channel.reader.tick()
+                : { gameRunning: await AppApi.IsGameRunning(), steamVRRunning: await AppApi.IsSteamVRRunning() };
+            await noteGameRunning(game.gameRunning);
             if (watchState.isLoggedIn) {
                 const logLines = await LogWatcher.GetLogLines();
                 if (logLines) {
                     await Promise.all(logLines.map((logLine) => addGameLogEvent(logLine)));
                 }
-                const isGameRunning = await AppApi.IsGameRunning();
-                await runUpdateIsGameRunningFlow(isGameRunning, await AppApi.IsSteamVRRunning());
-                await noteGameRunning(isGameRunning);
+                await runUpdateIsGameRunningFlow(game.gameRunning, game.steamVRRunning);
                 vrStore.vrInit(); // TODO: make this event based
                 if (--nextDiscordUpdate <= 0) {
                     nextDiscordUpdate = 3;
@@ -83,7 +93,9 @@ export const useUpdateLoopStore = defineStore('UpdateLoop', () => {
                 if (--nextAutoBackup <= 0) {
                     nextAutoBackup = 3600;
                     // Not awaited, as upstream does not: reading the registry can be slow.
-                    maybeAutoBackup(vrcxStore).catch((err) => console.error(err));
+                    maybeAutoBackup(vrcxStore, Date.now(), channel?.reader.holdsSeat() ?? false).catch((err) =>
+                        console.error(err)
+                    );
                 }
             }
         } catch (err) {

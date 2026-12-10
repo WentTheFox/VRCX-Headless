@@ -28,7 +28,7 @@ const FLUSH_DELAY_MS = 500;
 /** The most records, and bytes of them, one append may carry: the renderer sends one record at a time. */
 const APPEND_MAX_RECORDS = 1000;
 const APPEND_MAX_BYTES = 16 * 1024 * 1024;
-const RECORD_TYPES = new Set(['s', 'e', 'c', 'p']);
+const RECORD_TYPES = new Set(['s', 'e', 'c', 'p', 'g']);
 const SEGMENT_NAME = /^(\d{8})\.seg$/;
 const SERVER_KEY = /^[a-z0-9.-]{1,80}-[0-9a-f]{16}$/;
 const LINE = /^([0-9a-f]{8}) (.*)$/;

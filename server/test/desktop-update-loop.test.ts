@@ -13,7 +13,11 @@ const mocks = vi.hoisted(() => ({
     installCurrentInstanceSync: vi.fn(),
     watchState: { isLoggedIn: true },
     discord: { discordActive: false, updateDiscord: vi.fn() },
-    tryAutoBackupVrcRegistry: vi.fn()
+    tryAutoBackupVrcRegistry: vi.fn(),
+    channel: null as null | { reader: { tick: () => Promise<unknown>; holdsSeat: () => boolean } }
+}));
+vi.mock('../../client-desktop/device/reader.ts', () => ({
+    currentDeviceChannel: () => (mocks.channel ? Promise.resolve(mocks.channel) : null)
 }));
 vi.mock('../../vrcx/src/coordinators/gameCoordinator.js', () => ({
     runUpdateIsGameRunningFlow: mocks.runUpdateIsGameRunningFlow
@@ -59,6 +63,8 @@ describe('desktop update loop', () => {
         vi.stubGlobal('VRCXStorage', fakeStorage());
         resetGameRunningRecord();
         mocks.discord.discordActive = false;
+        mocks.channel = null;
+        mocks.watchState.isLoggedIn = true;
     });
 
     afterEach(() => {
@@ -106,6 +112,40 @@ describe('desktop update loop', () => {
         await vi.advanceTimersByTimeAsync(3600 * 1000);
         expect(mocks.tryAutoBackupVrcRegistry).toHaveBeenCalledTimes(1);
     });
+
+    describe('with the device reader', () => {
+        const tick = vi.fn(async () => ({ gameRunning: true, steamVRRunning: true }));
+
+        beforeEach(() => {
+            mocks.channel = { reader: { tick, holdsSeat: () => true } };
+        });
+
+        it('drains the reader every tick, but hands upstream its lines and game state only while signed in', async () => {
+            mocks.watchState.isLoggedIn = false;
+            const store = useUpdateLoopStore();
+            store.updateLoop();
+            await vi.advanceTimersByTimeAsync(0);
+            expect(tick).toHaveBeenCalledTimes(1);
+            expect(globalThis.LogWatcher.GetLogLines).not.toHaveBeenCalled();
+            expect(mocks.runUpdateIsGameRunningFlow).not.toHaveBeenCalled();
+
+            mocks.watchState.isLoggedIn = true;
+            await vi.advanceTimersByTimeAsync(1000);
+            expect(tick).toHaveBeenCalledTimes(2);
+            expect(mocks.addGameLogEvent).toHaveBeenCalledWith(['line']);
+            // The game state is the reader's, not a second native call.
+            expect(mocks.runUpdateIsGameRunningFlow).toHaveBeenCalledWith(true, true);
+            expect(globalThis.AppApi.IsGameRunning).not.toHaveBeenCalled();
+        });
+
+        it('takes the backup on a device holding the seat, without recent play', async () => {
+            tick.mockResolvedValue({ gameRunning: false, steamVRRunning: false });
+            const store = useUpdateLoopStore();
+            store.updateLoop();
+            await vi.advanceTimersByTimeAsync(3600 * 1000);
+            expect(mocks.tryAutoBackupVrcRegistry).toHaveBeenCalledTimes(1);
+        });
+    });
 });
 
 describe('settings backup gate', () => {
@@ -138,6 +178,14 @@ describe('settings backup gate', () => {
         stub(true, now - 25 * 60 * 60 * 1000);
         await expect(maybeAutoBackup(store, now)).resolves.toBe(false);
         expect(store.tryAutoBackupVrcRegistry).not.toHaveBeenCalled();
+    });
+
+    it('backs up with the folder while holding the seat, played recently or not', async () => {
+        stub(true);
+        await expect(maybeAutoBackup(store, now, true)).resolves.toBe(true);
+        stub(false);
+        await expect(maybeAutoBackup(store, now, true)).resolves.toBe(false);
+        expect(store.tryAutoBackupVrcRegistry).toHaveBeenCalledOnce();
     });
 
     it('backs up with the folder and recent play', async () => {

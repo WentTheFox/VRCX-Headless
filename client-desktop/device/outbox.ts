@@ -14,6 +14,9 @@
  * - `e`: one numbered event of the current stream.
  * - `c`: a kept event that arrived while the carried ones wait; it waits too.
  * - `p`: the carried events, now numbered after the replay, in one line so they are placed exactly once.
+ * - `g`: log lines read for a gap the server lacks, numbered from `after + 1` and put ahead of the unsent events, which
+ *   move up by as many. The segment holding it stays until every event it moved is acknowledged, so a reopen never
+ *   reads those events with their old numbers.
  *
  * Files are never rewritten: a segment is deleted whole once it holds no
  * unacknowledged event and nothing still waiting. The newest segment with a
@@ -37,7 +40,8 @@ type StreamRecord = { t: 's'; s: string; carry: CarriedEntry[]; replay: boolean 
 type EventRecord = { t: 'e'; s: string; e: DeviceEvent; k?: true };
 type CarryRecord = { t: 'c'; s: string; e: UnnumberedEvent; k?: true };
 type PlacedRecord = { t: 'p'; s: string; events: { e: DeviceEvent; k?: true }[] };
-type OutboxRecord = StreamRecord | EventRecord | CarryRecord | PlacedRecord;
+type GapRecord = { t: 'g'; s: string; after: number; events: { e: DeviceEvent; k?: true }[] };
+type OutboxRecord = StreamRecord | EventRecord | CarryRecord | PlacedRecord | GapRecord;
 
 /** The main process's side (`vrcx-outbox-read`, `-append`, `-trim`). */
 export type OutboxFiles = {
@@ -80,6 +84,12 @@ export type Outbox = {
     carried(): CarriedEntry[];
     /** Ends the wait: the carried events, numbered by the caller, are stored after the replayed lines. */
     placeCarried(events: OutboxEntry[]): Promise<void>;
+    /**
+     * Puts `events`, numbered from `after + 1` by the caller, ahead of every
+     * unacknowledged event, each of which moves up by `events.length`. Only
+     * valid while nothing above `after` has been processed by the server.
+     */
+    insertAhead(after: number, events: OutboxEntry[]): Promise<void>;
     /** Every kept event: those waiting for the replay, then unacknowledged ones. */
     nonReplayable(): CarriedEntry[];
     /** The highest number this stream has given an event, acknowledged or not; 0 for none. */
@@ -141,6 +151,28 @@ export async function openOutbox(
         into.maxN = Math.max(into.maxN, event.n);
     }
 
+    function insertGap(seq: number, record: GapRecord) {
+        const { after } = record;
+        const shift = record.events.length;
+        const moved = (entry: OutboxEntry): OutboxEntry =>
+            entry.event.n > after ? { event: { ...entry.event, n: entry.event.n + shift }, keep: entry.keep } : entry;
+        const before = entries.filter((entry) => entry.event.n <= after);
+        const later = entries.filter((entry) => entry.event.n > after).map(moved);
+        entries = [
+            ...before,
+            ...record.events.map((placed) => ({ event: placed.e, keep: placed.k === true })),
+            ...later
+        ];
+        for (const other of segments.values()) {
+            if (other.maxN > after) {
+                other.maxN += shift;
+            }
+        }
+        highest = highest > after ? highest + shift : Math.max(highest, after + shift);
+        const into = segment(seq);
+        into.maxN = Math.max(into.maxN, highest);
+    }
+
     function apply(seq: number, record: OutboxRecord) {
         segment(seq).holdsRecord = true;
         if (record.t !== 's' && record.s !== stream) {
@@ -176,6 +208,9 @@ export async function openOutbox(
                 for (const placed of record.events) {
                     addEvent(seq, placed.e, placed.k === true);
                 }
+                break;
+            case 'g':
+                insertGap(seq, record);
                 break;
         }
     }
@@ -316,6 +351,26 @@ export async function openOutbox(
                     true
                 );
             }),
+        insertAhead: (after, events) =>
+            serial(async () => {
+                if (stream === null) {
+                    throw new Error('The outbox has no stream yet');
+                }
+                if (events.length === 0) {
+                    return;
+                }
+                await write(
+                    [
+                        {
+                            t: 'g',
+                            s: stream,
+                            after,
+                            events: events.map((entry) => ({ e: entry.event, ...keepFlag(entry.keep) }))
+                        }
+                    ],
+                    true
+                );
+            }),
         nonReplayable: () => [...carry, ...entries.filter(isKept).map(unnumber)],
         highestN: () => highest,
         oldestLogEvent: () => entries.find((entry) => entry.event.kind === 'log')?.event ?? null,
@@ -345,6 +400,13 @@ function isRecord(value: unknown): value is OutboxRecord {
             return isEvent(record.e, false);
         case 'p':
             return Array.isArray(record.events) && record.events.every((placed) => isEvent(placed?.e, true));
+        case 'g':
+            return (
+                Number.isInteger(record.after) &&
+                (record.after as number) >= 0 &&
+                Array.isArray(record.events) &&
+                record.events.every((placed) => isEvent(placed?.e, true))
+            );
         default:
             return false;
     }
