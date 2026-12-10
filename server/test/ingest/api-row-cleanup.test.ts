@@ -16,7 +16,7 @@ import {
     removeApiJoinsInVisit
 } from '../../src/ingest/api-row-cleanup.ts';
 import { createDeviceIngest, type DeviceIngest } from '../../src/ingest/device-ingest.ts';
-import { stateEvent } from '../device/fixtures.ts';
+import { batch, stateEvent } from '../device/fixtures.ts';
 import { ingestWorld, line, replayed } from './fixtures.ts';
 
 let world: Awaited<ReturnType<typeof ingestWorld>> | null = null;
@@ -143,11 +143,69 @@ describe('API world joins replaced by the log', () => {
         expect(await locations()).toEqual([`${at(0)} wrld_a:1`]);
     });
 
-    it('keeps the open visit with the stored context, so a restart can still end it', async () => {
-        await setUp();
+    // A visit open when the server restarts is ended by the line after the restart. Passing proves the visit is
+    // read back from the device's stored record, not kept only in memory, so its API join does not stay for good.
+    it('ends a visit left open by a restart, and deletes its API join', async () => {
+        const { gamelogChanged } = await setUp();
+        await apiJoin('wrld_a:1', at(5 * SECOND));
         await world.send([line(at(0), 'location', 'wrld_a:1', 'World A')]);
         const stored = await getDevice(world.handle.sql, world.device.deviceId);
         expect(stored.replayContext.visit).toEqual({ location: 'wrld_a:1', from: at(0) });
+
+        // The server restarts; the desktop says hello on the same stream and goes on.
+        const channel = createDeviceChannel(() => world.handle.sql, {
+            sink: (sessions) =>
+                createDeviceIngest({
+                    sessions,
+                    sql: () => world.handle.sql,
+                    upstream: world.upstream,
+                    gamelogChanged,
+                    apiRowToleranceMs: 60 * SECOND
+                })
+        });
+        await channel.hello(world.device);
+        const reply = await channel.events(
+            batch(world.device, 2, [{ ...line(at(10 * MINUTE), 'location', 'wrld_b:2', 'World B'), n: 2 }])
+        );
+        expect(reply.body).toEqual({ acked: 2 });
+        expect(await apiRecords()).toEqual([]);
+        expect(await locations()).toEqual([`${at(0)} wrld_a:1`, `${at(10 * MINUTE)} wrld_b:2`]);
+        expect(gamelogChanged).toHaveBeenCalledTimes(1);
+    });
+
+    // The tolerance widens the span on both sides. Passing proves the end side: a join within it after the visit
+    // ended is the visit's, and one past it is a visit of its own.
+    it('deletes an API join within the tolerance after the visit ended, and keeps one past it', async () => {
+        await setUp();
+        await apiJoin('wrld_a:1', at(10 * MINUTE + 30 * SECOND));
+        await apiJoin('wrld_a:1', at(10 * MINUTE + 2 * MINUTE));
+        await world.send([
+            line(at(0), 'location', 'wrld_a:1', 'World A'),
+            line(at(10 * MINUTE), 'location', 'wrld_b:2', 'World B')
+        ]);
+        expect(await locations()).toEqual([
+            `${at(0)} wrld_a:1`,
+            `${at(10 * MINUTE)} wrld_b:2`,
+            `${at(12 * MINUTE)} wrld_a:1`
+        ]);
+    });
+
+    // A device clock set back mid-visit leaves the visit's end before its start. Passing proves the span is still the
+    // two times, so the API join between them is found.
+    it('deletes an API join in a visit whose end is before its start', async () => {
+        await setUp();
+        await apiJoin('wrld_a:1', at(5 * MINUTE));
+        const removed = await runInScope(new Scope('interactive'), () =>
+            removeApiJoinsInVisit(
+                world.handle.sql,
+                { location: 'wrld_a:1', from: at(10 * MINUTE) },
+                at(0),
+                60_000,
+                'usr_self'
+            )
+        );
+        expect(removed).toEqual({ rows: 1, records: 1 });
+        expect(await apiRecords()).toEqual([]);
     });
 });
 
