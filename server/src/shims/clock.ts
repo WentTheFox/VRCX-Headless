@@ -3,35 +3,51 @@
  * `server/aliases.ts`.
  *
  * `src/stores/activity.js` uses this as the "now" that bounds a still-open
- * self activity session — the `gamelog_location` row for whatever world the
- * user most recently joined, whose `time` duration only ever gets finalized
- * by a *live desktop client* noticing the game stopped or a new world was
- * joined (`src/coordinators/locationCoordinator.js`'s
- * `runLastLocationResetFlow`, driven by `client-desktop/shims/update-loop.ts`
- * polling `AppApi.IsGameRunning()` in the Electron renderer — the headless
- * server can't run that poll itself, since its own `LINUX` compile flag is
- * `false`, same reasoning as that shim's own doc comment).
+ * self activity session: the last `gamelog_location` row, whose `time` stays
+ * 0 until the play ends. `buildSessionsFromGamelog`
+ * (`src/shared/utils/activityEngine.js`) fills such a row with
+ * `min(now - start, 24h)`. With the server's own `Date.now()`, a server left
+ * running with no desktop open manufactured up to 24 hours of "online" after
+ * the last join on every cache rebuild, which skewed the Activity tab's
+ * overlap towards 100%.
  *
- * Found live: with the server running continuously and no desktop client
- * open, that last `gamelog_location` row sits at `time = 0` forever, and
- * `buildSessionsFromGamelog` (`src/shared/utils/activityEngine.js`) treats a
- * `time = 0` *last* row as "still ongoing", filling the gap with
- * `min(nowMs - start, 24h)`. Plugging in the server's own `Date.now()` there
- * — correct for a live client, where the computation only ever runs while
- * that client is open — manufactures up to a fixed 24h "still online" block
- * anchored at the last real join, every time the cache rebuilds, regardless
- * of whether anyone was actually playing. That block then overlaps whatever
- * a friend happened to be online during, skewing the Activity tab's overlap
- * percentage toward 100%.
- *
- * `desktopAgent.getPresenceHorizon()` bounds that fill to "the last instant
- * this process actually knows a desktop client was connected" instead —
- * live while connected, frozen at the last disconnect otherwise — so the
- * open tail stops growing the moment nobody's actually there to observe it,
- * matching what a live client's own `Date.now()` would already give you.
+ * So "now" is the last instant a desktop is known to have been there: the
+ * wall clock while the seat holder (the desktop whose game session is open)
+ * is in touch, otherwise its last contact, or with no session open the
+ * newest last contact of any desktop. Before any desktop is known it is the
+ * time the server started, so an open row never reads as online further back
+ * than this process.
  */
-import { desktopAgent } from '../agent.ts';
+import type { DeviceEntry, DeviceRegistry } from '../device/registry.ts';
 
-export function now() {
-    return desktopAgent.getPresenceHorizon();
+type Horizon = {
+    registry: Pick<DeviceRegistry, 'list'>;
+    /** Whether a device's open session is in touch, rather than silent long enough to count as detached */
+    attached(device: DeviceEntry): boolean;
+};
+
+const startedAt = Date.now();
+let horizon: Horizon | null = null;
+
+/** Bounds "now" by the device registry from here on; `serve` calls it once the device channel exists. */
+export function useDeviceHorizon(source: Horizon | null) {
+    horizon = source;
+}
+
+export function now(): number {
+    const devices = horizon?.registry.list() ?? [];
+    const holder = devices.find((device) => device.sessionOpen);
+    if (holder !== undefined && horizon.attached(holder)) {
+        return Date.now();
+    }
+    if (holder?.lastContact != null) {
+        return holder.lastContact;
+    }
+    let newest: number | null = null;
+    for (const device of devices) {
+        if (device.lastContact !== null && (newest === null || device.lastContact > newest)) {
+            newest = device.lastContact;
+        }
+    }
+    return newest ?? startedAt;
 }
