@@ -12,7 +12,13 @@ import { parse } from 'yaml';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 
 import { compareDependencies } from '../scripts/check-deps.ts';
-import { bootLogProblems, dependencyProblems, settleThenStop, viewModuleProblems } from './contract/boot-checks.ts';
+import {
+    bootLogProblems,
+    dependencyProblems,
+    imageCopyProblems,
+    settleThenStop,
+    viewModuleProblems
+} from './contract/boot-checks.ts';
 import {
     prepareTemplateDatabase,
     repoRoot,
@@ -71,6 +77,14 @@ describe('serve boots', () => {
 
     test('without loading upstream components or views', () => {
         expect(viewModuleProblems(records, path.join(repoRoot, 'vrcx', 'src'))).toEqual([]);
+    });
+
+    // Why: the server image copies only some of the repository, so a module that imports from a
+    // directory it leaves out boots here and fails in the container. Expected: every repository
+    // file serve loads is one the Dockerfile's runtime stage copies.
+    test('loading only files the server image copies', () => {
+        const dockerfile = readFileSync(path.join(repoRoot, 'server', 'Dockerfile'), 'utf8');
+        expect(imageCopyProblems(records, repoRoot, dockerfile)).toEqual([]);
     });
 
     test('importing only packages the server declares, at the versions the lockfile pins', () => {

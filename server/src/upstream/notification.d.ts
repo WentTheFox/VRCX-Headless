@@ -31,11 +31,11 @@ export type HandlePipelineNotification = (args: { json: any; params?: unknown })
 
 /**
  * A `notification` game-log line. The fork's overlay module, hooked into the
- * store by a patch.
+ * store by a patch. Answers the notification it recovered and added, if any.
  *
  * @upstream stores/notification/index.js useNotificationStore().handleGameLogNotification
  */
-export type HandleGameLogNotification = (gameLog: { dt: string; json: string }) => Promise<void>;
+export type HandleGameLogNotification = (gameLog: { dt: string; json: string }) => Promise<object | undefined>;
 
 /** @upstream stores/notification/index.js useNotificationStore().inventoryBundleDialog */
 export type InventoryBundleDialog = Ref<{ visible: boolean; bundles: unknown[] }>;

@@ -19,3 +19,12 @@ export type AddGameLogEntry = (gameLog: object, location: string) => Promise<voi
  * @contract existence-only
  */
 export type ParseRawGameLog = (dt: string, type: string, args: string[]) => object;
+
+/**
+ * Saves the "Now Playing" memory a device line's retry reads: the row it
+ * last stored, whose title it marks filled in before the write, and the
+ * players it follows. Added by a patch; returns the function that puts it back.
+ *
+ * @upstream stores/gameLog/index.js useGameLogStore().saveNowPlayingMemory
+ */
+export type SaveNowPlayingMemory = () => () => void;

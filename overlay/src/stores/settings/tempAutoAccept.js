@@ -2,6 +2,7 @@ import { ref } from 'vue';
 import { defineStore } from 'pinia';
 
 import configRepository from '../../services/config';
+import { createOptimisticSetting } from '../../shared/utils/optimisticSetting';
 
 /**
  * Fork-owned: how many hours the temporary auto-accept list stays on once it
@@ -32,10 +33,26 @@ export const useTempAutoAcceptSettingsStore = defineStore('TempAutoAcceptSetting
         hours.value = clampTempAutoAcceptHours(await configRepository.getInt('VRCXHeadless_tempAutoAcceptHours', 12));
     }
 
-    /** @param {unknown} next */
+    // The value the initialiser reads, without showing it: a newer edit may be on screen by the time it arrives.
+    const readStoredHours = async () =>
+        clampTempAutoAcceptHours(await configRepository.getInt('VRCXHeadless_tempAutoAcceptHours', 12));
+
+    const saveHours = createOptimisticSetting({
+        name: 'the temporary auto-accept hours',
+        show: (value) => {
+            hours.value = value;
+        },
+        write: (value) => configRepository.setInt('VRCXHeadless_tempAutoAcceptHours', value),
+        readStored: readStoredHours
+    });
+
+    /**
+     * Shows the new hours at once; a write that fails or is refused shows the stored hours again.
+     *
+     * @param {unknown} next
+     */
     async function setTempAutoAcceptHours(next) {
-        hours.value = clampTempAutoAcceptHours(next);
-        await configRepository.setInt('VRCXHeadless_tempAutoAcceptHours', hours.value);
+        await saveHours(clampTempAutoAcceptHours(next));
     }
 
     initTempAutoAcceptSettings();

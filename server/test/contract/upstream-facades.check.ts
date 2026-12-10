@@ -27,6 +27,7 @@ import gameLogService from '@/services/gameLog.js';
 import { setTempAutoAcceptEnabled, setTempAutoAcceptUserIds } from '@/shared/utils/tempAutoAccept.js';
 import { findUserByDisplayName } from '@/shared/utils/user.js';
 import { useGameStore } from '@/stores/game.js';
+import { useGameLogStore } from '@/stores/gameLog/index.js';
 import { useInstanceStore } from '@/stores/instance.js';
 import { useUserStore } from '@/stores/user.js';
 import { useVrStore } from '@/stores/vr.js';
@@ -54,6 +55,7 @@ declare const friendStore: ReturnType<typeof useFriendStore>;
 declare const discordPresenceSettingsStore: ReturnType<typeof useDiscordPresenceSettingsStore>;
 declare const updateLoopStore: ReturnType<typeof useUpdateLoopStore>;
 declare const gameStore: ReturnType<typeof useGameStore>;
+declare const gameLogStore: ReturnType<typeof useGameLogStore>;
 declare const instanceStore: ReturnType<typeof useInstanceStore>;
 declare const vrStore: ReturnType<typeof useVrStore>;
 declare const userStore: ReturnType<typeof useUserStore>;
@@ -63,6 +65,7 @@ export const checks = {
     // game-log.d.ts
     addGameLogEntry: addGameLogEntry satisfies GameLog.AddGameLogEntry,
     parseRawGameLog: gameLogService.parseRawGameLog satisfies ExistenceOnly,
+    saveNowPlayingMemory: gameLogStore.saveNowPlayingMemory satisfies GameLog.SaveNowPlayingMemory,
     // game.d.ts
     runUpdateIsGameRunningFlow: runUpdateIsGameRunningFlow satisfies Game.RunUpdateIsGameRunningFlow,
     setIsGameRunning: gameStore.setIsGameRunning satisfies Game.SetIsGameRunning,
