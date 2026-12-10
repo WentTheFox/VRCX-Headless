@@ -18,7 +18,7 @@ import {
     type SettingsShape,
     type SettingsValueType
 } from '../../shared/protocol/settings-keys.ts';
-import { storedFormOf } from './config-stored-form.ts';
+import { storedFormOf } from '../../shared/protocol/config-stored-form.ts';
 import { log } from './log.ts';
 import { findStoredLogin, redactSavedCredentials } from './saved-credentials.ts';
 import { isClientUpdateRepoAllowed, REPO_CONFIG_KEY } from './update-release.ts';

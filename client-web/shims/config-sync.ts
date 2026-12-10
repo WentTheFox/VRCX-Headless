@@ -3,7 +3,8 @@
  * wrote a setting, the server published it on `/api/sync`, and this module
  * applies it. Shared by the web and desktop clients.
  *
- * Every key refreshes the config cache. A key in the settings table is then
+ * Every key refreshes the config cache (the settings snapshot a client takes
+ * at start and on each resync, `shared/link/config-cache.ts`). A key in the settings table is then
  * applied live to this page's stores (`settings-live.ts`), unless its effect
  * restyles or reloads the page, which a persistent "reload to apply" toast
  * asks for. A key registered with `registerLiveSetting` uses its own handler.
@@ -42,7 +43,11 @@ export function registerLiveSetting(
     keyOrPattern: string | RegExp,
     apply: (key: string, value: any, removed: boolean) => boolean | void
 ): () => void {
-    const matches = keyOrPattern instanceof RegExp ? (key) => keyOrPattern.test(key) : (key) => key === keyOrPattern;
+    // Compared lowercased: a snapshot names keys as the server stores them.
+    const matches =
+        keyOrPattern instanceof RegExp
+            ? (key: string) => keyOrPattern.test(key)
+            : (key: string) => key.toLowerCase() === keyOrPattern.toLowerCase();
     const entry = { matches, apply };
     liveSettings.push(entry);
     return () => {
@@ -79,35 +84,41 @@ function promptReload() {
     }, TOAST_DEBOUNCE_MS);
 }
 
-type RemoteApplier = Partial<Pick<ClientConfigRepository, 'applyRemote' | 'clearCache'>>;
+type RemoteApplier = Partial<Pick<ClientConfigRepository, 'applyRemote' | 'refreshSnapshot'>>;
 
 /**
  * After a gap in the sync channel, other clients' setting changes may have
- * been missed: forgets the cached settings, reads each one again, and asks
- * for a reload if any changed, as a relayed change would.
+ * been missed: takes the settings snapshot again and applies each key whose
+ * value changed, as a `config` message would. Run while the resync holds
+ * incoming `config` messages, which are then delivered under the version rule.
  *
- * @returns The keys whose value changed
+ * @returns The keys whose value changed, lowercased
+ * @throws When the snapshot cannot be taken, so the resync tries again
  */
 export async function revalidateConfigCache(): Promise<string[]> {
-    const repository = configRepository as RemoteApplier & Record<string, any>;
-    const cached = repository.clearCache?.() ?? [];
-    const changed = new Set<string>();
-    await Promise.all(
-        cached.map(async (read) => {
-            try {
-                const now = await repository[read.method](read.key, read.defaultValue);
-                if (JSON.stringify(now) !== JSON.stringify(read.value)) {
-                    changed.add(read.key);
-                }
-            } catch {
-                // Read again when next asked for.
-            }
-        })
-    );
-    if ([...changed].some(isSetting)) {
-        promptReload();
+    const changes = (await (configRepository as RemoteApplier).refreshSnapshot?.()) ?? [];
+    for (const change of changes) {
+        applySetting(change.key, change.removed, asMessageValue(change.value));
     }
-    return [...changed];
+    return changes.map((change) => change.key);
+}
+
+/**
+ * A stored string as a `config` message would carry it: a JSON object or
+ * array parsed, as `getObject` reads it, anything else the string itself,
+ * which the settings apply reads as stored. Undefined when only the server
+ * holds the value.
+ */
+function asMessageValue(stored: string | undefined): unknown {
+    if (stored === undefined) {
+        return undefined;
+    }
+    try {
+        const parsed = JSON.parse(stored);
+        return parsed !== null && typeof parsed === 'object' ? parsed : stored;
+    } catch {
+        return stored;
+    }
 }
 
 /** Runs the live settings registered for `key`; false when none handled it and the page needs a reload. */
