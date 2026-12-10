@@ -12,10 +12,13 @@
  *   by the table's unique key and held until the other side arrives, for at most the settle window (2 minutes), or
  *   until the device's play closes. A key found on one side only, or with different columns, is logged at `warn` as
  *   `ingest dry-run difference`, with the line, its file and number, and both rows.
- * - **Explained.** When a device's game starts or stops, the desktop's game-running flow ends the instance it had: a
- *   "left" row for each player still there and the location's time, stamped with the desktop's clock, so no line of the
- *   server's can match them. Until the server closes sessions itself, such rows of the desktop's that arrive within the
- *   settle window of that change are counted as explained, not as differences.
+ * - **Ends of play.** The server ends each instance in a device's replay context by session rules. When the game stops,
+ *   the desktop's game-running flow ends the same instance at its own clock, a moment from the device's time the server
+ *   stamps it with: those rows are paired with the server's when their times are within a few seconds. When a play ends
+ *   unwatched, or a replayed world change ends an instance, the desktop's own start-up replay writes nothing, and a row
+ *   of the server's with no match is counted as explained. When a session opens, the desktop's flow ends whatever
+ *   instance its store held, which the server clears without writing; those rows of the desktop's, arriving within the
+ *   settle window, are counted as explained too.
  *
  * The counters are in memory only and start again at zero after a restart; the
  * `warn` lines are the record. At shutdown, comparisons still waiting are
@@ -29,6 +32,13 @@ import { currentIngestContext, type IngestContext } from './context.ts';
 
 /** How long one side of a comparison waits for the other. */
 export const SETTLE_WINDOW_MS = 2 * 60 * 1000;
+
+/**
+ * How far apart the two sides' times may be for the end of an instance when
+ * the game stops: the device stamps it when its reader sees the stop, the
+ * desktop when its own loop does, each checking once a second.
+ */
+export const STOP_TOLERANCE_MS = 10_000;
 
 const SWEEP_INTERVAL_MS = 10_000;
 
@@ -90,11 +100,12 @@ export type DryRunCounts = {
     refusedWrites: number;
 };
 
-type Side = { row: Entry; context: IngestContext | null; explained: boolean };
+/** `near`: a row of a stop, whose time the desktop takes from its own clock. */
+type Side = { row: Entry; context: IngestContext | null; explained: boolean; near?: boolean };
 
 type Pending = { table: string; key: unknown[]; server?: Side; desktop?: Side; deadline: number };
 
-/** An instance a device's change of game state ended: its location, when it was entered, and who was still there. */
+/** An instance the desktop ends when a session opens: its location, when it was entered, and who was still there. */
 type SessionEnd = { location: string; createdAt: string | null; players: Set<string>; until: number };
 
 type ContextLike = { location?: string | null; date?: number | null; players?: unknown[] } | null | undefined;
@@ -113,6 +124,23 @@ function columns(set: RowSetType | null, entry: Entry): Entry {
 
 function sameRow(a: Entry, b: Entry): boolean {
     return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/** Whether two times, as ISO text, are within the stop tolerance. */
+function withinTolerance(a: unknown, b: unknown): boolean {
+    const gap = Math.abs(Date.parse(String(a)) - Date.parse(String(b)));
+    return Number.isFinite(gap) && gap <= STOP_TOLERANCE_MS;
+}
+
+/** The same row, but for the times each side took from its own clock, within the stop tolerance. */
+function nearlySameRow(a: Entry, b: Entry): boolean {
+    const { created_at: aAt, time: aTime, ...aRest } = a;
+    const { created_at: bAt, time: bTime, ...bRest } = b;
+    const timeClose =
+        typeof aTime === 'number' && typeof bTime === 'number'
+            ? Math.abs(aTime - bTime) <= STOP_TOLERANCE_MS
+            : aTime === bTime;
+    return sameRow(aRest, bRest) && timeClose && (aAt === bAt || withinTolerance(aAt, bAt));
 }
 
 /** The line's place, for a difference's log line. */
@@ -152,12 +180,16 @@ export class DryRunComparator {
         return this;
     }
 
-    /** A row the server computed for a device line. `explained` marks a row the desktop is not expected to write. */
-    server(table: string, key: unknown[], row: Entry, options: { explained?: boolean } = {}) {
+    /**
+     * A row the server computed for a device line. `explained` marks a row the
+     * desktop is not expected to write; `near`, one it writes at its own clock.
+     */
+    server(table: string, key: unknown[], row: Entry, options: { explained?: boolean; near?: boolean } = {}) {
         this.#arrive('server', table, key, {
             row,
             context: currentIngestContext(),
-            explained: options.explained === true
+            explained: options.explained === true,
+            near: options.near === true
         });
     }
 
@@ -167,10 +199,11 @@ export class DryRunComparator {
     }
 
     /**
-     * A device's game started or stopped: the instance in its context ends on
-     * the desktop, by its game-running flow, at the desktop's clock.
+     * A device's session opened: the desktop's game-running flow ends the
+     * instance its store held, at its clock, while the server clears its own
+     * without writing.
      */
-    noteSessionEnd(_deviceId: string, context: ContextLike) {
+    noteSessionOpen(_deviceId: string, context: ContextLike) {
         if (!context?.location) {
             return;
         }
@@ -183,7 +216,7 @@ export class DryRunComparator {
             players,
             until: this.#now() + this.settleMs
         });
-        // The desktop may have noticed the stop, and written its rows, before the server reached the state event.
+        // The desktop may have noticed the start, and written its rows, before the server reached the state event.
         for (const pending of this.#pending.values()) {
             if (pending.desktop !== undefined && pending.server === undefined) {
                 pending.desktop.explained ||= this.#endsSession(pending.table, pending.key, pending.desktop.row);
@@ -220,7 +253,7 @@ export class DryRunComparator {
         if (settledAt !== undefined && now - settledAt < this.settleMs) {
             return;
         }
-        const pending = this.#pending.get(keyText);
+        const pending = this.#pending.get(keyText) ?? this.#nearby(side, table, key, value);
         if (pending === undefined) {
             this.#pending.set(keyText, { table, key, [side]: value, deadline: now + this.settleMs });
             return;
@@ -233,12 +266,47 @@ export class DryRunComparator {
         this.#settle(keyText, pending);
     }
 
+    /**
+     * A row of a stop waiting for its other side under another key: the same
+     * key but for a time within the tolerance. Only "left" rows carry their
+     * time in the key; a location's time is keyed by when it was entered.
+     */
+    #nearby(side: 'server' | 'desktop', table: string, key: unknown[], value: Side): Pending | undefined {
+        if (table !== 'gamelog_join_leave') {
+            return undefined;
+        }
+        const other = side === 'server' ? 'desktop' : 'server';
+        for (const pending of this.#pending.values()) {
+            const candidate = pending[other];
+            if (
+                pending.table === table &&
+                pending[side] === undefined &&
+                candidate !== undefined &&
+                (side === 'server' ? value.near : candidate.near) &&
+                JSON.stringify(pending.key.slice(1)) === JSON.stringify(key.slice(1)) &&
+                withinTolerance(pending.key[0], key[0])
+            ) {
+                return pending;
+            }
+        }
+        return undefined;
+    }
+
     #settle(keyText: string, pending: Pending) {
-        this.#pending.delete(keyText);
-        this.#settled.set(keyText, this.#now());
+        const now = this.#now();
+        if (!this.#pending.delete(keyText)) {
+            // Paired under the other side's key, which is settled too.
+            for (const [text, entry] of this.#pending) {
+                if (entry === pending) {
+                    this.#pending.delete(text);
+                    this.#settled.set(text, now);
+                }
+            }
+        }
+        this.#settled.set(keyText, now);
         const { server, desktop } = pending;
         if (server !== undefined && desktop !== undefined) {
-            if (sameRow(server.row, desktop.row)) {
+            if (server.near ? nearlySameRow(server.row, desktop.row) : sameRow(server.row, desktop.row)) {
                 this.counts.matched++;
                 return;
             }
@@ -293,11 +361,16 @@ export class DryRunComparator {
      * The device's play closed (a `vrc-quit` line, a change of log file, or
      * the game reported stopped): the rows the server computed from it are
      * settled now. The desktop's wait their window, since the server may not
-     * have reached their lines yet.
+     * have reached their lines yet, and so do the server's rows of a stop,
+     * which the desktop writes when its own loop sees it.
      */
     closePlay(deviceId: string) {
         for (const [keyText, pending] of this.#pending) {
-            if (pending.desktop === undefined && pending.server?.context?.deviceId === deviceId) {
+            if (
+                pending.desktop === undefined &&
+                pending.server?.context?.deviceId === deviceId &&
+                pending.server.near !== true
+            ) {
                 this.#settle(keyText, pending);
             }
         }
@@ -350,6 +423,12 @@ function isDesktopWrite(): boolean {
     return currentIngestContext() === null && currentCaller() !== SERVER_CALLER;
 }
 
+/** How the current line's rows compare, when they end an instance by session rules. */
+function sessionEndOptions(): { explained: boolean; near: boolean } {
+    const sessionEnd = currentIngestContext()?.sessionEnd;
+    return { explained: sessionEnd === 'past', near: sessionEnd === 'stop' };
+}
+
 function snapshot(entry: unknown): Entry {
     return entry !== null && typeof entry === 'object' ? structuredClone({ ...(entry as Entry) }) : {};
 }
@@ -374,7 +453,7 @@ export function installDryRunCapture(
         database[method] = function dryRunCapture(this: unknown, entry: Entry, ...rest: unknown[]) {
             if (inDryRun()) {
                 const row = snapshot(entry);
-                comparator()?.server(rule.table, rule.key(row), columns(rule.set, row));
+                comparator()?.server(rule.table, rule.key(row), columns(rule.set, row), sessionEndOptions());
                 return Promise.resolve({ ...entry, rowId: 0 });
             }
             if (isDesktopWrite()) {
@@ -393,7 +472,7 @@ export function installDryRunCapture(
                 const list = Array.isArray(entries) ? entries : [];
                 for (const entry of list) {
                     const row = snapshot(entry);
-                    comparator()?.server(rule.table, rule.key(row), columns(rule.set, row));
+                    comparator()?.server(rule.table, rule.key(row), columns(rule.set, row), sessionEndOptions());
                 }
                 return Promise.resolve(list.map((entry) => Object.assign({}, entry, { rowId: 0 })));
             }
@@ -411,7 +490,12 @@ export function installDryRunCapture(
             if (inDryRun()) {
                 if (method === LOCATION_TIME) {
                     const row = snapshot(args[0]);
-                    comparator()?.server('gamelog_location.time', [row.created_at], { time: row.time ?? null });
+                    comparator()?.server(
+                        'gamelog_location.time',
+                        [row.created_at],
+                        { time: row.time ?? null },
+                        sessionEndOptions()
+                    );
                 }
                 // Upstream's update methods return nothing; `recordNotificationDelivery` is awaited.
                 return method === 'recordNotificationDelivery' ? Promise.resolve(undefined) : undefined;

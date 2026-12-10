@@ -142,6 +142,7 @@ describe('/api/health', () => {
                 lastN: 0,
                 cursor: null,
                 session: 'idle',
+                seed: null,
                 holdsSeat: false,
                 gameRunning: true,
                 steamVRRunning: false,

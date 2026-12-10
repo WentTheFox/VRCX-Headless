@@ -16,13 +16,14 @@
  *   so a clock change on the device cannot drop them.
  * - **Type classes** (`types.ts`): a device-only type is read, not passed on; `vrc-quit` ends the device's play.
  *   `notification` lines and `notification-log` events move `n` only: the desktop still writes them.
- * - **The device's game state.** Each line runs in the device's replay context (`replay-context.ts`), with the pipeline's
- *   frames held and upstream's `isGameRunning` set, for that line only, to the device's game state as its `state`
- *   events report it, as the desktop runs it: with the game running a world change ends the last instance (its "left"
- *   rows and its time) and the store's location is passed on; with it stopped the location is carried from line to
- *   line, as upstream's start-up replay does. A change of game state ends the device's play as the desktop's
- *   game-running flow does, with an empty context. The desktop's rows of that end are stamped with its own clock, so
- *   the dry run counts them as explained until the server closes sessions itself.
+ * - **Sessions in the replay context.** Each line runs in the device's replay context (`replay-context.ts`), with the
+ *   pipeline's frames held and the server's own game state left as it is, so nothing else the server runs meanwhile
+ *   sees the device's state. The context follows the device's plays itself: a world change (a `location` line, or the
+ *   travel line before it) ends the last instance as upstream's live path does, its "left" rows and its time stamped
+ *   with the line's time; a play ends at a replayed `vrc-quit` line and at a new log file (stamped with the old file's
+ *   last line), at the game reported stopped (stamped with the device's time) and at an `initial` event reporting it
+ *   stopped (stamped with the last line). An end with no location clears the context without writing. A new log file
+ *   among replayed lines also closes the device's session (`server/src/device/session.ts`).
  * - **A line that throws** (upstream code on content another player can influence) is stored as a dead letter of kind
  *   `threw`, logged, counted and acknowledged; the next line starts from the context as it was before it.
  * - **A full second.** A line past the 1,000 the cursor can count in one second is stored as a dead letter of kind
@@ -40,16 +41,18 @@ import type { SQLiteContract } from '../db/database.ts';
 import { DryRunWriteRefused } from '../db/gateway.ts';
 import { runInScope, Scope, settled } from '../db/scopes.ts';
 import type { DeviceEntry } from '../device/registry.ts';
-import type { Seat } from '../device/seat.ts';
-import { createStateSink, type EventSink } from '../device/sink.ts';
+import { decideSeed, newestDeviceLocationAt } from '../device/seed.ts';
+import type { Sessions } from '../device/session.ts';
+import type { EventSink } from '../device/sink.ts';
 import { addDeadLetter, type DeadLetterKind, type ReplayContext } from '../device/store.ts';
 import { log } from '../log.ts';
 import { runAsServer } from '../rpc-caller.ts';
 import type { AddGameLogEntry, ParseRawGameLog } from '../upstream/game-log.d.ts';
-import { runInIngestContext, type IngestContext } from './context.ts';
+import type { RunLastLocationResetFlow } from '../upstream/location.d.ts';
+import { currentIngestContext, runInIngestContext, type IngestContext } from './context.ts';
 import { dryRunComparator, type DryRunComparator } from './dry-run.ts';
-import { liveLocation, replayLocation, type ParsedLine } from './location-rule.ts';
-import { emptyReplayContext, runInReplayContext, type LocationStoreLike } from './replay-context.ts';
+import { replayLocation, type ParsedLine } from './location-rule.ts';
+import { emptyReplayContext, runInReplayContext, toLastLocation, type LocationStoreLike } from './replay-context.ts';
 import { DEVICE_ONLY_TYPES } from './types.ts';
 
 /** The most lines one second of a device's cursor may count; a line past it is stored as a dead letter, unprocessed. */
@@ -58,19 +61,18 @@ export const MAX_CURSOR_SECOND_LINES = 1000;
 /** The waits before each retry of a line whose statements failed. */
 export const STORAGE_RETRY_DELAYS_MS: readonly number[] = [1_000, 2_000, 5_000, 15_000, 30_000];
 
-/** The part of upstream's game store a line reads. */
-export type GameStoreLike = { isGameRunning: boolean; setIsGameRunning(value: boolean): void };
-
 /** What ingest calls of upstream's code, loaded once the server's stores exist. */
 export type UpstreamIngest = {
     parseRawGameLog: ParseRawGameLog;
     addGameLogEntry: AddGameLogEntry;
+    runLastLocationResetFlow: RunLastLocationResetFlow;
     locationStore: LocationStoreLike;
-    gameStore: GameStoreLike;
+    /** Upstream's "game log disabled" setting, under which a line changes nothing */
+    gameLogDisabled?: () => boolean;
 };
 
 export type DeviceIngestOptions = {
-    seat: Seat;
+    sessions: Sessions;
     sql: () => SQLiteContract;
     upstream: () => UpstreamIngest | Promise<UpstreamIngest>;
     /** Compute and compare rows without storing them; true while the desktop is the writer */
@@ -84,6 +86,7 @@ export type DeviceIngestOptions = {
 };
 
 export type DeviceIngest = EventSink & {
+    keepAlive(device: DeviceEntry): Promise<void>;
     /** Why a device's events are refused, or null. */
     faultOf(deviceId: string): string | null;
     /** Lines stored as dead letters since the server started, by kind. */
@@ -124,27 +127,12 @@ export function hashLine(item: readonly string[]): string {
     return createHash('sha256').update(JSON.stringify(item)).digest('hex').slice(0, 16);
 }
 
-/** Runs `fn` with upstream's `isGameRunning` set to `running`, and puts the server's own value back after. */
-async function underGameState<T>(gameStore: GameStoreLike, running: boolean, fn: () => Promise<T>): Promise<T> {
-    const shared = gameStore.isGameRunning;
-    if (shared !== running) {
-        gameStore.setIsGameRunning(running);
-    }
-    try {
-        return await fn();
-    } finally {
-        if (gameStore.isGameRunning !== shared) {
-            gameStore.setIsGameRunning(shared);
-        }
-    }
-}
-
 function countOf(hashes: Record<string, number> | null): number {
     return Object.values(hashes ?? {}).reduce((sum, count) => sum + count, 0);
 }
 
 export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
-    const stateSink = createStateSink(options.seat);
+    const { sessions } = options;
     const dryRun = options.dryRun ?? true;
     const comparator = options.comparator ?? dryRunComparator;
     const retryDelays = options.retryDelaysMs ?? STORAGE_RETRY_DELAYS_MS;
@@ -263,53 +251,61 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
     };
 
     /**
-     * Runs one line in the device's replay context, then waits for every
+     * Ends the instance installed as `lastLocation`, as upstream's live path
+     * does on a world change: a "left" row for each player still there and the
+     * location's time, stamped `at`. With no location there is no play to end,
+     * and the players a replay added without one are cleared without writing.
+     */
+    const endInstance = async (
+        { locationStore, runLastLocationResetFlow }: UpstreamIngest,
+        at: string,
+        sessionEnd: IngestContext['sessionEnd']
+    ) => {
+        if (!locationStore.lastLocation?.location) {
+            locationStore.setLastLocation(toLastLocation(emptyReplayContext()));
+            return;
+        }
+        const context = currentIngestContext();
+        await (sessionEnd === undefined || context === null
+            ? runLastLocationResetFlow(at)
+            : runInIngestContext({ ...context, sessionEnd }, () => runLastLocationResetFlow(at)));
+    };
+
+    /**
+     * Runs work in the device's replay context, then waits for every
      * statement it caused.
      *
+     * @param file The log file the context is from afterwards
      * @returns The context it left, or how it failed
      */
-    const runLine = async (
+    const runInDevice = async (
         device: DeviceEntry,
-        event: Extract<DeviceEventType, { kind: 'log' }>,
-        { parseRawGameLog, addGameLogEntry, locationStore, gameStore }: UpstreamIngest
+        event: DeviceEventType,
+        file: string | null,
+        loaded: UpstreamIngest,
+        work: () => Promise<void>
     ): Promise<LineOutcome> => {
-        const [file, dt, type, ...args] = event.item;
         const context: IngestContext = {
             deviceId: device.id,
             stream: device.stream ?? '',
             n: event.n,
-            replay: event.replay,
+            replay: event.kind === 'log' ? event.replay : false,
             dryRun,
-            item: event.item
+            item: event.kind === 'state' ? undefined : event.item
         };
         const scope = new Scope('interactive');
-        const running = device.replayContext?.gameRunning === true;
-        let carried = '';
         options.holdFrames?.();
         try {
             let ran: { context: ReplayContext } | null = null;
             let threw: unknown = null;
             try {
-                ran = await runInReplayContext(locationStore, device.replayContext, file || null, () =>
-                    underGameState(gameStore, running, () =>
-                        runAsServer(() =>
-                            runInScope(scope, () =>
-                                runInIngestContext(context, async () => {
-                                    const gameLog = parseRawGameLog(dt, type, args) as ParsedLine;
-                                    carried = replayLocation(device.replayContext?.location, gameLog);
-                                    await addGameLogEntry(
-                                        gameLog,
-                                        running ? liveLocation(locationStore.lastLocation) : carried
-                                    );
-                                })
-                            )
-                        )
-                    )
+                ran = await runInReplayContext(loaded.locationStore, device.replayContext, file, () =>
+                    runAsServer(() => runInScope(scope, () => runInIngestContext(context, work)))
                 );
             } catch (err) {
                 threw = err ?? new Error('The line threw');
             } finally {
-                // What the line leaves running from here on is not part of it.
+                // What the work leaves running from here on is not part of it.
                 scope.closed = true;
             }
             const failed = await settled(scope);
@@ -321,21 +317,55 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             if (threw !== null) {
                 return { kind: 'threw', err: threw };
             }
-            if (running) {
-                return { kind: 'stored', context: { ...ran.context, gameRunning: true } };
-            }
-            // With the game stopped the location is carried from line to line, as upstream's start-up replay does.
-            return { kind: 'stored', context: { ...ran.context, location: carried, gameRunning: false } };
+            return { kind: 'stored', context: ran.context };
         } finally {
             options.releaseFrames?.();
         }
+    };
+
+    /**
+     * Runs work as `runInDevice` does, trying a storage failure again from the
+     * context as it was before, and storing what still fails as a dead letter.
+     *
+     * @returns The context the work left, or null when it was set aside
+     */
+    const runWithRetries = async (
+        device: DeviceEntry,
+        event: DeviceEventType,
+        file: string | null,
+        loaded: UpstreamIngest,
+        work: () => Promise<void>
+    ): Promise<ReplayContext | null> => {
+        let outcome = await runInDevice(device, event, file, loaded, work);
+        for (let retry = 0; outcome.kind === 'storage' && retry < retryDelays.length; retry++) {
+            log.warn('A device line was not stored; trying again', {
+                deviceId: device.id,
+                n: event.n,
+                message: errorText(outcome.err)
+            });
+            // oxlint-disable-next-line eslint/no-await-in-loop -- one line at a time, from the context before it
+            await sleep(retryDelays[retry]);
+            // oxlint-disable-next-line eslint/no-await-in-loop -- one line at a time, from the context before it
+            outcome = await runInDevice(device, event, file, loaded, work);
+        }
+        if (outcome.kind === 'stored') {
+            return outcome.context;
+        }
+        await storeDeadLetter(
+            device,
+            event,
+            outcome.kind,
+            outcome.err,
+            outcome.kind === 'storage' ? retryDelays.length + 1 : 1
+        );
+        return null;
     };
 
     const handleLog = async (
         device: DeviceEntry,
         event: Extract<DeviceEventType, { kind: 'log' }>
     ): Promise<'done' | 'wait'> => {
-        const [file, dt, type] = event.item;
+        const [file, dt, type, ...args] = event.item;
         const second = secondOf(dt);
         const hash = hashLine(event.item);
         if (event.replay && second !== null && alreadyProcessed(device, second, hash)) {
@@ -355,46 +385,133 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
         // A fault from a dead letter that could not be stored clears once a line gets this far again.
         faults.delete(device.id);
 
-        const previousFile = device.replayContext?.file ?? null;
-        if (file && previousFile !== null && file !== previousFile) {
-            // A new log file is a new launch: the play of the last one is over.
-            comparator()?.closePlay(device.id);
+        const previous = device.replayContext;
+        const previousFile = previous?.file ?? null;
+        const lineFile = file || previousFile;
+        // A new log file is a new launch: the play of the last one is over, as of its last line.
+        const newFile = Boolean(file) && previousFile !== null && file !== previousFile;
+        const endedAt = previous?.lastLineAt ?? dt;
+        if (newFile && event.replay && device.sessionOpen) {
+            await sessions.close(device, { why: 'a new log file', at: endedAt });
         }
-        if (type === 'vrc-quit') {
-            comparator()?.closePlay(device.id);
-        }
-        if (DEVICE_ONLY_TYPES.has(type) || type === 'notification') {
+        // A replayed quit ends its play; a live one is followed by the game's stop, which ends it at the exact time.
+        const quits = type === 'vrc-quit' && event.replay;
+        const runs = !DEVICE_ONLY_TYPES.has(type) && type !== 'notification';
+        const keep = (context: ReplayContext | null): ReplayContext => ({
+            ...(context ?? emptyReplayContext(lineFile)),
+            lastLineAt: dt,
+            quitAt:
+                type === 'vrc-quit' && !event.replay
+                    ? dt
+                    : newFile || quits || type === 'location'
+                      ? null
+                      : (previous?.quitAt ?? null)
+        });
+
+        if (!runs && !quits && !(newFile && previous?.location)) {
+            device.replayContext = keep(newFile ? emptyReplayContext(lineFile) : previous);
+            if (type === 'vrc-quit') {
+                comparator()?.closePlay(device.id);
+            }
             advanceCursor(device, second, hash, event.replay);
             return 'done';
         }
 
         const loaded = await loadUpstream();
-        let outcome = await runLine(device, event, loaded);
-        for (let retry = 0; outcome.kind === 'storage' && retry < retryDelays.length; retry++) {
-            log.warn('A device line was not stored; trying again', {
-                deviceId: device.id,
-                n: event.n,
-                message: errorText(outcome.err)
-            });
-            // oxlint-disable-next-line eslint/no-await-in-loop -- one line at a time, from the context before it
-            await sleep(retryDelays[retry]);
-            // oxlint-disable-next-line eslint/no-await-in-loop -- one line at a time, from the context before it
-            outcome = await runLine(device, event, loaded);
+        if (loaded.gameLogDisabled?.()) {
+            // Upstream returns before the line touches anything; so do the session rules.
+            device.replayContext = keep(previous);
+            advanceCursor(device, second, hash, event.replay);
+            return 'done';
         }
-        if (outcome.kind === 'stored') {
-            device.replayContext = outcome.context;
-        } else {
-            // The context stays as it was before the line.
-            await storeDeadLetter(
-                device,
-                event,
-                outcome.kind,
-                outcome.err,
-                outcome.kind === 'storage' ? retryDelays.length + 1 : 1
-            );
+        const { parseRawGameLog, addGameLogEntry, locationStore } = loaded;
+        const context = await runWithRetries(device, event, lineFile, loaded, async () => {
+            if (newFile) {
+                await endInstance(loaded, endedAt, 'past');
+            }
+            if (quits) {
+                await endInstance(loaded, dt, 'past');
+                return;
+            }
+            if (!runs) {
+                return;
+            }
+            const gameLog = parseRawGameLog(dt, type, args) as ParsedLine;
+            // The location the context holds before the line, moved on by a `location` line as upstream's replay does.
+            const location = replayLocation(locationStore.lastLocation?.location, gameLog);
+            if (type === 'location' || type === 'location-destination') {
+                // A replay's world change ends an instance the desktop's own start-up replay leaves open.
+                await endInstance(loaded, dt, event.replay ? 'past' : undefined);
+                locationStore.setLastLocation(
+                    type === 'location'
+                        ? {
+                              date: Date.parse(dt),
+                              location: gameLog.location ?? '',
+                              name: typeof gameLog.worldName === 'string' ? gameLog.worldName : '',
+                              playerList: new Map(),
+                              friendList: new Map()
+                          }
+                        : { ...locationStore.lastLocation, location: 'traveling' }
+                );
+            }
+            await addGameLogEntry(gameLog, location);
+        });
+        if (context !== null) {
+            device.replayContext = keep(context);
+        } else if (newFile || quits) {
+            // The line was set aside, but the play it ended is over all the same.
+            device.replayContext = keep(emptyReplayContext(lineFile));
+        }
+        if (newFile || type === 'vrc-quit') {
+            comparator()?.closePlay(device.id);
         }
         advanceCursor(device, second, hash, event.replay);
         return 'done';
+    };
+
+    /**
+     * Ends the play in the device's context when the game stopped: at the
+     * device's time when it saw the stop, or at the last line when an
+     * `initial` event finds it stopped, since the device was not watching.
+     */
+    const endPlayOnStop = async (device: DeviceEntry, event: Extract<DeviceEventType, { kind: 'state' }>) => {
+        const context = device.replayContext;
+        if (context === null) {
+            return;
+        }
+        const cleared = { ...emptyReplayContext(context.file ?? null), lastLineAt: context.lastLineAt ?? null };
+        if (!context.location) {
+            device.replayContext = cleared;
+            return;
+        }
+        const at = event.initial ? (context.lastLineAt ?? event.at) : event.at;
+        const loaded = await loadUpstream();
+        const ended = await runWithRetries(device, event, context.file ?? null, loaded, () =>
+            endInstance(loaded, at, event.initial ? 'past' : 'stop')
+        );
+        device.replayContext = { ...(ended ?? cleared), lastLineAt: context.lastLineAt ?? null, quitAt: null };
+    };
+
+    /**
+     * A session opened: decides which instance it starts in and logs it. The
+     * context is kept when the decision is to start from it, or from the
+     * stored rows, and cleared without writing otherwise.
+     */
+    const seedSession = async (device: DeviceEntry, open: { initial: boolean; at: string }) => {
+        const context = device.replayContext;
+        // The desktop's own game-running flow ends whatever instance its store held, at its clock.
+        comparator()?.noteSessionOpen(device.id, context);
+        const decision = await decideSeed({ context, ...open }, () =>
+            runAsServer(() => newestDeviceLocationAt(options.sql()))
+        );
+        device.seed = decision;
+        log.info('Device session seeded', { deviceId: device.id, ...decision });
+        if (decision.rule === 'nothing' && context !== null) {
+            device.replayContext = {
+                ...emptyReplayContext(context.file ?? null),
+                lastLineAt: context.lastLineAt ?? null
+            };
+        }
     };
 
     return {
@@ -402,6 +519,12 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
 
         faultOf(deviceId) {
             return faults.get(deviceId) ?? null;
+        },
+
+        async keepAlive(device) {
+            if (await sessions.onKeepAlive(device)) {
+                await seedSession(device, { initial: true, at: new Date(now()).toJSON() });
+            }
         },
 
         async handle(device, event) {
@@ -412,20 +535,18 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
                 // The desktop writes notifications itself.
                 return 'done';
             }
-            const wasRunning = device.replayContext?.gameRunning === true;
-            const result = await stateSink.handle(device, event);
-            if (result === 'done' && event.gameRunning !== wasRunning) {
-                // As the desktop's game-running flow: the last instance ends, at the desktop's clock.
-                comparator()?.noteSessionEnd(device.id, device.replayContext);
-                device.replayContext = {
-                    ...emptyReplayContext(device.replayContext?.file ?? null),
-                    gameRunning: event.gameRunning
-                };
+            const outcome = await sessions.onState(device, event);
+            if (outcome.result === 'wait') {
+                return 'wait';
+            }
+            if (outcome.opened) {
+                await seedSession(device, event);
             }
             if (!event.gameRunning) {
+                await endPlayOnStop(device, event);
                 comparator()?.closePlay(device.id);
             }
-            return result;
+            return 'done';
         }
     };
 }

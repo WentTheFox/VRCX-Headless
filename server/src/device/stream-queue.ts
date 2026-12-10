@@ -94,6 +94,11 @@ export async function processBatch(batch: DeviceBatchType, deps: BatchDeps): Pro
         await deps.registry.save(device);
         return { status: 200, body: { acked: device.lastN, wait: true } };
     }
+    if (batch.events.length === 0) {
+        await deps.sink.keepAlive?.(device);
+        await deps.registry.save(device);
+        return { status: 200, body: { acked: device.lastN } };
+    }
     let waiting = false;
     try {
         for (const event of batch.events) {

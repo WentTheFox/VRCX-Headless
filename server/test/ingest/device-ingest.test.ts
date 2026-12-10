@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { trackStatement } from '../../src/db/scopes.ts';
 import { hashLine, secondOf } from '../../src/ingest/device-ingest.ts';
 import { stateEvent } from '../device/fixtures.ts';
-import { fakeGameStore, FILE, ingestWorld, line, replayed } from './fixtures.ts';
+import { FILE, ingestWorld, line, replayed } from './fixtures.ts';
 
 let world: Awaited<ReturnType<typeof ingestWorld>> | null = null;
 
@@ -36,7 +36,7 @@ describe('device ingest', () => {
                     void trackStatement(statement);
                 },
                 locationStore: { lastLocation: { playerList: new Map() }, setLastLocation() {} },
-                gameStore: fakeGameStore()
+                runLastLocationResetFlow: async () => {}
             })
         });
         const reply = world.send([line(T, 'event', 'x')]).then((result) => {

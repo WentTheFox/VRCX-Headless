@@ -10,8 +10,8 @@
  * instance's rows with it. Upstream's handlers read and write `lastLocation`
  * themselves, so for each such line the shared value is saved, the device's
  * context installed in its place, the line run, the result copied back, and
- * the shared value restored, with the travel destination a line run with
- * the game running sets. Lines of every device take turns here, and the
+ * the shared value restored, with the travel destination the end of an
+ * instance clears. Lines of every device take turns here, and the
  * pipeline's frames are held while one runs, so nothing else sees the
  * device's context.
  */

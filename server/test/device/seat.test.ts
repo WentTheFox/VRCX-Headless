@@ -34,7 +34,7 @@ describe('the seat', () => {
         const first = await play();
         expect(scratch.channel.seat.holder()?.id).toBe(first.deviceId);
         expect((await scratch.channel.hello(first)).body).toMatchObject({ seat: true });
-        const restarted = createDeviceChannel(() => scratch.handle.sql);
+        const restarted = createDeviceChannel(() => scratch.handle.sql, { sessionMinor: '20261210.3' });
         await restarted.registry.load();
         expect(restarted.seat.holder()).toMatchObject({ id: first.deviceId, sessionMinor: '20261210.3' });
     });
@@ -116,8 +116,8 @@ describe('two devices admitted together while the seat is free', () => {
         });
         let held = true;
         const scratch = await scratchChannel({
-            sink: (seat) => {
-                const state = createStateSink(seat);
+            sink: (sessions) => {
+                const state = createStateSink(sessions);
                 return {
                     async handle(device, event) {
                         if (held) {

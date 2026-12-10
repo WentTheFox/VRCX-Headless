@@ -919,6 +919,8 @@ async function main() {
             const bootstrapped = await bootstrapSession(handle);
             stores = bootstrapped.stores;
             await installRestObservation(stores, (message) => syncHub.publish(message));
+            // The close rules read the account's presence from here on.
+            deviceIngest.watchAccount(stores.user);
             attachSettingsStores(
                 { ...bootstrapped.stores, trayDotSettings: useTrayDotSettingsStore() },
                 handle.configRepository

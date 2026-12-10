@@ -24,8 +24,10 @@ export type ReplayContext = {
     players?: unknown[];
     /** The user ids of the players who are friends */
     friends?: string[];
-    /** Whether the device's game was running, as of the last `state` event processed */
-    gameRunning?: boolean;
+    /** The time of the newest line processed, which a play that ends unwatched is closed at */
+    lastLineAt?: string | null;
+    /** The time of a live `vrc-quit` line after the location: the play is ending */
+    quitAt?: string | null;
 };
 
 export type DeviceRecord = {

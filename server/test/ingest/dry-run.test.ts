@@ -9,7 +9,7 @@ import { DryRunComparator, setDryRunComparator } from '../../src/ingest/dry-run.
 import { log } from '../../src/log.ts';
 import { runAsRpcClient } from '../../src/rpc-caller.ts';
 import { stateEvent } from '../device/fixtures.ts';
-import { fakeGameLog, fakeGameStore, fakeLocationStore, FILE, ingestWorld, line } from './fixtures.ts';
+import { fakeGameLog, fakeLocationStore, FILE, ingestWorld, line } from './fixtures.ts';
 
 let world: Awaited<ReturnType<typeof ingestWorld>> | null = null;
 let comparator: DryRunComparator;
@@ -41,11 +41,12 @@ const state = (gameRunning: boolean, at: string) => {
 /** The desktop, with the game running: the same flow, its own stores, its rows written over RPC. */
 function liveDesktop() {
     const locationStore = fakeLocationStore();
-    const gameStore = fakeGameStore();
-    gameStore.setIsGameRunning(true);
-    const flow = fakeGameLog(world.handle, locationStore, [], gameStore);
+    locationStore.setLastLocation({ date: 0, location: '', name: '', playerList: new Map(), friendList: new Map() });
+    const flow = fakeGameLog(world.handle, locationStore, [], { running: true });
     return {
         locationStore,
+        /** The desktop's game-running flow when the game stops, at its own clock. */
+        stop: (at: string) => runAsRpcClient('desktop-1', () => flow.runLastLocationResetFlow(at)),
         async run(...lines: ReturnType<typeof line>[]) {
             for (const { item } of lines) {
                 const [, dt, type, ...args] = item;
@@ -167,7 +168,7 @@ describe('ingest dry run', () => {
         });
     });
 
-    it('computes the rows a live desktop writes for a world change with the game running', async () => {
+    it('computes the rows a live desktop writes for a world change, without setting the server’s game state', async () => {
         world = await ingestWorld({ dryRun: true });
         const lines = [
             line(T, 'location', 'wrld_a:1', 'World A'),
@@ -179,27 +180,32 @@ describe('ingest dry run', () => {
         // Both locations, the join, and the end of the first instance: its "left" row and its time.
         expect(comparator.counts).toMatchObject({ matched: 5, serverOnly: 0, desktopOnly: 0, differs: 0 });
         expect(comparator.pending).toBe(0);
-        expect(world.calls.map((call) => call.running)).toEqual([true, true, true]);
-        // The server's own game state is as it was.
-        expect(world.gameStore.isGameRunning).toBe(false);
         expect(differences()).toEqual([]);
     });
 
-    it('counts what the desktop writes when the game stops as explained', async () => {
+    it('pairs the rows of a stop with the desktop’s, written at its own clock a moment apart', async () => {
         let now = 0;
         comparator = new DryRunComparator({ now: () => now });
         setDryRunComparator(comparator);
         world = await ingestWorld({ dryRun: true });
         const lines = [line(T, 'location', 'wrld_a:1', 'World A'), line(T1, 'player-joined', 'Player 1', 'usr_1')];
-        await liveDesktop().run(...lines);
+        const desktop = liveDesktop();
+        await desktop.run(...lines);
         await world.send([state(true, T), ...lines, state(false, T3)]);
-        await desktopStops();
+        // The desktop's loop sees the stop 1.2 s after the reader did.
+        await desktop.stop('2026-12-10T10:00:04.200Z');
         now += comparator.settleMs;
         comparator.sweep();
-        expect(comparator.counts).toMatchObject({ matched: 2, explained: 2, desktopOnly: 0, serverOnly: 0 });
+        expect(comparator.counts).toMatchObject({
+            matched: 4,
+            explained: 0,
+            desktopOnly: 0,
+            serverOnly: 0,
+            differs: 0
+        });
         expect(differences()).toEqual([]);
         const device = world.channel.registry.get(world.device.deviceId);
-        expect(device.replayContext).toMatchObject({ location: '', players: [], gameRunning: false });
+        expect(device.replayContext).toMatchObject({ location: '', players: [] });
     });
 
     it('also when the desktop writes them before the server reaches the stop', async () => {
@@ -208,12 +214,43 @@ describe('ingest dry run', () => {
         setDryRunComparator(comparator);
         world = await ingestWorld({ dryRun: true });
         const lines = [line(T, 'location', 'wrld_a:1', 'World A'), line(T1, 'player-joined', 'Player 1', 'usr_1')];
-        await liveDesktop().run(...lines);
+        const desktop = liveDesktop();
+        await desktop.run(...lines);
         await world.send([state(true, T), ...lines]);
-        await desktopStops();
+        await desktop.stop('2026-12-10T10:00:02.500Z');
         await world.send([state(false, T3)]);
         now += comparator.settleMs;
         comparator.sweep();
-        expect(comparator.counts).toMatchObject({ matched: 2, explained: 2, desktopOnly: 0, serverOnly: 0 });
+        expect(comparator.counts).toMatchObject({ matched: 4, desktopOnly: 0, serverOnly: 0, differs: 0 });
+    });
+
+    it('reports a stop the desktop ended much later as two differences', async () => {
+        let now = 0;
+        comparator = new DryRunComparator({ now: () => now });
+        setDryRunComparator(comparator);
+        world = await ingestWorld({ dryRun: true });
+        const lines = [line(T, 'location', 'wrld_a:1', 'World A'), line(T1, 'player-joined', 'Player 1', 'usr_1')];
+        const desktop = liveDesktop();
+        await desktop.run(...lines);
+        await world.send([state(true, T), ...lines, state(false, T3)]);
+        await desktop.stop('2026-12-10T10:01:00.000Z');
+        now += comparator.settleMs;
+        comparator.sweep();
+        expect(comparator.counts).toMatchObject({ matched: 2, serverOnly: 1, desktopOnly: 1, differs: 1 });
+    });
+
+    it('counts what the desktop writes when a session opens as explained', async () => {
+        let now = 0;
+        comparator = new DryRunComparator({ now: () => now });
+        setDryRunComparator(comparator);
+        world = await ingestWorld({ dryRun: true });
+        // A replay with the game stopped leaves a player in the context; the desktop's start flow ends that instance.
+        const lines = [line(T, 'location', 'wrld_a:1', 'World A'), line(T1, 'player-joined', 'Player 1', 'usr_1')];
+        await world.send([...lines]);
+        await desktopStops();
+        await world.send([state(true, T3)]);
+        now += comparator.settleMs;
+        comparator.sweep();
+        expect(comparator.counts).toMatchObject({ explained: 2, desktopOnly: 0 });
     });
 });

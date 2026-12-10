@@ -10,6 +10,7 @@
  */
 import type { DeviceHelloType } from '../../../shared/protocol/device.ts';
 import type { SQLiteContract } from '../db/database.ts';
+import { log } from '../log.ts';
 import { unseenDeviceCursor } from './cursor-query.ts';
 import { forgetDevice, listDevices, putDevice, type DeviceRecord } from './store.ts';
 
@@ -25,6 +26,10 @@ export type DeviceEntry = DeviceRecord & {
     stateAt: string | null;
     /** When the session last opened or closed, by the server's clock. */
     sessionChangedAt: number | null;
+    /** Whether the device's last `hello` reported its game running */
+    runningAtHello: boolean;
+    /** How the instance was chosen when the device's session last opened */
+    seed: { rule: string; reason: string } | null;
 };
 
 export type HelloResult =
@@ -32,11 +37,27 @@ export type HelloResult =
     | { ok: false; status: 409; error: string };
 
 function entryOf(record: DeviceRecord): DeviceEntry {
-    return { ...record, gameRunning: false, steamVRRunning: false, stateAt: null, sessionChangedAt: null };
+    return {
+        ...record,
+        gameRunning: false,
+        steamVRRunning: false,
+        stateAt: null,
+        sessionChangedAt: null,
+        runningAtHello: false,
+        seed: null
+    };
 }
 
 function recordOf(entry: DeviceEntry): DeviceRecord {
-    const { gameRunning: _g, steamVRRunning: _s, stateAt: _a, sessionChangedAt: _c, ...record } = entry;
+    const {
+        gameRunning: _g,
+        steamVRRunning: _s,
+        stateAt: _a,
+        sessionChangedAt: _c,
+        runningAtHello: _h,
+        seed: _seed,
+        ...record
+    } = entry;
     return record;
 }
 
@@ -52,15 +73,21 @@ function asIsoTime(value: string | null): string | null {
 export class DeviceRegistry {
     #sql: () => SQLiteContract;
     #now: () => number;
+    #sessionMinor: string | null;
     #devices = new Map<string, DeviceEntry>();
     #loading: Promise<void> | null = null;
 
     /**
      * @param sql The database, read when first needed: `serve` opens it after the registry is made
+     * @param options.sessionMinor The server's MAJOR.MINOR: a session stored open under another is not restored
      */
-    constructor(sql: () => SQLiteContract, { now = Date.now }: { now?: () => number } = {}) {
+    constructor(
+        sql: () => SQLiteContract,
+        { now = Date.now, sessionMinor = null }: { now?: () => number; sessionMinor?: string | null } = {}
+    ) {
         this.#sql = sql;
         this.#now = now;
+        this.#sessionMinor = sessionMinor;
     }
 
     /** Reads the stored devices once; later calls wait for the same read. A failed read is tried again next time. */
@@ -74,6 +101,15 @@ export class DeviceRegistry {
 
     async #read(): Promise<void> {
         for (const record of await listDevices(this.#sql())) {
+            if (record.sessionOpen && record.sessionMinor !== this.#sessionMinor) {
+                // Another release stored it, and may have meant something else by it: the device's next `hello`
+                // and `initial` event say whether its game is running.
+                log.info('Ignoring a device session stored by another server version', {
+                    deviceId: record.id,
+                    storedBy: record.sessionMinor
+                });
+                record.sessionOpen = false;
+            }
             this.#devices.set(record.id, entryOf(record));
         }
     }
@@ -136,6 +172,7 @@ export class DeviceRegistry {
         device.lastContact = now;
         device.gameRunning = body.gameRunning;
         device.steamVRRunning = body.steamVRRunning;
+        device.runningAtHello = body.gameRunning;
         device.nextN = Math.max(device.nextN, device.lastN + 1);
         await this.save(device);
         const cursor = asIsoTime(device.cursorSecond) ?? (await unseenDeviceCursor(this.#sql(), now));

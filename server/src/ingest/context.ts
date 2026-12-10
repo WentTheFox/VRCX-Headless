@@ -22,6 +22,13 @@ export type IngestContext = {
     dryRun?: boolean;
     /** The line as received, for the dry run's difference log */
     item?: string[];
+    /**
+     * The rows being written end an instance by session rules the desktop may
+     * not follow: `past` for a play that ended unwatched, or a world change in a
+     * replay, which the desktop's own start-up replay leaves open; `stop` for the
+     * game reported stopped, which the desktop ends at its own clock a moment apart.
+     */
+    sessionEnd?: 'past' | 'stop';
 };
 
 const storage = new AsyncLocalStorage<IngestContext>();

@@ -12,8 +12,9 @@ import type {
 } from '../../../shared/protocol/device.ts';
 import type { SQLiteContract } from '../db/database.ts';
 import { dryRunComparator, type DryRunCounts } from '../ingest/dry-run.ts';
-import { DeviceRegistry } from './registry.ts';
+import { DeviceRegistry, type DeviceEntry } from './registry.ts';
 import { Seat } from './seat.ts';
+import { Sessions, type SessionClose, type SessionState } from './session.ts';
 import { createStateSink, type EventSink } from './sink.ts';
 import { processBatch, StreamQueue, type BatchResult } from './stream-queue.ts';
 
@@ -28,7 +29,9 @@ export type DeviceHealth = {
     lastN: number;
     /** The time of the newest line stored from this device */
     cursor: string | null;
-    session: 'open' | 'idle';
+    session: SessionState;
+    /** How the instance was chosen when the session last opened */
+    seed: { rule: string; reason: string } | null;
     holdsSeat: boolean;
     gameRunning: boolean;
     steamVRRunning: boolean;
@@ -47,7 +50,7 @@ export type DeviceChannelOptions = {
     /** The server's MAJOR.MINOR, stored with an open session. */
     sessionMinor?: string | null;
     /** Replaces the sink that records game state only. */
-    sink?: (seat: Seat) => EventSink;
+    sink?: (sessions: Sessions) => EventSink;
 };
 
 export type DeviceChannel = ReturnType<typeof createDeviceChannel>;
@@ -73,14 +76,32 @@ async function deadLetterSummary(sql: SQLiteContract): Promise<Map<string, Recor
  */
 export function createDeviceChannel(sql: () => SQLiteContract, options: DeviceChannelOptions = {}) {
     const now = options.now ?? Date.now;
-    const registry = new DeviceRegistry(sql, { now });
-    const seat = new Seat(registry, { now, sessionMinor: options.sessionMinor ?? null });
-    const sink = options.sink?.(seat) ?? createStateSink(seat);
+    const sessionMinor = options.sessionMinor ?? null;
+    const registry = new DeviceRegistry(sql, { now, sessionMinor });
+    const seat = new Seat(registry, { now, sessionMinor });
+    const sessions = new Sessions(seat, { now });
+    const sink = options.sink?.(sessions) ?? createStateSink(sessions);
     const queue = new StreamQueue();
 
     return {
         registry,
         seat,
+        sessions,
+
+        /**
+         * Closes a device's session in the device's turn, so it never lands in
+         * the middle of a batch, if `stillApplies` holds once the turn comes.
+         */
+        closeSession(
+            deviceId: string,
+            close: SessionClose,
+            stillApplies: (device: DeviceEntry) => boolean = () => true
+        ): Promise<boolean> {
+            return queue.run(deviceId, async () => {
+                const device = registry.get(deviceId);
+                return device !== undefined && stillApplies(device) && (await sessions.close(device, close));
+            });
+        },
 
         async hello(
             body: DeviceHelloType
@@ -139,7 +160,8 @@ export function createDeviceChannel(sql: () => SQLiteContract, options: DeviceCh
                     stream: device.stream,
                     lastN: device.lastN,
                     cursor: device.cursorSecond,
-                    session: device.sessionOpen ? 'open' : 'idle',
+                    session: sessions.stateOf(device),
+                    seed: device.seed,
                     holdsSeat: holder?.id === device.id,
                     gameRunning: device.gameRunning,
                     steamVRRunning: device.steamVRRunning,

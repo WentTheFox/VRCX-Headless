@@ -5,40 +5,33 @@
  * `wait`, the batch stops before that event, which the device sends again.
  *
  * `createStateSink` records only the game state: a `state` event updates the
- * registry and opens or closes the device's session, and log and notification
- * lines are acknowledged unread, without moving the device's log cursor.
- * `serve` uses device ingest (`server/src/ingest/device-ingest.ts`), which
- * processes the lines and uses this sink for `state` events.
+ * registry and opens or closes the device's session (`session.ts`), and log
+ * and notification lines are acknowledged unread, without moving the device's
+ * log cursor. `serve` uses device ingest (`server/src/ingest/device-ingest.ts`),
+ * which processes the lines and follows the session the same way.
  */
 import type { DeviceEventType } from '../../../shared/protocol/device.ts';
 import type { DeviceEntry } from './registry.ts';
-import type { Seat } from './seat.ts';
+import type { Sessions } from './session.ts';
 
 export interface EventSink {
     handle(device: DeviceEntry, event: DeviceEventType): Promise<'done' | 'wait'>;
+    /** An empty batch from an admitted device: it has sent everything it had. */
+    keepAlive?(device: DeviceEntry): Promise<void>;
     /** Why the device's events are refused, for health; none by default. */
     faultOf?(deviceId: string): string | null;
 }
 
-export function createStateSink(seat: Seat): EventSink {
+export function createStateSink(sessions: Sessions): EventSink {
     return {
         async handle(device, event) {
             if (event.kind !== 'state') {
                 return 'done';
             }
-            device.gameRunning = event.gameRunning;
-            device.steamVRRunning = event.steamVRRunning;
-            device.stateAt = event.at;
-            if (event.gameRunning) {
-                // Two devices can both be admitted while the seat is free; the one that loses waits, and its
-                // game-running event is kept so it takes the seat once the other's session ends.
-                if (!(await seat.open(device))) {
-                    return 'wait';
-                }
-            } else {
-                await seat.close(device, 'game stopped');
-            }
-            return 'done';
+            return (await sessions.onState(device, event)).result;
+        },
+        async keepAlive(device) {
+            await sessions.onKeepAlive(device);
         }
     };
 }

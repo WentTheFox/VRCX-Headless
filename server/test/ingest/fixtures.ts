@@ -8,12 +8,7 @@ import { randomUUID } from 'node:crypto';
 
 import type { DeviceEventType } from '../../../shared/protocol/device.ts';
 import { createDeviceChannel } from '../../src/device/channel.ts';
-import {
-    createDeviceIngest,
-    type DeviceIngest,
-    type DeviceIngestOptions,
-    type GameStoreLike
-} from '../../src/ingest/device-ingest.ts';
+import { createDeviceIngest, type DeviceIngest, type DeviceIngestOptions } from '../../src/ingest/device-ingest.ts';
 import type { LocationStoreLike } from '../../src/ingest/replay-context.ts';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -22,7 +17,7 @@ import path from 'node:path';
 import { migrate, openDatabase } from '../../src/db/database.ts';
 import { batch, hello } from '../device/fixtures.ts';
 
-export type Calls = { type: string; location: string; players: string[]; running: boolean }[];
+export type Calls = { type: string; location: string; players: string[] }[];
 
 /** Upstream's `lastLocation`, as the shared store holds it. */
 export function fakeLocationStore(): LocationStoreLike {
@@ -34,61 +29,62 @@ export function fakeLocationStore(): LocationStoreLike {
     };
 }
 
-/** Upstream's game store, as far as a line reads it. */
-export function fakeGameStore(): GameStoreLike {
-    return {
-        isGameRunning: false,
-        setIsGameRunning(value) {
-            this.isGameRunning = value;
-        }
-    };
-}
-
 /**
- * A stand-in for `addGameLogEntry`: the rows upstream writes for the types the
- * tests send, and the player list it keeps. With the game running a world
- * change first ends the last instance, as upstream's `runLastLocationResetFlow`
- * does: a "left" row for each player still there, and the location's time.
+ * A stand-in for `addGameLogEntry` and `runLastLocationResetFlow`: the rows
+ * upstream writes for the types the tests send, and the player list it keeps.
+ * The reset flow ends the instance in `lastLocation`: a "left" row for each
+ * player still there, and the location's time. `running` plays the desktop
+ * with its game running, whose world change runs the reset flow itself.
  */
 export function fakeGameLog(
     { database, configRepository, sql }: { database: Record<string, any>; configRepository: any; sql: any },
     locationStore: LocationStoreLike,
     calls: Calls,
-    gameStore: GameStoreLike = fakeGameStore()
+    { running = false }: { running?: boolean } = {}
 ) {
     const settings: { gameLogDisabled: boolean; during?: (gameLog: any) => Promise<void> | void } = {
         gameLogDisabled: false
     };
+    async function runLastLocationResetFlow(dt?: string) {
+        const at = dt ?? new Date().toJSON();
+        const last = locationStore.lastLocation;
+        await database.addGamelogJoinLeaveBulk(
+            [...last.playerList.values()].map((player: any) => ({
+                created_at: at,
+                type: 'OnPlayerLeft',
+                displayName: player.displayName,
+                location: last.location,
+                userId: player.userId,
+                time: Date.parse(at) - player.joinTime
+            }))
+        );
+        if (last.date > 0) {
+            database.updateGamelogLocationTimeToDatabase({
+                time: Date.parse(at) - last.date,
+                created_at: new Date(last.date).toJSON()
+            });
+        }
+        locationStore.setLastLocation({
+            date: 0,
+            location: '',
+            name: '',
+            playerList: new Map(),
+            friendList: new Map()
+        });
+    }
     async function addGameLogEntry(gameLog: any, location: string) {
         if (settings.gameLogDisabled) {
             return;
         }
         await settings.during?.(gameLog);
         const players = locationStore.lastLocation.playerList as Map<string, any>;
-        calls.push({ type: gameLog.type, location, players: [...players.keys()], running: gameStore.isGameRunning });
+        calls.push({ type: gameLog.type, location, players: [...players.keys()] });
         switch (gameLog.type) {
             case 'location':
-                if (gameStore.isGameRunning) {
-                    const last = locationStore.lastLocation;
-                    const at = Date.parse(gameLog.dt);
-                    await database.addGamelogJoinLeaveBulk(
-                        [...players.values()].map((player) => ({
-                            created_at: gameLog.dt,
-                            type: 'OnPlayerLeft',
-                            displayName: player.displayName,
-                            location: last.location,
-                            userId: player.userId,
-                            time: at - player.joinTime
-                        }))
-                    );
-                    if (last.date > 0) {
-                        database.updateGamelogLocationTimeToDatabase({
-                            time: at - last.date,
-                            created_at: new Date(last.date).toJSON()
-                        });
-                    }
+                if (running) {
+                    await runLastLocationResetFlow(gameLog.dt);
                     locationStore.setLastLocation({
-                        date: at,
+                        date: Date.parse(gameLog.dt),
                         location: gameLog.location,
                         name: gameLog.worldName,
                         playerList: new Map(),
@@ -104,6 +100,22 @@ export function fakeGameLog(
                     groupName: ''
                 });
                 break;
+            case 'player-left': {
+                const player = players.get(gameLog.userId);
+                if (player === undefined) {
+                    break;
+                }
+                players.delete(gameLog.userId);
+                await database.addGamelogJoinLeaveToDatabase({
+                    created_at: gameLog.dt,
+                    type: 'OnPlayerLeft',
+                    displayName: gameLog.displayName,
+                    location,
+                    userId: gameLog.userId,
+                    time: Date.parse(gameLog.dt) - player.joinTime
+                });
+                break;
+            }
             case 'player-joined':
                 locationStore.lastLocation.playerList.set(gameLog.userId, {
                     displayName: gameLog.displayName,
@@ -146,6 +158,7 @@ export function fakeGameLog(
         const fields: Record<string, string[]> = {
             location: ['location', 'worldName'],
             'player-joined': ['displayName', 'userId'],
+            'player-left': ['displayName', 'userId'],
             'video-play': ['videoUrl', 'displayName'],
             event: ['event']
         };
@@ -155,7 +168,7 @@ export function fakeGameLog(
         });
         return gameLog;
     }
-    return { addGameLogEntry, parseRawGameLog, settings };
+    return { addGameLogEntry, runLastLocationResetFlow, parseRawGameLog, settings };
 }
 
 /** A scratch database behind the writer worker, as `serve` opens it: each statement is tracked by its call's scope. */
@@ -180,16 +193,15 @@ export async function workerDatabase() {
 export async function ingestWorld(options: Partial<DeviceIngestOptions> = {}) {
     const db = await workerDatabase();
     const locationStore = fakeLocationStore();
-    const gameStore = fakeGameStore();
     const calls: Calls = [];
-    const fake = fakeGameLog(db.handle, locationStore, calls, gameStore);
+    const fake = fakeGameLog(db.handle, locationStore, calls);
     let ingest: DeviceIngest;
     const channel = createDeviceChannel(() => db.handle.sql, {
-        sink: (seat) => {
+        sink: (sessions) => {
             ingest = createDeviceIngest({
-                seat,
+                sessions,
                 sql: () => db.handle.sql,
-                upstream: () => ({ ...fake, locationStore, gameStore }),
+                upstream: () => ({ ...fake, locationStore, gameLogDisabled: () => fake.settings.gameLogDisabled }),
                 dryRun: false,
                 retryDelaysMs: [0, 0, 0, 0, 0],
                 ...options
@@ -205,7 +217,6 @@ export async function ingestWorld(options: Partial<DeviceIngestOptions> = {}) {
         channel,
         device,
         locationStore,
-        gameStore,
         calls,
         settings: fake.settings,
         get ingest() {
@@ -225,6 +236,11 @@ export const FILE = 'output_log_2026-12-10_10-00-00.txt';
 
 export function line(dt: string, type: string, ...args: string[]) {
     return { kind: 'log' as const, replay: false, item: [FILE, dt, type, ...args] };
+}
+
+/** A line from another log file: another launch of the game. */
+export function lineIn(file: string, dt: string, type: string, ...args: string[]) {
+    return { kind: 'log' as const, replay: true, item: [file, dt, type, ...args] };
 }
 
 export function replayed(dt: string, type: string, ...args: string[]) {
