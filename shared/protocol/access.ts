@@ -26,6 +26,8 @@ export const CONFIG_GETTERS = ['getString', 'getBool', 'getInt', 'getFloat', 'ge
 export const CONFIG_SETTERS = ['setString', 'setBool', 'setInt', 'setFloat', 'setObject', 'setArray'] as const;
 /** `snapshot`, with no arguments: every key a client may read, with its version, in one reply. */
 export const CONFIG_METHODS = ['init', 'remove', 'snapshot', ...CONFIG_GETTERS, ...CONFIG_SETTERS] as const;
+/** The `config` calls that only read: the server keeps no record of them, and the link reports no lost change. */
+export const CONFIG_READS: readonly string[] = ['snapshot', ...CONFIG_GETTERS];
 
 export const UPDATE_METHODS = ['getUpdateInfo'] as const;
 export const USERCACHE_METHODS = ['get'] as const;

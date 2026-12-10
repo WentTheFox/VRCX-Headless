@@ -176,6 +176,28 @@ describe('the end of the retry window', () => {
         expect(sent.filter((s) => s.target === 'request')).toHaveLength(0);
     });
 
+    // The settings snapshot is taken at start and on every resync, just after a server restart, when a lost
+    // reply is most likely: its failure must not tell the person a change of theirs was lost.
+    it.each([
+        ['a lost reply', { kind: 'unknown', error: 'reset' }],
+        ['every attempt refused', { kind: 'refused' }]
+    ] as [string, RpcTransportResult][])(
+        'treats the settings snapshot as a read after %s: no toast, nothing kept',
+        async (_name, failure) => {
+            const { link, actions, transport, sent } = setUp((entry) =>
+                entry.target === 'request' ? ok({ state: 'none' }) : failure
+            );
+            const { error } = await settle(link.rpc('config', 'snapshot', []));
+            expect(error?.code).toBeUndefined();
+            expect(error?.message).toMatch(/config\.snapshot/);
+            await link.start();
+            transport.hello();
+            await vi.advanceTimersByTimeAsync(0);
+            expect(actions.toast).not.toHaveBeenCalled();
+            expect(sent.filter((s) => s.target === 'request')).toHaveLength(0);
+        }
+    );
+
     it('treats a change to the temporary auto-accept list as a change, and reading it as a read', async () => {
         const { link } = setUp(() => ({ kind: 'unknown', error: 'reset' }));
         const enabled = await settle(link.rpc('tempAutoAccept', 'setEnabled', [true]));
