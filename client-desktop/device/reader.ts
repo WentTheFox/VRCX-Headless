@@ -185,6 +185,30 @@ export function createDeviceReader(options: ReaderOptions) {
         }
     }
 
+    /**
+     * Game-state changes not yet stored, oldest first. A state event cannot be
+     * read again from the log, so a failed append keeps it, with its own
+     * time, for the next tick.
+     */
+    const unstoredStates: UnnumberedEvent[] = [];
+
+    async function storeStates() {
+        let stored = false;
+        try {
+            while (unstoredStates.length > 0) {
+                // oxlint-disable-next-line eslint/no-await-in-loop -- stored in the order they happened
+                await append(unstoredStates[0]);
+                unstoredStates.shift();
+                stored = true;
+            }
+        } catch (err) {
+            log('device reader: game state not stored yet, trying again at the next tick', err);
+        }
+        if (stored) {
+            sender?.gameStateChanged();
+        }
+    }
+
     /** Whether a line is stored already, or waits to be. */
     const seen = (time: number, key: string) => covers(mark, time, key) || unstoredKeys.has(key);
 
@@ -458,6 +482,13 @@ export function createDeviceReader(options: ReaderOptions) {
         } catch {
             mark = emptyMark();
         }
+        // The cursor is saved at the end of a tick, the lines when they are read: after a crash between the two,
+        // what the outbox holds is the record of what was stored, and is not stored again.
+        for (const event of outbox.peek(Number.MAX_SAFE_INTEGER)) {
+            if (event.kind === 'log' && advance(mark, lineTime(event.item[1]), JSON.stringify(event.item))) {
+                markSaved = false;
+            }
+        }
     }
 
     async function writeCursor() {
@@ -551,9 +582,9 @@ export function createDeviceReader(options: ReaderOptions) {
             const next = await readGameState();
             if (next.gameRunning !== state.gameRunning || next.steamVRRunning !== state.steamVRRunning) {
                 state = next;
-                await append({ kind: 'state', at: now().toISOString(), initial: false, ...next });
-                sender?.gameStateChanged();
+                unstoredStates.push({ kind: 'state', at: now().toISOString(), initial: false, ...next });
             }
+            await storeStates();
             if (started) {
                 await locked(drainLive);
             }
@@ -611,10 +642,18 @@ export function createDeviceReader(options: ReaderOptions) {
                 }
                 const key = JSON.stringify(item);
                 const time = lineTime(item[1]);
-                if (!covers(notificationMark, time, key) && advance(notificationMark, time, key)) {
+                if (covers(notificationMark, time, key)) {
+                    continue;
+                }
+                try {
                     // oxlint-disable-next-line eslint/no-await-in-loop -- stored in the order they were read
                     await append({ kind: 'notification-log', item });
+                } catch (err) {
+                    // Not marked: upstream's next call reads the line again, and it is stored then.
+                    log('device reader: notification lines not stored yet, trying again at the next read', err);
+                    break;
                 }
+                advance(notificationMark, time, key);
             }
             return items;
         }

@@ -21,7 +21,7 @@ import {
     type DeviceHelloType
 } from '../../shared/protocol/device.ts';
 import type { DeviceIdentity } from './identity.ts';
-import type { Outbox, OutboxEntry, UnnumberedEvent } from './outbox.ts';
+import type { CarriedEntry, Outbox, OutboxEntry, UnnumberedEvent } from './outbox.ts';
 
 /** What the reader sends at most per request; the server accepts up to 1,000, leaving room for a later reader. */
 export const SENDER_BATCH_MAX = 500;
@@ -186,6 +186,21 @@ export function createDeviceSender(options: SenderOptions): DeviceSender {
         return n;
     }
 
+    /**
+     * Runs a write that numbers events, giving the numbers back if it fails:
+     * a number the outbox never stored must not be skipped, or the server
+     * would see a gap and answer `restart`.
+     */
+    async function numbering<T>(write: () => Promise<T>): Promise<T> {
+        const before = nextNumber;
+        try {
+            return await write();
+        } catch (err) {
+            nextNumber = before;
+            throw err;
+        }
+    }
+
     /** Starts a new stream that keeps only the events the log cannot give again. */
     async function newStream() {
         const stream = newStreamId();
@@ -213,8 +228,8 @@ export function createDeviceSender(options: SenderOptions): DeviceSender {
     }
 
     async function storeNumbered(event: UnnumberedEvent, keep: boolean) {
-        const numbered = { ...event, n: takeNumber() };
-        if ((await outbox.append(numbered, { keep })) === 'full') {
+        const result = await numbering(() => outbox.append({ ...event, n: takeNumber() }, { keep }));
+        if (result === 'full') {
             log('device outbox full: starting a new stream and replaying the log');
             replaying = false;
             await newStream();
@@ -309,14 +324,18 @@ export function createDeviceSender(options: SenderOptions): DeviceSender {
      */
     async function placeCarried(newestAt: string | null) {
         const newest = newestAt === null ? null : Date.parse(newestAt);
-        const placed: OutboxEntry[] = [];
+        const placed: CarriedEntry[] = [];
         for (const entry of outbox.carried()) {
             if (entry.event.kind === 'state' && newest !== null && Date.parse(entry.event.at) <= newest) {
                 continue;
             }
-            placed.push({ event: { ...entry.event, n: takeNumber() }, keep: entry.keep });
+            placed.push({ event: entry.event, keep: entry.keep });
         }
-        await outbox.placeCarried(placed);
+        await numbering(() =>
+            outbox.placeCarried(
+                placed.map((entry) => ({ event: { ...entry.event, n: takeNumber() }, keep: entry.keep }))
+            )
+        );
     }
 
     async function insertAhead(events: UnnumberedEvent[]) {

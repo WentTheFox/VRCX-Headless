@@ -170,6 +170,30 @@ describe('the stored outbox', () => {
         expect(numbers(outbox.peek(10))).toEqual([1, 2, 3, 4, 5]);
     });
 
+    // A replay larger than the cap must not make the first live line after it start another stream and replay again
+    // for ever: until the server acknowledges the replayed backlog, only the events after it count, so the outbox
+    // still refuses at the cap's worth of new events, and keeps doing so after a reopen.
+    it('counts only the events after an unacknowledged replay towards the cap', async () => {
+        const outbox = await openOutbox(run(), { maxEvents: 3 });
+        await outbox.useStream('stream-a');
+        await outbox.dropReplayable('stream-b');
+        for (let n = 1; n <= 5; n++) {
+            expect(await outbox.append(log(n))).toBe('stored');
+        }
+        await outbox.placeCarried([]);
+        expect(await outbox.append(log(6))).toBe('stored');
+        expect(await outbox.append(log(7))).toBe('stored');
+        expect(await outbox.append(log(8))).toBe('stored');
+        expect(await outbox.append(log(9))).toBe('full');
+        const reopened = await openOutbox(run(), { maxEvents: 3 });
+        expect(await reopened.append(log(9))).toBe('full');
+        // The backlog acknowledged, the cap counts everything again.
+        await reopened.ackThrough(5);
+        expect(await reopened.append(log(9))).toBe('full');
+        await reopened.ackThrough(6);
+        expect(await reopened.append(log(9))).toBe('stored');
+    });
+
     it('refuses a replayable event at the byte cap', async () => {
         const outbox = await openOutbox(run(), { maxBytes: 300 });
         await outbox.useStream('stream-a');

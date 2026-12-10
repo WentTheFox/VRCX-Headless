@@ -208,6 +208,8 @@ describe('the device reader', () => {
 
     // A failed outbox write (a full disk, an I/O error) must not lose the line: it is stored at the next tick, in
     // order, and the saved cursor never passes a line the outbox does not hold, so a restart would read it again.
+    // The failed write must not use up a number either: a skipped number is a gap, which the server answers with
+    // `restart` and a full replay, so the lines must arrive on the first stream with no number missing.
     it('keeps a line whose append failed, stores it at the next tick, and saves no cursor past it', async () => {
         const inner = memoryFiles();
         let failNext = false;
@@ -234,11 +236,83 @@ describe('the device reader', () => {
 
         await reader.tick();
         await eventually(() => expect(logged(server)).toEqual(['p1', 'p2']));
+        expect([...server.streams.keys()]).toEqual(['stream-1']);
+        const sent = server.batches().filter((batch) => batch.events.length > 0);
+        expect(sent.every((batch) => batch.stream === 'stream-1')).toBe(true);
+        expect(sent.flatMap((batch) => batch.events.map((event) => event.n))).toEqual([1, 2, 3]);
         expect(await reader.GetLogLines()).toEqual([]);
         expect(JSON.parse(storage.values.get('VRCX_DeviceReaderCursors'))[KEY].at).toBe(at(2));
     });
 
     // A game start or stop is a state event stamped with this device's time, whether or not anyone is signed in.
+    // A state event cannot be read again from the log: a failed write must keep it, with the time of the change,
+    // and store it at the next tick.
+    it('keeps a game-state change whose append failed, with its own time, for the next tick', async () => {
+        const inner = memoryFiles();
+        let failNext = false;
+        const files: OutboxFiles = {
+            ...inner,
+            append: async (key, record, durable) => {
+                if (failNext && (record as { t: string }).t === 'e') {
+                    failNext = false;
+                    throw new Error('disk full');
+                }
+                return inner.append(key, record, durable);
+            }
+        };
+        const { game, reader, server, setClock, online } = await setup({ files, cursor: at(0) });
+        await online();
+        failNext = true;
+        setClock(BASE + 100_000);
+        game.running = true;
+        expect(await reader.tick()).toEqual({ gameRunning: true, steamVRRunning: false });
+        setClock(BASE + 101_000);
+        await reader.tick();
+        await eventually(() => expect(summary(server.all())).toEqual(['state:initial', 'state:run']));
+        expect(server.all()[1]).toMatchObject({ at: new Date(BASE + 100_000).toISOString() });
+    });
+
+    // A notification line whose write failed is not marked as stored, so upstream's next read stores it, once.
+    it('stores a notification line whose append failed at the next read, once', async () => {
+        const inner = memoryFiles();
+        let failNext = false;
+        const files: OutboxFiles = {
+            ...inner,
+            append: async (key, record, durable) => {
+                if (failNext && (record as { t: string }).t === 'e') {
+                    failNext = false;
+                    throw new Error('disk full');
+                }
+                return inner.append(key, record, durable);
+            }
+        };
+        const { native, reader, server, online } = await setup({ files, cursor: at(0) });
+        await online();
+        native.writeNotifications([line(1, 'notification')]);
+        failNext = true;
+        expect(await reader.GetNotificationLog(at(0))).toHaveLength(1);
+        expect(await reader.GetNotificationLog(at(0))).toHaveLength(1);
+        expect(await reader.GetNotificationLog(at(0))).toHaveLength(1);
+        await eventually(() => expect(summary(server.all())).toEqual(['state:initial', 'notification']));
+    });
+
+    // A crash after lines were stored but before the cursor was saved: the next start must not store them again
+    // (a second copy under a new number), whether the server has them yet or not.
+    it('does not store again a line the outbox holds when the saved cursor is behind it', async () => {
+        const storage = memoryStorage();
+        storage.values.set(
+            'VRCX_DeviceReaderCursors',
+            JSON.stringify({ [KEY]: { at: at(10), keys: [JSON.stringify(line(10))] } })
+        );
+        const files = memoryFiles();
+        const before = await openOutbox(files);
+        await before.useStream('stream-1');
+        await before.append({ kind: 'log', n: 1, replay: false, item: line(20) });
+        const { server } = await setup({ items: [line(10), line(20), line(30)], storage, files, cursor: at(10) });
+        await eventually(() => expect(logged(server)).toEqual(['p20', 'p30']));
+        expect(server.all().map((event) => event.n)).toEqual([1, 2, 3]);
+    });
+
     it('stores game-state changes with the device time, before and without sign-in', async () => {
         const { game, reader, server, setClock } = await setup({ cursor: at(0) });
         await reader.started();
@@ -439,7 +513,8 @@ describe('the device reader', () => {
         });
 
         // An overflow whose replay is larger than the outbox's cap: the replay must fit in the one new stream, not
-        // start another and replay again for ever, and the kept state event must survive.
+        // start another and replay again for ever, and the kept state event must survive. A live line read while
+        // the server holds the backlog unacknowledged (here, told to wait) must not start another stream either.
         it('replays a log larger than the outbox cap into one new stream, keeping its state events', async () => {
             const { native, game, reader, sender, server, setClock, online } = await setup({
                 cursor: at(0),
@@ -455,7 +530,13 @@ describe('the device reader', () => {
             // The third line fills the outbox: a new stream, the lines left to the replay.
             await reader.tick();
             server.down = false;
+            server.wait = 1_000;
             sender.reconnect();
+            await eventually(() => expect(sender.state().waiting).toBe(true));
+            native.write([line(6)]);
+            native.pass();
+            await reader.tick();
+            server.wait = 0;
             await eventually(() =>
                 expect(summary(server.received('stream-2'))).toEqual([
                     'p1',
@@ -464,7 +545,8 @@ describe('the device reader', () => {
                     'p4',
                     'p5',
                     'state:run',
-                    'state:initial'
+                    'state:initial',
+                    'p6'
                 ])
             );
             expect(server.streams.has('stream-3')).toBe(false);

@@ -135,6 +135,14 @@ export async function openOutbox(
     let carry: CarriedEntry[] = [];
     let replay = false;
     let highest = 0;
+    /**
+     * The highest number of the last replay, its carried events included.
+     * Until the server has acknowledged that far, the replayed backlog does
+     * not count towards the caps: a log larger than them would otherwise
+     * fill the outbox at the first live line, start a new stream and replay
+     * again, for ever.
+     */
+    let backlogEnd = 0;
     let acked = 0;
     const segments = new Map<number, Segment>();
 
@@ -204,6 +212,9 @@ export async function openOutbox(
                 other.maxN += shift;
             }
         }
+        if (backlogEnd > after) {
+            backlogEnd += shift;
+        }
         highest = highest > after ? highest + shift : Math.max(highest, after + shift);
         const into = segment(seq);
         into.maxN = Math.max(into.maxN, highest);
@@ -229,6 +240,7 @@ export async function openOutbox(
                 carry = record.carry.map((entry) => ({ event: entry.event, keep: entry.keep }));
                 replay = record.replay;
                 highest = 0;
+                backlogEnd = 0;
                 forgetEarlierEvents();
                 segment(seq).holdsCarry = carry.length > 0 || replay;
                 break;
@@ -248,6 +260,7 @@ export async function openOutbox(
                 for (const placed of record.events) {
                     addEvent(seq, placed.e, placed.k === true);
                 }
+                backlogEnd = highest;
                 break;
             case 'g':
                 if (record.more === true) {
@@ -310,6 +323,21 @@ export async function openOutbox(
         }
     }
 
+    /**
+     * Whether a replayable event would pass the caps. While the last replay's
+     * backlog is unacknowledged, only the events after it count, and the
+     * byte cap waits: growth is then bounded by what the log held plus the
+     * event cap.
+     */
+    function overCaps(): boolean {
+        const backlog = entries.findIndex((entry) => entry.event.n > backlogEnd);
+        const inBacklog = backlog === -1 ? entries.length : backlog;
+        if (inBacklog > 0) {
+            return entries.length - inBacklog + carry.length >= maxEvents;
+        }
+        return entries.length + carry.length >= maxEvents || totalBytes() >= maxBytes;
+    }
+
     async function startStream(next: string, kept: CarriedEntry[], replayNeeded: boolean) {
         const record: StreamRecord = {
             t: 's',
@@ -341,7 +369,7 @@ export async function openOutbox(
                 const kept = isKept({ event, keep });
                 // A replay into a new stream is never refused: the server is reachable then, and a refused line
                 // would start the replay over, for ever if the log since the cursor is larger than the caps.
-                if (!kept && !replay && (entries.length + carry.length >= maxEvents || totalBytes() >= maxBytes)) {
+                if (!kept && !replay && overCaps()) {
                     return 'full';
                 }
                 await write({ t: 'e', s: stream, e: event, ...keepFlag(keep) }, kept);
