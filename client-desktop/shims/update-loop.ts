@@ -30,12 +30,21 @@
  * already pushes this same state its own way via `ExecuteScriptAsync`, and
  * this shim is never even loaded under `WINDOWS`/CefSharp in the first
  * place).
+ *
+ * The desktop also drives the two outputs upstream's loop drives and the
+ * server no longer reaches, because the server answers native calls without
+ * forwarding them: Discord presence every three seconds, which goes to the
+ * Discord app on this PC, and the automatic VRChat settings backup every
+ * hour, on a device that can take a real one (`client-desktop/device/backup-gate.ts`).
  */
 import { defineStore } from 'pinia';
 
 import { runUpdateIsGameRunningFlow } from '../../vrcx/src/coordinators/gameCoordinator.js';
 import { addGameLogEvent } from '../../vrcx/src/coordinators/gameLogCoordinator.js';
+import { useDiscordPresenceSettingsStore } from '../../vrcx/src/stores/settings/discordPresence.js';
 import { useVrStore } from '../../vrcx/src/stores/vr.js';
+import { useVrcxStore } from '../../vrcx/src/stores/vrcx.js';
+import { maybeAutoBackup, noteGameRunning } from '../device/backup-gate.ts';
 import { installCurrentInstanceSync } from '../../client-web/shims/current-instance-sync.ts';
 import { watchState } from '../../vrcx/src/services/watchState.js';
 
@@ -47,7 +56,12 @@ function setNextClearVRCXCacheCheck() {}
 
 export const useUpdateLoopStore = defineStore('UpdateLoop', () => {
     const vrStore = useVrStore();
+    const vrcxStore = useVrcxStore();
+    const discordPresenceSettingsStore = useDiscordPresenceSettingsStore();
     let started = false;
+    // Ticks until each runs, as upstream's loop counts them.
+    let nextDiscordUpdate = 0;
+    let nextAutoBackup = 3600;
 
     async function localMachineLoop() {
         try {
@@ -56,8 +70,21 @@ export const useUpdateLoopStore = defineStore('UpdateLoop', () => {
                 if (logLines) {
                     await Promise.all(logLines.map((logLine) => addGameLogEvent(logLine)));
                 }
-                await runUpdateIsGameRunningFlow(await AppApi.IsGameRunning(), await AppApi.IsSteamVRRunning());
+                const isGameRunning = await AppApi.IsGameRunning();
+                await runUpdateIsGameRunningFlow(isGameRunning, await AppApi.IsSteamVRRunning());
+                await noteGameRunning(isGameRunning);
                 vrStore.vrInit(); // TODO: make this event based
+                if (--nextDiscordUpdate <= 0) {
+                    nextDiscordUpdate = 3;
+                    if (discordPresenceSettingsStore.discordActive) {
+                        discordPresenceSettingsStore.updateDiscord();
+                    }
+                }
+                if (--nextAutoBackup <= 0) {
+                    nextAutoBackup = 3600;
+                    // Not awaited, as upstream does not: reading the registry can be slow.
+                    maybeAutoBackup(vrcxStore).catch((err) => console.error(err));
+                }
             }
         } catch (err) {
             console.error(err);

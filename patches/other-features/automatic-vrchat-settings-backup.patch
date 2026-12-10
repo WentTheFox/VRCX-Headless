@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
 Date: Wed, 9 Dec 2026 00:00:00 +0000
-Subject: Automatic, server-side VRChat settings backups
+Subject: Automatic VRChat settings backups, taken by the desktop
 
 VRChat settings backups are daily and automatic, include VRChat's
 config.json, carry a SHA-256 checked on restore, and a missing registry is
@@ -9,15 +9,38 @@ restored silently from the newest backup instead of asking. Limits keep the
 list under the RPC body limit. The dialog's two switches are gone; their
 settings stay in advanced.js, unused, to avoid merge surface.
 
+The automatic backup is taken by the desktop that has VRChat's settings
+and stored in the shared settings, so every device sees it. The browser
+and the headless server never take one: with neither shell flag set,
+tryAutoBackupVrcRegistry returns at once. The server used to take it by
+forwarding registry reads to an attached desktop; with that forwarding
+gone it would read nothing, yet still move the shared last-backup date and
+so stop the desktop from taking one.
+
+The date now moves only after a backup is stored. backupVrcRegistry
+reports whether it stored one, and is awaited: an unreadable registry or a
+refused backup used to move the date anyway and skip the next three days.
+
+Start-up still takes a due backup: checkAutoBackupRestoreVrcRegistry,
+called once from App.vue, backs up on a Linux host (or the CefSharp build)
+without the hourly loop's condition that this device holds the seat or ran
+the game in the last 24 hours. That is safe: it backs up only when
+AppApi.HasVRChatRegistryFolder() is true, so a PC without VRChat cannot
+store an empty backup, and isAutoVrcBackupDue still limits it to one
+backup when one is due.
+
+It cannot be an alias or an overlay file: both functions are closures
+inside the store's setup.
+
 Patch-Topic: other-features
 Patch-Name: automatic-vrchat-settings-backup
 ---
- src/stores/vrcx.js                            | 144 ++++++++++++------
- .../Tools/dialogs/RegistryBackupDialog.vue    |  18 +--
- 2 files changed, 102 insertions(+), 60 deletions(-)
+ src/stores/vrcx.js                            | 154 ++++++++++++------
+ .../Tools/dialogs/RegistryBackupDialog.vue    |  18 +-
+ 2 files changed, 110 insertions(+), 62 deletions(-)
 
 diff --git a/src/stores/vrcx.js b/src/stores/vrcx.js
-index 066cd2bd7c8f91098494655a287ec7724554fb18..5b577deeae227cb1389f5035cdb6fb3b05678cdd 100644
+index 066cd2bd7c8f91098494655a287ec7724554fb18..2a9681f770d906ba27e48197144ea89815985cb4 100644
 --- a/src/stores/vrcx.js
 +++ b/src/stores/vrcx.js
 @@ -6,6 +6,18 @@ import { useI18n } from 'vue-i18n';
@@ -48,7 +71,13 @@ index 066cd2bd7c8f91098494655a287ec7724554fb18..5b577deeae227cb1389f5035cdb6fb3b
          let regJson;
          try {
              if (WINDOWS) {
-@@ -658,42 +670,99 @@ export const useVrcxStore = defineStore('Vrcx', () => {
+@@ -653,47 +665,105 @@ export const useVrcxStore = defineStore('Vrcx', () => {
+             }
+         } catch (e) {
+             console.error('Failed to get VRChat registry for backup:', e);
+-            return;
++            return false;
+         }
          const newBackup = {
              name,
              date: new Date().toJSON(),
@@ -75,17 +104,18 @@ index 066cd2bd7c8f91098494655a287ec7724554fb18..5b577deeae227cb1389f5035cdb6fb3b
          const backups = JSON.parse(backupsJson);
 +        if (!canAddVrcBackup(backups, auto)) {
 +            toast.error(t('message.registry.backup_limit', { max: MAX_MANUAL_VRC_BACKUPS }));
-+            return;
++            return false;
 +        }
          backups.push(newBackup);
 -        await configRepository.setString('VRCX_VRChatRegistryBackups', JSON.stringify(backups));
 +        const fitted = fitVrcBackupsToBudget(backups, newBackup);
 +        if (!fitted) {
 +            toast.error(t('message.registry.backup_too_large'));
-+            return;
++            return false;
 +        }
 +        await configRepository.setString('VRCX_VRChatRegistryBackups', JSON.stringify(fitted));
          // await this.updateRegistryBackupDialog();
++        return true;
      }
  
      async function checkAutoBackupRestoreVrcRegistry() {
@@ -168,12 +198,14 @@ index 066cd2bd7c8f91098494655a287ec7724554fb18..5b577deeae227cb1389f5035cdb6fb3b
          }
      }
  
-@@ -702,36 +771,20 @@ export const useVrcxStore = defineStore('Vrcx', () => {
+@@ -702,37 +772,26 @@ export const useVrcxStore = defineStore('Vrcx', () => {
      }
  
      async function tryAutoBackupVrcRegistry() {
 -        if (!advancedSettingsStore.vrcRegistryAutoBackup) {
-+        if (WEB) {
++        // Fork change: only a desktop shell has VRChat's settings to back
++        // up. The browser and the headless server set neither flag.
++        if (!LINUX && !WINDOWS) {
              return;
          }
          const date = new Date();
@@ -209,11 +241,16 @@ index 066cd2bd7c8f91098494655a287ec7724554fb18..5b577deeae227cb1389f5035cdb6fb3b
 +        );
          await configRepository.setString('VRCX_VRChatRegistryBackups', JSON.stringify(backups));
 -        backupVrcRegistry('Auto Backup');
-+        backupVrcRegistry(`Auto Backup ${date.toLocaleDateString('sv')}`, true);
-         await configRepository.setString('VRCX_VRChatRegistryLastBackupDate', date.toJSON());
+-        await configRepository.setString('VRCX_VRChatRegistryLastBackupDate', date.toJSON());
++        // Fork change: the shared date moves only once a backup is stored,
++        // so a refused or unreadable backup does not stop the next attempt.
++        if (await backupVrcRegistry(`Auto Backup ${date.toLocaleDateString('sv')}`, true)) {
++            await configRepository.setString('VRCX_VRChatRegistryLastBackupDate', date.toJSON());
++        }
      }
  
-@@ -767,6 +820,7 @@ export const useVrcxStore = defineStore('Vrcx', () => {
+     // ran from Cef and Electron when browser is focused
+@@ -767,6 +826,7 @@ export const useVrcxStore = defineStore('Vrcx', () => {
          eventLaunchCommand,
          showRegistryBackupDialog,
          checkAutoBackupRestoreVrcRegistry,

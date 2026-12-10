@@ -315,8 +315,8 @@ scenario(
     'A desktop with the VRChat registry is connected when an automatic settings backup is due',
     async () => {
         const { server } = await world.get();
-        // The desktop ran the game recently.
-        await startedDevice(server, movedTo(fixtureLines(SHORT_SESSION)));
+        // Whether this desktop ran the game recently is its own, machine-local record, checked before the hourly
+        // call (`client-desktop/device/backup-gate.ts`, unit-tested); the call itself is made here.
         const client = await world.client(server);
         await client.rpc('config', 'setString', ['VRCX_VRChatRegistryLastBackupDate', new Date(0).toJSON()]);
         const serverBackups = await client.rpc('config', 'getString', ['VRCX_VRChatRegistryBackups', '[]']);
@@ -326,7 +326,7 @@ scenario(
         await desktop.callAction('vrcx', 'tryAutoBackupVrcRegistry');
         await settle(2_000);
         const reads = (await desktop.getRecords()).filter(
-            (r) => r.kind === 'action' && /GetVRChatRegistry\b/.test(r.variant ?? '')
+            (r) => r.kind === 'action' && /\.GetVRChatRegistry(Json)?$/.test(r.variant ?? '')
         );
         expect(reads).toHaveLength(1);
         // The backup is the desktop's: the server stores none and keeps its date.

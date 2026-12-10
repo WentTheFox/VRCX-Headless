@@ -1,6 +1,7 @@
 /**
  * `client-desktop/shims/update-loop.ts`: the desktop's headless-mode loop
- * that polls only this machine's game, SteamVR and log state.
+ * that polls only this machine's game, SteamVR and log state, drives Discord
+ * presence, and takes the VRChat settings backup on a device that can.
  */
 import { createPinia, setActivePinia } from 'pinia';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,7 +11,9 @@ const mocks = vi.hoisted(() => ({
     addGameLogEvent: vi.fn(),
     vrInit: vi.fn(),
     installCurrentInstanceSync: vi.fn(),
-    watchState: { isLoggedIn: true }
+    watchState: { isLoggedIn: true },
+    discord: { discordActive: false, updateDiscord: vi.fn() },
+    tryAutoBackupVrcRegistry: vi.fn()
 }));
 vi.mock('../../vrcx/src/coordinators/gameCoordinator.js', () => ({
     runUpdateIsGameRunningFlow: mocks.runUpdateIsGameRunningFlow
@@ -21,8 +24,27 @@ vi.mock('../../client-web/shims/current-instance-sync.ts', () => ({
     installCurrentInstanceSync: mocks.installCurrentInstanceSync
 }));
 vi.mock('../../vrcx/src/services/watchState.js', () => ({ watchState: mocks.watchState }));
+vi.mock('../../vrcx/src/stores/settings/discordPresence.js', () => ({
+    useDiscordPresenceSettingsStore: () => mocks.discord
+}));
+vi.mock('../../vrcx/src/stores/vrcx.js', () => ({
+    useVrcxStore: () => ({ tryAutoBackupVrcRegistry: mocks.tryAutoBackupVrcRegistry })
+}));
 
 const { useUpdateLoopStore } = await import('../../client-desktop/shims/update-loop.ts');
+const { LAST_GAME_RUNNING_KEY, maybeAutoBackup, noteGameRunning, resetGameRunningRecord } =
+    await import('../../client-desktop/device/backup-gate.ts');
+
+function fakeStorage(initial: Record<string, string> = {}) {
+    const data = new Map(Object.entries(initial));
+    return {
+        data,
+        Get: vi.fn(async (key: string) => data.get(key) ?? ''),
+        Set: vi.fn(async (key: string, value: string) => {
+            data.set(key, value);
+        })
+    };
+}
 
 describe('desktop update loop', () => {
     beforeEach(() => {
@@ -31,8 +53,12 @@ describe('desktop update loop', () => {
         vi.stubGlobal('LogWatcher', { GetLogLines: vi.fn().mockResolvedValue([['line']]) });
         vi.stubGlobal('AppApi', {
             IsGameRunning: vi.fn().mockResolvedValue(true),
-            IsSteamVRRunning: vi.fn().mockResolvedValue(false)
+            IsSteamVRRunning: vi.fn().mockResolvedValue(false),
+            HasVRChatRegistryFolder: vi.fn().mockResolvedValue(true)
         });
+        vi.stubGlobal('VRCXStorage', fakeStorage());
+        resetGameRunningRecord();
+        mocks.discord.discordActive = false;
     });
 
     afterEach(() => {
@@ -54,5 +80,79 @@ describe('desktop update loop', () => {
         await vi.advanceTimersByTimeAsync(1000);
         expect(mocks.runUpdateIsGameRunningFlow).toHaveBeenCalledTimes(2);
         expect(mocks.vrInit).toHaveBeenCalledTimes(2);
+    });
+
+    it('updates Discord every three ticks while it is active, and never while it is not', async () => {
+        mocks.discord.discordActive = true;
+        const store = useUpdateLoopStore();
+        store.updateLoop();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(mocks.discord.updateDiscord).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(mocks.discord.updateDiscord).toHaveBeenCalledTimes(2);
+
+        mocks.discord.discordActive = false;
+        await vi.advanceTimersByTimeAsync(9000);
+        expect(mocks.discord.updateDiscord).toHaveBeenCalledTimes(2);
+    });
+
+    it('records recent play and tries the backup once an hour', async () => {
+        const store = useUpdateLoopStore();
+        store.updateLoop();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(Number(globalThis.VRCXStorage.data.get(LAST_GAME_RUNNING_KEY))).toBeGreaterThan(0);
+        expect(mocks.tryAutoBackupVrcRegistry).not.toHaveBeenCalled();
+
+        await vi.advanceTimersByTimeAsync(3600 * 1000);
+        expect(mocks.tryAutoBackupVrcRegistry).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('settings backup gate', () => {
+    const now = Date.UTC(2026, 11, 10, 12);
+    const store = { tryAutoBackupVrcRegistry: vi.fn() };
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        vi.clearAllMocks();
+        resetGameRunningRecord();
+    });
+
+    function stub(hasFolder: boolean, lastRunningAt?: number) {
+        vi.stubGlobal('AppApi', { HasVRChatRegistryFolder: vi.fn().mockResolvedValue(hasFolder) });
+        vi.stubGlobal(
+            'VRCXStorage',
+            fakeStorage(lastRunningAt === undefined ? {} : { [LAST_GAME_RUNNING_KEY]: String(lastRunningAt) })
+        );
+    }
+
+    it('refuses without the registry folder', async () => {
+        stub(false, now - 1000);
+        await expect(maybeAutoBackup(store, now)).resolves.toBe(false);
+        expect(store.tryAutoBackupVrcRegistry).not.toHaveBeenCalled();
+    });
+
+    it('refuses without play on this device in the last 24 hours', async () => {
+        stub(true);
+        await expect(maybeAutoBackup(store, now)).resolves.toBe(false);
+        stub(true, now - 25 * 60 * 60 * 1000);
+        await expect(maybeAutoBackup(store, now)).resolves.toBe(false);
+        expect(store.tryAutoBackupVrcRegistry).not.toHaveBeenCalled();
+    });
+
+    it('backs up with the folder and recent play', async () => {
+        stub(true, now - 23 * 60 * 60 * 1000);
+        await expect(maybeAutoBackup(store, now)).resolves.toBe(true);
+        expect(store.tryAutoBackupVrcRegistry).toHaveBeenCalledOnce();
+    });
+
+    it('records the game running at most once a minute, and never while it is not', async () => {
+        stub(true);
+        await noteGameRunning(false, now);
+        await noteGameRunning(true, now);
+        await noteGameRunning(true, now + 30_000);
+        await noteGameRunning(true, now + 61_000);
+        expect(globalThis.VRCXStorage.Set).toHaveBeenCalledTimes(2);
+        expect(globalThis.VRCXStorage.data.get(LAST_GAME_RUNNING_KEY)).toBe(String(now + 61_000));
     });
 });
