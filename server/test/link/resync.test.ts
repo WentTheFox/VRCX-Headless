@@ -79,7 +79,7 @@ const observed = (seq: number) => ({ t: 'observed', seq, kind: 'groupInstances',
 
 describe('the resync', () => {
     it('runs the full form in order, then delivers what it held and clears the flag', async () => {
-        const { steps, transport, link } = await connected();
+        const { steps, link } = await connected();
         link.requestResync();
         await vi.advanceTimersByTimeAsync(0);
         expect(steps).toEqual([
@@ -99,7 +99,7 @@ describe('the resync', () => {
     });
 
     it('runs the desktop form while a game is running: friends refreshed, "friends loaded" never cleared', async () => {
-        const { steps, transport, actions, link } = await connected({ isGameRunning: async () => true });
+        const { steps, actions, link } = await connected({ isGameRunning: async () => true });
         link.requestResync();
         await vi.advanceTimersByTimeAsync(0);
         expect(steps.slice(3, 7)).toEqual([
@@ -113,7 +113,7 @@ describe('the resync', () => {
     });
 
     it('loads the group instances only while the friends list is loaded', async () => {
-        const { steps, transport, link } = await connected({
+        const { steps, link } = await connected({
             isGameRunning: async () => true,
             isFriendsLoaded: () => false
         });
@@ -178,7 +178,7 @@ describe('the resync', () => {
     it('retries a failed full form at once, though its friends-list flow left "friends loaded" clear', async () => {
         let flows = 0;
         const toast = vi.fn();
-        const { steps, transport, link } = await connected({
+        const { steps, link } = await connected({
             toast,
             // The real wait, on upstream's own flags: signed in, friends list loaded.
             untilSignInSettled,
@@ -367,7 +367,7 @@ describe('the resync', () => {
     });
 
     it('abandons the resync and clears the flag when the link stops', async () => {
-        const { steps, transport, link } = await connected({ rereadConfig: () => new Promise<void>(() => {}) });
+        const { steps, link } = await connected({ rereadConfig: () => new Promise<void>(() => {}) });
         link.requestResync();
         await vi.advanceTimersByTimeAsync(0);
         link.stop();
