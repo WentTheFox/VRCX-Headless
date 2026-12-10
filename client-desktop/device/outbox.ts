@@ -15,8 +15,10 @@
  * - `c`: a kept event that arrived while the carried ones wait; it waits too.
  * - `p`: the carried events, now numbered after the replay, in one line so they are placed exactly once.
  * - `g`: log lines read for a gap the server lacks, numbered from `after + 1` and put ahead of the unsent events, which
- *   move up by as many. The segment holding it stays until every event it moved is acknowledged, so a reopen never
- *   reads those events with their old numbers.
+ *   move up by as many. A gap too large for one record is written as several sharing a `gap` id, all but the last
+ *   marked `more`; nothing moves until the last is stored, so a crash between them leaves the outbox as it was. The
+ *   segments holding them stay until every event they moved is acknowledged, so a reopen never reads those events with
+ *   their old numbers.
  *
  * Files are never rewritten: a segment is deleted whole once it holds no
  * unacknowledged event and nothing still waiting. The newest segment with a
@@ -40,7 +42,14 @@ type StreamRecord = { t: 's'; s: string; carry: CarriedEntry[]; replay: boolean 
 type EventRecord = { t: 'e'; s: string; e: DeviceEvent; k?: true };
 type CarryRecord = { t: 'c'; s: string; e: UnnumberedEvent; k?: true };
 type PlacedRecord = { t: 'p'; s: string; events: { e: DeviceEvent; k?: true }[] };
-type GapRecord = { t: 'g'; s: string; after: number; events: { e: DeviceEvent; k?: true }[] };
+type GapRecord = {
+    t: 'g';
+    s: string;
+    after: number;
+    events: { e: DeviceEvent; k?: true }[];
+    gap?: string;
+    more?: true;
+};
 type OutboxRecord = StreamRecord | EventRecord | CarryRecord | PlacedRecord | GapRecord;
 
 /** The main process's side (`vrcx-outbox-read`, `-append`, `-trim`). */
@@ -89,7 +98,7 @@ export type Outbox = {
      * unacknowledged event, each of which moves up by `events.length`. Only
      * valid while nothing above `after` has been processed by the server.
      */
-    insertAhead(after: number, events: OutboxEntry[]): Promise<void>;
+    insertAhead(after: number, events: OutboxEntry[], options?: { gap?: string; more?: boolean }): Promise<void>;
     /** Every kept event: those waiting for the replay, then unacknowledged ones. */
     nonReplayable(): CarriedEntry[];
     /** The highest number this stream has given an event, acknowledged or not; 0 for none. */
@@ -151,6 +160,31 @@ export async function openOutbox(
         into.maxN = Math.max(into.maxN, event.n);
     }
 
+    /** The parts of a gap written so far; applied only with its last part. */
+    let gapParts: { gap: string; after: number; events: GapRecord['events']; seqs: Set<number> } | null = null;
+
+    const sameGap = (record: GapRecord) =>
+        gapParts !== null && gapParts.gap === record.gap && gapParts.after === record.after;
+
+    function gapPart(seq: number, record: GapRecord) {
+        if (!sameGap(record)) {
+            // Parts of an earlier attempt that never got its last part are dropped.
+            gapParts = { gap: record.gap ?? '', after: record.after, events: [], seqs: new Set() };
+        }
+        gapParts.events.push(...record.events);
+        gapParts.seqs.add(seq);
+    }
+
+    function lastGapPart(seq: number, record: GapRecord) {
+        const parts = sameGap(record) ? gapParts : null;
+        gapParts = null;
+        insertGap(seq, { ...record, events: [...(parts?.events ?? []), ...record.events] });
+        for (const partSeq of parts?.seqs ?? []) {
+            const into = segment(partSeq);
+            into.maxN = Math.max(into.maxN, highest);
+        }
+    }
+
     function insertGap(seq: number, record: GapRecord) {
         const { after } = record;
         const shift = record.events.length;
@@ -175,6 +209,10 @@ export async function openOutbox(
 
     function apply(seq: number, record: OutboxRecord) {
         segment(seq).holdsRecord = true;
+        if (record.t !== 'g') {
+            // Parts of a gap followed by anything else were cut short by a crash: they never applied.
+            gapParts = null;
+        }
         if (record.t !== 's' && record.s !== stream) {
             // Only an `s` record changes the stream; a record of another is left from an old one.
             if (stream !== null) {
@@ -210,7 +248,11 @@ export async function openOutbox(
                 }
                 break;
             case 'g':
-                insertGap(seq, record);
+                if (record.more === true) {
+                    gapPart(seq, record);
+                } else {
+                    lastGapPart(seq, record);
+                }
                 break;
         }
     }
@@ -351,7 +393,7 @@ export async function openOutbox(
                     true
                 );
             }),
-        insertAhead: (after, events) =>
+        insertAhead: (after, events, options = {}) =>
             serial(async () => {
                 if (stream === null) {
                     throw new Error('The outbox has no stream yet');
@@ -365,7 +407,9 @@ export async function openOutbox(
                             t: 'g',
                             s: stream,
                             after,
-                            events: events.map((entry) => ({ e: entry.event, ...keepFlag(entry.keep) }))
+                            events: events.map((entry) => ({ e: entry.event, ...keepFlag(entry.keep) })),
+                            ...(options.gap === undefined ? {} : { gap: options.gap }),
+                            ...(options.more === true ? { more: true as const } : {})
                         }
                     ],
                     true

@@ -62,7 +62,7 @@ The desktop sends its game-log lines and game state to the server over the devic
 In headless mode `window.LogWatcher` is the device reader (`client-desktop/device/reader.ts`), which wraps the native LogWatcher: upstream gets the same lines as before, and each line is also copied to the outbox. Screenshots, stickers and the other desktop-only line types stay out of it, except VRChat quitting.
 
 - It runs from start-up, signed in or not, and whether or not the server can be reached: game-state changes and log lines are stored from the first second. Upstream is handed log lines only while signed in, as before.
-- It reads the log from one second before the server's cursor. If the server cannot be reached at start, it reads from the newest line it stored instead (`VRCX_DeviceReaderCursors` in `VRCX.json`), and when the server answers it reads again only the lines the server lacks and puts them ahead of what it stored.
+- It reads the log from one second before the server's cursor. If the server cannot be reached at start, it reads from the newest line it stored instead (`VRCX_DeviceReaderCursors` in `VRCX.json`), and when the server answers it reads again only the lines the server lacks and puts them ahead of what it stored. That pending read is kept with the cursor, so it still happens if the app is closed or stops before the server answers.
 - After an overflow or a `restart` it reads every log file written since the server's cursor, so the replay crosses from one VRChat session's file to the next.
 - It needs a preload with the device channel; with an older one the native LogWatcher is left in place.
 

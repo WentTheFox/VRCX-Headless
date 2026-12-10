@@ -287,4 +287,23 @@ describe('the stored outbox', () => {
         expect(again.peek(10)[1]).toMatchObject({ kind: 'state', n: 5 });
         expect(again.highestN()).toBe(6);
     });
+
+    it('moves nothing until the last part of a gap is stored, and drops the parts of one cut short', async () => {
+        const outbox = await openOutbox(run());
+        await outbox.useStream('stream-a');
+        await outbox.append(state(1), { keep: true });
+        await outbox.insertAhead(0, [{ event: log(1, 'player-joined'), keep: false }], { gap: 'cut', more: true });
+        expect(numbers(outbox.peek(10))).toEqual([1]);
+
+        // The app stopped there: on reopen the part is ignored, and a later attempt is whole.
+        const again = await openOutbox(run());
+        expect(numbers(again.peek(10))).toEqual([1]);
+        await again.insertAhead(0, [{ event: log(1, 'player-joined'), keep: false }], { gap: 'whole', more: true });
+        await again.insertAhead(0, [{ event: log(2, 'player-left'), keep: false }], { gap: 'whole' });
+        const expected = ['1:player-joined', '2:player-left', '3:state'];
+        const named = (events: DeviceEvent[]) =>
+            events.map((event) => `${event.n}:${event.kind === 'log' ? event.item[2] : event.kind}`);
+        expect(named(again.peek(10))).toEqual(expected);
+        expect(named((await openOutbox(run())).peek(10))).toEqual(expected);
+    });
 });
