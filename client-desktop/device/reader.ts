@@ -222,8 +222,17 @@ export function createDeviceReader(options: ReaderOptions) {
         unstoredKeys.clear();
     }
 
-    /** Stores the waiting lines in order, moving the mark past each once it is stored. */
+    /**
+     * Stores the waiting lines in order, moving the mark past each once it is
+     * stored. A game-state change still waiting goes first; while it cannot be
+     * stored, neither can the lines, or a stop would land after the next
+     * play's lines.
+     */
     async function storeUnstored() {
+        await storeStates();
+        if (unstoredStates.length > 0) {
+            throw new Error('A game-state change is not stored yet');
+        }
         while (unstored.length > 0) {
             const next = unstored[0];
             // oxlint-disable-next-line eslint/no-await-in-loop -- lines are stored in the order they were read
@@ -547,10 +556,6 @@ export function createDeviceReader(options: ReaderOptions) {
 
     /** A failed append leaves the lines waiting for the next tick; upstream still gets them now. */
     async function storeQueuedOrWait() {
-        // A game-state change still unstored goes first: a stop must not land after the next play's lines.
-        if (unstoredStates.length > 0) {
-            return;
-        }
         try {
             await storeUnstored();
         } catch (err) {

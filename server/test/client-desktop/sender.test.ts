@@ -481,10 +481,10 @@ describe('the device sender', () => {
     });
 });
 
-// A durable write whose bytes reached the file but whose fsync failed may be read back after a restart. Its number
-// must stay used: reused, a reopen would find two records with one number, and the server would skip the second.
+// A durable write whose bytes reached the file but whose fsync failed is read back by any reopen, so it counts as
+// stored: written again, the same game-state change would reach the server twice, once under each number.
 describe('a write that reached the file but was not synced', () => {
-    it('keeps its number used, so a reopen finds no two records with one number', async () => {
+    it('counts as stored: sent once, on one stream, and found once after a reopen', async () => {
         const { createOutboxFiles, serverKey } = createRequire(import.meta.url)(
             '../../../overlay/src-electron/deviceOutbox.js'
         );
@@ -505,7 +505,7 @@ describe('a write that reached the file but was not synced', () => {
             }
         };
         const run = () => {
-            const files = createOutboxFiles({ root, fs, platform: 'win32' });
+            const files = createOutboxFiles({ root, fs, platform: 'win32', warn: () => undefined });
             return {
                 files,
                 bridge: {
@@ -517,15 +517,25 @@ describe('a write that reached the file but was not synced', () => {
         };
         try {
             const first = run();
-            const { sender } = await setup({ files: first.bridge as never });
+            const { sender, server } = await setup({ files: first.bridge as never });
             await sender.append(logLine(1));
             failSync = true;
-            await expect(sender.append(stateAt('2026-12-10T10:00:01.000Z', true))).rejects.toThrow('not synced');
+            await sender.append(stateAt('2026-12-10T10:00:01.000Z', true));
             await sender.append(stateAt('2026-12-10T10:00:02.000Z', false));
-            await first.files.read(key);
-
             const reopened = await openOutbox(run().bridge);
-            expect(numbers(reopened.peek(10))).toEqual([1, 2, 3]);
+            expect(summary(reopened.peek(10))).toEqual(['1:location', '2:state', '3:state']);
+
+            sender.start();
+            await eventually(() => expect(server.received('stream-1')).toHaveLength(4));
+            expect(summary(server.received('stream-1'))).toEqual([
+                '1:location',
+                '2:state',
+                '3:state',
+                '4:state:initial'
+            ]);
+            expect([...server.streams.keys()]).toEqual(['stream-1']);
+            await sender.stop();
+            await first.files.read(key);
         } finally {
             rmSync(root, { recursive: true, force: true });
         }

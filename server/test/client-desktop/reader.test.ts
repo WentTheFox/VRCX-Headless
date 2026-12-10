@@ -276,12 +276,11 @@ describe('the device reader', () => {
     // stored after the next play's lines, and the server would apply it to the wrong play.
     it('stores no later line ahead of a game-state change whose append failed', async () => {
         const inner = memoryFiles();
-        let failNext = false;
+        const disk = { full: false };
         const files: OutboxFiles = {
             ...inner,
             append: async (key, record, durable) => {
-                if (failNext && (record as { t: string }).t === 'e') {
-                    failNext = false;
+                if (disk.full && (record as { t: string }).t === 'e') {
                     throw new Error('disk full');
                 }
                 return inner.append(key, record, durable);
@@ -289,7 +288,7 @@ describe('the device reader', () => {
         };
         const { native, game, reader, server, setClock, online } = await setup({ files, cursor: at(0) });
         await online();
-        failNext = true;
+        disk.full = true;
         setClock(BASE + 100_000);
         game.running = true;
         native.write([line(150)]);
@@ -297,6 +296,7 @@ describe('the device reader', () => {
         await reader.tick();
         await vi.advanceTimersByTimeAsync(0);
         expect(summary(server.all())).toEqual(['state:initial']);
+        disk.full = false;
         await reader.tick();
         await eventually(() => expect(summary(server.all())).toEqual(['state:initial', 'state:run', 'p150']));
     });
@@ -673,6 +673,35 @@ describe('a gap found after an offline start', () => {
     });
 
     // A failed reconcile leaves the bound, so the next hello tries again.
+    // The reconcile stores the lines read before it; a game-state change still waiting after a failed write must go
+    // before them, or a stop would land after the next play's lines.
+    it('stores a waiting game-state change before the lines it reads', async () => {
+        const inner = memoryFiles();
+        await (await openOutbox(inner)).useStream('stream-1');
+        const disk = { full: false };
+        const files: OutboxFiles = {
+            ...inner,
+            append: async (key, record, durable) => {
+                if (disk.full && (record as { t: string }).t === 'e') {
+                    throw new Error('disk full');
+                }
+                return inner.append(key, record, durable);
+            }
+        };
+        const run = await setup({ items: GAP_LOG, files, down: true, cursor: at(0) });
+        await run.reader.started();
+        disk.full = true;
+        run.setClock(BASE + 3_700_000);
+        run.game.running = true;
+        run.native.write([line(3_800)]);
+        run.native.pass();
+        await run.reader.tick();
+        disk.full = false;
+        run.server.down = false;
+        run.sender.reconnect();
+        await eventually(() => expect(logged(run.server)).toEqual(['p10', 'p20', 'p30', 'state:run', 'p3800']));
+    });
+
     it('is read again on the next hello when its reconcile throws', async () => {
         const storage = memoryStorage();
         const files = memoryFiles();

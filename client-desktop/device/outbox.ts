@@ -29,13 +29,6 @@ import type { DeviceEventType } from '../../shared/protocol/device.ts';
 
 export const OUTBOX_MAX_EVENTS = 100_000;
 
-/** As `src-electron/deviceOutbox.js` starts the message of an append written to the file whose fsync failed. */
-export const WRITTEN_NOT_SYNCED = 'Device outbox record written but not synced';
-
-/** Whether a failed append may still be in the file, and be read back after a restart. */
-export function mayBeWritten(err: unknown): boolean {
-    return err instanceof Error && err.message.includes(WRITTEN_NOT_SYNCED);
-}
 export const OUTBOX_MAX_BYTES = 50 * 1024 * 1024;
 
 export type DeviceEvent = DeviceEventType;
@@ -64,8 +57,12 @@ type OutboxRecord = StreamRecord | EventRecord | CarryRecord | PlacedRecord | Ga
 export type OutboxFiles = {
     /** Reads the current server's outbox; later appends go to a new segment. */
     read(): Promise<{ key: string; segments: { seq: number; bytes: number; records: unknown[]; skipped: number }[] }>;
-    /** Appends one record; a durable one is on disk when this resolves. */
-    append(key: string, record: unknown, durable: boolean): Promise<{ seq: number; bytes: number }>;
+    /**
+     * Appends one record; a durable one is on disk when this resolves, or
+     * `synced` is false when it reached the file but its fsync failed. A
+     * rejection means the record did not reach the file.
+     */
+    append(key: string, record: unknown, durable: boolean): Promise<{ seq: number; bytes: number; synced?: false }>;
     trim(key: string, seqs: number[]): Promise<void>;
 };
 
