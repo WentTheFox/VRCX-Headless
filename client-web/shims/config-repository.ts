@@ -153,12 +153,16 @@ export class SharedClientConfigRepository {
     }
 
     async #takeSnapshot(replace: boolean): Promise<ConfigChange[]> {
-        this.#cache.startSnapshot();
-        const reply = await this.#rpc('snapshot', []);
-        if (!isSnapshot(reply)) {
-            throw new Error('The server answered config.snapshot with no keys');
+        const written = this.#cache.startSnapshot();
+        try {
+            const reply = await this.#rpc('snapshot', []);
+            if (!isSnapshot(reply)) {
+                throw new Error('The server answered config.snapshot with no keys');
+            }
+            return this.#cache.loadSnapshot(reply, { replace, written });
+        } finally {
+            this.#cache.endSnapshot(written);
         }
-        return this.#cache.loadSnapshot(reply, { replace });
     }
 
     /**

@@ -185,10 +185,10 @@ describe('a snapshot that replaces', () => {
     it('leaves a key alone whose write began while the snapshot was on its way, though its reply came first', () => {
         const cache = new ConfigCache();
         cache.loadSnapshot({ keys: { a: { value: 'one', version: 1 } } });
-        cache.startSnapshot();
+        const written = cache.startSnapshot();
         cache.beginWrite('a', 'two');
         cache.recordWrite('a', 'two', 2);
-        cache.loadSnapshot({ keys: { a: { value: 'one', version: 1 } } }, { replace: true });
+        cache.loadSnapshot({ keys: { a: { value: 'one', version: 1 } } }, { replace: true, written });
         expect(cache.read('getString', 'a', null)).toEqual({ hit: true, value: 'two' });
         expect(cache.versionOf('a')).toBe(2);
     });

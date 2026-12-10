@@ -121,10 +121,11 @@ export class ConfigCache {
     /** Writes this client has sent and not yet heard back about, per key. */
     #inFlight = new Map<string, number>();
     /**
-     * Keys written since the snapshot on its way was asked for, or still being written then: the snapshot may
-     * have been read before their write was stored, so it says nothing about them. Null with no snapshot asked for.
+     * Per snapshot on its way, the keys written since it was asked for, or still being written then: it may have
+     * been read before their write was stored, so it says nothing about them. One set each, as the first read's
+     * snapshot and a resync's can be on their way at once.
      */
-    #writtenSinceSnapshot: Set<string> | null = null;
+    #pendingSnapshots = new Set<Set<string>>();
     /** Set once a snapshot has loaded: a key it did not list is then known not to be stored. */
     #complete = false;
 
@@ -151,14 +152,23 @@ export class ConfigCache {
         return { hit: true, value: typed(held.stored, defaultValue) };
     }
 
-    /** Call as the snapshot is asked for: keys written from now until it loads are left as this client has them. */
-    startSnapshot() {
-        this.#writtenSinceSnapshot = new Set(this.#inFlight.keys());
+    /**
+     * Call as a snapshot is asked for, and pass what it returns to {@link loadSnapshot}: keys written from now
+     * until it loads are left as this client has them. Call {@link endSnapshot} with it once it has loaded or failed.
+     */
+    startSnapshot(): Set<string> {
+        const written = new Set(this.#inFlight.keys());
+        this.#pendingSnapshots.add(written);
+        return written;
+    }
+
+    endSnapshot(written: Set<string>) {
+        this.#pendingSnapshots.delete(written);
     }
 
     /**
-     * Applies a snapshot. A key written since {@link startSnapshot} is left
-     * alone. Otherwise, by default, an entry replaces the held one only at the
+     * Applies a snapshot. A key in `written` (from {@link startSnapshot}) is
+     * left alone. Otherwise, by default, an entry replaces the held one only at the
      * same or a newer version, since `config` messages applied while the
      * snapshot was on its way can be newer; and a held key the snapshot does not
      * list is not stored on the server, unless this client holds a version for
@@ -172,11 +182,14 @@ export class ConfigCache {
      *
      * @returns The keys whose value changed from what this client held
      */
-    loadSnapshot(snapshot: ConfigSnapshotType, { replace = false } = {}): ConfigChange[] {
+    loadSnapshot(
+        snapshot: ConfigSnapshotType,
+        { replace = false, written = new Set<string>() }: { replace?: boolean; written?: Set<string> } = {}
+    ): ConfigChange[] {
         const changes: ConfigChange[] = [];
         const listed = new Set<string>();
         const offer = (key: string, next: Entry) => {
-            if (this.#inFlight.has(key) || this.#writtenSinceSnapshot?.has(key)) {
+            if (this.#inFlight.has(key) || written.has(key)) {
                 return;
             }
             const held = this.#entries.get(key);
@@ -203,7 +216,6 @@ export class ConfigCache {
                 offer(key, MISSING);
             }
         }
-        this.#writtenSinceSnapshot = null;
         this.#complete = true;
         return changes;
     }
@@ -248,7 +260,9 @@ export class ConfigCache {
     beginWrite(key: unknown, stored: string | null) {
         const normalized = normalizeConfigKey(key);
         this.#inFlight.set(normalized, (this.#inFlight.get(normalized) ?? 0) + 1);
-        this.#writtenSinceSnapshot?.add(normalized);
+        for (const written of this.#pendingSnapshots) {
+            written.add(normalized);
+        }
         this.#setLocal(normalized, stored);
     }
 

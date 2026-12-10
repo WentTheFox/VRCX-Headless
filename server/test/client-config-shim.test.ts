@@ -124,6 +124,43 @@ describe('config shim', () => {
         expect(calls('getString')).toHaveLength(0);
     });
 
+    // The first read's snapshot and a resync's can be on their way at once. A write this client makes after the
+    // first has loaded, and before the resync's (read from the server before that write) loads, must survive it:
+    // the client never gets its own write back as a config message, so nothing else would restore it.
+    it('keeps its own write made while an overlapping resync snapshot is on its way', async () => {
+        const config = new Repository();
+        const answers: ((reply: unknown) => void)[] = [];
+        rpcCall.mockImplementation(async (_target, method) =>
+            method === 'snapshot' ? new Promise((resolve) => answers.push(resolve)) : { version: 2 }
+        );
+        const firstRead = config.getString('VRCX_a', '');
+        const resync = config.refreshSnapshot('epoch-1');
+        await vi.waitFor(() => expect(answers).toHaveLength(2));
+        answers[0]({ keys: { vrcx_a: { value: 'old', version: 1 } } });
+        expect(await firstRead).toBe('old');
+        await config.setString('VRCX_a', 'mine');
+        answers[1]({ keys: { vrcx_a: { value: 'old', version: 1 } } });
+        await resync;
+        expect(await config.getString('VRCX_a', '')).toBe('mine');
+        expect(config.versionOf('VRCX_a')).toBe(2);
+    });
+
+    // A resync that failed in a new epoch is retried; the retry is still in that epoch and must still replace.
+    it('replaces on the retry of a resync whose snapshot failed in a new epoch', async () => {
+        const config = new Repository();
+        serve({ vrcx_a: { value: 'old', version: 7 } });
+        expect(await config.getString('VRCX_a', '')).toBe('old');
+        expect(await config.refreshSnapshot('epoch-1')).toEqual([]);
+        rpcCall.mockImplementation(async () => {
+            throw new Error('offline');
+        });
+        await expect(config.refreshSnapshot('epoch-2')).rejects.toThrow('offline');
+        expect(await config.getString('VRCX_a', '')).toBe('old');
+        serve({ vrcx_a: { value: 'imported', version: 0 } });
+        expect(await config.refreshSnapshot('epoch-2')).toEqual([{ key: 'vrcx_a', removed: false, value: 'imported' }]);
+        expect(await config.getString('VRCX_a', '')).toBe('imported');
+    });
+
     it('serves its own write as stored, under any letter case and through any getter', async () => {
         const config = new Repository();
         serve({}, () => ({ version: 1 }));
