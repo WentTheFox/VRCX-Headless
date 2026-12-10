@@ -16,8 +16,8 @@ import { apiRowToleranceMs } from './api-row-cleanup.ts';
 import { createBootRestore } from './boot-restore.ts';
 import { createDeviceIngest, type DeviceIngest, type UpstreamIngest } from './device-ingest.ts';
 import { eventNow } from './event-clock.ts';
+import { saveLineMemory } from './line-memory.ts';
 import { guardIngestLookups, installLookupBudget, LookupBudget } from './lookup-budget.ts';
-import { prefetchYouTube } from './youtube-prefetch.ts';
 
 /**
  * Upstream's game-log entry points and its location and game stores, loaded
@@ -73,7 +73,6 @@ async function loadUpstreamIngest(userRequest: Record<string, any>): Promise<Ups
     const gameLogStore = useGameLogStore();
     return {
         saveMemory: () => saveLineMemory(gameLogStore, notificationStore),
-        prefetch: (gameLog) => prefetchYouTube(advancedSettings, gameLog),
         gameLogDisabled: () => advancedSettings.gameLogDisabled === true,
         handleGameLogNotification: (gameLog) => notificationStore.handleGameLogNotification(gameLog),
         notificationsReady: () => watchState.isLoggedIn === true,
@@ -117,29 +116,6 @@ async function loadUpstreamIngest(userRequest: Record<string, any>): Promise<Ups
                 }
             }
         }
-    };
-}
-
-/**
- * What upstream holds in memory that a line changes and a retry reads: the
- * video now playing and the last media URLs, which a retry would take for
- * the same video already stored, and the notifications the game-log source
- * pushed, which it would take for one already known. Put back when the line's
- * transaction does not commit.
- */
-function saveLineMemory(gameLogStore: Record<string, any>, notificationStore: Record<string, any>): () => void {
-    const nowPlaying = { ...gameLogStore.nowPlaying };
-    const { lastVideoUrl, lastResourceloadUrl } = gameLogStore;
-    const notifications = [...(notificationStore.notificationTable?.data ?? [])];
-    const unseen = [...(notificationStore.unseenNotifications ?? [])];
-    return () => {
-        gameLogStore.nowPlaying = nowPlaying;
-        gameLogStore.setLastVideoUrl(lastVideoUrl);
-        gameLogStore.setLastResourceloadUrl(lastResourceloadUrl);
-        if (notificationStore.notificationTable) {
-            notificationStore.notificationTable.data = notifications;
-        }
-        notificationStore.unseenNotifications = unseen;
     };
 }
 

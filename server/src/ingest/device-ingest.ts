@@ -11,19 +11,11 @@
  * the newest second processed, and how many times each line, by hash, was
  * processed in that second.
  *
- * **A line and its place in the stream are stored together.** A line's
- * statements, its cursor, its context and its number as the stream's `lastN`
- * are one transaction (`Gateway.runInTransaction`; upstream's own `BEGIN` and
- * `COMMIT` become a savepoint inside it), so a server killed part-way through a
- * line stores none of it and runs it again in full, and one killed after it
- * never runs it again. Rows and messages to clients wait for the commit; what
- * leaves the server before it (an alert, a lookup started) can happen again
- * when the line runs again. A rolled-back line puts upstream's memory it
- * changed back as it was (`saveMemory`), so a retry stores what the attempt
- * lost. A line awaits no network request inside its transaction: the VRChat
- * lookups it causes are started without waiting, and its outside request
- * (upstream's YouTube title lookup) is made before the transaction opens
- * (`prefetch`) and answered inside from what the request layer remembered.
+ * A line runs as upstream writes it, each statement committed on its own;
+ * the stream's queue saves the device's record (`lastN`, the cursor, the
+ * context) once the line has settled, before it is acknowledged. A server
+ * killed between the two runs the line again when the desktop resends it;
+ * the tables' unique keys keep its rows once.
  *
  * - **Replayed lines** (`replay: true`, read again from the log after a restart or a new stream) are dropped when older
  *   than the cursor's second, or in that second and already counted there. Live lines are never compared with a time,
@@ -68,7 +60,6 @@ import { createHash } from 'node:crypto';
 
 import type { DeviceEventType } from '../../../shared/protocol/device.ts';
 import type { SQLiteContract } from '../db/database.ts';
-import type { Gateway } from '../db/gateway.ts';
 import { runInScope, Scope, settled } from '../db/scopes.ts';
 import type { DeviceEntry } from '../device/registry.ts';
 import { rebuildContext, type PlayerResolver } from '../device/rebuild.ts';
@@ -76,7 +67,7 @@ import type { DeviceRegistry } from '../device/registry.ts';
 import { decideSeed, newestDeviceLocationAt } from '../device/seed.ts';
 import type { SessionClose, SessionOpen, Sessions } from '../device/session.ts';
 import type { EventSink } from '../device/sink.ts';
-import { addDeadLetter, putDevice, type DeadLetterKind, type ReplayContext } from '../device/store.ts';
+import { addDeadLetter, type DeadLetterKind, type ReplayContext } from '../device/store.ts';
 import { log } from '../log.ts';
 import { runAsServer } from '../rpc-caller.ts';
 import type { AddGameLogEntry, ParseRawGameLog } from '../upstream/game-log.d.ts';
@@ -147,15 +138,10 @@ export type UpstreamIngest = {
     notificationsReady?: () => boolean;
     /**
      * Saves upstream's in-memory state a line may change besides `lastLocation` (the video now playing, the last
-     * media URLs, the notifications it holds): the returned function puts it back when the line's transaction does
-     * not commit, so a retry finds nothing of the attempt and writes its rows again
+     * media URLs, the notifications it holds): the returned function puts it back when a write of the line failed, so
+     * the retry does not take the line's video or notification for one already stored
      */
     saveMemory?: () => () => void;
-    /**
-     * Makes, before a line's transaction opens, the outside request the line will wait on (upstream's YouTube title
-     * lookup), so the request layer answers it inside from what it remembered
-     */
-    prefetch?: (gameLog: ParsedLine) => Promise<void>;
 };
 
 /** How a piece of work runs: in an open session's shared state, or in the device's replay context. */
@@ -207,19 +193,6 @@ export class IngestStopped extends Error {
 }
 
 type LineOutcome = { kind: 'stored'; context: ReplayContext } | { kind: DeadLetterKind; err: unknown };
-
-/**
- * What a line leaves in the device's record, given the context its work left,
- * or null when it was set aside as a dead letter. Run inside the line's
- * transaction, just before the record is saved with it.
- */
-type LineEnd = (context: ReplayContext | null) => void;
-
-/** The gateway's transactions, when the writer worker owns the connection; null for a direct connection. */
-function transactionsOf(sql: SQLiteContract): Pick<Gateway, 'runInTransaction'> | null {
-    const gateway = sql as SQLiteContract & Partial<Pick<Gateway, 'runInTransaction'>>;
-    return typeof gateway.runInTransaction === 'function' ? (gateway as Pick<Gateway, 'runInTransaction'>) : null;
-}
 
 const DEAD_LETTER_MESSAGES: Record<DeadLetterKind, string> = {
     threw: 'A device line threw; stored as a dead letter',
@@ -338,49 +311,12 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
         }
     };
 
-    /**
-     * What a line may change in the device's record, saved before it runs:
-     * the returned function puts it back when the line's transaction does not
-     * commit, so a retry starts from the record as it was.
-     */
-    const snapshotDevice = (device: DeviceEntry) => {
-        const { lastN, nextN, cursorSecond, cursorHashes, replayContext } = device;
-        const entry = replayed.get(device.id);
-        const replay = entry === undefined ? undefined : { ...entry, counts: new Map(entry.counts) };
-        return () => {
-            Object.assign(device, { lastN, nextN, cursorSecond, cursorHashes, replayContext });
-            if (replay === undefined) {
-                replayed.delete(device.id);
-            } else {
-                replayed.set(device.id, replay);
-            }
-        };
-    };
-
-    /** Applies what a line leaves, numbers it as the stream's `lastN`, and saves the record, in the line's scope. */
-    const persistLine = async (
-        device: DeviceEntry,
-        event: DeviceEventType,
-        end: LineEnd,
-        left: ReplayContext | null
-    ) => {
-        end(left);
-        device.lastN = event.n;
-        device.nextN = Math.max(device.nextN, event.n + 1);
-        await putDevice(options.sql(), device);
-    };
-
-    /**
-     * @param end For a line: what it leaves in the device's record, saved in
-     *   one transaction with the dead letter
-     */
     const storeDeadLetter = async (
         device: DeviceEntry,
         event: DeviceEventType,
         kind: DeadLetterKind,
         err: unknown,
-        attempts: number,
-        end?: LineEnd
+        attempts: number
     ) => {
         const item = event.kind === 'state' ? null : event.item;
         log.warn(DEAD_LETTER_MESSAGES[kind], {
@@ -392,32 +328,23 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             attempts,
             message: errorText(err)
         });
-        const write = async () => {
-            await addDeadLetter(
-                options.sql(),
-                {
-                    deviceId: device.id,
-                    stream: device.stream,
-                    n: event.n,
-                    line: item,
-                    kind,
-                    error: errorText(err),
-                    attempts
-                },
-                now()
-            );
-            if (end !== undefined) {
-                await persistLine(device, event, end, null);
-            }
-        };
-        const gateway = end === undefined ? null : transactionsOf(options.sql());
-        const restoreDevice = end === undefined ? null : snapshotDevice(device);
         try {
             await runAsServer(() =>
-                gateway === null ? write() : gateway.runInTransaction(new Scope('interactive'), write)
+                addDeadLetter(
+                    options.sql(),
+                    {
+                        deviceId: device.id,
+                        stream: device.stream,
+                        n: event.n,
+                        line: item,
+                        kind,
+                        error: errorText(err),
+                        attempts
+                    },
+                    now()
+                )
             );
         } catch (insertErr) {
-            restoreDevice?.();
             const stopped = new IngestStopped(insertErr);
             faults.set(device.id, stopped.message);
             log.error(stopped.message, { deviceId: device.id, n: event.n });
@@ -444,11 +371,8 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
      * Runs work, then waits for every statement it caused: in the device's
      * replay context with the pipeline's frames held, or, for an open
      * session, in the shared state, which is put back as it was if the work
-     * fails.
-     *
-     * Given `end`, the work is a line: its statements and the device's record,
-     * with the line's number as `lastN`, are one transaction, and the record in
-     * memory is put back as it was if the transaction does not commit.
+     * fails. Upstream's memory the work changed is put back too when one of
+     * its writes failed, so the retry writes what the attempt lost.
      *
      * @param file The log file the context is from afterwards
      * @returns The context it left, or how it failed
@@ -459,8 +383,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
         file: string | null,
         loaded: UpstreamIngest,
         work: () => Promise<void>,
-        mode: RunMode,
-        end?: LineEnd
+        mode: RunMode
     ): Promise<LineOutcome> => {
         const context: IngestContext = {
             deviceId: device.id,
@@ -470,92 +393,52 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             ...mode.extra
         };
         const scope = new Scope('interactive');
-        const gateway = end === undefined ? null : transactionsOf(options.sql());
-        const restoreDevice = end === undefined ? null : snapshotDevice(device);
-        let threw: unknown = null;
-        /** The first of the work's statements to fail, read before a throw rolls the rest back */
-        let failedBeforeThrow: unknown = null;
-        const guarded = async () => {
-            try {
-                await work();
-            } catch (err) {
-                threw = err ?? new Error('The line threw');
-                // Once the transaction rolls back, its statements still to run are refused with the throw's error.
-                failedBeforeThrow = await settled(scope);
-                throw threw;
-            }
-        };
         let restoreMemory: (() => void) | null = null;
-        // The context the work left, read before the transaction commits so the record saved with it holds it.
-        const ran = async () => {
-            restoreMemory = loaded.saveMemory?.() ?? null;
-            await runInIngestContext(context, guarded);
-            return fromLastLocation(loaded.locationStore.lastLocation, file);
-        };
-        const inContext = async (): Promise<ReplayContext> => {
-            if (gateway === null) {
-                return runAsServer(() => runInScope(scope, ran));
-            }
-            context.inTransaction = true;
-            try {
-                return await runAsServer(() =>
-                    gateway.runInTransaction(scope, ran, {
-                        beforeCommit: (left) => persistLine(device, event, end, left)
-                    })
-                );
-            } finally {
-                context.inTransaction = false;
-            }
-        };
+        const inContext = () =>
+            runAsServer(() =>
+                runInScope(scope, () => {
+                    restoreMemory = loaded.saveMemory?.() ?? null;
+                    return runInIngestContext(context, work);
+                })
+            );
         // The API path writes nothing while a session is open, so a session's line needs no hold.
         if (!mode.live) {
             options.holdFrames?.();
         }
         try {
-            let left: ReplayContext | null = null;
-            let caught: unknown = null;
+            let ran: { context: ReplayContext } | null = null;
+            let threw: unknown = null;
             let restore: (() => void) | null = null;
             try {
                 if (mode.live) {
-                    left = await inReplayTurn(async () => {
+                    ran = await inReplayTurn(async () => {
                         noteEventTime(event);
                         restore = saveLastLocation(loaded.locationStore);
-                        return inContext();
+                        await inContext();
+                        return { context: fromLastLocation(loaded.locationStore.lastLocation, file) };
                     });
                 } else {
-                    left = (await runInReplayContext(loaded.locationStore, device.replayContext, file, inContext))
-                        .result;
+                    ran = await runInReplayContext(loaded.locationStore, device.replayContext, file, inContext);
                 }
             } catch (err) {
-                caught = err ?? new Error('The line failed');
+                threw = err ?? new Error('The line threw');
             } finally {
                 // What the work leaves running from here on is not part of it.
                 scope.closed = true;
             }
-            const settledFailure = await settled(scope);
-            const failed = threw !== null ? failedBeforeThrow : settledFailure;
-            // A failed statement is a storage failure even when the flow, awaiting it, threw it on; so is a
-            // transaction that could not begin or commit.
-            let outcome: LineOutcome =
+            const failed = await settled(scope);
+            // A failed statement is a storage failure even when the flow, awaiting it, threw it on.
+            const outcome: LineOutcome =
                 failed !== null
                     ? { kind: 'storage', err: failed }
                     : threw !== null
                       ? { kind: 'threw', err: threw }
-                      : caught !== null
-                        ? { kind: 'storage', err: caught }
-                        : { kind: 'stored', context: left };
-            if (outcome.kind === 'stored' && end !== undefined && gateway === null) {
-                // A direct connection stores each statement as it runs: the record follows the line.
-                try {
-                    await runAsServer(() => persistLine(device, event, end, left));
-                } catch (err) {
-                    outcome = { kind: 'storage', err };
-                }
-            }
+                      : { kind: 'stored', context: ran.context };
             if (outcome.kind !== 'stored') {
                 restore?.();
+            }
+            if (outcome.kind === 'storage') {
                 restoreMemory?.();
-                restoreDevice?.();
             }
             return outcome;
         } finally {
@@ -577,10 +460,9 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
         file: string | null,
         loaded: UpstreamIngest,
         work: () => Promise<void>,
-        mode: RunMode = { live: false },
-        end?: LineEnd
+        mode: RunMode = { live: false }
     ): Promise<ReplayContext | null> => {
-        let outcome = await runInDevice(device, event, file, loaded, work, mode, end);
+        let outcome = await runInDevice(device, event, file, loaded, work, mode);
         for (let retry = 0; outcome.kind === 'storage' && retry < retryDelays.length; retry++) {
             log.warn('A device line was not stored; trying again', {
                 deviceId: device.id,
@@ -590,7 +472,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             // oxlint-disable-next-line eslint/no-await-in-loop -- one line at a time, from the context before it
             await sleep(retryDelays[retry]);
             // oxlint-disable-next-line eslint/no-await-in-loop -- one line at a time, from the context before it
-            outcome = await runInDevice(device, event, file, loaded, work, mode, end);
+            outcome = await runInDevice(device, event, file, loaded, work, mode);
         }
         if (outcome.kind === 'stored') {
             return outcome.context;
@@ -600,8 +482,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             event,
             outcome.kind,
             outcome.err,
-            outcome.kind === 'storage' ? retryDelays.length + 1 : 1,
-            end
+            outcome.kind === 'storage' ? retryDelays.length + 1 : 1
         );
         return null;
     };
@@ -628,7 +509,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             // Refusing it would hold the device's stream on this line for good: it is set aside instead, and the
             // cursor's second keeps the count it has.
             const err = new Error(`More than ${MAX_CURSOR_SECOND_LINES} lines in the second ${second}`);
-            await storeDeadLetter(device, event, 'overflow', err, 1, () => {});
+            await storeDeadLetter(device, event, 'overflow', err, 1);
             return 'done';
         }
         // A fault from a dead letter that could not be stored clears once a line gets this far again.
@@ -737,26 +618,15 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
                 await cleanup.closeVisit(openVisit, visitEndsAt, loaded.currentUserId?.());
             }
         };
-        const end: LineEnd = (context) => {
-            if (context !== null) {
-                const visit = joined ? { location: joined, from: dt } : visitEndsAt !== null ? null : openVisit;
-                device.replayContext = keep(context, visit);
-            } else if (endsFile || quits) {
-                // The line was set aside, but the play it ended is over all the same.
-                device.replayContext = keep(emptyReplayContext(lineFile), null);
-            }
-            advanceCursor(device, second, hash, event.replay);
-        };
-        if (runs && loaded.prefetch !== undefined) {
-            // Outside the transaction, so the line waits on no request inside it.
-            await runInIngestContext(
-                { deviceId: device.id, stream: device.stream ?? '', n: event.n, replay: event.replay, prefetch: true },
-                () => loaded.prefetch(parseRawGameLog(dt, type, args) as ParsedLine)
-            ).catch((err) =>
-                log.debug("A device line's request ahead of its transaction failed", { message: errorText(err) })
-            );
+        const context = await runWithRetries(device, event, lineFile, loaded, work, { live });
+        if (context !== null) {
+            const visit = joined ? { location: joined, from: dt } : visitEndsAt !== null ? null : openVisit;
+            device.replayContext = keep(context, visit);
+        } else if (endsFile || quits) {
+            // The line was set aside, but the play it ended is over all the same.
+            device.replayContext = keep(emptyReplayContext(lineFile), null);
         }
-        await runWithRetries(device, event, lineFile, loaded, work, { live }, end);
+        advanceCursor(device, second, hash, event.replay);
         return 'done';
     };
 
@@ -783,9 +653,7 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             async () => {
                 await loaded.handleGameLogNotification({ dt, json });
             },
-            { live: true },
-            // It moves `n` only.
-            () => {}
+            { live: true }
         );
     };
 

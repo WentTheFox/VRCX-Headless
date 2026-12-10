@@ -45,34 +45,6 @@ import { vrchatApiOrigin } from '../vrchat-origin.ts';
 
 type ExecuteResult = { Item1: number; Item2: string };
 
-/** The local failure a device line's request outside the VRChat API gets while its transaction is open. */
-export const SKIPPED_IN_TRANSACTION = 'skipped: a device line sends no request outside the VRChat API';
-
-/** How long an answer a device line fetched ahead of its transaction is kept for the same request inside it. */
-export const LINE_ANSWER_MS = 60_000;
-
-/** The most answers kept for lines at once; the oldest goes first. */
-const LINE_ANSWERS_KEPT = 32;
-
-const lineAnswers = new Map<string, { at: number; result: ExecuteResult }>();
-
-/** Requests already logged as refused, so each is logged once. */
-const refusedForLine = new Set<string>();
-
-function rememberForLine(key: string, result: ExecuteResult) {
-    lineAnswers.delete(key);
-    lineAnswers.set(key, { at: Date.now(), result });
-    while (lineAnswers.size > LINE_ANSWERS_KEPT) {
-        lineAnswers.delete(lineAnswers.keys().next().value);
-    }
-}
-
-/** Whether a request goes to the VRChat API origin the server uses. */
-function toVrchatApi(options: Record<string, any> | null | undefined): boolean {
-    const origin = vrchatApiOrigin();
-    return origin !== null && URL.parse(String(options?.url ?? ''))?.origin === origin;
-}
-
 /**
  * What `#send` learnt about the request it made: the URL of the last hop, and
  * whether every hop went to the VRChat API origin.
@@ -272,12 +244,8 @@ export class WebApiShim {
      *   saved-password placeholder
      */
     async Execute(options: Record<string, any>, rpcPolicy?: ExecutePolicy): Promise<ExecuteResult> {
-        const ingest = rpcPolicy === undefined ? currentIngestContext() : null;
-        if (ingest !== null && (ingest.inTransaction === true || ingest.prefetch === true) && !toVrchatApi(options)) {
-            return this.#outsideForLine(options, ingest.prefetch === true);
-        }
         const budget = rpcPolicy === undefined ? lookupBudget() : null;
-        if (budget !== null && ingest !== null && lookedUpUser(options) !== null) {
+        if (budget !== null && currentIngestContext() !== null && lookedUpUser(options) !== null) {
             // A lookup a device line caused: skipped for a replayed line, and bounded for a live one.
             const skipped = budget.check(options);
             if (skipped !== null) {
@@ -288,40 +256,6 @@ export class WebApiShim {
             return result;
         }
         return this.#executeShared(options, rpcPolicy);
-    }
-
-    /**
-     * A device line's request outside the VRChat API. Every VRChat request a
-     * line makes is started without waiting; a request elsewhere, such as
-     * upstream's YouTube title lookup, is awaited, and would hold the line's
-     * transaction, and every other writer, on it. So the line makes it ahead
-     * of the transaction (`prefetch`), the answer is remembered by its exact
-     * `GET`, and the same request inside is answered from that; any other is
-     * refused.
-     */
-    async #outsideForLine(options: Record<string, any>, prefetch: boolean): Promise<ExecuteResult> {
-        const key = String(options?.method ?? 'GET').toUpperCase() === 'GET' ? String(options?.url ?? '') : null;
-        if (prefetch) {
-            const result = await this.#executeShared(options);
-            if (key !== null) {
-                rememberForLine(key, result);
-            }
-            return result;
-        }
-        const remembered = key === null ? undefined : lineAnswers.get(key);
-        if (remembered !== undefined && Date.now() - remembered.at < LINE_ANSWER_MS) {
-            return remembered.result;
-        }
-        if (!refusedForLine.has(key ?? '')) {
-            if (refusedForLine.size >= LINE_ANSWERS_KEPT) {
-                refusedForLine.clear();
-            }
-            refusedForLine.add(key ?? '');
-            log.debug('A device line asked for a request outside the VRChat API inside its transaction; refused', {
-                origin: URL.parse(String(options?.url ?? ''))?.origin ?? null
-            });
-        }
-        return { Item1: -1, Item2: SKIPPED_IN_TRANSACTION };
     }
 
     async #executeShared(options: Record<string, any>, rpcPolicy?: ExecutePolicy): Promise<ExecuteResult> {

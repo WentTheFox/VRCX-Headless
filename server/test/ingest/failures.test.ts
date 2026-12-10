@@ -45,7 +45,9 @@ describe('ingest failures', () => {
         expect(health.devices[0].deadLetters.threw.count).toBe(1);
     });
 
-    it('rolls back what a line that throws wrote, and stores its dead letter with its place in the stream', async () => {
+    // A line that throws keeps what it wrote before it threw, as on a desktop; it is set aside, and the stream's
+    // record says it was processed, so it is not run again.
+    it('keeps what a line that throws wrote before it threw, and saves its place in the stream', async () => {
         world = await ingestWorld();
         const { database } = world.handle;
         world.settings.during = async (gameLog) => {
@@ -56,7 +58,10 @@ describe('ingest failures', () => {
         };
         const reply = await world.send([line(T, 'event', 'before'), line(T1, 'event', 'half')]);
         expect(reply.body).toEqual({ acked: 2 });
-        expect(await world.handle.sql.Execute('SELECT data FROM gamelog_event ORDER BY id')).toEqual([['before']]);
+        expect(await world.handle.sql.Execute('SELECT data FROM gamelog_event ORDER BY id')).toEqual([
+            ['before'],
+            ['half']
+        ]);
         expect((await deadLetters()).map((letter) => letter.slice(0, 2))).toEqual([['threw', 2]]);
         const [[lastN, cursorSecond]] = await world.handle.sql.Execute(
             'SELECT last_n, cursor_second FROM device WHERE id = @id',
@@ -65,39 +70,31 @@ describe('ingest failures', () => {
         expect([lastN, cursorSecond]).toEqual([2, T1]);
     });
 
-    it('writes a line again on the retry after its transaction rolled back', async () => {
-        let failSave = true;
-        let real: any = null;
-        // The line's own statements succeed, and the save of its place in the stream fails once: the commit is lost.
-        const sql = () =>
-            new Proxy(real, {
-                get(target, prop) {
-                    const value = Reflect.get(target, prop, target);
-                    if (prop !== 'ExecuteNonQuery') {
-                        return typeof value === 'function' ? value.bind(target) : value;
-                    }
-                    return (statement: string, args: Record<string, unknown> | null) => {
-                        if (
-                            failSave &&
-                            statement.startsWith('INSERT OR REPLACE INTO device (') &&
-                            args?.['@lastN'] === 2
-                        ) {
-                            failSave = false;
-                            return Promise.reject(new Error('disk I/O error'));
-                        }
-                        return value.call(target, statement, args);
-                    };
-                }
-            });
-        world = await ingestWorld({ sql: () => sql() });
-        real = world.handle.sql;
+    // A write of a video line fails once. Upstream remembers the last video URL before writing, so without its
+    // memory put back the retry would take the video for the one already playing and store nothing. Passing proves
+    // ingest puts that memory back before the retry (the stand-in's memory here; the real stores' is tested in
+    // line-memory.test.ts).
+    it('stores a video line on the retry after its write failed', async () => {
+        world = await ingestWorld();
+        const { sql } = world.handle;
+        let attempts = 0;
+        // The table is away for the first attempt only, so its insert fails once.
+        world.settings.during = async (gameLog) => {
+            if (gameLog.type === 'video-play') {
+                attempts++;
+                await sql.ExecuteNonQuery(
+                    attempts === 1
+                        ? 'ALTER TABLE gamelog_video_play RENAME TO gamelog_video_play_away'
+                        : 'ALTER TABLE gamelog_video_play_away RENAME TO gamelog_video_play'
+                );
+            }
+        };
         const reply = await world.send([
             line(T, 'location', 'wrld_a:1', 'World A'),
             line(T1, 'video-play', 'https://example.invalid/video', 'Player 1')
         ]);
         expect(reply.body).toEqual({ acked: 2 });
-        expect(failSave).toBe(false);
-        // Upstream's memory of the video playing was put back with the rollback, so the retry stored its row.
+        expect(attempts).toBe(2);
         expect(await world.handle.sql.Execute('SELECT video_url FROM gamelog_video_play')).toEqual([
             ['https://example.invalid/video']
         ]);
