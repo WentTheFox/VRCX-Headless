@@ -47,7 +47,7 @@ export class FakeTransport {
     hello(fields: Record<string, unknown> = {}) {
         this.send({
             t: 'hello',
-            protocol: 2,
+            protocol: 3,
             serverVersion: '20261114.10',
             epoch: 'epoch-1',
             seq: 0,

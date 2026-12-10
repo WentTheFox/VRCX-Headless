@@ -7,7 +7,7 @@
 import { SharedClientConfigRepository } from '../../client-web/shims/config-repository.ts';
 import { rpcCall } from './agent-rpc.ts';
 
-export type { CachedConfigRead } from '../../client-web/shims/config-repository.ts';
+export type { ConfigChange } from '../../client-web/shims/config-repository.ts';
 
 class ClientConfigRepository extends SharedClientConfigRepository {
     constructor() {

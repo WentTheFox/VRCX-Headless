@@ -157,8 +157,8 @@ export function buildResyncActions(): Pick<
         setResyncing: (resyncing) => setMute('resync', resyncing),
         // Devices have no outbox until they write through the server.
         waitForOutbox: async () => {},
-        rereadConfig: async () => {
-            await revalidateConfigCache();
+        rereadConfig: async (epoch) => {
+            await revalidateConfigCache(epoch);
         },
         isGameRunning: async () => false,
         isFriendsLoaded: () => watchState.isFriendsLoaded,

@@ -81,7 +81,7 @@ describe('registerLiveSetting', () => {
     });
 
     it('falls back to the table when a handler declines or throws', async () => {
-        const off = registerLiveSetting(/^VRCX_ThemeMode/, () => false);
+        const off = registerLiveSetting('VRCX_ThemeMode', () => false);
         handleConfigFrame({ key: 'VRCX_ThemeMode', method: 'setString', value: 'x' });
         await vi.advanceTimersByTimeAsync(500);
         expect(toast.info).toHaveBeenCalledTimes(1);

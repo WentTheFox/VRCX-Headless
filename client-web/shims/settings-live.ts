@@ -15,6 +15,7 @@
  *   the field when they next act.
  * - A key not in the table changes no field.
  */
+import { storedFormOfValue } from '../../shared/link/config-cache.ts';
 import { SETTINGS_KEYS_BY_KEY, type SettingsKeyRow } from '../../shared/protocol/settings-keys.ts';
 import { applySetting, type SettingsApplyContext, type SettingsStores } from '../../shared/settings/apply.ts';
 import { withConfigWritesMuted } from './config-repository.ts';
@@ -73,22 +74,7 @@ export const EFFECTS_NOT_ON_CLIENT: Readonly<Record<string, string>> = {
     vrcx_searchlimit: "the server's database applies the table limits"
 };
 
-/** The string a `config` message's value was stored as: the inverse of its getter. */
-export function storedFormOfValue(value: unknown): string | null {
-    if (value === null || value === undefined) {
-        return null;
-    }
-    if (typeof value === 'string') {
-        return value;
-    }
-    if (typeof value === 'boolean') {
-        return value ? 'true' : 'false';
-    }
-    if (typeof value === 'number') {
-        return String(value);
-    }
-    return JSON.stringify(value);
-}
+export { storedFormOfValue };
 
 export type SettingsLive = {
     /**
