@@ -1,6 +1,6 @@
 # Patches: the fork's edits to upstream VRCX
 
-`vrcx/` is upstream [VRCX](https://github.com/vrcx-team/VRCX), pinned as a submodule and never committed to from this repository. Every fork edit to one of upstream's files is a patch here: one `git format-patch` file per meaningful change, in a folder per topic, applied in [`series`](series) order by [`scripts/vrcx-patches.mjs`](../scripts/vrcx-patches.mjs). Fork-owned files that must sit inside upstream's tree live in [`../overlay/`](../overlay/) at the same path and are copied in.
+`vrcx/` is upstream [VRCX](https://github.com/vrcx-team/VRCX), pinned as a submodule and never committed to from this repository. Every fork edit to one of upstream's files is a patch here: one `git format-patch` file per meaningful change, in a folder per topic, applied in [`series`](series) order by [`scripts/vrcx-patches.mts`](../scripts/vrcx-patches.mts). Fork-owned files that must sit inside upstream's tree live in [`../overlay/`](../overlay/) at the same path and are copied in.
 
 ```bash
 pnpm run vrcx:apply          # vrcx/ = the pin + every patch (branch fork/patched) + overlay/

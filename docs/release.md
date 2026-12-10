@@ -18,6 +18,8 @@
 - **MINOR**: anything that needs the server redeployed (`server/**`, the shared `src/services/**` data layer, schema changes, anything the server executes or serves), and the wire modules: `shared/**`, the client RPC codec and database shims (`client-{web,desktop}/shims/{rpc-client,agent-rpc,database}.ts`), `client-desktop/device/**` and `src-electron/serverConnection.js`. They are client code, but a PATCH would let a client speak a protocol its server does not.
 - **PATCH**: client code outside the wire modules (UI, `src-electron/**`, `client-desktop/**`, `Dotnet/**`, client shims). Resets on the next MINOR. The desktop updater relies on this split (§9).
 
+A MINOR that changes a message on `/api/sync` also raises `PROTOCOL` in `shared/protocol/version.ts`. The server closes a client of another protocol with code 4002, whose reason says which side is newer and gives the server's version, and the client stops reconnecting and says so. A desktop also compares its own MAJOR.MINOR with the server's (`GET /api/update-info`) before it opens the socket or sends an RPC: an app newer than its server sends nothing ([`architecture/sync-channel.md`](architecture/sync-channel.md)).
+
 The bump is **derived from the changed files** by `server/scripts/release-plan.ts`, in the Release Plan workflow. Unrecognised paths count as server, since an unneeded redeploy is cheap and a client-only build against unbumped server code is not. A new upstream date in `vrcx/Version` (a `vrcx:bump` to a new release) restarts at `<new-date>.1.0`. A patch counts as the upstream paths it touches, an overlay file as its path in `vrcx/`, and any other pin move as a server change. Docs, tests and release tooling produce no release, nor does the fork's root tooling the image never loads (`scripts/**`, `.githooks/**`, `tsconfig*.json`, the knip and dependency-cruiser configs, `server/vitest*.config.ts`, `*.d.ts`).
 
 Sources:
@@ -55,7 +57,7 @@ The Release Plan workflow (`.github/workflows/release-plan.yaml`) keeps one open
 
 ### Release-candidate checks
 
-Run once against tagged builds, not in the test suite. Before the release that makes the server write the game log from the desktop's device channel, check a rollback to the release before it (where the server ingests as a dry run beside the desktop's own writes) and forward again (scenario S28):
+Run once against tagged builds, not in the test suite. Before the release that makes the server write the game log from the desktop's device channel, check a rollback to the release before it (where the server ingests as a dry run beside the desktop's own writes) and forward again (scenario S28). No tag holds the dry run: build the older side from commit `84d89e09`, the last with it.
 
 1. Run the server image and the desktop build of the new release, signed in, with the game running and a game session open on the server.
 2. Stop the server with events still in the desktop's outbox (cut the desktop's network for a minute while playing, so lines queue).
@@ -83,6 +85,17 @@ SELECT 'event', substr(created_at, 1, 19) AS at, data, COUNT(*) FROM gamelog_eve
 ```
 
 Record the result in the release pull request.
+
+### Checks owed after the release of the device channel
+
+The first release in which the server writes the game log from desktops' lines, and keeps the game seat, was built and tested against the fake VRChat only (`docs/architecture/testing.md`). These are owed once, by the owner, on real play and real builds, and recorded in the release pull request or an issue:
+
+1. **The dry-run comparison, on a copy of the database.** Build the server and the desktop from commit `84d89e09`, where the server runs each device line through upstream's game-log flow without storing it and compares what it would store with the desktop's own row. Run that server on a copy of `VRCX.sqlite3` (with its `-wal`) and play. `/api/health`'s `dryRun` reports the counts (`matched`, `serverOnly`, `desktopOnly`, `differs`, `explained`, `refusedWrites`), and each difference is logged at `warn` as `ingest dry-run difference`; the counts reset at each restart, so note them after each session. It passes after at least ten complete sessions with no unexplained difference that between them include a server restart mid-session, a world hop, videos, a game exit, and a session with the game log disabled (`VRCX_gameLogDisabled`). The offline counterpart, on recorded logs, is `server/scripts/gamelog-replay.ts` ([`decisions/0010`](decisions/0010-server-game-log-replay.md)).
+2. **S28**, the rollback and forward above.
+3. **By hand, with a real desktop and VRChat:** Auto Change Status changes the account's status when the instance empties and fills; Discord shows the game-log location; an overlay alert appears once with the overlay setting on "Always"; on a PC without VRChat installed, a connected desktop takes no automatic settings backup and the last-backup date stays.
+4. **Desktop builds, on Windows and on Linux:** the release's desktop connects in headless mode and survives a restart of the server and of itself mid-game with its outbox drained afterwards (`/api/health`); a desktop newer than its server shows the downgrade message and the server logs no RPC from it; a desktop mid-game across a server restart keeps its player list and raises no burst of alerts.
+5. **A real account:** `login`, `whoami`, `pipeline` and `serve` against VRChat; on a copy of a real database, saved accounts are listed, clicking one signs in, and no reply carries a password; `migrate`, `tables` and `query` on the copy.
+6. **In a browser:** cutting the server for about 90 seconds while changing a setting shows one "may not be saved" toast, then "saved"; logging out in one tab closes the other tab's stream; behind a reverse proxy that rewrites `Host`, with `VRCX_PUBLIC_ORIGIN` set, the browser works and the desktop refreshes its session.
 
 ### Changelog
 
