@@ -231,6 +231,63 @@ function stateWork(device: DeviceEntry, at: string, gameRunning: boolean): State
     };
 }
 
+/**
+ * How many of each line the current replay has matched against the
+ * cursor's second. Saved with the device's record, so a replay a restart
+ * interrupts goes on where it was: the device carries on the same stream.
+ */
+function matchedInReplay(device: DeviceEntry): Record<string, number> {
+    const entry = device.replayMatched;
+    if (entry === null || entry.stream !== device.stream || entry.second !== device.cursorSecond) {
+        device.replayMatched = { stream: device.stream, second: device.cursorSecond, counts: {} };
+    }
+    return device.replayMatched.counts;
+}
+
+/** Whether a replayed line is one the server has processed already. */
+function alreadyProcessed(device: DeviceEntry, second: string, hash: string): boolean {
+    if (device.cursorSecond === null || second > device.cursorSecond) {
+        return false;
+    }
+    if (second < device.cursorSecond) {
+        return true;
+    }
+    const matched = matchedInReplay(device);
+    const seen = matched[hash] ?? 0;
+    if (seen < (device.cursorHashes?.[hash] ?? 0)) {
+        matched[hash] = seen + 1;
+        return true;
+    }
+    return false;
+}
+
+/**
+ * Moves the cursor past a line. A line older than the cursor's second does
+ * not move it back. A replayed line processed here is one the replay has
+ * matched, so a later copy in the same replay is counted against it; a
+ * live line is not, so the replay that brings it again drops it.
+ */
+function advanceCursor(device: DeviceEntry, second: string | null, hash: string, replay: boolean) {
+    if (second === null) {
+        return;
+    }
+    if (device.cursorSecond === null || second > device.cursorSecond) {
+        device.cursorSecond = second;
+        device.cursorHashes = { [hash]: 1 };
+        device.replayMatched = { stream: device.stream, second, counts: replay ? { [hash]: 1 } : {} };
+        return;
+    }
+    if (second === device.cursorSecond) {
+        const hashes = { ...device.cursorHashes };
+        hashes[hash] = (hashes[hash] ?? 0) + 1;
+        device.cursorHashes = hashes;
+        if (replay) {
+            const matched = matchedInReplay(device);
+            matched[hash] = (matched[hash] ?? 0) + 1;
+        }
+    }
+}
+
 export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
     const { sessions } = options;
     const retryDelays = options.retryDelaysMs ?? STORAGE_RETRY_DELAYS_MS;
@@ -238,11 +295,6 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
     const now = options.now ?? Date.now;
     const faults = new Map<string, string>();
     const deadLetters: Record<DeadLetterKind, number> = { threw: 0, storage: 0, overflow: 0 };
-    /**
-     * Per device, how many of each line the current replay has matched against
-     * the cursor's second. Kept in memory: a restart starts a fresh replay.
-     */
-    const replayed = new Map<string, { stream: string | null; second: string | null; counts: Map<string, number> }>();
     let upstream: Promise<UpstreamIngest> | null = null;
     const cleanup = createApiRowCleanup({
         sql: options.sql,
@@ -256,59 +308,6 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
             throw err;
         });
         return upstream;
-    };
-
-    const matchedInReplay = (device: DeviceEntry) => {
-        let entry = replayed.get(device.id);
-        if (entry === undefined || entry.stream !== device.stream || entry.second !== device.cursorSecond) {
-            entry = { stream: device.stream, second: device.cursorSecond, counts: new Map() };
-            replayed.set(device.id, entry);
-        }
-        return entry.counts;
-    };
-
-    /** Whether a replayed line is one the server has processed already. */
-    const alreadyProcessed = (device: DeviceEntry, second: string, hash: string): boolean => {
-        if (device.cursorSecond === null || second > device.cursorSecond) {
-            return false;
-        }
-        if (second < device.cursorSecond) {
-            return true;
-        }
-        const matched = matchedInReplay(device);
-        const seen = matched.get(hash) ?? 0;
-        if (seen < (device.cursorHashes?.[hash] ?? 0)) {
-            matched.set(hash, seen + 1);
-            return true;
-        }
-        return false;
-    };
-
-    /**
-     * Moves the cursor past a line. A line older than the cursor's second does
-     * not move it back. A replayed line processed here is one the replay has
-     * matched, so a later copy in the same replay is counted against it; a
-     * live line is not, so the replay that brings it again drops it.
-     */
-    const advanceCursor = (device: DeviceEntry, second: string | null, hash: string, replay: boolean) => {
-        if (second === null) {
-            return;
-        }
-        if (device.cursorSecond === null || second > device.cursorSecond) {
-            device.cursorSecond = second;
-            device.cursorHashes = { [hash]: 1 };
-            replayed.set(device.id, { stream: device.stream, second, counts: new Map(replay ? [[hash, 1]] : []) });
-            return;
-        }
-        if (second === device.cursorSecond) {
-            const hashes = { ...device.cursorHashes };
-            hashes[hash] = (hashes[hash] ?? 0) + 1;
-            device.cursorHashes = hashes;
-            if (replay) {
-                const matched = matchedInReplay(device);
-                matched.set(hash, (matched.get(hash) ?? 0) + 1);
-            }
-        }
     };
 
     const storeDeadLetter = async (

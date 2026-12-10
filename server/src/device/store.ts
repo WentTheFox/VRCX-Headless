@@ -35,6 +35,9 @@ export type ReplayContext = {
     visit?: ReplayVisit | null;
 };
 
+/** The copies of each line, by hash, a replay on `stream` has matched against the cursor's `second`. */
+export type ReplayMatched = { stream: string | null; second: string | null; counts: Record<string, number> };
+
 export type DeviceRecord = {
     id: string;
     name: string | null;
@@ -46,10 +49,10 @@ export type DeviceRecord = {
     nextN: number;
     /** The time of the newest line stored from this device, as game-log rows stamp it */
     cursorSecond: string | null;
-    /** Reserved for a byte position per log file, a cursor not yet adopted: always null for now */
-    cursorPositions: Record<string, number> | null;
     /** How many times each line, by hash, was processed in the cursor's second */
     cursorHashes: Record<string, number> | null;
+    /** How many of each line in the cursor's second the current replay, on its stream, has matched against it */
+    replayMatched: ReplayMatched | null;
     replayContext: ReplayContext | null;
     sessionOpen: boolean;
     /** The server MINOR that last wrote `sessionOpen` */
@@ -83,8 +86,8 @@ export const API_ROW_LIFETIME_MS = 24 * 60 * 60 * 1000;
 export const PRUNE_INTERVAL_MS = 60 * 60 * 1000;
 
 const COLUMNS =
-    'id, name, platform, last_contact, stream, last_n, next_n, cursor_second, cursor_positions, ' +
-    'replay_context, session_open, session_minor, cursor_hashes, session_started_at';
+    'id, name, platform, last_contact, stream, last_n, next_n, cursor_second, ' +
+    'replay_context, session_open, session_minor, cursor_hashes, session_started_at, replay_matched';
 
 /** A stored JSON column, or null when it is empty or unreadable. */
 function parseJson(text: unknown): any {
@@ -108,12 +111,12 @@ function toRecord(row: any[]): DeviceRecord {
         lastN: row[5],
         nextN: row[6],
         cursorSecond: row[7] ?? null,
-        cursorPositions: parseJson(row[8]),
-        replayContext: parseJson(row[9]),
-        sessionOpen: row[10] === 1,
-        sessionMinor: row[11] ?? null,
-        cursorHashes: parseJson(row[12]),
-        sessionStartedAt: row[13] ?? null
+        replayContext: parseJson(row[8]),
+        sessionOpen: row[9] === 1,
+        sessionMinor: row[10] ?? null,
+        cursorHashes: parseJson(row[11]),
+        sessionStartedAt: row[12] ?? null,
+        replayMatched: parseJson(row[13])
     };
 }
 
@@ -131,8 +134,8 @@ export async function listDevices(sql: SQLiteContract): Promise<DeviceRecord[]> 
 export async function putDevice(sql: SQLiteContract, device: DeviceRecord): Promise<void> {
     await sql.ExecuteNonQuery(
         `INSERT OR REPLACE INTO device (${COLUMNS}) VALUES (@id, @name, @platform, @lastContact, @stream, ` +
-            '@lastN, @nextN, @cursorSecond, @cursorPositions, @replayContext, @sessionOpen, @sessionMinor, @cursorHashes, ' +
-            '@sessionStartedAt)',
+            '@lastN, @nextN, @cursorSecond, @replayContext, @sessionOpen, @sessionMinor, @cursorHashes, ' +
+            '@sessionStartedAt, @replayMatched)',
         {
             '@id': device.id,
             '@name': device.name,
@@ -142,12 +145,12 @@ export async function putDevice(sql: SQLiteContract, device: DeviceRecord): Prom
             '@lastN': device.lastN,
             '@nextN': device.nextN,
             '@cursorSecond': device.cursorSecond,
-            '@cursorPositions': device.cursorPositions === null ? null : JSON.stringify(device.cursorPositions),
             '@replayContext': device.replayContext === null ? null : JSON.stringify(device.replayContext),
             '@sessionOpen': device.sessionOpen ? 1 : 0,
             '@sessionMinor': device.sessionMinor,
             '@cursorHashes': device.cursorHashes === null ? null : JSON.stringify(device.cursorHashes),
-            '@sessionStartedAt': device.sessionStartedAt
+            '@sessionStartedAt': device.sessionStartedAt,
+            '@replayMatched': device.replayMatched === null ? null : JSON.stringify(device.replayMatched)
         }
     );
 }

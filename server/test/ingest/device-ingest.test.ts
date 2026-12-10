@@ -7,7 +7,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { trackStatement } from '../../src/db/scopes.ts';
-import { hashLine, secondOf } from '../../src/ingest/device-ingest.ts';
+import { createDeviceChannel } from '../../src/device/channel.ts';
+import { createDeviceIngest, hashLine, secondOf } from '../../src/ingest/device-ingest.ts';
 import { batch, stateEvent } from '../device/fixtures.ts';
 import { fakeGame, FILE, ingestWorld, line, replayed } from './fixtures.ts';
 
@@ -22,6 +23,8 @@ const T = '2026-12-10T10:00:00.000Z';
 const T1 = '2026-12-10T10:00:01.000Z';
 
 describe('device ingest', () => {
+    // A line is acknowledged, and the desktop drops it, only once its writes are stored. Passing proves the reply and
+    // the device record's save wait for a statement the flow did not await.
     it('acknowledges a line only once every statement it caused has settled', async () => {
         let settle: () => void;
         const statement = new Promise<void>((resolve) => {
@@ -44,8 +47,14 @@ describe('device ingest', () => {
             acked = true;
             return result;
         });
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        // Several round trips through the writer behind the line: the device record's save, had it not waited for the
+        // statement, would have been stored by the end of them.
+        for (let i = 0; i < 5; i++) {
+            // oxlint-disable-next-line eslint/no-await-in-loop -- each waits for the writer's queue before it
+            await world.handle.sql.Execute('SELECT 1');
+        }
         expect(acked).toBe(false);
+        expect(await world.handle.sql.Execute('SELECT last_n FROM device')).toEqual([[0]]);
         settle();
         expect((await reply).body).toEqual({ acked: 1 });
     });
@@ -82,6 +91,27 @@ describe('device ingest', () => {
             events: replay.map((event, i) => Object.assign({}, event, { n: i + 1 }))
         });
         expect(reply.body).toEqual({ acked: 3 });
+        expect(world.calls).toHaveLength(3);
+    });
+
+    // A replay of identical lines interrupted by a restart: the copies the replay matched before it still count, so
+    // the third copy, which the server has not seen, is stored. Passing proves the matching survives a restart.
+    it('stores the new copy of a line when the server restarts in the middle of a replay of its copies', async () => {
+        world = await ingestWorld();
+        await world.send([line(T, 'event', 'same'), line(T, 'event', 'same')]);
+        const replay = { ...world.device, stream: 'stream-2' };
+        await world.channel.hello(replay);
+        const copy = (n: number) => batch(replay, n, [{ ...replayed(T, 'event', 'same'), n }]);
+        expect((await world.channel.events(copy(1))).body).toEqual({ acked: 1 });
+
+        // The server restarts; the device goes on with the same stream.
+        const channel = createDeviceChannel(() => world.handle.sql, {
+            sink: (sessions) => createDeviceIngest({ sessions, sql: () => world.handle.sql, upstream: world.upstream })
+        });
+        expect((await channel.hello(replay)).body).toMatchObject({ lastN: 1 });
+        expect((await channel.events(copy(2))).body).toEqual({ acked: 2 });
+        expect(world.calls).toHaveLength(2);
+        expect((await channel.events(copy(3))).body).toEqual({ acked: 3 });
         expect(world.calls).toHaveLength(3);
     });
 
