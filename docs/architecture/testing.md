@@ -206,7 +206,7 @@ The suite cannot show real VRChat or a real desktop build, and the browser test 
 - On a PC without VRChat installed, a connected desktop takes no automatic settings backup and the last-backup date does not move.
 - A desktop built at a higher MINOR than the server shows the downgrade message and makes no RPC.
 
-**In a browser:** sign in; a friend's change appears in the Feed once; a setting changed in one tab reaches another; stopping the server for 90 s while changing a setting shows "may not be saved" once and then "saved" if the change reached the server before it stopped, or "never received it" if not after the restart (or "never received it" if the change had not reached the server); logging out in one tab closes the other's stream; the browser client works directly and behind a reverse proxy with `VRCX_PUBLIC_ORIGIN` set.
+**In a browser:** sign in; a friend's change appears in the Feed once; a setting changed in one tab reaches another; stopping the server for 90 s while changing a setting shows one "may not be saved" toast, then "saved" if the change reached the server before it stopped, or "never received it" if not; logging out in one tab closes the other's stream; the browser client works directly and behind a reverse proxy with `VRCX_PUBLIC_ORIGIN` set.
 
 **The rollback check (S28).** Rolling the server and desktop back to `v20261114.18.0` with events in the outbox, then forward again, checking that no game-log row is stored twice or lost. The steps and what to check are in [`docs/release.md`](../release.md#release-candidate-checks).
 

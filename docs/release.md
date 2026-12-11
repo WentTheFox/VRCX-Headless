@@ -69,13 +69,14 @@ Run once against tagged builds, not in the test suite.
    - the tables the new release added (`device`, `device_dead_letter`, `device_api_location`, `config_version`, `rpc_request`, `revoked_session`) are left as they are and ignored; it added no column to upstream's tables;
    - the older desktop leaves the outbox folder (`device-outbox` in VRCX's data folder) untouched, and reads VRChat's log from the newest game-log row's time (upstream's `getLastDateGameLogDatabase`, at most 24 hours back), so the lines that were queued are stored from the log itself: compare the session's rows with the VRChat log;
    - no game-log row twice: the duplicate query below returns nothing;
-   - a browser signed out under the new release stays signed out only until the older server restarts, since it keeps revocations in memory.
+   - a revoked session works again, since the older server keeps revocations in memory and ignores the stored ones: before step 2, sign in a test desktop or `curl` session, keep a copy of its bearer token and log it out (`/api/health` with `Authorization: Bearer <token>` answers 401); here the same request answers 200. Expected; it closes again going forward (step 6).
 5. Go forward again: stop the older server, then start the new server image on the same database and the new desktop build.
 6. Check the forward step:
    - the new desktop finds its outbox as it left it, says `hello` on the same stream, and sends what the server had not acknowledged; the rows the older desktop already stored are ignored by the tables' unique keys;
    - the session the new server stored before the rollback is rebuilt at boot and closed or kept by the desktop's first state event, and writes no second "left" row for a player whose leave the older desktop stored;
    - if the server answers `restart`, the desktop carries its state events and forwarded lines into a new stream, sends `hello` again and replays from the server's cursor;
-   - no row twice and none missing; a setting changed during the rollback is shown by every client after it reconnects.
+   - no row twice and none missing; a setting changed during the rollback is shown by every client after it reconnects;
+   - the token kept before step 2 is refused again: `/api/health` with it answers 401.
 
 The queries, with `pnpm run server -- query "…" --db=<database>`, on the copy and after each step: the counts may only grow by the lines played since, and the duplicate query must return nothing. It groups the tables' unique keys by the second, so the same line stored twice with its time written two ways shows too.
 

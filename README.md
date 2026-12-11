@@ -30,7 +30,7 @@ Everything here is on top of upstream VRCX, which keeps working as before. This 
 - **Optional single sign-on** (OpenID Connect, built for passkey-only providers like Pocket ID) that replaces the code login when `VRCX_OIDC_*` is set: a link in the browser, a device login in the desktop app. Details in [`server/README.md`](./server/README.md).
 - **Multiple servers** on the desktop client: a server switcher, a remembered default and a setup screen.
 - **Desktop and server versions kept in step**: a desktop app older than its server updates itself; one newer than its server (after a server rollback, say) says so and sends it nothing until the matching version is installed. The desktop follows the server's events over the same resumable stream as the browser.
-- **Changes you make survive a dropped connection**: they are retried and applied once, and if the server cannot confirm a change you are told, then told again once it is back whether it was saved.
+- **Changes you make survive a dropped connection**: they are retried and applied once, and if the server cannot confirm a change you are told, then told again once it is back whether it was saved. One case stays unknown: a change the server was passing on to VRChat when it stopped, which you are told it cannot confirm.
 - **Reuses your existing database.** The server runs upstream's own data layer unchanged, so a desktop VRCX `VRCX.sqlite3` can be moved over (see [`server/README.md`](./server/README.md)).
 
 ### Server features
@@ -69,7 +69,7 @@ Everything here is on top of upstream VRCX, which keeps working as before. This 
 
 ### UI and behaviour changes
 
-- **Current Instance view** (Tools, optionally added to the sidebar): everyone in your current instance, shown on any connected device. The server keeps it from your desktop's game log, so it stays right with the desktop app closed. People who leave stay listed, faded, after everyone still there, with the time they spent in the instance. After the game closes it keeps showing the last instance you were in, with every timer frozen.
+- **Current Instance view** (Tools, optionally added to the sidebar): everyone in your current instance, shown on any connected device. The server keeps it from your desktop's game log, so other devices show it, but it updates only while the desktop app is running: with the app closed they show what it last sent, and it catches up when the app reopens. People who leave stay listed, faded, after everyone still there, with the time they spent in the instance. After the game closes it keeps showing the last instance you were in, with every timer frozen.
 - Headless server status indicator in the status bar, with a server switcher, a **Log out** that keeps the server saved so you can sign in to it again, a **Sign in** entry for a server you logged out of, and which desktop's game the server follows, with a **Release seat** button in the desktop app.
 - Option to show a friend's status instead of "Private" in the sidebar.
 - DeepL as a third bio translation provider.

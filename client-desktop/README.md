@@ -55,7 +55,7 @@ The desktop sends its game-log lines and game state to the server over the devic
 - **Durability:** game-state events and forwarded crash-relaunch lines are fsynced before they count as stored; log lines, which can be read again from VRChat's log, are fsynced in batches about every 500 ms.
 - **Caps:** 100,000 events or 50 MiB. When full, the log lines are dropped (the log is replayed from the server's cursor instead); game-state events and crash-relaunch lines never are.
 - **Replay:** after the server answers `restart`, or the outbox overflows, the desktop starts a new stream and replays the log from the server's cursor. Until that replay starts, live log lines are not stored, and a replay that fails or is cut short has the lines it stored discarded before the next one. No line is lost only because the device reader replays across log files from the server's cursor, and the server's cursor (a time and a hash of the line) skips lines it has already seen.
-- The stream id and the device id are kept in `VRCX.json` (`VRCX_DeviceStreams`, `VRCX_DeviceId`). Deleting a server's outbox folder loses only the unsent game-state events; the log is replayed.
+- The stream id and the device id are kept in `VRCX.json` (`VRCX_DeviceStreams`, `VRCX_DeviceId`). Deleting a server's outbox folder loses its unsent game-state events and forwarded lines (such as the crash-relaunch row), which no log line can bring back; unsent log lines are replayed, from the VRChat log files that still exist.
 
 ## Device reader (headless mode)
 

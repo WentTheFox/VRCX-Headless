@@ -49,11 +49,11 @@ What a client writes at start-up with nobody changing anything. The scenario fai
 
 ### Watchers
 
-| Field                                                        | Watcher                                                                                     | Decision                                                                                                   |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `inventoryBundleNotifications`, `freeStoreItemNotifications` | `checkInventoryBundles`, `checkFreeStoreItems` (`src/stores/notification/index.js:164-184`) | The server runs them when it applies the field, as 05 §8.1 decides; seen sending the request in the trial. |
-| `sidebarSortMethods`                                         | `rebuildSortedFriends` (`src/stores/friend.js:369-374`)                                     | Runs on the server, local work only; ran without error in the trial.                                       |
-| `trayDotSettings.rules` (the fork's)                         | `updateTrayIconNotify` (`src/stores/ui.js:381`)                                             | Client only: the ui store is aliased on the server, so it does nothing there.                              |
+| Field                                                        | Watcher                                                                                     | Decision                                                                                                                                                                       |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `inventoryBundleNotifications`, `freeStoreItemNotifications` | `checkInventoryBundles`, `checkFreeStoreItems` (`src/stores/notification/index.js:164-184`) | The server runs them when it applies the field, as [commit gate → The key table](../architecture/commit-gate.md#the-key-table) decides; seen sending the request in the trial. |
+| `sidebarSortMethods`                                         | `rebuildSortedFriends` (`src/stores/friend.js:369-374`)                                     | Runs on the server, local work only; ran without error in the trial.                                                                                                           |
+| `trayDotSettings.rules` (the fork's)                         | `updateTrayIconNotify` (`src/stores/ui.js:381`)                                             | Client only: the ui store is aliased on the server, so it does nothing there.                                                                                                  |
 
 ### Consequences
 
