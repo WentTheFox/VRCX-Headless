@@ -55,6 +55,9 @@ services:
       VRCX_SERVER_TOTP_SECRET: ...
     command: serve
     restart: unless-stopped
+    # Room for a clean stop: the server writes what is queued, then saves the VRChat session, which takes longer
+    # than Docker's 10 s default on a busy database.
+    stop_grace_period: 30s
 ```
 
 ### Tags
@@ -146,7 +149,7 @@ Desktop client: [`client-desktop/README.md`](../client-desktop/README.md).
 
 ## TOTP setup
 
-`serve` is protected by a rotating 6-digit code from a 2FA app. There is no default and no recovery codes.
+`serve` is protected by a rotating 6-digit code from a 2FA app. There is no default and no recovery codes. After 10 wrong codes in 5 minutes, from any address, the code routes answer `429` with a `Retry-After` until the window has passed (`server/src/login-throttle.ts`).
 
 **First time, in the browser (recommended).** Start `serve` with no secret: opening the web client shows a QR code and the raw secret. Scan it (or type the secret), enter the current code, and you're logged in. This works **once**: after confirmation `/api/totp/setup` and `/api/totp/confirm` refuse unconditionally, and there is no "regenerate" in the UI.
 
@@ -261,7 +264,7 @@ Cookies and saved credentials use the .NET app's format, so both can read the fi
 
 `serve` and `pipeline` take an exclusive lock (`<database>.lock`, a PID file) when they open the database, so a second one on the same file refuses to start ("already running (pid N)"). `migrate` refuses to run under a live writer unless `--force`. The lock is released on a clean shutdown and cleaned up after a crash. It also works between containers sharing a volume: the holder refreshes it every 10 s, and another container's lock counts as held until it has gone 60 s without a refresh, so after a hard kill (`docker kill`, OOM, power loss) the restarted `serve` waits up to a minute. If a server finds its lock taken over (e.g. the process was suspended for over a minute), it exits non-zero rather than write alongside the new holder. Delete `<database>.lock` by hand only if you're sure nothing uses the database. An upstream desktop build knows nothing of this lock, hence the warning above.
 
-On `docker stop` (or Ctrl-C) the server stops listening, stops the VRChat pipeline, gives queued database writes up to 5 s to finish, closes the database (terminating its worker thread after 2 more seconds) and only then releases the lock. Docker allows 10 s before it kills the process; a write or `VACUUM` still running then is rolled back by SQLite when the database next opens, and the next start may wait up to 60 s for the stale lock.
+On `docker stop` (or Ctrl-C) the server stops listening, stops the VRChat pipeline, saves the VRChat session's cookies (up to 1 s), gives queued database writes up to 5 s to finish, closes the database (terminating its worker thread after 2 more seconds) and only then releases the lock. With the 2 s it allows open connections to close, that can reach Docker's default 10 s before it kills the process, hence `stop_grace_period` in the compose example above (or `docker stop -t`); a write or `VACUUM` still running then is rolled back by SQLite when the database next opens, and the next start may wait up to 60 s for the stale lock.
 
 ## Importing a desktop database
 
