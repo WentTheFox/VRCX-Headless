@@ -98,8 +98,13 @@ function installGroupInstanceRelayTap() {
 }
 installGroupInstanceRelayTap();
 
+// 26rem wide with its padding, as it always was on a desktop, and never wider than the screen less 1rem a side.
 const FORM_STYLE =
-    'display:flex;flex-direction:column;gap:0.75rem;width:22rem;padding:2rem;border-radius:0.5rem;background:#25252b;';
+    'display:flex;flex-direction:column;gap:0.75rem;box-sizing:border-box;width:min(26rem, 100% - 2rem);padding:2rem;border-radius:0.5rem;background:#25252b;';
+// At least the visible height (dvh: without the area a phone's address bar covers), and scrolled when the form is
+// taller, as the setup form with its QR code is on a small phone.
+const WRAPPER_STYLE =
+    'display:flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:100vh;min-height:100dvh;padding:1rem 0;';
 const TITLE_STYLE = 'margin:0 0 0.5rem;font-size:1.25rem;';
 const BUTTON_STYLE = 'padding:0.5rem;border-radius:0.25rem;border:none;background:#4a4af0;color:#fff;cursor:pointer;';
 const ERROR_STYLE = 'margin:0;color:#f87171;font-size:0.875rem;';
@@ -127,7 +132,7 @@ function renderLoginForm(error?: string) {
     root.innerHTML = '';
 
     const wrapper = document.createElement('div');
-    wrapper.style.cssText = 'display:flex;align-items:center;justify-content:center;height:100vh;';
+    wrapper.style.cssText = WRAPPER_STYLE;
 
     const form = document.createElement('form');
     form.style.cssText = FORM_STYLE;
@@ -208,7 +213,7 @@ function renderSetupForm(secret: string, uri: string, error?: string) {
     root.innerHTML = '';
 
     const wrapper = document.createElement('div');
-    wrapper.style.cssText = 'display:flex;align-items:center;justify-content:center;height:100vh;';
+    wrapper.style.cssText = WRAPPER_STYLE;
 
     const form = document.createElement('form');
     form.style.cssText = FORM_STYLE;
@@ -227,7 +232,8 @@ function renderSetupForm(secret: string, uri: string, error?: string) {
     const qrImage = document.createElement('img');
     qrImage.src = qr.createDataURL(6, 4);
     qrImage.alt = 'TOTP QR code';
-    qrImage.style.cssText = 'align-self:center;border-radius:0.25rem;background:#fff;padding:0.5rem;';
+    qrImage.style.cssText =
+        'align-self:center;box-sizing:border-box;max-width:100%;height:auto;border-radius:0.25rem;background:#fff;padding:0.5rem;';
 
     const secretText = document.createElement('p');
     secretText.textContent = secret;

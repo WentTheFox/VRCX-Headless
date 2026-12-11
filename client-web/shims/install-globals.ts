@@ -21,6 +21,7 @@ import { appApiTarget } from './app-api.ts';
 import { assetBundleManagerTarget } from './asset-bundle-manager.ts';
 import { entityCacheTarget } from './entity-cache-target.ts';
 import { logWatcherTarget } from './log-watcher.ts';
+import { installSpeechSynthesisFallback } from './speech-synthesis.ts';
 import { userCacheTarget } from './user-cache-target.ts';
 import { vrcxStorageTarget } from './vrcx-storage.ts';
 import { webApiTarget } from './webapi-target.ts';
@@ -33,5 +34,6 @@ export function installWebGlobals() {
     window.VRCXStorage = vrcxStorageTarget;
     window.LogWatcher = logWatcherTarget;
     window.AssetBundleManager = assetBundleManagerTarget;
+    installSpeechSynthesisFallback();
     installUnhandledRejectionReporting();
 }
