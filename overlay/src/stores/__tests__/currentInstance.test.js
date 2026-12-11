@@ -241,4 +241,116 @@ describe('useCurrentInstanceStore', () => {
         store.applyRemote(stored);
         expect(store.snapshot.players.map((p) => p.userId)).toEqual(['usr_live']);
     });
+
+    test('stamps leave and update times with the injected clock', async () => {
+        const store = useCurrentInstanceStore();
+        let lineTime = Date.parse('2026-12-01T10:00:00Z');
+        store.setClock(() => lineTime);
+        const locationStore = useLocationStore();
+        isGameRunning.value = true;
+        locationStore.lastLocation.location = LOCATION;
+        join(locationStore, 'usr_a', 'A', 100);
+        join(locationStore, 'usr_b', 'B', 200);
+        await nextTick();
+        expect(store.snapshot.updatedAt).toBe(lineTime);
+
+        lineTime = Date.parse('2026-12-01T10:05:00Z');
+        locationStore.lastLocation.playerList.delete('usr_a');
+        await nextTick();
+        expect(store.snapshot.players.find((p) => p.userId === 'usr_a').leftTime).toBe(lineTime);
+        expect(store.snapshot.updatedAt).toBe(lineTime);
+
+        lineTime = Date.parse('2026-12-01T10:30:00Z');
+        isGameRunning.value = false;
+        await nextTick();
+        expect(store.snapshot.updatedAt).toBe(lineTime);
+    });
+
+    // A client of a headless server: the server publishes, and a second writer would race it. Passing proves a
+    // subscriber writes nothing and builds no snapshot of its own from its local game state.
+    test('a store that is not the publisher never writes or builds the snapshot', async () => {
+        const store = useCurrentInstanceStore();
+        store.setPublisher(false);
+        const locationStore = useLocationStore();
+        isGameRunning.value = true;
+        locationStore.lastLocation.location = LOCATION;
+        join(locationStore, 'usr_a', 'A', 100);
+        await nextTick();
+        locationStore.lastLocation.playerList.delete('usr_a');
+        await nextTick();
+        isGameRunning.value = false;
+        await nextTick();
+        await vi.advanceTimersByTimeAsync(600);
+        expect(setObject).not.toHaveBeenCalled();
+        expect(store.snapshot).toBeNull();
+    });
+
+    // A desktop attached to a headless server keeps its own game and location state, from its own log, while the
+    // server publishes the snapshot it builds from every desktop's lines, which may come from another desktop
+    // holding the game seat. Passing proves such a desktop shows the server's snapshot, loaded and live, while its
+    // own game runs in a real instance.
+    test('a store that is not the publisher shows the published snapshot while its own game runs', async () => {
+        const seatLocation = 'wrld_00000000-0000-0000-0000-000000000003:55555~region(eu)';
+        const published = { location: seatLocation, players: [{ userId: 'usr_seat', joinTime: 1 }] };
+        getObject.mockResolvedValue(published);
+        const store = useCurrentInstanceStore();
+        store.setPublisher(false);
+        const locationStore = useLocationStore();
+        isGameRunning.value = true;
+        locationStore.lastLocation.location = LOCATION;
+        join(locationStore, 'usr_local', 'Local', 1);
+        await nextTick();
+        await store.load();
+        expect(store.snapshot.location).toBe(seatLocation);
+
+        store.applyRemote({ location: seatLocation, players: [{ userId: 'usr_next', joinTime: 2 }] });
+        join(locationStore, 'usr_local2', 'Local 2', 3);
+        await nextTick();
+        expect(store.snapshot.players.map((p) => p.userId)).toEqual(['usr_next']);
+    });
+
+    test('a publisher started after a restart marks the stored instance offline when the game closes', async () => {
+        getObject.mockResolvedValue({ location: LOCATION, players: [], gameRunning: true, updatedAt: 1 });
+        const store = useCurrentInstanceStore();
+        store.setClock(() => 5);
+        await store.load();
+        isGameRunning.value = true;
+        await nextTick();
+        isGameRunning.value = false;
+        await nextTick();
+        await vi.advanceTimersByTimeAsync(600);
+        expect(setObject).toHaveBeenCalledTimes(1);
+        expect(setObject.mock.calls[0][1]).toMatchObject({ location: LOCATION, gameRunning: false, updatedAt: 5 });
+    });
+
+    test('a publisher started with no session open publishes a stored running snapshot as offline', async () => {
+        getObject.mockResolvedValue({ location: LOCATION, players: [], gameRunning: true, updatedAt: 1 });
+        const store = useCurrentInstanceStore();
+        store.setClock(() => 7);
+        await store.load();
+        await vi.advanceTimersByTimeAsync(600);
+        expect(store.snapshot).toMatchObject({ location: LOCATION, gameRunning: false, updatedAt: 7 });
+        expect(setObject).toHaveBeenCalledTimes(1);
+        expect(setObject.mock.calls[0][1]).toMatchObject({ gameRunning: false, updatedAt: 7 });
+    });
+
+    test('a publisher whose restored session is running leaves the stored snapshot as it is', async () => {
+        getObject.mockResolvedValue({ location: LOCATION, players: [], gameRunning: true, updatedAt: 1 });
+        isGameRunning.value = true;
+        const store = useCurrentInstanceStore();
+        await store.load();
+        await vi.advanceTimersByTimeAsync(600);
+        expect(store.snapshot.gameRunning).toBe(true);
+        expect(setObject).not.toHaveBeenCalled();
+    });
+
+    test('a client that is not the publisher never rewrites a stored running snapshot', async () => {
+        getObject.mockResolvedValue({ location: LOCATION, players: [], gameRunning: true, updatedAt: 1 });
+        const store = useCurrentInstanceStore();
+        store.setPublisher(false);
+        await store.load();
+        await vi.advanceTimersByTimeAsync(600);
+        expect(store.snapshot.gameRunning).toBe(true);
+        expect(setObject).not.toHaveBeenCalled();
+    });
 });

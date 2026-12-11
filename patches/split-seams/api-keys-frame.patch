@@ -17,7 +17,7 @@ Patch-Name: api-keys-frame
  1 file changed, 19 insertions(+)
 
 diff --git a/src-electron/main.js b/src-electron/main.js
-index 1841ec1fc4e8d5377c52c850f8bb26e5e60a1e4f..a030e4b9f644f2a5dc0c5c8044b6f9a89169310b 100644
+index 07afd8475336200386d267193c3d3ed56c35adc5..0b14dee45d1669c8f113aed94374bddd4a38f543 100644
 --- a/src-electron/main.js
 +++ b/src-electron/main.js
 @@ -15,6 +15,7 @@ const {
@@ -28,7 +28,7 @@ index 1841ec1fc4e8d5377c52c850f8bb26e5e60a1e4f..a030e4b9f644f2a5dc0c5c8044b6f9a8
  
  //app.disableHardwareAcceleration();
  
-@@ -311,7 +312,25 @@ ipcMain.handle('app:setTrayIconNotification', (_event, notify) => {
+@@ -310,7 +311,25 @@ ipcMain.handle('app:setTrayIconNotification', (_event, notify) => {
   * successful `vrcx-connect-server` call (from the setup screen) can reach
   * it.
   */

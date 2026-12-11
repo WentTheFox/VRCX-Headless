@@ -3,13 +3,13 @@ From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
 Date: Wed, 9 Dec 2026 00:00:00 +0000
 Subject: Check every update download in the main process
 
-Every DownloadUpdate, from the pre-window updater, the renderer or the agent
-channel, must be a GitHub release asset for this platform, not older than
-installed, and from this build's own repository (updateDownloadGuard.js).
-Over a plain-HTTP server, anyone answering for its address could otherwise
-make clients install their binary.
+Every DownloadUpdate, from the pre-window updater or the renderer, must be a
+GitHub release asset for this platform, not older than installed, and from
+this build's own repository (updateDownloadGuard.js). Over a plain-HTTP
+server, anyone answering for its address could otherwise make clients install
+their binary.
 
-The main process's IPC handler is the only path all three take.
+The main process's IPC handler is the only path both take.
 
 Patch-Topic: updater
 Patch-Name: update-download-guard
@@ -18,7 +18,7 @@ Patch-Name: update-download-guard
  1 file changed, 42 insertions(+), 1 deletion(-)
 
 diff --git a/src-electron/main.js b/src-electron/main.js
-index b8f2d16511da5e398b406992346d2235c34a21ac..6ac349028dffe512a9d5f3edc6d88f6f1996c638 100644
+index 3417d778b32ccfd488b42017b7d90d01f585d5d0..693dde03852b5c327a736fa88d095dbf482dfd3f 100644
 --- a/src-electron/main.js
 +++ b/src-electron/main.js
 @@ -17,6 +17,7 @@ const fs = require('fs');
@@ -35,7 +35,7 @@ index b8f2d16511da5e398b406992346d2235c34a21ac..6ac349028dffe512a9d5f3edc6d88f6f
  
 -ipcMain.handle('callDotNetMethod', (_event, className, methodName, args) => {
 +/**
-+ * Fork: every `DownloadUpdate`, from the renderer, the agent channel or the
++ * Fork: every `DownloadUpdate`, from the renderer or the
 + * pre-window updater, passes `updateDownloadGuard.js` first. Its URL and hash
 + * come from the server, so over plain HTTP they prove nothing on their own.
 + *
@@ -54,7 +54,7 @@ index b8f2d16511da5e398b406992346d2235c34a21ac..6ac349028dffe512a9d5f3edc6d88f6f
 +
 +/**
 + * `interopApi.callMethod` for calls that did not originate in this file
-+ * (renderer IPC and the agent channel), with the update-download check.
++ * (renderer IPC), with the update-download check.
 + *
 + * @param {unknown} className
 + * @param {unknown} methodName

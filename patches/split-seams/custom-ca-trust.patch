@@ -18,7 +18,7 @@ Patch-Name: custom-ca-trust
  1 file changed, 36 insertions(+)
 
 diff --git a/src-electron/main.js b/src-electron/main.js
-index a030e4b9f644f2a5dc0c5c8044b6f9a89169310b..fb9570f9939cfe32c851f914d0a1c02d73c2353b 100644
+index 0b14dee45d1669c8f113aed94374bddd4a38f543..b716f9c38d6c0ca745339b9d4977b03c1459390d 100644
 --- a/src-electron/main.js
 +++ b/src-electron/main.js
 @@ -16,9 +16,17 @@ const { spawnSync } = require('child_process');
@@ -39,7 +39,7 @@ index a030e4b9f644f2a5dc0c5c8044b6f9a89169310b..fb9570f9939cfe32c851f914d0a1c02d
  function dotnetSetup() {
      const bundledDotNetPath = path.join(process.resourcesPath, 'dotnet-runtime');
      if (fs.existsSync(bundledDotNetPath)) {
-@@ -331,6 +339,15 @@ function installApiKeysFrameOverride() {
+@@ -330,6 +338,15 @@ function installApiKeysFrameOverride() {
  
  function loadRealApp() {
      installApiKeysFrameOverride();
@@ -55,7 +55,7 @@ index a030e4b9f644f2a5dc0c5c8044b6f9a89169310b..fb9570f9939cfe32c851f914d0a1c02d
      const indexPath = path.join(rootDir, 'build/html/index.html');
      mainWindow.loadFile(indexPath);
      if (debug) {
-@@ -775,6 +792,25 @@ function updateDesktopFile() {
+@@ -774,6 +791,25 @@ function updateDesktopFile() {
      const applicationsDir = path.join(homePath, '.local/share/applications');
      const existingDesktopFilePath = path.join(applicationsDir, desktopFileName);
  

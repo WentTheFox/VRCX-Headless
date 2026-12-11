@@ -24,8 +24,8 @@ Patch-Name: fork-update-settings
  src-electron/preload.js                       |   1 +
  src/stores/vrcxUpdater.js                     |  49 +++++-
  src/types/globals.d.ts                        |   1 +
- .../Settings/components/Tabs/SystemTab.vue    | 164 +++++++++++++-----
- 6 files changed, 204 insertions(+), 44 deletions(-)
+ .../Settings/components/Tabs/SystemTab.vue    | 166 +++++++++++++-----
+ 6 files changed, 206 insertions(+), 44 deletions(-)
 
 diff --git a/Dotnet/Update.cs b/Dotnet/Update.cs
 index 5bb8fe4cfdda6759e2f016a93636983743e49419..f64075d1fdf4d9d3870b783e86b457a6d861a93b 100644
@@ -66,10 +66,10 @@ index 5bb8fe4cfdda6759e2f016a93636983743e49419..f64075d1fdf4d9d3870b783e86b457a6
              const int chunkSize = 8192;
  
 diff --git a/src-electron/main.js b/src-electron/main.js
-index d5a642875313f91f099f1fad69e664262fc9475a..06695538848d436726c1901785f5cb18c11d40a6 100644
+index 2ad4f909b1cc0a08afdadd757b26287e63b8688d..5d617738092451a70e197294d923d055c600f733 100644
 --- a/src-electron/main.js
 +++ b/src-electron/main.js
-@@ -348,6 +348,20 @@ ipcMain.handle('app:getNoUpdater', () => {
+@@ -347,6 +347,20 @@ ipcMain.handle('app:getNoUpdater', () => {
      return noUpdater;
  });
  
@@ -91,10 +91,10 @@ index d5a642875313f91f099f1fad69e664262fc9475a..06695538848d436726c1901785f5cb18
      setTrayIconNotification(notify);
  });
 diff --git a/src-electron/preload.js b/src-electron/preload.js
-index a32580b812a5ebba7923d6e2de20fe377fdd2dae..9c0e93ea785475abb863accba2b7be56df30da9a 100644
+index 4ab75da4613bf26e504ad6d7bdf006709d34c37d..243c44154830ed87f27739231c495a3ca422ef00 100644
 --- a/src-electron/preload.js
 +++ b/src-electron/preload.js
-@@ -81,6 +81,7 @@ contextBridge.exposeInMainWorld('electron', {
+@@ -94,6 +94,7 @@ contextBridge.exposeInMainWorld('electron', {
      getArch: () => ipcRenderer.invoke('app:getArch'),
      getClipboardText: () => ipcRenderer.invoke('app:getClipboardText'),
      getNoUpdater: () => ipcRenderer.invoke('app:getNoUpdater'),
@@ -216,7 +216,7 @@ index 70ab73e65628c9f37b3f87ec0128c6d0030ae40e..263ef41a824aafaee44aeae0d440ff35
              flashWindow: () => Promise<void>;
              setThemeSource: (source: 'system' | 'light' | 'dark') => Promise<void>;
 diff --git a/src/views/Settings/components/Tabs/SystemTab.vue b/src/views/Settings/components/Tabs/SystemTab.vue
-index 0a36f5bc5dfd6bcde87e2c3a18eb9ce02633c199..9fdaf6cb6abfe8d8fd78e372e76140361a22695a 100644
+index 0a36f5bc5dfd6bcde87e2c3a18eb9ce02633c199..0c051e19ff5aa2c15cb982ae4ec5b838a48f5438 100644
 --- a/src/views/Settings/components/Tabs/SystemTab.vue
 +++ b/src/views/Settings/components/Tabs/SystemTab.vue
 @@ -10,7 +10,19 @@
@@ -386,7 +386,7 @@ index 0a36f5bc5dfd6bcde87e2c3a18eb9ce02633c199..9fdaf6cb6abfe8d8fd78e372e7614036
      import { useGeneralSettingsStore, useVRCXUpdaterStore } from '@/stores';
      import { links } from '@/shared/constants';
      import { openExternalLink } from '@/shared/utils';
-@@ -202,11 +256,35 @@
+@@ -202,11 +256,37 @@
          promptProxySettings
      } = generalSettingsStore;
  
@@ -406,9 +406,11 @@ index 0a36f5bc5dfd6bcde87e2c3a18eb9ce02633c199..9fdaf6cb6abfe8d8fd78e372e7614036
 +    } = storeToRefs(vrcxUpdaterStore);
 +    const { checkForVRCXUpdate, showChangeLogDialog, checkForForkUpdate, updateProgressText } = vrcxUpdaterStore;
 +
-+    // Editable copy of the saved repo; synced when the store loads/learns it.
++    // Editable copy of the saved repo; synced when the store loads/learns it,
++    // and when the server turns out to lock it, so the disabled field never
++    // keeps a repo the user typed that the server ignores.
 +    const forkRepoInput = ref(forkUpdateRepoUrl.value);
-+    watch(forkUpdateRepoUrl, (value) => {
++    watch([forkUpdateRepoUrl, forkUpdateRepoLocked], ([value]) => {
 +        forkRepoInput.value = value;
 +    });
  

@@ -29,7 +29,7 @@ Patch-Name: desktop-opt-in-headless-mode
  2 files changed, 29 insertions(+), 2 deletions(-)
 
 diff --git a/src-electron/main.js b/src-electron/main.js
-index 9ad8c336da2dcd4f4111a8635f21e872cc135ced..61832ac49405edc4592b08c15a4c4e8bca8114a7 100644
+index 28f84df9f573d786f5d71a1e0e98f8d9e28025fc..eb81d9305ba24559ae6ecfa5e87e859f44052e92 100644
 --- a/src-electron/main.js
 +++ b/src-electron/main.js
 @@ -211,6 +211,8 @@ interopApi.getDotNetObject('ProgramElectron').Init();
@@ -41,9 +41,9 @@ index 9ad8c336da2dcd4f4111a8635f21e872cc135ced..61832ac49405edc4592b08c15a4c4e8b
  interopApi.getDotNetObject('AppApiElectron').Init();
  interopApi.getDotNetObject('Discord').Init();
  interopApi.getDotNetObject('LogWatcher').Init();
-@@ -273,6 +275,19 @@ const serverConnection = require('./serverConnection').install({
-     restartApp,
-     callDotNetMethodChecked
+@@ -272,6 +274,19 @@ const serverConnection = require('./serverConnection').install({
+     loadRealApp,
+     restartApp
  });
 +// Fork: opt-in headless mode (desktopMode.js) and the one-time move of the local database to a server.
 +const desktopMode = require('./desktopMode');
@@ -61,7 +61,7 @@ index 9ad8c336da2dcd4f4111a8635f21e872cc135ced..61832ac49405edc4592b08c15a4c4e8b
  
  /** @type {Electron.CrossProcessExports.BrowserWindow} */
  let mainWindow = undefined;
-@@ -614,7 +629,8 @@ function createWindow() {
+@@ -613,7 +628,8 @@ function createWindow() {
          title: 'VRCX Headless Desktop',
          webPreferences: {
              backgroundThrottling: false,
@@ -71,7 +71,7 @@ index 9ad8c336da2dcd4f4111a8635f21e872cc135ced..61832ac49405edc4592b08c15a4c4e8b
          }
      });
      // The real app's own build/html/index.html (upstream, untouched) still
-@@ -644,7 +660,7 @@ function createWindow() {
+@@ -643,7 +659,7 @@ function createWindow() {
      // single-server key — loadServers() also handles migrating an older
      // install's VRCX_ServerUrl/VRCX_ServerToken into that list the first
      // time it runs.
@@ -81,7 +81,7 @@ index 9ad8c336da2dcd4f4111a8635f21e872cc135ced..61832ac49405edc4592b08c15a4c4e8b
              loadRealApp();
          } else {
 diff --git a/src-electron/preload.js b/src-electron/preload.js
-index 33f9a5dc2df3284d05a53b95d86738eb2eac99f0..312ad063ad66e1f7d14c2907e467a0a893b5322c 100644
+index 151a010b9a0471d35bfbc522dc0383f2fd36ad9b..13d93cdc2cac27ebf89d9f0b695bcc5a560edd27 100644
 --- a/src-electron/preload.js
 +++ b/src-electron/preload.js
 @@ -44,6 +44,17 @@ contextBridge.exposeInMainWorld('interopApi', {

@@ -72,3 +72,6 @@ split-seams/preload-server-logout.patch
 build-and-packaging/package-ws-and-transfer-page.patch
 split-seams/desktop-server-logout-wiring.patch
 split-seams/unavailable-entity-notice.patch
+fork-hooks/resync-alert-mute.patch
+fork-hooks/resync-request-toasts.patch
+fork-hooks/old-print-cleanup-on-server.patch

@@ -3,7 +3,13 @@
         <DialogContent class="sm:max-w-md">
             <DialogHeader>
                 <DialogTitle>{{ t('dialog.temp_auto_accept.header') }}</DialogTitle>
-                <DialogDescription>{{ t('dialog.temp_auto_accept.description') }}</DialogDescription>
+                <DialogDescription>{{
+                    t(
+                        serverAttached
+                            ? 'dialog.temp_auto_accept.description_server'
+                            : 'dialog.temp_auto_accept.description'
+                    )
+                }}</DialogDescription>
             </DialogHeader>
 
             <FieldGroup class="gap-4">
@@ -42,7 +48,33 @@
                     </FieldContent>
                 </Field>
 
-                <p class="text-xs text-muted-foreground">{{ t('dialog.temp_auto_accept.reset_hint') }}</p>
+                <Field v-if="serverAttached">
+                    <FieldLabel>{{ t('dialog.temp_auto_accept.hours') }}</FieldLabel>
+                    <FieldContent>
+                        <NumberField
+                            :model-value="hours"
+                            :min="TEMP_AUTO_ACCEPT_HOURS_MIN"
+                            :max="TEMP_AUTO_ACCEPT_HOURS_MAX"
+                            :step="1"
+                            :format-options="{ maximumFractionDigits: 0 }"
+                            class="w-32"
+                            @update:modelValue="setTempAutoAcceptHours">
+                            <NumberFieldContent>
+                                <NumberFieldDecrement />
+                                <NumberFieldInput />
+                                <NumberFieldIncrement />
+                            </NumberFieldContent>
+                        </NumberField>
+                    </FieldContent>
+                </Field>
+
+                <p class="text-xs text-muted-foreground">
+                    {{
+                        serverAttached
+                            ? t('dialog.temp_auto_accept.reset_hint_server', { hours })
+                            : t('dialog.temp_auto_accept.reset_hint')
+                    }}
+                </p>
             </FieldGroup>
         </DialogContent>
     </Dialog>
@@ -57,6 +89,13 @@
     import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
     import { Field, FieldContent, FieldGroup, FieldLabel } from '@/components/ui/field';
     import {
+        NumberField,
+        NumberFieldContent,
+        NumberFieldDecrement,
+        NumberFieldIncrement,
+        NumberFieldInput
+    } from '@/components/ui/number-field';
+    import {
         setTempAutoAcceptEnabled,
         setTempAutoAcceptUserIds,
         tempAutoAcceptEnabled,
@@ -64,6 +103,12 @@
     } from '@/shared/utils/tempAutoAccept';
     import { VirtualCombobox } from '@/components/ui/virtual-combobox';
     import { useFriendStore } from '@/stores';
+    import { isServerAttached } from '@/shared/utils/serverAttached';
+    import {
+        TEMP_AUTO_ACCEPT_HOURS_MAX,
+        TEMP_AUTO_ACCEPT_HOURS_MIN,
+        useTempAutoAcceptSettingsStore
+    } from '@/stores/settings/tempAutoAccept';
     import { useUserDisplay } from '@/composables/useUserDisplay';
 
     import SimpleSwitch from '../../views/Settings/components/SimpleSwitch.vue';
@@ -79,6 +124,11 @@
     const { t } = useI18n();
     const { userImage, userStatusClass } = useUserDisplay();
     const { friends } = storeToRefs(useFriendStore());
+    // Where a VRCX server holds the list, it answers the requests and switches the list off after these hours.
+    const serverAttached = isServerAttached();
+    const tempAutoAcceptSettings = useTempAutoAcceptSettingsStore();
+    const { hours } = storeToRefs(tempAutoAcceptSettings);
+    const { setTempAutoAcceptHours } = tempAutoAcceptSettings;
 
     // Every friend, A-Z: the person being picked may well be offline right now.
     const friendGroups = computed(() => {
