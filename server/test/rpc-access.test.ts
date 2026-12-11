@@ -249,6 +249,9 @@ describe('the pipeline token route', () => {
         'https://api.vrchat.cloud//api/1/auth',
         'https://api.vrchat.cloud/api/1/users/../auth',
         'https://api.vrchat.cloud/api/1/users/%2e%2e/auth',
+        'https://api.vrchat.cloud/api/1/auth;x',
+        'https://api.vrchat.cloud/api/1/auth%3bx',
+        'https://api.vrchat.cloud/api;v/1/auth',
         'https://other.example.test/api/1/auth'
     ])('matches %s', (url) => {
         expect(isAuthRoute(url, endpoint)).toBe(true);
@@ -256,6 +259,7 @@ describe('the pipeline token route', () => {
 
     it.each([
         'https://api.vrchat.cloud/api/1/auth/user',
+        'https://api.vrchat.cloud/api/1/auth;x/user',
         'https://api.vrchat.cloud/api/1/authx',
         'https://api.vrchat.cloud/api/2/auth',
         'not a url'

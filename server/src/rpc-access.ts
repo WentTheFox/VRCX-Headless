@@ -380,8 +380,10 @@ export const LOCAL_AUTH_REPLY = { Item1: 200, Item2: '{"ok":true,"token":"headle
 
 /**
  * A URL path in the form a server would route it: percent-encoding decoded
- * once, dot segments resolved, case folded, repeated and trailing slashes
- * dropped. So `/api/1//AUTH/` and `/api/1/%61uth` compare equal to `/api/1/auth`.
+ * once, `;` parameters dropped from each segment, dot segments resolved, case
+ * folded, repeated and trailing slashes dropped. So `/api/1//AUTH/`,
+ * `/api/1/%61uth` and `/api/1/auth;x` compare equal to `/api/1/auth`: some
+ * routers read a `;` as the end of the segment.
  */
 export function normalizeRoutePath(pathname: string): string {
     let decoded = pathname;
@@ -390,7 +392,8 @@ export function normalizeRoutePath(pathname: string): string {
     } catch {
         // malformed escapes: compare the path as it came
     }
-    const resolved = URL.parse(decoded.replace(/^\/*/, '/'), 'http://path.invalid')?.pathname ?? decoded;
+    const segments = decoded.replace(/;[^/]*/g, '');
+    const resolved = URL.parse(segments.replace(/^\/*/, '/'), 'http://path.invalid')?.pathname ?? segments;
     return (
         resolved
             .toLowerCase()

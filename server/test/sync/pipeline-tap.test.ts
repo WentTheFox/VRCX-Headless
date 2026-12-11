@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { installPipelineTap } from '../../src/sync/pipeline-tap.ts';
+import { installPipelineTap, isPipelineUrl } from '../../src/sync/pipeline-tap.ts';
 
 /**
  * A WebSocket stand-in whose events the test fires. As with the real IDL
@@ -55,6 +55,23 @@ function setUp() {
 }
 
 describe('pipeline tap', () => {
+    it('taps only the sockets its filter names as the pipeline', () => {
+        const target = { WebSocket: FakeWebSocket as any };
+        const hub = { publish: vi.fn(() => 1), notePipelineFrame: vi.fn() };
+        const restore = installPipelineTap(hub, target, (url) => isPipelineUrl(url, 'wss://pipeline.vrchat.cloud'));
+        new target.WebSocket('wss://elsewhere.example/socket').fire('message', { data: 'not-vrchat' });
+        new target.WebSocket('wss://pipeline.vrchat.cloud/?auth=t').fire('message', { data: 'frame' });
+        expect(hub.publish).toHaveBeenCalledExactlyOnceWith({ t: 'vrc', raw: 'frame' });
+        expect(hub.notePipelineFrame).toHaveBeenCalledOnce();
+        restore();
+    });
+
+    it('compares a socket with the pipeline by origin', () => {
+        expect(isPipelineUrl('wss://pipeline.vrchat.cloud/?auth=x', 'wss://pipeline.vrchat.cloud')).toBe(true);
+        expect(isPipelineUrl('wss://pipeline.vrchat.cloud.evil/', 'wss://pipeline.vrchat.cloud')).toBe(false);
+        expect(isPipelineUrl('not a url', 'wss://pipeline.vrchat.cloud')).toBe(false);
+    });
+
     it('publishes a frame as vrc before the socket handles it', () => {
         const { target, hub, order } = setUp();
         const socket = new target.WebSocket('wss://pipeline');

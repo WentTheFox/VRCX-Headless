@@ -52,6 +52,18 @@ type ExecuteResult = { Item1: number; Item2: string };
 /** How long a shared `GET` may take, redirects and body included, before every caller gets a failure. */
 export const SHARED_REQUEST_TIMEOUT_MS = 30_000;
 
+/** How long a client's request that is not shared may take, redirects and body included. */
+export const CLIENT_REQUEST_TIMEOUT_MS = 120_000;
+
+/**
+ * The largest answer a client's request may bring back. It is held whole in
+ * the server's memory (and as base64 for binary), so a client must not be able
+ * to make it read without end.
+ */
+export const MAX_CLIENT_RESPONSE_BYTES = 64 * 1024 * 1024;
+
+export const RESPONSE_TOO_LARGE = `Refused: the answer is larger than ${MAX_CLIENT_RESPONSE_BYTES / 1024 / 1024} MiB`;
+
 /** What a shared `GET` did, for the callers that joined it. */
 type SharedTrace = {
     /** Every URL the request went to, the first included. */
@@ -94,6 +106,40 @@ const SWITCH_LOGIN_OMITTED_COOKIES = ['auth'];
 
 /** Matches Dotnet/WebApi.cs:86. */
 const MAX_REDIRECTS = 20;
+
+/**
+ * A response's body, or null once it passes `maxBytes`: then the rest is not
+ * read, and the connection is cancelled.
+ */
+async function readLimited(response: Response, maxBytes: number): Promise<Buffer | null> {
+    if (!Number.isFinite(maxBytes)) {
+        return Buffer.from(await response.arrayBuffer());
+    }
+    if (Number(response.headers.get('content-length') ?? 0) > maxBytes) {
+        await response.body?.cancel().catch(() => {});
+        return null;
+    }
+    if (response.body === null) {
+        return Buffer.alloc(0);
+    }
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    const reader = response.body.getReader();
+    for (;;) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- the body arrives one chunk at a time
+        const { done, value } = await reader.read();
+        if (done) {
+            return Buffer.concat(chunks, total);
+        }
+        total += value.byteLength;
+        if (total > maxBytes) {
+            // oxlint-disable-next-line eslint/no-await-in-loop -- leaves the loop
+            await reader.cancel().catch(() => {});
+            return null;
+        }
+        chunks.push(value);
+    }
+}
 
 /**
  * Upload variants of the request. `Dotnet/WebApi.cs` builds multipart bodies
@@ -510,7 +556,14 @@ export class WebApiShim {
         const apiOrigin = vrchatApiOrigin();
         let stayedOnOrigin = true;
         // Every caller of a shared request waits on it: none may wait for ever.
-        const signal = shared ? AbortSignal.timeout(SHARED_REQUEST_TIMEOUT_MS) : undefined;
+        // A client's request is bounded too, so it cannot hold a server connection open for ever.
+        const signal = shared
+            ? AbortSignal.timeout(SHARED_REQUEST_TIMEOUT_MS)
+            : rpcPolicy
+              ? AbortSignal.timeout(CLIENT_REQUEST_TIMEOUT_MS)
+              : undefined;
+        // Bounded when a client asked: a shared request started by one serves its joiners the same way.
+        const maxBytes = rpcPolicy ? MAX_CLIENT_RESPONSE_BYTES : Number.POSITIVE_INFINITY;
 
         for (;;) {
             shared?.trace.hops.push(url);
@@ -567,24 +620,27 @@ export class WebApiShim {
             }
 
             // oxlint-disable-next-line eslint/no-await-in-loop -- redirects are followed one hop at a time
-            return { result: await this.#readBody(response), finalUrl: url, stayedOnOrigin, sessionNotSent };
+            return { result: await this.#readBody(response, maxBytes), finalUrl: url, stayedOnOrigin, sessionNotSent };
         }
     }
 
-    async #readBody(response: Response): Promise<ExecuteResult> {
+    async #readBody(response: Response, maxBytes: number): Promise<ExecuteResult> {
         const responseContentType = response.headers.get('content-type') ?? '';
+        const buffer = await readLimited(response, maxBytes);
+        if (buffer === null) {
+            return { Item1: -1, Item2: RESPONSE_TOO_LARGE };
+        }
 
         if (responseContentType.includes('image/') || responseContentType.includes('application/octet-stream')) {
             // Dotnet/WebApi.cs:468 hardcodes the `image/png` prefix regardless
             // of the real type. Callers depend on that exact shape.
-            const buffer = Buffer.from(await response.arrayBuffer());
             return {
                 Item1: response.status,
                 Item2: `data:image/png;base64,${buffer.toString('base64')}`
             };
         }
 
-        return { Item1: response.status, Item2: await response.text() };
+        return { Item1: response.status, Item2: new TextDecoder().decode(buffer) };
     }
 
     /**

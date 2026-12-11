@@ -108,7 +108,7 @@ describe('db injection', () => {
     it('setFriendLogCurrentArray stores a crafted friendNumber as data', async () => {
         const friendTable = `${handle.dbVars.userPrefix}_friend_log_current`;
         const before = await snapshot([friendTable]);
-        handle.database.setFriendLogCurrentArray([
+        await handle.database.setFriendLogCurrentArray([
             {
                 userId: 'usr_ffffffff-bbbb-cccc-dddd-eeeeeeeeeeee',
                 displayName: "O'Brien",

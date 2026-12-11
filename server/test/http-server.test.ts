@@ -21,6 +21,7 @@ import { createHttpServer } from '../src/http-server.ts';
 import { createSyncHub } from '../src/sync/hub.ts';
 import { PASSWORD_PLACEHOLDER } from '../src/saved-credentials.ts';
 import { generateTotpCode, generateTotpSecret } from '../src/totp.ts';
+import { LOGIN_MAX_FAILURES, LoginThrottle } from '../src/login-throttle.ts';
 
 async function startServer(
     suffix: string,
@@ -97,6 +98,35 @@ describe('/api/login', () => {
         expect(status).toBe(200);
         expect(body.ok).toBe(true);
         expect(typeof body.token).toBe('string');
+    });
+
+    // Last: it leaves the sign-in refused for the rest of the window.
+    it('refuses every sign-in, the right code too, once too many codes were wrong', async () => {
+        // One wrong code came before, in 'rejects a wrong code'.
+        for (let tried = 1; tried < LOGIN_MAX_FAILURES; tried += 1) {
+            // oxlint-disable-next-line eslint/no-await-in-loop -- one wrong code after another
+            expect((await post(ctx.origin, '/api/web/login', { code: '000000' })).status).toBe(401);
+        }
+        const response = await fetch(`${ctx.origin}/api/login`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ code: generateTotpCode(ctx.secret) })
+        });
+        expect(response.status).toBe(429);
+        expect(Number(response.headers.get('retry-after'))).toBeGreaterThan(0);
+    });
+});
+
+describe('LoginThrottle', () => {
+    it('lets sign-ins through again once the oldest wrong code leaves the window', () => {
+        let now = 0;
+        const throttle = new LoginThrottle({ maxFailures: 2, windowMs: 1000, now: () => now });
+        throttle.noteFailure();
+        now = 400;
+        throttle.noteFailure();
+        expect(throttle.retryAfterMs()).toBe(600);
+        now = 1000;
+        expect(throttle.retryAfterMs()).toBe(0);
     });
 });
 

@@ -4,7 +4,9 @@
  *
  * `src/services/websocket.js` makes the only `new WebSocket()` in the
  * server's closure, so subclassing the global constructor sees every
- * pipeline frame and nothing else. The listener is added in the constructor,
+ * pipeline frame. `serve` taps only sockets to upstream's pipeline address
+ * (`AppDebug.websocketDomain`), so one a later module opens elsewhere is
+ * never published to clients. The listener is added in the constructor,
  * before upstream assigns `.onmessage`, and listeners run in the order they
  * were added: a frame is published before the server handles it, so the
  * rows the server writes for it always follow it on the channel.
@@ -48,20 +50,38 @@ export function relaysRaw(raw: string): boolean {
     return policy === 'raw';
 }
 
+/**
+ * Whether a socket's address is the pipeline's: the origin of
+ * `websocketDomain`, read when the socket opens (a custom endpoint can change it).
+ */
+export function isPipelineUrl(url: string | URL, websocketDomain: string): boolean {
+    const target = URL.parse(String(url));
+    const pipeline = URL.parse(websocketDomain);
+    return target !== null && pipeline !== null && target.origin === pipeline.origin;
+}
+
 export type TapTarget = Pick<SyncHub, 'publish'> & Partial<Pick<SyncHub, 'notePipelineFrame'>>;
 
 /**
  * Wraps whatever `globalThis.WebSocket` is now (the User-Agent polyfill's
  * subclass), so the tap still sends VRChat its User-Agent.
  *
+ * @param isPipeline Which sockets are tapped, by their address; all of them by default
  * @returns Restores the previous constructor
  */
-export function installPipelineTap(hub: TapTarget, target: { WebSocket: any } = globalThis): () => void {
+export function installPipelineTap(
+    hub: TapTarget,
+    target: { WebSocket: any } = globalThis,
+    isPipeline: (url: string | URL) => boolean = () => true
+): () => void {
     const Previous = target.WebSocket;
 
     class TappedWebSocket extends Previous {
         constructor(url: string | URL, options?: unknown) {
             super(url, options);
+            if (!isPipeline(url)) {
+                return;
+            }
             this.addEventListener('message', (event: { data: string }) => {
                 hub.notePipelineFrame?.();
                 const raw = String(event.data);

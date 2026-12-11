@@ -13,7 +13,14 @@ import { callScope, runInScope, Scope } from '../src/db/scopes.ts';
 import { AUTH_ROUTE_REFUSAL, buildExecutePolicy, SCHEME_REFUSAL } from '../src/rpc-access.ts';
 import { NO_SAVED_PASSWORD, PASSWORD_PLACEHOLDER, redactSavedCredentials } from '../src/saved-credentials.ts';
 import { runAsRpcClient } from '../src/rpc-caller.ts';
-import { describeFetchError, onClientSignedIn, SHARED_REQUEST_TIMEOUT_MS, WebApiShim } from '../src/shims/webapi.ts';
+import {
+    describeFetchError,
+    MAX_CLIENT_RESPONSE_BYTES,
+    onClientSignedIn,
+    RESPONSE_TOO_LARGE,
+    SHARED_REQUEST_TIMEOUT_MS,
+    WebApiShim
+} from '../src/shims/webapi.ts';
 
 const recorders = vi.hoisted(() => ({
     users: vi.fn(),
@@ -83,6 +90,12 @@ beforeAll(async () => {
             if (req.url === '/redirect-away') {
                 res.writeHead(302, { Location: redirectAwayTarget });
                 res.end();
+                return;
+            }
+            if (req.url === '/large') {
+                // Sent without a length, so only counting the body as it arrives can stop it.
+                res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+                res.end(Buffer.alloc(MAX_CLIENT_RESPONSE_BYTES + 1));
                 return;
             }
             if (req.url === '/boom') {
@@ -270,6 +283,20 @@ describe('WebApiShim', () => {
             status: 200,
             message: '{"ok":true}'
         });
+    });
+});
+
+describe("the size of a client's answer", () => {
+    const clientPolicy = () => ({ checkUrl: () => null, substitutePassword: async () => null });
+
+    it("refuses a client's answer past the limit, without holding all of it", async () => {
+        const result = await createShim().Execute({ url: `${origin}/large`, method: 'POST' }, clientPolicy());
+        expect(result).toEqual({ Item1: -1, Item2: RESPONSE_TOO_LARGE });
+    });
+
+    it("reads the server's own answer whole", async () => {
+        const result = await createShim().Execute({ url: `${origin}/large`, method: 'POST' });
+        expect(result.Item1).toBe(200);
     });
 });
 
