@@ -1,0 +1,237 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Bind the database values a caller passes instead of quoting them into
+ SQL
+
+Five database methods built SQL text from values their caller passes:
+getAvatarHistory's user id and limit, setFriendLogCurrentArray's rows,
+getAllUserStats's id and display-name lists, deleteGameLogInstance's
+event ids and lookupNotificationDatabase's maxEntries. A crafted id,
+number or list entry could read or change other tables, through the
+desktop app's own UI paths or, in the fork, through the server's RPC,
+where any signed-in client can call these methods. Some of them quoted by
+hand (doubling ') and some not at all.
+
+Each value is now a bound parameter; the SQL text holds only the table
+prefix and parameter names. No argument or result changes. The friend
+log rows go in statements of 250, as activityV2's multi-row insert does,
+to stay under SQLite's host-parameter limit, inside one transaction, as
+activityV2's replace does: upstream's single INSERT wrote all of them or
+none, and a failed chunk must not leave half a friend list.
+setFriendLogCurrentArray now returns a promise; its one caller does not
+await it.
+
+Where the bound values are a third argument to sqliteService.execute,
+the row callback moves into a variable, so upstream's lines in it keep
+their indentation: a third argument after an inline callback makes the
+formatter re-indent the whole callback.
+
+A bound parameter is the only fix inside the method: an alias or overlay
+file cannot reach the SQL text, and the server's RPC type checks are a
+second layer, not a substitute, since the desktop's local mode calls the
+same facade directly. This is a plain security fix to upstream's own
+code and is offered upstream; drop the patch at the sync after upstream
+takes it. server/test/db-interpolation-contract.test.ts fails on any
+new argument that reaches SQL text.
+
+Patch-Topic: security
+Patch-Name: parameterise-user-queries
+---
+ src/services/database/avatarFavorites.js  | 12 +++++-
+ src/services/database/friendLogCurrent.js | 45 +++++++++++++++--------
+ src/services/database/gameLog.js          | 44 +++++++++++++---------
+ src/services/database/notifications.js    | 11 +++++-
+ 4 files changed, 75 insertions(+), 37 deletions(-)
+
+diff --git a/src/services/database/avatarFavorites.js b/src/services/database/avatarFavorites.js
+index 37ee2705a9242ede4b0ca1f1ff20a4862d635bbe..56c9c51595e5fddad5e82e765cca03b96d686bd7 100644
+--- a/src/services/database/avatarFavorites.js
++++ b/src/services/database/avatarFavorites.js
+@@ -74,7 +74,7 @@ const avatarFavorites = {
+ 
+     async getAvatarHistory(currentUserId, limit = 100) {
+         var data = [];
+-        await sqliteService.execute((dbRow) => {
++        var onRow = (dbRow) => {
+             var row = {
+                 id: dbRow[0],
+                 authorId: dbRow[5],
+@@ -89,7 +89,15 @@ const avatarFavorites = {
+                 version: dbRow[14]
+             };
+             data.push(row);
+-        }, `SELECT * FROM ${dbVars.userPrefix}_avatar_history INNER JOIN cache_avatar ON cache_avatar.id = ${dbVars.userPrefix}_avatar_history.avatar_id WHERE author_id != '${currentUserId}' ORDER BY ${dbVars.userPrefix}_avatar_history.created_at DESC LIMIT ${limit}`);
++        };
++        await sqliteService.execute(
++            onRow,
++            `SELECT * FROM ${dbVars.userPrefix}_avatar_history INNER JOIN cache_avatar ON cache_avatar.id = ${dbVars.userPrefix}_avatar_history.avatar_id WHERE author_id != @currentUserId ORDER BY ${dbVars.userPrefix}_avatar_history.created_at DESC LIMIT @limit`,
++            {
++                '@currentUserId': currentUserId,
++                '@limit': limit
++            }
++        );
+         return data;
+     },
+ 
+diff --git a/src/services/database/friendLogCurrent.js b/src/services/database/friendLogCurrent.js
+index cd260153deb5cdb2bf0e00d34434c23bfd68c5bd..ffa849e549ee8fa6c7c21aacadb9df4500aab4b6 100644
+--- a/src/services/database/friendLogCurrent.js
++++ b/src/services/database/friendLogCurrent.js
+@@ -29,27 +29,42 @@ const friendLogCurrent = {
+         );
+     },
+ 
+-    setFriendLogCurrentArray(inputData) {
++    async setFriendLogCurrentArray(inputData) {
+         if (inputData.length === 0) {
+             return;
+         }
+-        var sqlValues = '';
+         var items = ['userId', 'displayName', 'trustLevel'];
+-        for (var line of inputData) {
+-            var field = {};
+-            for (var item of items) {
+-                if (typeof line[item] === 'string') {
+-                    field[item] = line[item].replace(/'/g, "''");
+-                } else {
+-                    field[item] = '';
+-                }
++        var chunkSize = 250;
++        await sqliteService.executeNonQuery('BEGIN');
++        try {
++            for (var chunkStart = 0; chunkStart < inputData.length; chunkStart += chunkSize) {
++                var chunk = inputData.slice(chunkStart, chunkStart + chunkSize);
++                var args = {};
++                var sqlValues = chunk.map((line, i) => {
++                    var field = {};
++                    for (var item of items) {
++                        if (typeof line[item] === 'string') {
++                            field[item] = line[item];
++                        } else {
++                            field[item] = '';
++                        }
++                    }
++                    args[`@u${i}`] = field.userId;
++                    args[`@d${i}`] = field.displayName;
++                    args[`@t${i}`] = field.trustLevel;
++                    args[`@n${i}`] = line.friendNumber;
++                    return `(@u${i}, @d${i}, @t${i}, @n${i})`;
++                });
++                await sqliteService.executeNonQuery(
++                    `INSERT OR REPLACE INTO ${dbVars.userPrefix}_friend_log_current (user_id, display_name, trust_level, friend_number) VALUES ${sqlValues.join(', ')}`,
++                    args
++                );
+             }
+-            sqlValues += `('${field.userId}', '${field.displayName}', '${field.trustLevel}', ${line.friendNumber}), `;
++            await sqliteService.executeNonQuery('COMMIT');
++        } catch (error) {
++            await sqliteService.executeNonQuery('ROLLBACK');
++            throw error;
+         }
+-        sqlValues = sqlValues.slice(0, -2);
+-        sqliteService.executeNonQuery(
+-            `INSERT OR REPLACE INTO ${dbVars.userPrefix}_friend_log_current (user_id, display_name, trust_level, friend_number) VALUES ${sqlValues}`
+-        );
+     },
+ 
+     deleteFriendLogCurrent(userId) {
+diff --git a/src/services/database/gameLog.js b/src/services/database/gameLog.js
+index 63a2b777a659da7e632ba1719acd90341309f3f2..cfa7b35e6fd39ea8a2da431cbb13a5a95fb79401 100644
+--- a/src/services/database/gameLog.js
++++ b/src/services/database/gameLog.js
+@@ -479,17 +479,19 @@ const gameLog = {
+             return [];
+         }
+         var data = [];
+-        // this makes me most sad
+-        var userIdsString = '';
+-        for (var userId of userIds) {
+-            userIdsString += `'${userId}', `;
+-        }
+-        userIdsString = userIdsString.slice(0, -2);
+-        var displayNamesString = '';
+-        for (var displayName of displayNames) {
+-            displayNamesString += `'${displayName.replaceAll("'", "''")}', `;
+-        }
+-        displayNamesString = displayNamesString.slice(0, -2);
++        var args = {};
++        var userIdsString = userIds
++            .map((userId, i) => {
++                args[`@id${i}`] = userId;
++                return `@id${i}`;
++            })
++            .join(', ');
++        var displayNamesString = displayNames
++            .map((displayName, i) => {
++                args[`@name${i}`] = displayName;
++                return `@name${i}`;
++            })
++            .join(', ');
+         var whereClauses = [];
+         if (userIdsString) {
+             whereClauses.push(`g.user_id IN (${userIdsString})`);
+@@ -525,7 +527,8 @@ const gameLog = {
+                 g.display_name
+             ORDER BY
+                 g.user_id DESC
+-            `
++            `,
++            args
+         );
+         return data;
+     },
+@@ -1593,13 +1596,18 @@ const gameLog = {
+     },
+ 
+     deleteGameLogInstance(input) {
++        const args = {
++            '@user_id': input.id,
++            '@displayName': input.displayName,
++            '@location': input.location
++        };
++        const eventPlaceholders = input.events.map((event, i) => {
++            args[`@e${i}`] = event;
++            return `@e${i}`;
++        });
+         sqliteService.executeNonQuery(
+-            `DELETE FROM gamelog_join_leave WHERE (user_id = @user_id OR display_name = @displayName) AND (location = @location) AND (id in (${input.events.join(',')}))`,
+-            {
+-                '@user_id': input.id,
+-                '@displayName': input.displayName,
+-                '@location': input.location
+-            }
++            `DELETE FROM gamelog_join_leave WHERE (user_id = @user_id OR display_name = @displayName) AND (location = @location) AND (id in (${eventPlaceholders.join(', ')}))`,
++            args
+         );
+     },
+ 
+diff --git a/src/services/database/notifications.js b/src/services/database/notifications.js
+index a7c07536450eb8ae4d01aa835240a47cfff3b4f2..289f2d4f77cd875ee227f3c007e8e2caa9a417fa 100644
+--- a/src/services/database/notifications.js
++++ b/src/services/database/notifications.js
+@@ -45,7 +45,7 @@ const notifications = {
+             filterQuery = `AND type IN (${filterTypes.join(',')})`;
+         }
+ 
+-        await sqliteService.execute((dbRow) => {
++        let onRow = (dbRow) => {
+             let row = {
+                 id: dbRow[0],
+                 created_at: dbRow[1],
+@@ -65,7 +65,14 @@ const notifications = {
+                 $isExpired: dbRow[13] === 1
+             };
+             notifications.unshift(row);
+-        }, `SELECT * FROM ${dbVars.userPrefix}_notifications WHERE (sender_username LIKE '%${search}%' OR message LIKE '%${search}%' OR world_name LIKE '%${search}%') ${vipQuery} ${filterQuery} ORDER BY created_at DESC LIMIT ${maxEntries}`);
++        };
++        await sqliteService.execute(
++            onRow,
++            `SELECT * FROM ${dbVars.userPrefix}_notifications WHERE (sender_username LIKE '%${search}%' OR message LIKE '%${search}%' OR world_name LIKE '%${search}%') ${vipQuery} ${filterQuery} ORDER BY created_at DESC LIMIT @maxEntries`,
++            {
++                '@maxEntries': maxEntries
++            }
++        );
+         return notifications;
+     },
+ 

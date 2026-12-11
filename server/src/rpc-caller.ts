@@ -27,3 +27,12 @@ export function runAsRpcClient<T>(clientId: string | null | undefined, fn: () =>
 export function currentCaller(): string {
     return (storage.getStore() as string | undefined) ?? SERVER_CALLER;
 }
+
+/**
+ * Runs `fn` as the server, whatever caller it was reached from: for work the
+ * server does on its own account after a client's request, such as applying
+ * what the client fetched, whose own writes and requests are the server's.
+ */
+export function runAsServer<T>(fn: () => T): T {
+    return storage.run(SERVER_CALLER, fn);
+}

@@ -7,6 +7,13 @@ import https from 'node:https';
 const GITHUB_API = 'https://api.github.com';
 
 /**
+ * How long a request may sit with no bytes moving, connecting included.
+ * Without it a hung connection never settles, and `/api/update-info` (which
+ * desktop clients call on every launch) waits on it indefinitely.
+ */
+export const GITHUB_TIMEOUT_MS = 15_000;
+
+/**
  * Optional bearer token. Unauthenticated requests are capped at 60/hour *per
  * IP*, and GitHub-hosted runners share those IPs, so the daily Upstream Sync
  * Check intermittently got a 403 "rate limit exceeded" there and failed the
@@ -39,7 +46,8 @@ export function githubGet(path: string): Promise<any> {
                     Accept: 'application/vnd.github+json',
                     'User-Agent': 'vrcx-headless-update-check',
                     ...authHeaders()
-                }
+                },
+                timeout: GITHUB_TIMEOUT_MS
             },
             (res) => {
                 let data = '';
@@ -68,6 +76,9 @@ export function githubGet(path: string): Promise<any> {
                 });
             }
         );
+        req.on('timeout', () => {
+            req.destroy(new Error(`GitHub API ${path} timed out after ${GITHUB_TIMEOUT_MS} ms`));
+        });
         req.on('error', reject);
     });
 }

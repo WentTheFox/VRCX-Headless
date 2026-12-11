@@ -13,14 +13,43 @@
  */
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { clearActivityCache, resetActivityCacheIfRulesChanged } from './activity-cache.ts';
+import { removeObjectStrings } from './config-repair.ts';
 import { mountHeadlessApp } from './app.ts';
-import { backupDatabaseBeforeStartup, resolveBackupCount } from './db-backup.ts';
-import { applyPendingImport, hasPendingImport, ImportError, IMPORT_EXIT_CODE, stageImportFile } from './db-import.ts';
-import { migrate, openDatabase, readTargetDatabaseVersion } from './db.ts';
+import { attachSettingsStores } from './commit/settings-apply.ts';
+import { useTrayDotSettingsStore } from '../../vrcx/src/stores/settings/trayDot.js';
+import {
+    clampTempAutoAcceptHours,
+    useTempAutoAcceptSettingsStore
+} from '../../vrcx/src/stores/settings/tempAutoAccept.js';
+import { setTempAutoAcceptEnabled, setTempAutoAcceptUserIds } from '../../vrcx/src/shared/utils/tempAutoAccept.js';
+import { setNoticePublisher, watchDialogNotices } from './commit/notices.ts';
+import { createTempAutoAccept, installTempAutoAccept } from './features/temp-auto-accept.ts';
+import { installNotificationRelay } from './sync/notification-relay.ts';
+import { backupDatabaseBeforeStartup, resolveBackupCount } from './db/backup.ts';
+import { applyPendingImport, hasPendingImport, ImportError, IMPORT_EXIT_CODE, stageImportFile } from './db/import.ts';
+import {
+    migrate,
+    openDatabase,
+    closeAfterFailedStart,
+    quietShutdownErrors,
+    readTargetDatabaseVersion,
+    settleWrites,
+    shutdownDatabase
+} from './db/database.ts';
+import { assertSqliteVersion } from './db/sqlite-version.ts';
+import { startDevicePruning } from './device/store.ts';
 import { buildServerVersion, buildUserAgent, readForkVersion, readVersion } from './globals.ts';
-import { installGroupInstanceRelay } from './group-instance-relay.ts';
+import {
+    createFavouritesRefresh,
+    installFavouritesRefresh,
+    loadFavouritesLoaders
+} from './ingest/favourites-refresh.ts';
+import { loadRestApplyFunctions } from './ingest/rest-apply.ts';
+import { startDeviceIngest } from './ingest/serve-ingest.ts';
+import { installRestObserver } from './ingest/rest-observer.ts';
 import { setServerTotp } from './http-auth.ts';
 import { createHttpServer } from './http-server.ts';
 import { loadOidcConfig } from './oidc.ts';
@@ -29,25 +58,45 @@ import { acquireLock, installLockReleaseOnExit, isLocked, releaseLock, waitForFo
 import { log } from './log.ts';
 import { resolveDatabasePath } from './paths.ts';
 import { ask, askHidden } from './prompt.ts';
+import { warnPrimaryPasswordStored } from './rpc-access.ts';
 import {
+    accountReady,
+    isSignedIn,
     loginWithCredentials,
     logoutSession,
+    restoreNow,
     restoreSession,
     scheduleSessionRestoreRetries,
     startUpdateLoopOnce,
     superviseSession,
     waitForPipelineConnected,
+    whenAccountInitialised,
     wsState
 } from './session.ts';
-import { fenceSQLite, flushPacedSQLite } from './shims/sqlite.ts';
+import { onClientSignedIn } from './shims/webapi.ts';
+import { createSyncHub } from './sync/hub.ts';
+import { installPipelineTap, isPipelineUrl } from './sync/pipeline-tap.ts';
+import { parseMajorMinor } from '../../shared/protocol/version.ts';
+import { fenceSQLite } from './db/connection.ts';
+import { FENCE_MESSAGE, fenceFlag } from './db/fence.ts';
 import { generateTotpSecret, totpProvisioningUri, verifyTotpCode } from './totp.ts';
 import { checkForUpdate } from './update-check.ts';
-import { assertUpdateRepoEnv } from './update-release.ts';
+import { publicOriginFromEnv } from './request-origin.ts';
+import { assertUpdateRepoEnv, warnIgnoredUpdateRepo } from './update-release.ts';
 import { checkForWebBundleUpdate } from './web-bundle.ts';
-import { installWebApi } from './webapi-init.ts';
+import { flushCookies, installWebApi } from './webapi-init.ts';
 import { userRequest } from '../../vrcx/src/api';
 
 import { AppDebug } from '../../vrcx/src/services/appConfig.js';
+import { watchState } from '../../vrcx/src/services/watchState.js';
+import { watch } from 'vue';
+import { storeToRefs } from 'pinia';
+import { closeWebSocket } from '../../vrcx/src/services/websocket.js';
+
+/** The minute health line goes to the info log once in this many minutes; every minute at debug. */
+const HEALTH_INFO_EVERY_TICKS = 60;
+
+const noop = () => {};
 
 const USAGE = `vrcx-headless server
 
@@ -110,7 +159,7 @@ Transport:
   setup-totp           Set up the TOTP secret that protects the HTTP/WS
                         server (scan/enter it in a 2FA app, e.g. Bitwarden)
   serve                Start the HTTP/WS server (TOTP auth, /api/rpc,
-                        /api/stream) and the updateLoop daemon
+                        /api/sync) and the updateLoop daemon
 
 Options:
   --db=PATH            Use this database file instead of the resolved one
@@ -132,7 +181,8 @@ Options:
                         terminates TLS in front of \`serve\` (nginx, Caddy, …)
                         — without it, the session cookie never gets the
                         \`Secure\` flag in that deployment, since \`serve\`'s
-                        own listener genuinely is plain HTTP
+                        own listener genuinely is plain HTTP. Also trusts
+                        X-Forwarded-Host for the browser Origin check
 
 Environment:
   VRCX_DATABASE        Absolute path to VRCX.sqlite3
@@ -152,7 +202,9 @@ Environment:
                        Base32 TOTP secret for \`serve\`, instead of \`setup-totp\`
   VRCX_SERVER_HOST     HTTP/WS bind address                (default: 0.0.0.0)
   VRCX_SERVER_PORT     HTTP/WS bind port                   (default: 9000)
-  VRCX_UPDATE_REPO     GitHub repo clients update from; locks the setting
+  VRCX_UPDATE_REPO     GitHub repo clients update from (default: this fork)
+  VRCX_ALLOW_CLIENT_UPDATE_REPO
+                       1 lets clients choose the update repo in Settings
   VRCX_WEB_BUNDLE_UPDATE
                        0 disables the automatic web client bundle update
                        (default: on); \`update-web-bundle\` still works
@@ -160,6 +212,10 @@ Environment:
   VRCX_SERVER_TLS_KEY  PEM private key file, instead of --tls-key
   VRCX_SERVER_TRUST_PROXY
                        1 to trust X-Forwarded-Proto, instead of --trust-proxy
+  VRCX_PUBLIC_ORIGIN   The URL browsers use to reach \`serve\` (e.g.
+                       https://vrcx.example.org). Browsers send no
+                       Sec-Fetch-Site over plain HTTP except to localhost;
+                       there, set it when a reverse proxy rewrites Host
   VRCX_OIDC_ISSUER     OpenID Connect provider URL (e.g. https://id.example.com);
                        turns on "Sign in with ...", which REPLACES the TOTP code
   VRCX_OIDC_CLIENT_ID  Its public (PKCE) client's ID
@@ -197,10 +253,58 @@ function parseArgs(argv: string[]) {
  * mounted app so `login()`/`autoLoginAfterMounted()`/etc. can actually run.
  */
 async function bootstrapSession(
-    handle: import('./db.ts').DatabaseHandle
+    handle: import('./db/database.ts').DatabaseHandle
 ): Promise<Awaited<ReturnType<typeof mountHeadlessApp>>> {
-    installWebApi(handle, { userAgent: buildUserAgent(readVersion()) });
+    await installWebApi(handle, { userAgent: buildUserAgent(readVersion()) });
     return mountHeadlessApp();
+}
+
+/**
+ * Lets the server apply what clients fetch through it to its own stores, and
+ * reload its favourites when a client changes them.
+ */
+async function installRestObservation(
+    stores: Awaited<ReturnType<typeof mountHeadlessApp>>['stores'],
+    publish: (message: { t: string; [key: string]: unknown }) => void
+) {
+    installRestObserver({
+        publish,
+        currentUserId: () => (watchState.isLoggedIn ? (stores.user.currentUser?.id ?? null) : null),
+        apply: await loadRestApplyFunctions()
+    });
+    installFavouritesRefresh(createFavouritesRefresh(await loadFavouritesLoaders()));
+}
+
+/**
+ * What the server does on the user's behalf, and tells every client about:
+ * the automatic replies to pipeline notifications (clients receive each
+ * notification once the server has handled it), the temporary auto-accept
+ * list those replies read, and the toasts and dialogs that say what it did.
+ */
+async function installAutomaticActions(
+    stores: Awaited<ReturnType<typeof mountHeadlessApp>>['stores'],
+    handle: import('./db/database.ts').DatabaseHandle,
+    publish: (message: { t: string; [key: string]: unknown }) => void
+) {
+    setNoticePublisher(publish);
+    const { inventoryBundleDialog, freeStoreItemDialog } = storeToRefs(stores.notification);
+    watchDialogNotices({ inventoryBundleDialog, freeStoreItemDialog });
+    const settings = useTempAutoAcceptSettingsStore();
+    const list = createTempAutoAccept({
+        config: handle.configRepository,
+        publish,
+        setEnabled: setTempAutoAcceptEnabled,
+        setUserIds: setTempAutoAcceptUserIds,
+        hours: () => clampTempAutoAcceptHours(settings.hours)
+    });
+    await list.load();
+    watch(
+        () => settings.hours,
+        () => list.hoursChanged()
+    );
+    installTempAutoAccept(list);
+    // An automatic reply never reads a list whose time is up, even if its timer is late.
+    installNotificationRelay(stores.notification, publish, () => list.settleNow());
 }
 
 /**
@@ -232,7 +336,7 @@ function resolveTrustProxy(flags: Record<string, any>): boolean {
     return process.env.VRCX_SERVER_TRUST_PROXY === '1';
 }
 
-async function runLogin(handle: import('./db.ts').DatabaseHandle, flags: Record<string, any>) {
+async function runLogin(handle: import('./db/database.ts').DatabaseHandle, flags: Record<string, any>) {
     const username = typeof flags.username === 'string' ? flags.username : await ask('VRChat username or email: ');
     const password = process.env.VRCHAT_PASSWORD ?? (await askHidden('VRChat password: '));
 
@@ -261,10 +365,10 @@ async function runLogin(handle: import('./db.ts').DatabaseHandle, flags: Record<
  * writes alongside the new holder while it shuts down.
  */
 function lockLossSignal(): { lost: Promise<void>; report: () => void } {
-    let report: () => void = () => {};
+    let report: () => void = noop;
     const lost = new Promise<void>((resolve) => {
         report = () => {
-            fenceSQLite(new Error('This process lost the database write lock to another one; it no longer writes'));
+            fenceSQLite(new Error(FENCE_MESSAGE));
             resolve(undefined);
         };
     });
@@ -272,8 +376,24 @@ function lockLossSignal(): { lost: Promise<void>; report: () => void } {
 }
 
 /**
+ * The writer worker's death, as a promise. It is logged here; the process
+ * then shuts down and exits non-zero, as on a lost lock, since a writer
+ * started again in this process could resume inside a transaction.
+ */
+function writerExitSignal(): { exited: Promise<void>; report: (err: Error) => void } {
+    let report: (err: Error) => void = noop;
+    const exited = new Promise<void>((resolve) => {
+        report = (err) => {
+            log.error('The database writer stopped unexpectedly; shutting down', { message: err.message });
+            resolve(undefined);
+        };
+    });
+    return { exited, report };
+}
+
+/**
  * Waits for Ctrl-C/SIGTERM, or for the write lock to be lost (`lock.ts` has
- * already logged that).
+ * already logged that), or for the database writer to die.
  *
  * @param [importStaged] Resolves once a database import is staged: a clean stop, so it is applied on
  *   restart
@@ -281,15 +401,25 @@ function lockLossSignal(): { lost: Promise<void>; report: () => void } {
  */
 function waitForShutdown(
     lockLost: Promise<void>,
+    writerExited: Promise<void>,
     importStaged: Promise<void> = new Promise(() => {})
 ): Promise<boolean> {
     return new Promise((resolve) => {
         process.on('SIGINT', () => resolve(false));
         process.on('SIGTERM', () => resolve(false));
         void lockLost.then(() => resolve(true));
+        void writerExited.then(() => resolve(true));
         void importStaged.then(() => resolve(false));
     });
 }
+
+/** The file `openDatabase` would open for `--db`, so a command can check its lock before opening it. */
+function targetDatabasePath(databasePath: string | undefined): string {
+    return databasePath ? path.resolve(databasePath) : resolveDatabasePath().databasePath;
+}
+
+/** How long shutdown waits for the cookie jar's last save. */
+const COOKIE_FLUSH_MS = 1000;
 
 async function main() {
     const { flags, positional } = parseArgs(process.argv.slice(2));
@@ -298,6 +428,12 @@ async function main() {
     if (!command || flags.help) {
         console.log(USAGE);
         return 0;
+    }
+
+    // Before anything opens the file, so `serve` refuses before its backup,
+    // the import and the database. `check-update` never opens it.
+    if (command !== 'check-update') {
+        assertSqliteVersion();
     }
 
     const openOptions = {
@@ -323,25 +459,27 @@ async function main() {
         console.log(
             `server version     : ${buildServerVersion(readForkVersion(), readVersion())} (vrcx ${readVersion()})`
         );
-        handle.close();
+        await handle.close();
         return 0;
     }
 
     if (command === 'migrate') {
-        const handle = await openDatabase(openOptions);
-        const lockState = isLocked(handle.databasePath);
+        // Before the database opens: opening it runs DDL of its own (the server's tables), a second writer beside a
+        // live one on the first run after an upgrade.
+        const databasePath = targetDatabasePath(openOptions.databasePath);
+        const lockState = isLocked(databasePath);
         if (lockState.locked && flags.force !== true) {
-            handle.close();
             throw new Error(
-                `${handle.databasePath} is currently held by pid ${lockState.pid} (serve/pipeline). ` +
+                `${databasePath} is currently held by pid ${lockState.pid} (serve/pipeline). ` +
                     'Migrating a live database is the riskiest way to corrupt it — stop that process first, ' +
                     'or pass --force if you are certain it is safe.'
             );
         }
+        const handle = await openDatabase(openOptions);
         const result = await migrate(handle, {
             userId: typeof flags.user === 'string' ? flags.user : undefined
         });
-        handle.close();
+        await handle.close();
         console.log(
             result.migrated
                 ? `Migrated ${result.fromVersion} -> ${result.toVersion}`
@@ -359,22 +497,22 @@ async function main() {
             const count = handle.sqlite.Execute(`SELECT COUNT(*) FROM "${name.replaceAll('"', '""')}"`);
             console.log(`${String(count[0]?.[0] ?? 0).padStart(9)}  ${name}`);
         }
-        handle.close();
+        await handle.close();
         return 0;
     }
 
     if (command === 'reset-activity-cache') {
-        const handle = await openDatabase({ ...openOptions, create: false });
-        const lockState = isLocked(handle.databasePath);
+        const databasePath = targetDatabasePath(openOptions.databasePath);
+        const lockState = isLocked(databasePath);
         if (lockState.locked && flags.force !== true) {
-            handle.close();
             throw new Error(
-                `${handle.databasePath} is currently held by pid ${lockState.pid} (serve/pipeline). ` +
+                `${databasePath} is currently held by pid ${lockState.pid} (serve/pipeline). ` +
                     'That process caches these tables in memory and would just overwrite the reset on its next write — ' +
                     'stop it first (it will rebuild correctly on restart), or pass --force to reset anyway.'
             );
         }
-        const cleared = clearActivityCache(handle.sqlite);
+        const handle = await openDatabase({ ...openOptions, create: false });
+        const cleared = await clearActivityCache(handle.sql);
         for (const { name, cleared: count } of cleared) {
             console.log(`cleared ${String(count).padStart(9)} row(s) from ${name}`);
         }
@@ -386,20 +524,20 @@ async function main() {
                     'the next time each dialog is opened.'
             );
         }
-        handle.close();
+        await handle.close();
         return 0;
     }
 
     if (command === 'dedupe-group-changes') {
-        const handle = await openDatabase({ ...openOptions, create: false });
-        const lockState = isLocked(handle.databasePath);
+        const databasePath = targetDatabasePath(openOptions.databasePath);
+        const lockState = isLocked(databasePath);
         if (lockState.locked && flags.force !== true) {
-            handle.close();
             throw new Error(
-                `${handle.databasePath} is currently held by pid ${lockState.pid} (serve/pipeline) — ` +
+                `${databasePath} is currently held by pid ${lockState.pid} (serve/pipeline) — ` +
                     'stop it first, or pass --force to run anyway.'
             );
         }
+        const handle = await openDatabase({ ...openOptions, create: false });
         const windowMs = 10_000;
         const tableNames = handle.sqlite
             .Execute(
@@ -443,7 +581,7 @@ async function main() {
         } else {
             console.log('\nNothing to delete.');
         }
-        handle.close();
+        await handle.close();
         return 0;
     }
 
@@ -457,7 +595,7 @@ async function main() {
         for (const row of handle.sqlite.Execute(sql)) {
             console.log(JSON.stringify(row));
         }
-        handle.close();
+        await handle.close();
         return 0;
     }
 
@@ -485,9 +623,9 @@ async function main() {
     }
 
     if (command === 'update-web-bundle') {
-        // Same config path as `serve`'s automatic check (it reads the shared
-        // VRCX_forkUpdateRepo setting when VRCX_UPDATE_REPO is unset), so the
-        // database has to be open.
+        // Same config path as `serve`'s automatic check (with
+        // VRCX_ALLOW_CLIENT_UPDATE_REPO=1 it reads the shared
+        // VRCX_forkUpdateRepo setting), so the database has to be open.
         const handle = await openDatabase({ ...openOptions, create: false });
         try {
             const result = await checkForWebBundleUpdate({
@@ -497,18 +635,21 @@ async function main() {
             console.log(JSON.stringify(result, null, 4));
             return 0;
         } finally {
-            handle.close();
+            await handle.close();
         }
     }
 
     if (command === 'login') {
-        const handle = await openDatabase({ ...openOptions, create: false });
+        // On the writer worker like the long-running commands, but without
+        // the write lock: a login beside a running `serve` is allowed.
+        const handle = await openDatabase({ ...openOptions, create: false, connection: 'worker' });
         try {
             return await runLogin(handle, flags);
         } finally {
-            // Write whatever the time-slicer still holds before the connection goes.
-            await flushPacedSQLite();
-            handle.close();
+            // Upstream saves the credentials after a read it does not await:
+            // let that land, then write whatever is still queued.
+            await settleWrites(handle);
+            await handle.close();
         }
     }
 
@@ -526,7 +667,7 @@ async function main() {
             console.log(`endpoint : ${AppDebug.endpointDomain}`);
             return 0;
         } finally {
-            handle.close();
+            await handle.close();
         }
     }
 
@@ -538,27 +679,49 @@ async function main() {
             console.log('Logged out; saved credentials kept.');
             return 0;
         } finally {
-            handle.close();
+            await handle.close();
         }
     }
 
     if (command === 'pipeline') {
-        const handle = await openDatabase({ ...openOptions, create: false });
+        const databasePath = openOptions.databasePath
+            ? path.resolve(openOptions.databasePath)
+            : resolveDatabasePath().databasePath;
+        if (!existsSync(databasePath)) {
+            // Its usual "No VRCX database at ..." error, before the lock.
+            await openDatabase({ ...openOptions, create: false });
+        }
+        // The lock before the writer opens the file, as `serve` does.
+        await waitForForeignLock(databasePath);
         const lockLoss = lockLossSignal();
+        const writerExit = writerExitSignal();
+        acquireLock(databasePath, { onLost: lockLoss.report, fence: fenceFlag });
+        installLockReleaseOnExit(databasePath);
+        let handle: import('./db/database.ts').DatabaseHandle;
         try {
-            await waitForForeignLock(handle.databasePath);
-            acquireLock(handle.databasePath, { onLost: lockLoss.report });
+            handle = await openDatabase({
+                ...openOptions,
+                create: false,
+                connection: 'worker',
+                onWriterExit: writerExit.report
+            });
         } catch (err) {
-            handle.close();
+            releaseLock(databasePath);
             throw err;
         }
-        installLockReleaseOnExit(handle.databasePath);
-        const { stores } = await bootstrapSession(handle);
-        const user = await restoreSession(stores);
-        if (!user?.id) {
-            throw new Error('Not logged in, or the stored session is no longer valid. Run `login`.');
+        let stores: Awaited<ReturnType<typeof bootstrapSession>>['stores'];
+        try {
+            ({ stores } = await bootstrapSession(handle));
+            const user = await restoreSession(stores);
+            if (!user?.id) {
+                throw new Error('Not logged in, or the stored session is no longer valid. Run `login`.');
+            }
+            await waitForPipelineConnected();
+        } catch (err) {
+            // As `serve` does: what is queued is written before the lock goes.
+            await closeAfterFailedStart(handle, databasePath);
+            throw err;
         }
-        await waitForPipelineConnected();
         // Real self-rescheduling daemon loop (phase 2b step 8): friend/group
         // refresh, DB optimize, etc. Started here rather than in
         // bootstrapSession/mountHeadlessApp, since one-shot commands
@@ -572,15 +735,13 @@ async function main() {
             lastMessageCount = wsState.messageCount;
             console.log(`pipeline messages received: ${wsState.messageCount}`);
         }, 1000);
-        const lostLock = await waitForShutdown(lockLoss.lost);
+        const lostLock = await waitForShutdown(lockLoss.lost, writerExit.exited);
         clearInterval(interval);
-        // Write whatever the time-slicer still holds before the connection
-        // goes, unless the lock is gone: the fence would reject it all anyway.
-        if (!lostLock) {
-            await flushPacedSQLite();
-        }
+        // Same order as `serve`: producers stop, the database drains and closes, then the lock goes.
+        closeWebSocket();
+        quietShutdownErrors();
+        await shutdownDatabase(handle, { lostLock });
         releaseLock(handle.databasePath);
-        handle.close();
         console.log(`\nReceived ${wsState.messageCount} events (${wsState.bytesReceived} bytes)`);
         return lostLock ? 1 : 0;
     }
@@ -597,12 +758,14 @@ async function main() {
                 'Nothing is saved yet — enter the current code from your app below to confirm it was set up correctly.'
             );
             for (;;) {
+                // oxlint-disable-next-line eslint/no-await-in-loop -- each prompt waits for the answer to the last
                 const code = await ask('6-digit code (blank to cancel): ');
                 if (!code) {
                     console.log('Cancelled — no secret was saved.');
                     return 1;
                 }
                 if (verifyTotpCode(secret, code.trim())) {
+                    // oxlint-disable-next-line eslint/no-await-in-loop -- runs once, then returns
                     await setServerTotp(handle, secret);
                     console.log('TOTP secret saved.');
                     return 0;
@@ -610,7 +773,7 @@ async function main() {
                 console.log("That code didn't match — try again.");
             }
         } finally {
-            handle.close();
+            await handle.close();
         }
     }
 
@@ -649,6 +812,7 @@ async function main() {
         const tls = resolveTlsOptions(flags);
         const trustProxy = resolveTrustProxy(flags);
         const oidc = loadOidcConfig(); // throws on a half-configured setup
+        const publicOrigin = publicOriginFromEnv(); // throws on a value that is not a URL
         const databasePath = openOptions.databasePath
             ? path.resolve(openOptions.databasePath)
             : resolveDatabasePath().databasePath;
@@ -667,7 +831,8 @@ async function main() {
         // A lock left by a hard-killed container is waited out first.
         await waitForForeignLock(databasePath);
         const lockLoss = lockLossSignal();
-        acquireLock(databasePath, { onLost: lockLoss.report });
+        const writerExit = writerExitSignal();
+        acquireLock(databasePath, { onLost: lockLoss.report, fence: fenceFlag });
         installLockReleaseOnExit(databasePath);
 
         // Filled in by `openDatabase()` below. The HTTP listener starts
@@ -675,19 +840,24 @@ async function main() {
         // during the backup waits for the database instead of getting
         // ECONNREFUSED; the gate in `createHttpServer` holds its requests
         // until `markReady()`.
-        const handle: import('./db.ts').DatabaseHandle = {
+        const handle: import('./db/database.ts').DatabaseHandle = {
             databasePath,
-            sqlite: null as any,
-            database: null as any,
-            dbVars: null as any,
+            sqlite: null,
+            sql: null,
+            database: null,
+            dbVars: null,
             configRepository: null as any,
-            close: () => {}
+            close: () => Promise.resolve()
         };
-        let stores: Awaited<ReturnType<typeof bootstrapSession>>['stores'] | null = null;
-        // `PUT /api/import` (db-import.ts) stages a database and stops the
+        let stores: Awaited<ReturnType<typeof bootstrapSession>>['stores'] = null;
+        // What keeps writing on its own, stopped before the database closes.
+        let stopSupervisor: () => void = noop;
+        let stopDevicePruning: () => void = noop;
+        let stoppingRetries: Promise<() => void> = Promise.resolve(noop);
+        // `PUT /api/import` (db/import.ts) stages a database and stops the
         // server so the next start swaps it in.
         let importWasStaged = false;
-        let markImportStaged: () => void = () => {};
+        let markImportStaged: () => void = noop;
         const importStaged = new Promise<void>((resolve) => {
             markImportStaged = () => {
                 importWasStaged = true;
@@ -706,14 +876,46 @@ async function main() {
         ready.catch(() => {});
 
         let server: import('node:http').Server;
-        let streamClientCount: () => number;
+        let syncClientCount: () => number;
         let closeSockets: (force?: boolean) => void;
+        let beginShutdown: () => void;
+        let logHealthFields: Awaited<ReturnType<typeof createHttpServer>>['healthLogFields'];
         let useHttps: boolean;
 
+        const serverVersion = parseMajorMinor(buildServerVersion(readForkVersion(), readVersion())) ?? '0.0';
+        const syncHub = createSyncHub({ serverVersion });
+        // Lines from desktops, whose game-log rows the server stores; their sessions drive the game state.
+        const deviceIngest = startDeviceIngest(() => handle.sql, {
+            sessionMinor: serverVersion,
+            userRequest,
+            gamelogChanged: () => handle.publishChanged?.('gamelog')
+        });
+        // Wraps the User-Agent polyfill's constructor, before anything opens the pipeline.
+        // Only the pipeline's socket: a socket opened to anywhere else is not VRChat's event stream.
+        installPipelineTap(syncHub, globalThis, (url) => isPipelineUrl(url, AppDebug.websocketDomain));
+        void whenAccountInitialised();
+        // A client that signs the server's cookie jar in is not left waiting for the restore loop's next try.
+        onClientSignedIn(() => {
+            void restoreNow();
+        });
+
         try {
-            ({ server, streamClientCount, closeSockets, useHttps } = await createHttpServer(handle, {
+            ({
+                server,
+                syncClientCount,
+                closeSockets,
+                beginShutdown,
+                healthLogFields: logHealthFields,
+                useHttps
+            } = await createHttpServer(handle, {
                 tls,
+                syncHub,
+                deviceChannel: deviceIngest.channel,
+                accountReady,
+                signedIn: isSignedIn,
+                serverVersion,
                 trustProxy,
+                publicOrigin,
                 oidc,
                 apiEnabled: isApiEnabled(),
                 ready,
@@ -729,12 +931,16 @@ async function main() {
             }));
             assertUpdateRepoEnv();
             const host = process.env.VRCX_SERVER_HOST || '0.0.0.0';
-            const port = Number(process.env.VRCX_SERVER_PORT) || 9000;
+            // 0 asks for any free port, so only an unset, blank or unreadable value means the default.
+            const configuredPort = Number(process.env.VRCX_SERVER_PORT?.trim() || Number.NaN);
+            const requestedPort = Number.isNaN(configuredPort) ? 9000 : configuredPort;
 
             await new Promise<void>((resolve, reject) => {
                 server.once('error', reject);
-                server.listen(port, host, () => resolve());
+                server.listen(requestedPort, host, () => resolve());
             });
+            const address = server.address();
+            const port = typeof address === 'object' && address !== null ? address.port : requestedPort;
             console.log(
                 `Listening on ${useHttps ? 'https' : 'http'}://${host}:${port}; requests wait for the database.`
             );
@@ -755,13 +961,44 @@ async function main() {
                 });
             }
 
-            Object.assign(handle, await openDatabase({ ...openOptions, create: false }));
+            Object.assign(
+                handle,
+                await openDatabase({
+                    ...openOptions,
+                    create: false,
+                    connection: 'worker',
+                    onWriterExit: writerExit.report,
+                    checkpoints: true,
+                    publish: syncHub.publish
+                })
+            );
+            stopDevicePruning = startDevicePruning(handle.sql);
+            await warnIgnoredUpdateRepo(handle.configRepository);
+            await warnPrimaryPasswordStored(handle.configRepository);
             // Before the stores load: a change to how sessions are counted
             // must not leave old cached numbers in place (`activity-cache.ts`).
             await resetActivityCacheIfRulesChanged(handle);
+            // Before the stores load, so none reads a value a misreading client stored.
+            await removeObjectStrings(handle);
             const bootstrapped = await bootstrapSession(handle);
             stores = bootstrapped.stores;
-            installGroupInstanceRelay(globalThis.WebApi);
+            await installRestObservation(stores, (message) => syncHub.publish(message));
+            // The close rules read the account's presence from here on.
+            deviceIngest.watchAccount(stores.user);
+            await deviceIngest.publishCurrentInstance();
+            // Before the session is restored: a device session left open makes the game running again, so a world
+            // change the pipeline reports during start-up writes no world join of the server's own.
+            await deviceIngest.restoreAtBoot();
+            attachSettingsStores(
+                {
+                    ...bootstrapped.stores,
+                    trayDotSettings: useTrayDotSettingsStore(),
+                    tempAutoAcceptSettings: useTempAutoAcceptSettingsStore()
+                },
+                handle.configRepository
+            );
+            // Before the session is restored, so the first pipeline notification already meets them.
+            await installAutomaticActions(stores, handle, (message) => syncHub.publish(message));
 
             // Must be attached *before* restoreSession(): the login can succeed
             // and the app then log itself out while we wait for the pipeline
@@ -771,9 +1008,11 @@ async function main() {
             // never armed, and the boot retry loop is skipped when the login
             // itself succeeded, so nothing ever retried. Watching from the start
             // sees the false -> true -> false transitions.
-            superviseSession(stores, handle);
+            stopSupervisor = superviseSession(stores, handle);
 
             const user = await restoreSession(stores).catch(() => null);
+            // Device requests wait for it; it waits for the friends list when signed in.
+            void deviceIngest.rebuildAfterSignIn(Boolean(user?.id));
             if (user?.id) {
                 await waitForPipelineConnected().catch((err) => {
                     log.warn('Pipeline did not connect', { message: err.message });
@@ -787,14 +1026,28 @@ async function main() {
                 // auto-restarting container) doesn't require a second manual
                 // restart to recover from. No-ops on its own if there was
                 // never a saved session to restore.
-                scheduleSessionRestoreRetries(stores, handle).catch((err) => {
+                stoppingRetries = scheduleSessionRestoreRetries(stores, handle).catch((err) => {
                     log.error('Failed to schedule session-restore retries', {
                         message: err.message
                     });
+                    return () => {};
                 });
             }
 
             markReady();
+            // The figures `/api/health` answers, for an operator reading the log rather than the endpoint:
+            // every minute at debug (`VRCX_LOG_LEVEL=debug`), and once an hour at info, so a default
+            // log is not one line a minute.
+            let healthTicks = 0;
+            const healthLog = setInterval(() => {
+                const atInfo = ++healthTicks % HEALTH_INFO_EVERY_TICKS === 0;
+                logHealthFields().then(
+                    (fields) => (atInfo ? log.info('Health', fields) : log.debug('Health', fields)),
+                    (err) => log.warn('Health figures not collected', { message: err.message })
+                );
+            }, 60_000);
+            healthLog.unref();
+            server.once('close', () => clearInterval(healthLog));
             console.log(`Serving on ${useHttps ? 'https' : 'http'}://${host}:${port}. Press Ctrl-C to stop.`);
 
             // One check at boot; after that the desktop clients' own update
@@ -806,8 +1059,7 @@ async function main() {
             });
         } catch (err) {
             markFailed(err);
-            handle.close();
-            releaseLock(databasePath);
+            await closeAfterFailedStart(handle, databasePath);
             throw err;
         }
 
@@ -840,12 +1092,12 @@ async function main() {
             );
         }
 
-        const lostLock = await waitForShutdown(lockLoss.lost, importStaged);
+        const lostLock = await waitForShutdown(lockLoss.lost, writerExit.exited, importStaged);
 
         console.log(
             importWasStaged
                 ? '\nA database import is staged; stopping to apply it (a supervisor must restart this process).'
-                : `\nShutting down (${streamClientCount()} stream client(s) connected).`
+                : `\nShutting down (${syncClientCount()} sync client(s) connected).`
         );
         // `close()` only resolves once every connection has ended, and browser
         // tabs hold WebSocket and keep-alive connections open indefinitely, so
@@ -854,6 +1106,8 @@ async function main() {
         // still open after a short grace.
         const servers = [server, publicServer].filter(Boolean);
         const closed = Promise.all(servers.map((s) => new Promise((resolve) => s.close(resolve))));
+        // A client's call arriving from here on is told nothing ran, so it retries against the next start.
+        beginShutdown();
         closeSockets();
         for (const s of servers) {
             s.closeIdleConnections();
@@ -866,13 +1120,26 @@ async function main() {
         }, 2000);
         await closed;
         clearTimeout(grace);
-        // Write whatever the time-slicer still holds before the connection
-        // goes, unless the lock is gone: the fence would reject it all anyway.
+        // Then whatever writes on its own: the pipeline, the session watchers
+        // (the checkpoints stop with the database). Upstream's update loop has
+        // no stop; from here its statements are refused, quietly.
+        closeWebSocket();
+        stopSupervisor();
+        stopDevicePruning();
+        deviceIngest.stop();
+        installTempAutoAccept(null);
+        setNoticePublisher(null);
+        (await stoppingRetries)();
+        quietShutdownErrors();
+        // Before the database stops taking writes: the pipeline and clients are gone, so the jar changes no more.
         if (!lostLock) {
-            await flushPacedSQLite();
+            await Promise.race([flushCookies(), delay(COOKIE_FLUSH_MS, undefined, { ref: false })]);
         }
+        // Writes what is still queued, for at most a few seconds, unless the
+        // lock is gone: the fence fails it all at once. The lock goes only
+        // after the writer has closed or been terminated.
+        await shutdownDatabase(handle, { lostLock });
         releaseLock(handle.databasePath);
-        handle.close();
         if (importWasStaged && !lostLock) {
             return IMPORT_EXIT_CODE;
         }
