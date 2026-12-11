@@ -427,9 +427,15 @@ export const SETTINGS_KEYS: readonly SettingsKeyRow[] = [
     row('vrcx', 'VRCX_clearVRCXCacheFrequency', 'clearVRCXCacheFrequency', int(172800), {
         effect: 'updateLoopStore.setNextClearVRCXCacheCheck(value / 2)'
     }),
-    row('vrcx', 'VRCX_maxTableSize_v2', 'maxTableSize', int('DEFAULT_MAX_TABLE_SIZE'), {
-        effect: 'database.setMaxTableSize'
-    }),
+    row(
+        'vrcx',
+        'VRCX_maxTableSize_v2',
+        'maxTableSize',
+        int('DEFAULT_MAX_TABLE_SIZE', 'clamped to TABLE_MAX_SIZE_MIN..TABLE_MAX_SIZE_MAX'),
+        {
+            effect: 'database.setMaxTableSize'
+        }
+    ),
     row(
         'vrcx',
         'VRCX_searchLimit',

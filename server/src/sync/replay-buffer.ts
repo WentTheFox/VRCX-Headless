@@ -29,7 +29,8 @@ export const DEFAULT_REPLAY_LIMITS: ReplayLimits = {
 };
 
 export class ReplayBuffer {
-    #entries: ReplayEntry[] = [];
+    /** Slots before `#head` are emptied as they are dropped, so only the kept entries hold their text. */
+    #entries: (ReplayEntry | undefined)[] = [];
     /** Index of the oldest kept entry; the array is compacted now and then rather than shifted per trim. */
     #head = 0;
     #bytes = 0;
@@ -73,6 +74,7 @@ export class ReplayBuffer {
             const first = this.#entries[this.#head];
             if (this.size > this.#limits.maxCount || this.#bytes > this.#limits.maxBytes || first.at < oldest) {
                 this.#bytes -= first.bytes;
+                this.#entries[this.#head] = undefined;
                 this.#head += 1;
                 continue;
             }

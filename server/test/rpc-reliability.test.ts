@@ -454,16 +454,11 @@ describe('when the record and the run could disagree', () => {
             await globalThis.SQLite.ExecuteNonQuery(
                 "INSERT INTO memos (user_id, edited_at, memo) VALUES ('usr_late', 'e', 'kept')"
             );
-        });
-        // Once the request's record is in the transaction, the call (its scope) issues one more statement on the
-        // next turn: by then the gateway has posted the COMMIT, so the statement runs after it.
-        const execute = gateway.ExecuteNonQuery.bind(gateway);
-        vi.spyOn(gateway, 'ExecuteNonQuery').mockImplementation(async (sql, args) => {
-            const result = await execute(sql, args);
-            if (sql.startsWith('INSERT INTO rpc_request')) {
-                setImmediate(() => void execute('INSERT INTO no_such_table (v) VALUES (1)', null).catch(() => {}));
-            }
-            return result;
+            // The call (its scope) issues one more statement once its transaction has committed. One issued before
+            // the COMMIT would be waited for, and would fail the transaction.
+            gateway.afterCommit(
+                () => void gateway.ExecuteNonQuery('INSERT INTO no_such_table (v) VALUES (1)', null).catch(() => {})
+            );
         });
         const id = newId();
         const reply = await send(reliability, memo('a'), id);

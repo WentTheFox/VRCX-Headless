@@ -157,6 +157,12 @@ describe('/api/sync upgrade', () => {
             sockets.push(outcome.socket);
         }
         expect((await connect(`protocol=${P}&client=caps-a-90000`, bearer(tokens[0]))).status).toBe(503);
+        // A client speaking another protocol counts against the caps too.
+        expect((await connect(`protocol=${P + 1}&client=caps-a-90000`, bearer(tokens[0]))).status).toBe(503);
+        // A reconnect of a client the hub holds replaces its connection, so it passes the cap.
+        const again = await connect(`protocol=${P}&client=caps-a-00000`, bearer(tokens[0]));
+        expect(again.status).toBe(101);
+        sockets.push(again.socket);
         for (let t = 1; t < 4; t++) {
             for (let i = 0; i < 8; i++) {
                 const outcome = await connect(`protocol=${P}&client=caps-${t}-${i}0000`, bearer(tokens[t]));
@@ -166,14 +172,19 @@ describe('/api/sync upgrade', () => {
         }
         expect(hub.stats().sessions).toBe(32);
         expect((await connect(`protocol=${P}&client=caps-last-0000`, bearer(tokens[4]))).status).toBe(503);
+        const replacing = await connect(`protocol=${P}&client=caps-3-00000`, bearer(tokens[3]));
+        expect(replacing.status).toBe(101);
+        sockets.push(replacing.socket);
         await Promise.all(
-            sockets.map(
-                (socket) =>
-                    new Promise((resolve) => {
-                        socket.once('close', resolve);
-                        socket.terminate();
-                    })
-            )
+            sockets
+                .filter((socket) => socket.readyState !== WebSocket.CLOSED)
+                .map(
+                    (socket) =>
+                        new Promise((resolve) => {
+                            socket.once('close', resolve);
+                            socket.terminate();
+                        })
+                )
         );
         await expect.poll(() => hub.stats().sessions).toBe(0);
     });

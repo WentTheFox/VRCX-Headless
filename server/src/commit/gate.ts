@@ -5,9 +5,8 @@
  * - A method the database manifest gives a `set` and `returnsRow` publishes the row it returns as `{t: 'row', set,
  *   rows}`: the feed rows, and the game-log rows the server writes from a desktop's log lines, so every client's Game
  *   Log updates live. The bulk join/leave writer publishes its array as one message, and the single writes it makes on
- *   the way publish nothing of their own. One of those writes failing publishes nothing, though the others were stored:
- *   device ingest then tries the line again, and an insert its unique key ignores returns no row, so nothing is
- *   published twice.
+ *   the way publish nothing of their own. It runs in one transaction (`atomic`): one of those writes failing stores
+ *   none of them, so no stored row goes unannounced, and device ingest's retry of the line writes them all again.
  * - A method with a `changed` set feeds the `changed` coalescer (`changed.ts`): a friend-log entry, a game-log row
  *   updated by id.
  *
@@ -40,6 +39,17 @@ export type AfterCommit = (fn: () => void) => void;
 
 /** Called with each gated method's result before it is announced, in the call's own scope, and awaited. */
 export type AfterWrite = (method: string, result: unknown) => unknown;
+
+/**
+ * Gated methods whose writes must be stored together, `afterWrite`'s included:
+ *
+ * - The bulk join/leave writer: the rows it announces as one message are only published if all of them are, so a
+ *   part-stored call would leave stored rows no client hears of.
+ * - The world-join writer: a join the server writes from the API is marked as such by `afterWrite`
+ *   (`device/api-rows.ts`), and an unmarked one would be taken for a log's and move an unseen device's replay cursor
+ *   past the log's own join.
+ */
+const ATOMIC_METHODS = new Set(['addGamelogJoinLeaveBulk', 'addGamelogLocationToDatabase']);
 
 /** Set inside a gated method, so the gated methods it calls itself publish nothing of their own. */
 const insideGatedCall = new AsyncLocalStorage<true>();
@@ -76,8 +86,15 @@ export function installCommitGate(
     {
         afterCommit,
         afterWrite,
+        atomic,
         changedWindowMs
-    }: { afterCommit: AfterCommit; afterWrite?: AfterWrite; changedWindowMs?: number }
+    }: {
+        afterCommit: AfterCommit;
+        afterWrite?: AfterWrite;
+        /** Runs `fn` in one transaction; without it (a direct connection) the atomic methods run as they are. */
+        atomic?: <T>(fn: () => Promise<T>) => Promise<T>;
+        changedWindowMs?: number;
+    }
 ): { stop(): void; publishChanged(set: ChangedSet): void } {
     const changed: ChangedPublisher = createChangedPublisher(publish, { windowMs: changedWindowMs });
 
@@ -105,9 +122,19 @@ export function installCommitGate(
             }
         };
 
+        const isAtomic = atomic !== undefined && ATOMIC_METHODS.has(method);
+
         database[method] = function commitGate(this: unknown, ...args: unknown[]) {
             if (insideGatedCall.getStore() === true) {
                 return original.apply(this, args);
+            }
+            if (isAtomic) {
+                return atomic(async () => {
+                    const value = await insideGatedCall.run(true, () => original.apply(this, args));
+                    await afterWrite?.(method, value);
+                    announce(value);
+                    return value;
+                });
             }
             const result = insideGatedCall.run(true, () => original.apply(this, args));
             // Kept synchronous for a synchronous method: some callers never await it.

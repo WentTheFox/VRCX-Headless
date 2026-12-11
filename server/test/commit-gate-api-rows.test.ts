@@ -91,17 +91,21 @@ describe('the recorder', () => {
         expect(sql.ExecuteNonQuery).not.toHaveBeenCalled();
     });
 
-    it('logs a failed record instead of failing the write', async () => {
-        const warn = vi.spyOn(console, 'error').mockImplementation(() => {});
-        const record = apiRowRecorder({
-            Execute: vi.fn(),
-            ExecuteJson: vi.fn(),
-            ExecuteInsert: vi.fn(),
-            ExecuteNonQuery: vi.fn().mockRejectedValue(new Error('disk full'))
-        });
-        await expect(
-            record('addGamelogLocationToDatabase', { rowId: 1, created_at: '2026-01-01T00:00:00.000Z' })
-        ).resolves.toBeUndefined();
-        expect(warn).toHaveBeenCalled();
+    it('fails the write, storing neither the row nor its record, when the record fails', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        const execute = handle.sql.ExecuteNonQuery.bind(handle.sql);
+        vi.spyOn(handle.sql, 'ExecuteNonQuery').mockImplementation((sql, args) =>
+            sql.includes('device_api_location') ? Promise.reject(new Error('disk full')) : execute(sql, args)
+        );
+        // An unmarked API join would be taken for a log's row by an unseen device's cursor.
+        await expect(handle.database.addGamelogLocationToDatabase(locationEntry('wrld_unmarked:1'))).rejects.toThrow(
+            'disk full'
+        );
+        vi.restoreAllMocks();
+        const rows = await handle.sql.Execute(
+            "SELECT count(*) FROM gamelog_location WHERE location = 'wrld_unmarked:1'"
+        );
+        expect(rows[0][0]).toBe(0);
+        expect(await recorded()).toEqual([]);
     });
 });

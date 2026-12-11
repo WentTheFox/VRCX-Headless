@@ -50,8 +50,16 @@ describe('removeObjectStrings', () => {
         await raw('vrcx_tablepagesizes', '[object Object]');
         await raw('vrcx_thememode', 'dark');
         await raw('vrcx_autostatechangealonedesc', 'my [object Object] status');
+        // Free text, and a key the settings table does not know: the text may be what someone saved.
+        await raw('vrcx_autostatechangecompanydesc', '[object Object]');
+        await raw('vrcx_notatablekey', '[object Object]');
 
         expect(await removeObjectStrings(handle)).toEqual(['vrcx_applanguage', 'vrcx_tablepagesizes']);
+        expect(await stored('vrcx_autostatechangecompanydesc')).toBe('[object Object]');
+        expect(await stored('vrcx_notatablekey')).toBe('[object Object]');
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('may be real text were kept'), {
+            keys: ['vrcx_autostatechangecompanydesc', 'vrcx_notatablekey']
+        });
 
         expect(await stored('vrcx_applanguage')).toBeNull();
         expect(await stored('vrcx_tablepagesizes')).toBeNull();
@@ -64,7 +72,7 @@ describe('removeObjectStrings', () => {
 
         warn.mockClear();
         expect(await removeObjectStrings(handle)).toEqual([]);
-        expect(warn).not.toHaveBeenCalled();
+        expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('read as their defaults'), expect.anything());
         warn.mockRestore();
     });
 });

@@ -151,6 +151,41 @@ describe('row', () => {
         expect(rows()).toEqual([{ t: 'row', set: 'gamelog.joinLeave', rows: written }]);
     });
 
+    it('stores and publishes none of a bulk join/leave write when one of its rows fails, and all of them on retry', async () => {
+        const entry = (userId: string) => ({
+            created_at: createdAt(),
+            type: 'OnPlayerJoined',
+            displayName: userId,
+            location: 'wrld_atomic:3',
+            userId,
+            time: 0
+        });
+        const batch = [entry('usr_ok'), entry('usr_bad')];
+        const single = handle.database.addGamelogJoinLeaveToDatabase;
+        handle.database.addGamelogJoinLeaveToDatabase = async function (row) {
+            if (row.userId === 'usr_bad') {
+                // After the other row's insert has run.
+                await new Promise((resolve) => setTimeout(resolve, 20));
+                throw new Error('injected failure of one row');
+            }
+            return single.call(this, row);
+        };
+        try {
+            await expect(handle.database.addGamelogJoinLeaveBulk(batch)).rejects.toThrow(/injected failure/);
+        } finally {
+            handle.database.addGamelogJoinLeaveToDatabase = single;
+        }
+        const stored = () => count("SELECT count(*) FROM gamelog_join_leave WHERE location = 'wrld_atomic:3'");
+        expect(await stored()).toBe(0);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(rows()).toEqual([]);
+
+        const written = await handle.database.addGamelogJoinLeaveBulk(batch);
+        expect(written).toHaveLength(2);
+        expect(await stored()).toBe(2);
+        await vi.waitFor(() => expect(rows()).toEqual([{ t: 'row', set: 'gamelog.joinLeave', rows: written }]));
+    });
+
     it('is published once for a duplicate that feed-dedup collapses', async () => {
         const entry = gpsEntry('wrld_dedup:1');
         const first = await handle.database.addGPSToDatabase(entry);
