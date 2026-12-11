@@ -67,27 +67,49 @@ pnpm run dev-linux                  # the Electron desktop client in dev mode
 ```bash
 pnpm test                           # upstream's suite plus the fork's tests, in vrcx/
 pnpm run test:server                # the server suite
+pnpm run test:integration           # starts the real server against a fake VRChat; under a minute locally; VRCX_SCENARIO_RUN=all runs every scenario
 pnpm run typecheck                  # tsc over the fork's TypeScript (server/, client-*, scripts/)
+pnpm run typecheck:upstream         # upstream's JSDoc types against the facades in server/src/upstream/
 pnpm run lint && pnpm run format:check
 node scripts/check-upstream-format.mts   # the fork's lines inside vrcx/ follow upstream's formatting
 node scripts/dotnet-format.mts --check   # the fork's C# files (never run a bare `dotnet format`)
 dotnet test tests/dotnet/VRCX.Tests
+node scripts/check-fixtures.mts     # tests/fixtures/ holds no real user ids or display names
 pnpm run vrcx:check                 # the pin is upstream, every patch applies, patches/ is what export writes
-node scripts/coverage.mts --base=main    # coverage floors, and 70% of the fork lines you add
+node scripts/check-web-app-api.mts build/html-web   # after build-web: every AppApi call is answered or refused on purpose
+node scripts/coverage.mts --base=main    # coverage floors (upstream's src/ and the fork's TypeScript), and 70% of the fork lines you add
 ```
 
 Formatters never touch upstream's code, only the fork's lines in it. Lines you add to an upstream file are held to upstream's style; the files upstream ships keep theirs.
 
 CI runs these on every pull request. A change fails `vrcx:check` if `patches/` is not exactly what `vrcx:export` produces, so always run `export` after touching `vrcx/`.
 
+### The soak
+
+`pnpm run soak` runs the real server against the fake VRChat for three minutes, restarting it every minute, while a browser and a desktop headless client follow it, friends change state every two seconds and the browser writes a row every five. It is a script, not a test file, so no test command or CI job runs it: run it by hand after changing the sync channel, the request record or shutdown. A longer run is a flag away:
+
+```bash
+pnpm run soak -- --minutes=30 --restart-every=5 --out=soak-report.json
+```
+
+It exits non-zero on a failure and writes a JSON report (`soak-report.json` by default) with one entry per check:
+
+- **no duplicate row**: per table (the feeds, friend log, notifications and game log), rows equal in every column but the id, with how many copies each has, and each table's row count. Any duplicate is a write that landed twice; an empty friend log means the check read the wrong tables, and fails too.
+- **no client stuck**: each client's link state, epoch and last `seq` against the hub's, which must be equal within 30 s of the last restart.
+- **server memory**: RSS sampled just before each restart, so from a process that has run a whole interval; the last sample must be under 20 MB above the first. Fewer than two samples fails, so a run needs at least two restarts.
+- **writes reach the server**: at least one of the browser's writes succeeded.
+
+`restarts` and `writes` (sent, and failed because the link could not confirm them) say what the run did; `error`, when present, is a failure of the run itself, such as a client that never loaded.
+
 ### Git hooks
 
-`pnpm install` switches on local hooks (`.githooks/`, run by `scripts/git-hooks.mts`) that run the same checks before CI sees the change. `pre-commit` runs only the checks your staged files call for, such as `vrcx:stale`, `format:check`, `lint`, `typecheck`, the upstream-lines format check and `vrcx:check` (a few seconds). `pre-push` repeats them, which also catches commits made with `--no-verify`, and adds the server tests when `server/` changed and the app tests when overlay, patch or client files changed (about a minute). `git commit --no-verify` or `git push --no-verify` skips them once; CI still runs everything. A fresh clone without `node_modules` or `vrcx/` gets a warning and skips them. `pnpm run hooks:install` sets `core.hooksPath` by hand. When CI gains a check, add it to the `CHECKS` list in `scripts/git-hooks.mts`.
+`pnpm install` switches on local hooks (`.githooks/`, run by `scripts/git-hooks.mts`) that run the same checks before CI sees the change. `pre-commit` runs only the checks your staged files call for, such as `vrcx:stale`, `format:check`, `lint`, `typecheck`, the upstream-lines format check and `vrcx:check` (a few seconds). `pre-push` repeats them, which also catches commits made with `--no-verify`, and adds `test:server`, `pnpm test`, `test:integration` and `test:browser`, one after another, each only when the pushed paths can affect it: the server tests for any change under `server/`, `shared/`, the clients, `scripts/`, `overlay/` or `patches/`, the others for the paths their suites load. With all four that takes several minutes. `test:browser` builds the web client and needs the browsers once: `pnpm exec playwright install chromium firefox`; without them the hook says so and skips it. `VRCX_PUSH_SKIP_SLOW=1 git push` skips `test:integration` and `test:browser` for one push. `git commit --no-verify` or `git push --no-verify` skips them once; CI still runs everything. A fresh clone without `node_modules` or `vrcx/` gets a warning and skips them. `pnpm run hooks:install` sets `core.hooksPath` by hand. When CI gains a check, add it to the `CHECKS` list in `scripts/git-hooks.mts`.
 
 ## Pull requests
 
 - Branch from `main` and open the PR against `main` (`gh repo set-default WentTheFox/VRCX-Headless` once, or `gh pr create` targets upstream).
 - When you add or change a user-visible feature, add one short bullet to "What this fork adds" in the README. New features only, not bug fixes.
+- A pull request that adds or upgrades a dependency with a known vulnerability of high severity or worse fails dependency review (`dependency-review.yaml`); `audit.yaml`, started by hand, runs `pnpm audit` and opens an issue for any advisory of high severity or worse.
 - Don't bump versions: the Release Plan workflow derives the next release from the changed paths ([`release.md`](release.md)).
 
 ## Syncing with upstream
