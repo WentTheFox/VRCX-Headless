@@ -141,8 +141,9 @@ export function extractUsers(options: { url?: unknown; method?: unknown }, statu
 }
 
 /**
- * Called by the WebApi shim with every response. Fire-and-forget, never
- * affects the response.
+ * Called by the WebApi shim with every response that came from the VRChat
+ * API origin on every hop, with `options.url` the URL actually fetched; it
+ * never sees another host's. Fire-and-forget, never affects the response.
  */
 export function recordFromResponse(options: Record<string, any>, result: { Item1: number; Item2: string }) {
     try {
@@ -174,7 +175,7 @@ export async function getStoredUser(userId: string): Promise<{ user: any; fetche
 export async function resolveUser(
     userId: string,
     { getCachedUser, fetchUser }: { getCachedUser: (id: string) => any; fetchUser?: (id: string) => Promise<any> }
-): Promise<any | null> {
+): Promise<any> {
     const live = getCachedUser(userId);
     if (live) {
         return live;
@@ -187,7 +188,7 @@ export async function resolveUser(
         return row?.user ?? null;
     }
     let pending = inFlight.get(userId);
-    if (!pending) {
+    if (pending === undefined) {
         pending = (async () => {
             try {
                 const user = await fetchUser(userId);

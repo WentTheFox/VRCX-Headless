@@ -1,5 +1,5 @@
 /**
- * `server/src/db-backup.ts` - the rotating, gzip-compressed startup safety
+ * `server/src/db/backup.ts` - the rotating, gzip-compressed startup safety
  * copy of `VRCX.sqlite3`. The load-bearing properties are that the snapshot
  * contains data still sitting in the WAL (the database normally runs in WAL
  * mode) and that the copy is compressed while remaining restorable with a
@@ -20,7 +20,7 @@ import {
     backupDatabaseBeforeStartup,
     backupDirectoryFor,
     resolveBackupCount
-} from '../src/db-backup.ts';
+} from '../src/db/backup.ts';
 
 let dir: string;
 let databasePath: string;
@@ -87,6 +87,48 @@ describe('backupDatabaseBeforeStartup', () => {
         }
     });
 
+    it('leaves the request record empty in the copy, and the source untouched', async () => {
+        const source = createWalDatabase();
+        try {
+            source.exec('CREATE TABLE rpc_request (id TEXT PRIMARY KEY, reply TEXT)');
+            source.exec(`INSERT INTO rpc_request VALUES ('one', 'a stored reply ${'x'.repeat(200)}')`);
+            const backup = await backupDatabaseBeforeStartup(databasePath);
+            const bytes = gunzipSync(readFileSync(backup));
+            // Overwritten, not just unlinked from the table.
+            expect(bytes.includes(Buffer.from('a stored reply'))).toBe(false);
+            const restored = path.join(dir, 'restored.sqlite3');
+            writeFileSync(restored, bytes);
+            const db = new DatabaseSync(restored, { readOnly: true });
+            try {
+                expect(db.prepare('SELECT COUNT(*) AS n FROM rpc_request').get()).toEqual({ n: 0 });
+                expect(db.prepare('SELECT COUNT(*) AS n FROM t').get()).toEqual({ n: 2 });
+            } finally {
+                db.close();
+            }
+            expect(source.prepare('SELECT COUNT(*) AS n FROM rpc_request').get()).toEqual({ n: 1 });
+            expect(readdirSync(backupDirectoryFor(databasePath))).toEqual([path.basename(backup)]);
+        } finally {
+            source.close();
+        }
+    });
+
+    it('falls back to a raw copy when the request record cannot be emptied in the snapshot', async () => {
+        const source = createWalDatabase();
+        try {
+            source.exec('CREATE TABLE rpc_request (id TEXT PRIMARY KEY, reply TEXT)');
+            source.exec("INSERT INTO rpc_request VALUES ('one', 'a stored reply')");
+            source.exec("CREATE TRIGGER keep BEFORE DELETE ON rpc_request BEGIN SELECT RAISE(ABORT, 'kept'); END");
+            const backup = await backupDatabaseBeforeStartup(databasePath);
+            expect(backup).not.toBeNull();
+            // The raw copy (and its WAL sidecar), never the snapshot or its work file.
+            const files = readdirSync(backupDirectoryFor(databasePath));
+            expect(files).toContain(path.basename(backup));
+            expect(files.every((file) => file.endsWith('.gz'))).toBe(true);
+        } finally {
+            source.close();
+        }
+    });
+
     it('compresses a text-heavy database to a small fraction of its size', async () => {
         const db = new DatabaseSync(databasePath);
         db.exec('CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)');
@@ -125,7 +167,7 @@ describe('backupDatabaseBeforeStartup', () => {
                 now: new Date('2026-12-05T10:00:00.000Z')
             });
 
-            expect(readdirSync(directory).sort()).toEqual([
+            expect(readdirSync(directory).toSorted()).toEqual([
                 'VRCX-2026-12-04T10-00-00-000Z.sqlite3.gz',
                 'VRCX-2026-12-05T10-00-00-000Z.sqlite3.gz',
                 'VRCX-old.sqlite3',
@@ -151,7 +193,7 @@ describe('backupDatabaseBeforeStartup', () => {
             }
 
             const directory = backupDirectoryFor(databasePath);
-            const names = readdirSync(directory).sort();
+            const names = readdirSync(directory).toSorted();
             expect(names).toHaveLength(DEFAULT_BACKUP_COUNT);
             expect(names[0]).toBe('VRCX-2026-12-05T10-00-00-000Z.sqlite3.gz');
             expect(readColumn(path.join(directory, names[0]))).toEqual(['one', 'two']);
@@ -185,7 +227,7 @@ describe('backupDatabaseBeforeStartup', () => {
                 });
             }
 
-            expect(readdirSync(backupDirectoryFor(databasePath)).sort()).toEqual([
+            expect(readdirSync(backupDirectoryFor(databasePath)).toSorted()).toEqual([
                 'VRCX-2026-12-03T10-00-00-000Z.sqlite3.gz',
                 'VRCX-2026-12-04T12-00-03-000Z.sqlite3.gz',
                 'VRCX-2026-12-04T12-00-04-000Z.sqlite3.gz'
@@ -236,7 +278,7 @@ describe('backupDatabaseBeforeStartup', () => {
 
         expect(existsSync(backup)).toBe(true);
         expect(gunzipSync(readFileSync(backup)).toString('utf8')).toBe('this is not a sqlite database');
-        const wal = `${backup.replace(/\.sqlite3\.gz$/, '.sqlite3-wal.gz')}`;
+        const wal = backup.replace(/\.sqlite3\.gz$/, '.sqlite3-wal.gz');
         expect(gunzipSync(readFileSync(wal)).toString('utf8')).toBe('wal bytes');
 
         // Rotation removes the sidecar together with its snapshot.
