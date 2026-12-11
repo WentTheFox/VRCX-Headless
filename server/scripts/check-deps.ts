@@ -22,6 +22,18 @@ function readManifest(relativePath: string): any {
     return JSON.parse(readFileSync(path.join(repoRoot, relativePath), 'utf8'));
 }
 
+/**
+ * Dependencies the server may hold at a range of its own, each with why.
+ * Nothing the server and the client both run is listed.
+ */
+export const INDEPENDENT_RANGES: Record<string, string> = {
+    // The server and both clients reach zod only through `shared/protocol`,
+    // which imports `zod/v4` alone and resolves it from the root manifest.
+    // Upstream keeps zod 3 for `@vee-validate/zod` (a zod 3 peer) on its
+    // login form, and no fix for GHSA-mrhx-c7xc-m3w5 exists before 4.6.6.
+    zod: 'shared/protocol imports zod/v4 only; upstream keeps zod 3 for @vee-validate/zod'
+};
+
 export function compareDependencies(
     vrcxManifest: { dependencies?: Record<string, string>; devDependencies?: Record<string, string> },
     serverManifest: { dependencies?: Record<string, string> }
@@ -34,7 +46,7 @@ export function compareDependencies(
         const vrcxRange = vrcxDeps[name];
         if (vrcxRange === undefined) {
             serverOnly.push(`${name}@${range}`);
-        } else if (vrcxRange !== range) {
+        } else if (vrcxRange !== range && !Object.hasOwn(INDEPENDENT_RANGES, name)) {
             problems.push(`  ${name}: server declares ${range}, vrcx/package.json declares ${vrcxRange}`);
         }
     }

@@ -90,7 +90,11 @@ const IGNORED_PATTERNS = [
     /^\.githooks\//, // local pre-commit / pre-push hooks
     // The fork's typecheck configs. Upstream's tsconfig.app/node/checkjs.json
     // share these paths after patch expansion and feed Vite's transform, so
-    // they stay unmatched and count as a change.
+    // they stay unmatched and count as a change. Upstream's plain
+    // tsconfig.json matches too, on purpose: it holds only project references
+    // and `paths`, which neither Vite config nor the server's resolver reads
+    // (both alias through `server/aliases.ts` and Vite's `resolve.alias`), so a
+    // patch to it changes nothing that ships.
     /^tsconfig(?:\.(?!app\.|node\.|checkjs\.)[\w-]+)?\.json$/,
     /^knip\.(?:json|ts)$/, // unused-code checker config
     /^\.dependency-cruiser\.[cm]?js$/, // import-boundary checker config

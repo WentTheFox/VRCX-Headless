@@ -190,9 +190,14 @@ export function fixtureLines(name: string): DeviceLine[] {
     return lines.map((line) => line.with(1, `${line[1]}.000Z`));
 }
 
-/** A log line's time as milliseconds. */
+/**
+ * A log line's time as milliseconds. A time without a zone is UTC, as the
+ * desktop reader (`client-desktop/device/reader.ts`) reads it: parsed bare it
+ * would be local time, and the tests would pass only on a machine on UTC.
+ */
 function lineTime(line: DeviceLine): number {
-    return Date.parse(line[1]);
+    const value = line[1];
+    return Date.parse(/(?:Z|[+-]\d\d:?\d\d)$/.test(value) ? value : `${value}Z`);
 }
 
 type SendResult = { status: number; body: string; retryAfter?: string | string[] | null } | null;

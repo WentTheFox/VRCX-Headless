@@ -15,7 +15,10 @@
  * Pre-commit looks only at what is staged and runs just the matching checks
  * (a few seconds). pre-push repeats the quick ones, which also catches commits
  * made with `--no-verify`, and adds the test suites when the pushed files can
- * affect them.
+ * affect them. The two slowest (the integration suite and the browser
+ * tests, several minutes together) are left to CI with
+ * `VRCX_PUSH_SKIP_SLOW=1`, and the browser tests are skipped, with a note,
+ * until Playwright's browsers are installed.
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -39,7 +42,14 @@ const outsideUpstream = (file) => !file.startsWith('vrcx/');
  * A check: a name, the command CI runs, and the reason to run it. `pnpm` is a
  * .cmd shim on Windows, which needs a shell.
  */
-export type Check = { name: string; cmd: string; args: string[]; when: (files: string[]) => boolean };
+export type Check = {
+    name: string;
+    cmd: string;
+    args: string[];
+    when: (files: string[]) => boolean;
+    /** Why the check cannot run here, or null when it can: it is then skipped with that note, not failed. */
+    skip?: () => string | null;
+};
 
 const CHECKS: Check[] = [
     {
@@ -120,8 +130,30 @@ const CHECKS: Check[] = [
     }
 ];
 
+/** The integration and browser suites take minutes; `VRCX_PUSH_SKIP_SLOW=1` leaves them to CI. */
+function slowSkipped(): string | null {
+    return process.env.VRCX_PUSH_SKIP_SLOW === '1' ? 'VRCX_PUSH_SKIP_SLOW=1, CI runs it' : null;
+}
+
+/** Whether Playwright's Chromium and Firefox are installed, which the browser tests launch. */
+function browsersMissing(): string | null {
+    const probe = spawnSync(
+        'node',
+        [
+            '-e',
+            "const fs = require('node:fs'); const { chromium, firefox } = require('@playwright/test');" +
+                'process.exit([chromium, firefox].every((b) => { try { return fs.existsSync(b.executablePath()); }' +
+                ' catch { return false; } }) ? 0 : 1);'
+        ],
+        { stdio: 'ignore', env: cleanEnv() }
+    );
+    return probe.status === 0
+        ? null
+        : "Playwright's browsers are not installed (`pnpm exec playwright install chromium firefox`), CI runs it";
+}
+
 /** Slower, so pre-push only. */
-const PUSH_ONLY = [
+const PUSH_ONLY: Check[] = [
     {
         name: 'server tests',
         cmd: 'pnpm',
@@ -144,6 +176,7 @@ const PUSH_ONLY = [
         name: 'integration tests (real server, fake VRChat)',
         cmd: 'pnpm',
         args: ['run', 'test:integration'],
+        skip: slowSkipped,
         when: (files) =>
             files.some((f) => /^(server|shared|client-web|client-desktop|overlay|patches)\//.test(f) || f === 'vrcx')
     },
@@ -152,6 +185,7 @@ const PUSH_ONLY = [
         name: 'web client in a browser (build, then Chromium and Firefox)',
         cmd: 'pnpm',
         args: ['run', 'test:browser'],
+        skip: () => slowSkipped() ?? browsersMissing(),
         when: (files) =>
             files.some(
                 (f) =>
@@ -210,6 +244,11 @@ function run(checks: Check[], files: string[]): boolean {
     }
     const failed = [];
     for (const check of checks.filter((c) => c.when(files))) {
+        const skipped = check.skip?.() ?? null;
+        if (skipped !== null) {
+            console.log(`\n── ${check.name}: skipped, ${skipped}.`);
+            continue;
+        }
         console.log(`\n── ${check.name}: ${check.cmd} ${check.args.join(' ')}`);
         const result = spawnSync(check.cmd, check.args, {
             stdio: 'inherit',
