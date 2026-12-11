@@ -33,7 +33,7 @@ describe('the client mirror of the temporary auto-accept list', () => {
         expect(list.tempAutoAcceptUserIds.value).toEqual(['usr_x']);
     });
 
-    it('applies only the reply to the latest request', async () => {
+    it('keeps a change made after a reload was sent, rather than the older answer of the reload', async () => {
         let answerGet: (value: unknown) => void = () => {};
         const rpc = vi.fn((method: string) =>
             method === 'get'
@@ -44,9 +44,58 @@ describe('the client mirror of the temporary auto-accept list', () => {
         );
         const list = createServerTempAutoAccept(rpc);
         const reload = list.restoreTempAutoAccept();
+        await vi.waitFor(() => expect(rpc).toHaveBeenCalledWith('get', []));
         await list.setTempAutoAcceptEnabled(true);
         answerGet({ enabled: false, userIds: [] });
         await reload;
+        expect(list.tempAutoAcceptEnabled.value).toBe(true);
+    });
+
+    it('sends changes one at a time, in order, and reloads only once they are done', async () => {
+        const answers: ((value: unknown) => void)[] = [];
+        const rpc = vi.fn(
+            (method: string, args: unknown[] = []) =>
+                new Promise((resolve) => {
+                    answers.push(() =>
+                        resolve(method === 'get' ? { enabled: false, userIds: [] } : { enabled: args[0], userIds: [] })
+                    );
+                })
+        );
+        const list = createServerTempAutoAccept(rpc);
+        const enable = list.setTempAutoAcceptEnabled(true);
+        const disable = list.setTempAutoAcceptEnabled(false);
+        const reload = list.restoreTempAutoAccept();
+        // Shown at once, sent one at a time.
+        expect(list.tempAutoAcceptEnabled.value).toBe(false);
+        await vi.waitFor(() => expect(rpc).toHaveBeenCalledTimes(1));
+        expect(rpc.mock.calls[0]).toEqual(['setEnabled', [true]]);
+        answers[0](undefined);
+        await enable;
+        // The enable's reply does not undo the disable still to be sent.
+        expect(list.tempAutoAcceptEnabled.value).toBe(false);
+        await vi.waitFor(() => expect(rpc).toHaveBeenCalledTimes(2));
+        expect(rpc.mock.calls[1]).toEqual(['setEnabled', [false]]);
+        answers[1](undefined);
+        await disable;
+        await vi.waitFor(() => expect(rpc).toHaveBeenCalledTimes(3));
+        expect(rpc.mock.calls[2]).toEqual(['get', []]);
+        answers[2](undefined);
+        await reload;
+        expect(list.tempAutoAcceptEnabled.value).toBe(false);
+    });
+
+    it('shows what the server last confirmed when a change and the reload after it both fail', async () => {
+        let online = true;
+        const rpc = vi.fn(async () => {
+            if (!online) throw new Error('offline');
+            return { enabled: true, userIds: ['usr_a'] };
+        });
+        const list = createServerTempAutoAccept(rpc);
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        await list.restoreTempAutoAccept();
+        online = false;
+        await list.setTempAutoAcceptEnabled(false);
+        // Not the unconfirmed "off": the server may still be accepting invite requests.
         expect(list.tempAutoAcceptEnabled.value).toBe(true);
     });
 

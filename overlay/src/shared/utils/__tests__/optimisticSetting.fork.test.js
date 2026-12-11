@@ -110,6 +110,24 @@ describe('an optimistic setting', () => {
         expect(current()).toBe(48);
     });
 
+    // Two quick edits sent together could be stored in either order. Passing proves the second is sent only once the
+    // first has finished, so the value stored is the last one shown.
+    test('writes one edit at a time, in the order they were made', async () => {
+        const { save, writes, current } = setting();
+        const first = save(72);
+        const second = save(1);
+        expect(current()).toBe(1);
+        await settle();
+        expect(writes).toHaveLength(1);
+        writes[0].resolve();
+        await first;
+        await settle();
+        expect(writes).toHaveLength(2);
+        writes[1].resolve();
+        await second;
+        expect(current()).toBe(1);
+    });
+
     // Passing proves a write that is stored changes nothing more and raises no message.
     test('keeps a stored value and says nothing', async () => {
         const { save, writes, reads, current } = setting();

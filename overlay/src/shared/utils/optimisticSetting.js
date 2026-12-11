@@ -7,7 +7,8 @@ import { i18n } from '../../plugins/i18n';
  * before the write reaches the server. When the write fails or the server
  * refuses it, the control would keep showing a value nobody stored, so the
  * stored value is read back and shown instead, unless the person has made a
- * newer edit meanwhile, whose own write decides what is shown. Either way the
+ * newer edit meanwhile, whose own write decides what is shown. Writes are sent
+ * one at a time in edit order, so the last edit is the one stored. Either way the
  * person is told the change was not saved, and also when the stored value
  * could not be read back, since the control may then show an unsaved value.
  *
@@ -24,12 +25,27 @@ import { i18n } from '../../plugins/i18n';
 export function createOptimisticSetting({ name, show, write, readStored }) {
     const t = i18n.global.t;
     let edits = 0;
+    // One write at a time, in edit order: sent together, an earlier edit could be stored after a later one. With
+    // none in flight a write is sent at once.
+    let writes = Promise.resolve();
+    let inFlight = 0;
+    const send = async (value) => write(value);
     return async (value) => {
         const edit = ++edits;
         show(value);
+        const written = inFlight === 0 ? send(value) : writes.then(() => send(value));
+        inFlight++;
+        writes = written.then(
+            () => {
+                inFlight--;
+            },
+            () => {
+                inFlight--;
+            }
+        );
         let failure;
         try {
-            await write(value);
+            await written;
             return;
         } catch (err) {
             failure = err;

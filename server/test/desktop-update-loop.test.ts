@@ -89,7 +89,7 @@ describe('desktop update loop', () => {
 
     // Upstream's loop updates Discord presence every third one-second tick; a count after exactly three and
     // six seconds fails for any other period.
-    it('updates Discord every three ticks while it is active, and never while it is not', async () => {
+    it('updates Discord every three ticks while it is active, once more when it is turned off, then never', async () => {
         mocks.discord.discordActive = true;
         const store = useUpdateLoopStore();
         store.updateLoop();
@@ -102,9 +102,10 @@ describe('desktop update loop', () => {
         await vi.advanceTimersByTimeAsync(3000);
         expect(mocks.discord.updateDiscord).toHaveBeenCalledTimes(3);
 
+        // Turned off on another device: one more update, whose disabled branch takes the presence down.
         mocks.discord.discordActive = false;
         await vi.advanceTimersByTimeAsync(9000);
-        expect(mocks.discord.updateDiscord).toHaveBeenCalledTimes(3);
+        expect(mocks.discord.updateDiscord).toHaveBeenCalledTimes(4);
     });
 
     it('records recent play and tries the backup once an hour', async () => {

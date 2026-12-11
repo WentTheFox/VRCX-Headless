@@ -142,6 +142,22 @@ describe('web link actions', () => {
         expect(upstream.notificationStore.handlePipelineNotification).not.toHaveBeenCalled();
     });
 
+    it('keeps a notification handed on during a resync muted, though its store loads after the resync ends', async () => {
+        const { isResyncing } = await import('../../../vrcx/src/shared/utils/resyncState.js');
+        const { actions } = build();
+        const mutedWhenShown: boolean[] = [];
+        upstream.notificationStore.handleNotification.mockImplementation(() => mutedWhenShown.push(isResyncing()));
+        actions.setResyncing(true);
+        // The resync's held messages go out just before it unmutes.
+        actions.applyNotification({ id: 'not_held', type: 'invite', senderUserId: 'usr_a' });
+        actions.setResyncing(false);
+        await vi.waitFor(() => expect(mutedWhenShown).toEqual([true]));
+        expect(isResyncing()).toBe(false);
+        actions.applyNotification({ id: 'not_live', type: 'invite', senderUserId: 'usr_a' });
+        await vi.waitFor(() => expect(mutedWhenShown).toEqual([true, false]));
+        upstream.notificationStore.handleNotification.mockReset();
+    });
+
     it('shows a toast notice at its level', () => {
         const { actions } = build();
         actions.applyNotice({ t: 'notice', seq: 1, kind: 'toast', level: 'info', text: 'Auto invite sent to Bob' });

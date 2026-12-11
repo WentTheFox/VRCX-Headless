@@ -90,12 +90,14 @@ export async function runFriendsListLaterSteps() {
 /**
  * The resync and the server's tagged catch-up both mute alerts through one
  * flag; each holds its own reason, so one ending does not unmute the other.
+ * `held` covers a notification delivered while muted whose store loads
+ * after the mute has ended.
  */
-const muteReasons = { resync: false, catchUp: false };
+const muteReasons = { resync: false, catchUp: false, held: false };
 
 function setMute(reason: keyof typeof muteReasons, muted: boolean) {
     muteReasons[reason] = muted;
-    setResyncing(muteReasons.resync || muteReasons.catchUp);
+    setResyncing(muteReasons.resync || muteReasons.catchUp || muteReasons.held);
 }
 
 /** No sign-in in progress: signed out, or signed in with the friends list loaded. */
@@ -247,14 +249,26 @@ export function buildObservedActions(clientId: string): ObservedActions {
  * automatic replies only the server makes. Its writes are the server's, so
  * the database shim sends none of them.
  */
-export async function applyServerNotification(json: unknown) {
+export async function applyServerNotification(json: unknown, { muted = false }: { muted?: boolean } = {}) {
     if (json === null || typeof json !== 'object') {
         return;
     }
     const { useNotificationStore } = await import('../../vrcx/src/stores/notification/index.js');
     const notificationStore = useNotificationStore();
     const id = (json as { id?: unknown }).id;
-    notificationStore.handleNotification({ json, params: { notificationId: id } });
+    // Muted as it was when it was delivered: a resync hands its held notifications on just before it unmutes, and
+    // the store loads after that. Its alerts run synchronously, inside this call.
+    const holdMute = muted && !muteReasons.held;
+    if (holdMute) {
+        setMute('held', true);
+    }
+    try {
+        notificationStore.handleNotification({ json, params: { notificationId: id } });
+    } finally {
+        if (holdMute) {
+            setMute('held', false);
+        }
+    }
 }
 
 const showToast = (level: ToastLevel, text: string) => toast[level](text);
@@ -357,7 +371,9 @@ export function buildWebLinkActions({
             }
         },
         applyNotification: (json) => {
-            void applyServerNotification(json).catch((err) => console.error('Could not apply a notification:', err));
+            void applyServerNotification(json, { muted: isResyncing() }).catch((err) =>
+                console.error('Could not apply a notification:', err)
+            );
         },
         applyNotice: (message) => applyNotice(message, showToast),
         setPipelineConnected: (connected) => {

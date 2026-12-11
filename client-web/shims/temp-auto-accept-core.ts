@@ -20,31 +20,53 @@ function normaliseUserIds(value: unknown): string[] {
         : [];
 }
 
+function readState(state: unknown): { enabled: boolean; userIds: string[] } {
+    const value = state as { enabled?: unknown; userIds?: unknown } | null;
+    return { enabled: value?.enabled === true, userIds: normaliseUserIds(value?.userIds) };
+}
+
 export function createServerTempAutoAccept(rpc: TempAutoAcceptRpc) {
     const tempAutoAcceptEnabled = ref(false);
     const tempAutoAcceptUserIds = ref<string[]>([]);
-    /** Only the reply to the latest request is applied: an older one would undo a newer change. */
-    let latest = 0;
+    /** What the server last said it holds. */
+    let confirmed: { enabled: boolean; userIds: string[] } = { enabled: false, userIds: [] };
+    /**
+     * Writes go one at a time, in the order they were made: sent together, a retried enable could reach the server
+     * after a later disable. A load waits for them, so its reply never undoes a write still in flight.
+     */
+    let writeTail: Promise<unknown> = Promise.resolve();
+    let pendingWrites = 0;
+    /** Counts writes started, so a load that began before one does not overwrite its optimistic edit. */
+    let writesStarted = 0;
 
-    function applyState(state: unknown) {
-        const value = state as { enabled?: unknown; userIds?: unknown } | null;
-        tempAutoAcceptUserIds.value = normaliseUserIds(value?.userIds);
-        tempAutoAcceptEnabled.value = value?.enabled === true;
+    function show(state: { enabled: boolean; userIds: string[] }) {
+        tempAutoAcceptUserIds.value = [...state.userIds];
+        tempAutoAcceptEnabled.value = state.enabled;
     }
 
-    async function request(method: 'get' | 'setEnabled' | 'setUserIds', args: unknown[] = []) {
-        const id = ++latest;
+    async function write(method: 'setEnabled' | 'setUserIds', args: unknown[]) {
+        pendingWrites++;
+        writesStarted++;
+        const sent = writeTail.then(() => rpc(method, args));
+        writeTail = sent.catch(() => {});
+        let failed = false;
         try {
-            const state = await rpc(method, args);
-            if (id === latest) {
-                applyState(state);
-            }
+            confirmed = readState(await sent);
         } catch (err) {
+            failed = true;
             console.error('Temporary auto-accept list: the server did not answer', err);
-            if (id === latest && method !== 'get') {
-                // Back to what the server holds, so the switch does not show a change that was not made.
-                await restoreTempAutoAccept();
-            }
+        } finally {
+            pendingWrites--;
+        }
+        // A later write still queued decides what is shown; the last one shows what the server holds.
+        if (pendingWrites > 0) {
+            return;
+        }
+        // After a failure, the last state the server confirmed rather than a change it may not have made; then a
+        // fresh load, in case the write did reach it.
+        show(confirmed);
+        if (failed) {
+            await restoreTempAutoAccept();
         }
     }
 
@@ -57,18 +79,36 @@ export function createServerTempAutoAccept(rpc: TempAutoAcceptRpc) {
 
     function setTempAutoAcceptEnabled(enabled: unknown): Promise<void> {
         tempAutoAcceptEnabled.value = enabled === true;
-        return request('setEnabled', [enabled === true]);
+        return write('setEnabled', [enabled === true]);
     }
 
     /** @param userIds Anything that is not a non-empty string is dropped */
     function setTempAutoAcceptUserIds(userIds: unknown): Promise<void> {
         tempAutoAcceptUserIds.value = normaliseUserIds(userIds);
-        return request('setUserIds', [tempAutoAcceptUserIds.value]);
+        return write('setUserIds', [tempAutoAcceptUserIds.value]);
     }
 
-    /** Loads the server's list into the refs; a failed load leaves them as they are. */
-    function restoreTempAutoAccept(): Promise<void> {
-        return request('get');
+    /**
+     * Loads the server's list into the refs, after any write in flight; a failed load leaves them as they are, and so
+     * does a reply that a write started meanwhile would undo.
+     */
+    async function restoreTempAutoAccept(): Promise<void> {
+        let tail: Promise<unknown>;
+        do {
+            tail = writeTail;
+            // oxlint-disable-next-line eslint/no-await-in-loop -- until no write is left in flight
+            await tail;
+        } while (tail !== writeTail);
+        const startedBefore = writesStarted;
+        try {
+            const state = readState(await rpc('get', []));
+            confirmed = state;
+            if (writesStarted === startedBefore && pendingWrites === 0) {
+                show(state);
+            }
+        } catch (err) {
+            console.error('Temporary auto-accept list: the server did not answer', err);
+        }
     }
 
     return {

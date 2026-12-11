@@ -74,6 +74,31 @@ describe('database shim', () => {
         expect(rpcCall).not.toHaveBeenCalled();
     });
 
+    it('waits for the stores to tell a table lookup from another one before telling the router', async () => {
+        const rpcCall = vi.fn(async () => []);
+        const router = { lookupStarted: vi.fn(), lookupSettled: vi.fn(), noteDropped: vi.fn() };
+        const loaded = Promise.withResolvers<void>();
+        const database = createDatabaseShim({
+            rpcCall,
+            router,
+            // The stores still loading: answered once they are.
+            isTableFilter: async (group, filter) => {
+                await loaded.promise;
+                return isTableFilter(group, filter);
+            },
+            overrides: {}
+        });
+        // A dashboard's lookup, with a filter of its own.
+        const other = database.lookupFeedDatabase([], [], 50);
+        const table = database.lookupFeedDatabase(FEED_FILTER, [], 50);
+        expect(rpcCall).not.toHaveBeenCalled();
+        loaded.resolve();
+        await Promise.all([other, table]);
+        expect(rpcCall).toHaveBeenCalledTimes(2);
+        expect(router.lookupStarted).toHaveBeenCalledExactlyOnceWith('feed');
+        expect(router.lookupSettled).toHaveBeenCalledTimes(1);
+    });
+
     it('rejects server methods with a clear error, sending nothing', async () => {
         const { database, rpcCall } = setup();
         await expect(database.begin()).rejects.toThrow('database.begin is run by the server only');

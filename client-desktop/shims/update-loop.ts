@@ -68,6 +68,9 @@ export const useUpdateLoopStore = defineStore('UpdateLoop', () => {
     // Ticks until each runs, as upstream's loop counts them.
     let nextDiscordUpdate = 0;
     let nextAutoBackup = 3600;
+    // Whether the last Discord update ran with presence on: turned off on another device, only the setting changes
+    // here, so one more update runs to take the presence down.
+    let discordWasActive = false;
     const playRecord = createGameRunningRecorder();
 
     async function localMachineLoop() {
@@ -87,9 +90,11 @@ export const useUpdateLoopStore = defineStore('UpdateLoop', () => {
                 vrStore.vrInit(); // TODO: make this event based
                 if (--nextDiscordUpdate <= 0) {
                     nextDiscordUpdate = 3;
-                    if (discordPresenceSettingsStore.discordActive) {
+                    const discordActive = Boolean(discordPresenceSettingsStore.discordActive);
+                    if (discordActive || discordWasActive) {
                         discordPresenceSettingsStore.updateDiscord();
                     }
+                    discordWasActive = discordActive;
                 }
                 if (--nextAutoBackup <= 0) {
                     nextAutoBackup = 3600;

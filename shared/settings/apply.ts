@@ -27,6 +27,8 @@ export type SettingsHelpers = {
     themeConfig: Readonly<Record<string, { isDark?: unknown }>>;
     searchLimitMin: number;
     searchLimitMax: number;
+    tableMaxSizeMin: number;
+    tableMaxSizeMax: number;
     defaultSearchLimit: number;
     defaultMaxTableSize: number;
     sharedFeedFiltersDefaults: unknown;
@@ -185,6 +187,10 @@ const RULES: Record<string, Rule> = {
     vrcx_overlayhand: (value) => String(value),
     vrcx_searchlimit: (value, _raw, { helpers }) =>
         Math.min(helpers.searchLimitMax, Math.max(helpers.searchLimitMin, value)),
+    // Not the initialiser's, which reads the key as stored: the range upstream's table limits dialog clamps it to
+    // before it writes, held here too so the store field and the database get the same value.
+    vrcx_maxtablesize_v2: (value, _raw, { helpers }) =>
+        Math.min(helpers.tableMaxSizeMax, Math.max(helpers.tableMaxSizeMin, value)),
     vrcx_traydotrules: (_value, raw, { helpers }) => helpers.normalizeTrayDotRules(raw),
     // As the store's clampTempAutoAcceptHours: anything that is not a number reads as the default.
     vrcxheadless_tempautoaccepthours: (value) =>

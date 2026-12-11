@@ -10,7 +10,11 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('vue-sonner', () => ({ toast: mocks.toast }));
 vi.mock('../../../vrcx/src/stores/vrcxUpdater.js', () => ({
-    useVRCXUpdaterStore: () => ({ checkForForkUpdate: mocks.checkForForkUpdate })
+    useVRCXUpdaterStore: () => ({
+        appVersion: 'VRCX 20261114.10.0',
+        forkUpdateStatus: 'installing',
+        checkForForkUpdate: mocks.checkForForkUpdate
+    })
 }));
 
 const { onDesktopProtocolMismatch, onDesktopSessionEnded } =

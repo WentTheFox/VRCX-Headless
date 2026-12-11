@@ -15,6 +15,8 @@ import {
     SEARCH_LIMIT_MAX,
     SEARCH_LIMIT_MIN,
     sharedFeedFiltersDefaults,
+    TABLE_MAX_SIZE_MAX,
+    TABLE_MAX_SIZE_MIN,
     THEME_CONFIG
 } from '../../vrcx/src/shared/constants/index.js';
 import { normalizeTrayDotRules } from '../../vrcx/src/shared/utils/trayDot.js';
@@ -30,6 +32,8 @@ export const UPSTREAM_SETTINGS_HELPERS: SettingsHelpers = {
     themeConfig: THEME_CONFIG,
     searchLimitMin: SEARCH_LIMIT_MIN,
     searchLimitMax: SEARCH_LIMIT_MAX,
+    tableMaxSizeMin: TABLE_MAX_SIZE_MIN,
+    tableMaxSizeMax: TABLE_MAX_SIZE_MAX,
     defaultSearchLimit: DEFAULT_SEARCH_LIMIT,
     defaultMaxTableSize: DEFAULT_MAX_TABLE_SIZE,
     sharedFeedFiltersDefaults,

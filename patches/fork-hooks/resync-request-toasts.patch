@@ -1,7 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
 Date: Wed, 9 Dec 2026 00:00:00 +0000
-Subject: No request-error toasts while a client rebuilds after a sync gap
+Subject: One request-error toast at a time while a client rebuilds after a
+ sync gap
 
 A client that has missed part of the server's sync stream rebuilds its
 state from VRChat in place, and retries with back-off when that fails.
@@ -9,10 +10,12 @@ With VRChat answering 500 during a rebuild, one failed attempt showed five
 "500" toasts at once, one per failed request, and every retry would show
 them again. While the fork's resync flag (overlay
 src/shared/utils/resyncState.js) is set, which is only while a rebuild is
-running, $throw raises the error as before but shows no toast; the sync
-link reports a failed rebuild once itself. Between retries, with the flag
-clear, and always on the headless server, which never sets it, requests
-behave as upstream's.
+running, $throw still shows each error, but in one shared toast that the
+next error replaces. Errors are not hidden outright: the flag is global,
+so a request the user made during the rebuild would fail silently, and
+the unhandled-rejection reporter skips request errors because $throw
+shows them. Between retries, with the flag clear, and always on the
+headless server, which never sets it, requests behave as upstream's.
 
 $throw is called directly by every request in the module, so neither an
 alias nor an overlay module can reach the toast: the condition has to sit
@@ -21,11 +24,11 @@ beside its own.
 Patch-Topic: fork-hooks
 Patch-Name: resync-request-toasts
 ---
- src/services/request.js | 4 +++-
- 1 file changed, 3 insertions(+), 1 deletion(-)
+ src/services/request.js | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
 
 diff --git a/src/services/request.js b/src/services/request.js
-index 245a776919f453e81f5b36c7fdfef6da7cacccba..ee987a1fdea0de841c093e3dcf819cd37a22217f 100644
+index 245a776919f453e81f5b36c7fdfef6da7cacccba..05f6b54d18f2a5fbcea8e35db4076a6f380b6020 100644
 --- a/src/services/request.js
 +++ b/src/services/request.js
 @@ -6,6 +6,7 @@ import { AppDebug, isApiLogSuppressed, logWebRequest } from './appConfig.js';
@@ -36,13 +39,14 @@ index 245a776919f453e81f5b36c7fdfef6da7cacccba..ee987a1fdea0de841c093e3dcf819cd3
  
  import webApiService from './webapi.js';
  
-@@ -298,7 +299,8 @@ export function $throw(code, error, endpoint) {
-     }
-     const text = message.join('\n');
- 
--    if (text.length && !ignoreError) {
-+    // Fork: a resync's failed requests are reported once, by the sync link, not one toast each.
-+    if (text.length && !ignoreError && !isResyncing()) {
+@@ -301,7 +302,9 @@ export function $throw(code, error, endpoint) {
+     if (text.length && !ignoreError) {
          toast.error(message[0], {
              description: message.slice(1).join('\n'),
-             position: 'bottom-left'
+-            position: 'bottom-left'
++            position: 'bottom-left',
++            // Fork: while a resync rebuilds, failed requests share one toast, each replacing the last.
++            ...(isResyncing() ? { id: 'vrcx-resync-request-error' } : {})
+         });
+     }
+     /** @type {any} */

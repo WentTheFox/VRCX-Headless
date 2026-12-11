@@ -25,8 +25,11 @@ export function lookupFilterArgument(method: string, args: readonly unknown[]): 
     return method.startsWith('search') ? args[1] : args[0];
 }
 
-/** Whether `filter` is the filter array of `group`'s table, as its store holds it now. */
-export type IsTableFilter = (group: RowGroup, filter: unknown) => boolean;
+/**
+ * Whether `filter` is the filter array of `group`'s table, as its store holds it now; a promise while the stores
+ * that can tell are still loading.
+ */
+export type IsTableFilter = (group: RowGroup, filter: unknown) => boolean | Promise<boolean>;
 
 export type DbRpcCall = (target: 'db', method: string, args: unknown[]) => Promise<any>;
 
@@ -49,8 +52,8 @@ export function createDatabaseShim<T extends object>({
         const entry = dbManifestEntry(name);
         const group = Object.hasOwn(LOOKUP_GROUPS, name) ? LOOKUP_GROUPS[name] : undefined;
         if (group) {
-            return (...args: unknown[]) => {
-                if (!isTableFilter(group, lookupFilterArgument(name, args))) {
+            const lookup = (isTable: boolean, args: unknown[]) => {
+                if (!isTable) {
                     return rpcCall('db', name, args);
                 }
                 router.lookupStarted(group);
@@ -64,6 +67,13 @@ export function createDatabaseShim<T extends object>({
                         throw err;
                     }
                 );
+            };
+            return (...args: unknown[]) => {
+                const isTable = isTableFilter(group, lookupFilterArgument(name, args));
+                // Kept synchronous once the answer is known, so the router hears of the lookup before it is sent.
+                return typeof isTable === 'boolean'
+                    ? lookup(isTable, args)
+                    : isTable.then((known) => lookup(known, args));
             };
         }
         switch (entry?.class) {

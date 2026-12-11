@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { STAND_IN_SENTINEL } from '../../../shared/link/stand-in.ts';
-import { PROTOCOL } from '../../../shared/protocol/version.ts';
+import { CLOSE_CODES, PROTOCOL } from '../../../shared/protocol/version.ts';
 import { AppDebug } from '../../../vrcx/src/services/appConfig.js';
 import { watchState } from '../../../vrcx/src/services/watchState.js';
 import { setResyncing } from '../../../vrcx/src/shared/utils/resyncState.js';
@@ -53,6 +53,31 @@ describe('installLink', () => {
         expect(new globalThis.WebSocket('wss://example.test/')).toBeInstanceOf(FakeSocket);
         // Nothing connects until the link is started.
         expect(FakeSocket.opened.filter((url) => url.includes('/api/sync'))).toEqual([]);
+    });
+
+    it('says on the page that the versions differ when a reload did not fix a mismatch', async () => {
+        const reload = vi.fn();
+        const { href, protocol, host, hostname, port, origin, pathname, search, hash } = globalThis.location;
+        vi.stubGlobal('location', { href, protocol, host, hostname, port, origin, pathname, search, hash, reload });
+        // A reload for this mismatch a moment ago.
+        globalThis.sessionStorage.setItem('vrcx-sync-mismatch-reload', String(Date.now()));
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        const { installLink, MISMATCH_MESSAGE } = await import('../../../client-web/shims/install-link.ts');
+        const link = installLink({ WebSocketImpl: FakeSocket as any });
+        await link.start();
+        FakeSocket.last.dispatchEvent(new Event('open'));
+        FakeSocket.last.dispatchEvent(
+            Object.assign(new Event('close'), {
+                code: CLOSE_CODES.protocol,
+                reason: JSON.stringify({ client: 'older', serverVersion: '20261114.11' })
+            })
+        );
+        await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toBe(MISMATCH_MESSAGE));
+        expect(reload).not.toHaveBeenCalled();
+        expect(link.state).toBe('versionMismatch');
+        document.querySelector('[role="alert"]')?.remove();
+        globalThis.sessionStorage.clear();
+        vi.restoreAllMocks();
     });
 
     it('sends RPC through the link, with the client id', async () => {
