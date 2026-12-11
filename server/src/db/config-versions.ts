@@ -175,6 +175,23 @@ export function installConfigVersions(
         });
     };
 
+    // Worker mode: one write of a key at a time, in the order they were made, outside a call's transaction. Each
+    // first reads whether its value is stored already, outside any transaction; two writes of one key made without
+    // awaiting would otherwise both read the old value, the second (back to it) skip, and the first land last.
+    const keyTails = new Map<string, Promise<void>>();
+    const inKeyOrder = (key: string, task: () => Promise<void>): Promise<void> => {
+        const normalized = normalizeConfigKey(key);
+        const run = (keyTails.get(normalized) ?? Promise.resolve()).then(task);
+        const tail = run.catch(() => {});
+        keyTails.set(normalized, tail);
+        void tail.then(() => {
+            if (keyTails.get(normalized) === tail) {
+                keyTails.delete(normalized);
+            }
+        });
+        return run;
+    };
+
     const write = async (method: string, key: unknown, stored: string | null): Promise<void> => {
         const typedKey = String(key);
         if (gateway === null) {
@@ -186,11 +203,14 @@ export function installConfigVersions(
             await changeAndRaise(method, typedKey, stored);
             return;
         }
-        // Most writes from the server's own stores change nothing: no transaction for those.
-        if ((await reader.readStored(typedKey)) === stored) {
-            return;
-        }
-        await gateway.runInTransaction(new Scope(currentLane()), () => changeAndRaise(method, typedKey, stored));
+        const lane = currentLane();
+        await inKeyOrder(typedKey, async () => {
+            // Most writes from the server's own stores change nothing: no transaction for those.
+            if ((await reader.readStored(typedKey)) === stored) {
+                return;
+            }
+            await gateway.runInTransaction(new Scope(lane), () => changeAndRaise(method, typedKey, stored));
+        });
     };
 
     for (const method of CONFIG_SETTER_METHODS) {

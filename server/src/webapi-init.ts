@@ -16,11 +16,24 @@ import { getFreshEntity, getStoredEntity } from './entity-cache.ts';
 import { installWebApiGlobal, WebApiShim } from './shims/webapi.ts';
 import { getStoredUser } from './user-cache.ts';
 
+/** The jar `installWebApi` attached, for the last save at shutdown. */
+let installedCookies: CookieStore | null = null;
+
+/**
+ * Saves the cookie jar if it changed since its last save. At shutdown this
+ * runs before the database stops accepting writes: a save queued behind
+ * another would otherwise be refused, and a session VRChat just refreshed lost.
+ */
+export function flushCookies(): Promise<void> {
+    return installedCookies?.save() ?? Promise.resolve();
+}
+
 export async function installWebApi(
     handle: import('./db/database.ts').DatabaseHandle,
     { userAgent }: { userAgent: string }
 ): Promise<{ webApi: WebApiShim; cookies: CookieStore }> {
     const cookies = await (await new CookieStore().attach(handle.sql)).load();
+    installedCookies = cookies;
     const webApi = installWebApiGlobal(new WebApiShim({ cookies, userAgent }));
     // The same lookups clients reach through the `usercache` and `entitycache`
     // RPC targets, for the server's own copy of `src/api/queryRequest.ts` and

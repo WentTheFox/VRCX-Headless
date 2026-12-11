@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { Gateway, ShutdownError, STALLED_MESSAGE } from '../../src/db/gateway.ts';
+import { Gateway, ShutdownError, STALLED_MESSAGE, UNSCOPED_BEGIN_MESSAGE } from '../../src/db/gateway.ts';
 import { runAsSeparateCaller, runInLane, Scope, scopeDatabaseCalls } from '../../src/db/scopes.ts';
 import { startWriterWorker, type WriterClient } from '../../src/db/writer-client.ts';
 
@@ -182,10 +182,28 @@ describe('transaction ownership', () => {
     });
 
     it('treats a statement from a call that has already returned as a separate caller', async () => {
-        let lateBegin: Promise<number>;
+        let late: Promise<number>;
         const facade = {
             async leaveSomethingBehind() {
                 // Outlives the call: by the time it runs, the call's scope is closed.
+                late = new Promise((resolve, reject) =>
+                    setTimeout(() => {
+                        insert('late').then(resolve, reject);
+                    }, 10)
+                );
+            }
+        };
+        scopeDatabaseCalls(facade);
+        await facade.leaveSomethingBehind();
+        expect(await late).toBe(1);
+        expect(await asCaller(() => insert('joined'))).toBe(1);
+        expect(await values()).toEqual(['late', 'joined']);
+    });
+
+    it('refuses a BEGIN with no live scope, which no caller could be told apart in', async () => {
+        let lateBegin: Promise<number>;
+        const facade = {
+            async leaveSomethingBehind() {
                 lateBegin = new Promise((resolve, reject) =>
                     setTimeout(() => {
                         gateway.ExecuteNonQuery('BEGIN').then(resolve, reject);
@@ -195,11 +213,11 @@ describe('transaction ownership', () => {
         };
         scopeDatabaseCalls(facade);
         await facade.leaveSomethingBehind();
-        await lateBegin;
-        // No known owner: another caller is let in at once rather than held.
-        expect(await asCaller(() => insert('joined'))).toBe(1);
-        await gateway.ExecuteNonQuery('COMMIT');
-        expect(await values()).toEqual(['joined']);
+        await expect(lateBegin).rejects.toThrow(UNSCOPED_BEGIN_MESSAGE);
+        await expect(gateway.ExecuteNonQuery('BEGIN IMMEDIATE')).rejects.toThrow(UNSCOPED_BEGIN_MESSAGE);
+        expect(gateway.inTransaction).toBe(false);
+        expect(await asCaller(() => insert('after'))).toBe(1);
+        expect(await values()).toEqual(['after']);
     });
 });
 

@@ -127,6 +127,15 @@ describe('config versions', () => {
         expect(published).toEqual([]);
     });
 
+    it('keeps the last of two writes of one key made without awaiting, when the last puts back the stored value', async () => {
+        await handle.configRepository.setString('VRCX_lostUpdate', 'X');
+        // Both would read X outside any transaction: the second, back to X, would skip, and A would land last.
+        const first = handle.configRepository.setString('vrcx_LostUpdate', 'A');
+        const second = handle.configRepository.setString('VRCX_lostUpdate', 'X');
+        await Promise.all([first, second]);
+        expect(await stored('VRCX_lostUpdate')).toBe('X');
+    });
+
     it('answers a read with the value and its version, and a write with the version after it', async () => {
         const read = await dispatchRpc(handle, { target: 'config', method: 'getString', args: ['VRCX_crash', ''] });
         expect(read).toEqual({ ok: true, result: { value: 'before', version: await version('VRCX_crash') } });

@@ -160,7 +160,8 @@ function closeWhenSettled(scope: Scope, result: unknown) {
  * a transaction the method begins. A call made inside another facade call
  * shares its scope. `begin`/`commit` run with none: they are separate calls
  * (over RPC, separate requests) with nothing in between that could own the
- * transaction, and upstream never calls them.
+ * transaction, and upstream never calls them. The gateway refuses a `BEGIN`
+ * with no scope (`gateway.ts`, "Unknown owner"), so on the worker `begin` fails.
  */
 export function scopeDatabaseCalls(database: Record<string, unknown>) {
     for (const [name, method] of Object.entries(database)) {

@@ -15,9 +15,16 @@
  *   owner's statements are posted; everyone else's, a second caller's `BEGIN` included, wait until a reply reports it
  *   closed. The owner's own `BEGIN` waits for its statements in flight the same way (its `COMMIT` may be one of them);
  *   a second `BEGIN` inside its open transaction then fails as SQLite fails it.
- * - **Unknown owner.** A transaction opened by a statement other than `BEGIN`, or by a `BEGIN` with no scope, has no
- *   known owner. It is noticed from the worker's reply, and statements from any caller run inside it, as they always
- *   have.
+ * - **Unknown owner.** A transaction opened by a statement other than `BEGIN` (a `SAVEPOINT` outside one) has no known
+ *   owner. It is noticed from the worker's reply, and statements from any caller run inside it, as they always have. A
+ *   `BEGIN` with no live call scope is refused: its statements could not be told from anyone else's, so every caller's
+ *   writes would run inside it, its `ROLLBACK` would undo writes already reported stored, and the stall rule could not
+ *   end it. Every `BEGIN` the server issues runs in a scope (upstream's through `scopeDatabaseCalls`, the fork's in
+ *   `runInScope`), so one without is a bug, and fails where it is made.
+ * - **Never wait on yourself.** The owner of an open transaction must not await a statement made under another scope
+ *   (`runInTransaction` with a new scope, `runAsSeparateCaller`, a cookie save): it waits for the owner's transaction
+ *   to close, which waits for it, until the stall rule rolls the owner back. `runInTransaction` called by the owner
+ *   logs a warning naming the call.
  * - **Stalls.** If others are waiting and the owner sends nothing for `stallMs` after the worker answered its last
  *   statement, the transaction is rolled back and the owner's later statements are rejected (its `ROLLBACK` is a
  *   no-op), so its `COMMIT` fails and the method reports the error. An owner statement still running counts as
@@ -80,6 +87,9 @@ export const DRAIN_DEADLINE_MS = 5000;
 
 const BEGIN = /^\s*BEGIN\b/i;
 const ROLLBACK = /^\s*ROLLBACK\s*;?\s*$/i;
+
+export const UNSCOPED_BEGIN_MESSAGE =
+    'Refused a BEGIN made outside any call scope: run it in runInScope, so its transaction has an owner';
 
 export const STALLED_MESSAGE =
     'The transaction this statement belongs to was rolled back: it stalled while other statements waited';
@@ -291,6 +301,13 @@ export class Gateway {
         fn: () => T | Promise<T>,
         { beforeCommit }: { beforeCommit?: (result: T) => unknown } = {}
     ): Promise<T> {
+        const caller = this.#liveScope();
+        if (caller !== scope && this.#ownsTransaction(caller)) {
+            log.warn(
+                'A transaction owner started a transaction of another scope: awaiting it waits until the owner stalls',
+                { stack: new Error().stack }
+            );
+        }
         return runInScope(scope, async () => {
             await this.#hold('statement', 'ExecuteNonQuery', 'BEGIN IMMEDIATE', null, {}, true);
             const outer: Outer = {
@@ -587,6 +604,9 @@ export class Gateway {
         const scope = this.#liveScope();
         if (!this.#accepting && !this.#ownsTransaction(scope)) {
             return Promise.reject(new ShutdownError());
+        }
+        if (scope === undefined && kind === 'statement' && BEGIN.test(sql)) {
+            return Promise.reject(new Error(UNSCOPED_BEGIN_MESSAGE));
         }
         const refusal = this.#refusal(scope, sql, own);
         if (refusal !== null) {

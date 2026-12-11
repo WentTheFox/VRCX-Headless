@@ -5,8 +5,9 @@
  * connections to it write and checkpoint at the same time, and the server
  * always risks that: a short CLI command (`migrate`, `query`, ...) beside a
  * running `serve` is already a second connection to the file. The SQLite
- * comes bundled with Node, so the floor is really a floor on Node: Node
- * 24.21.0 bundles 3.53.4.
+ * comes bundled with Node, so the floor is really a floor on Node: 24.15.0
+ * is the first Node 24 to bundle 3.51.3, which is why `engines` says
+ * `>=24.15.0` (`package.json`, `server/package.json`).
  */
 export const MIN_SQLITE_VERSION = '3.51.3';
 
@@ -39,7 +40,7 @@ export function assertSqliteVersion(version: string | undefined = process.versio
     if (!version || compareVersions(version, MIN_SQLITE_VERSION) < 0) {
         throw new Error(
             `This Node bundles SQLite ${version || '(none)'}, but the server needs SQLite ${MIN_SQLITE_VERSION} or ` +
-                `later to share a WAL database safely between connections. Upgrade Node (24.21.0 bundles 3.53.4).`
+                `later to share a WAL database safely between connections. Upgrade Node to 24.15.0 or later.`
         );
     }
 }
