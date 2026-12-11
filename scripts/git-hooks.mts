@@ -126,7 +126,12 @@ const PUSH_ONLY = [
         name: 'server tests',
         cmd: 'pnpm',
         args: ['run', 'test:server'],
-        when: (files) => files.some((f) => /^(server|shared)\//.test(f))
+        // The server suite also tests the client shims, the root scripts and
+        // the patched upstream modules.
+        when: (files) =>
+            files.some(
+                (f) => /^(server|shared|client-web|client-desktop|scripts|overlay|patches)\//.test(f) || f === 'vrcx'
+            )
     },
     {
         name: 'app tests (~40s)',

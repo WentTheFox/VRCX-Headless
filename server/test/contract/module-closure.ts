@@ -51,9 +51,19 @@ function importedSpecifiers(file: string): string[] {
     return specifiers;
 }
 
+const LOCAL_SPECIFIER = /^(?:\.{1,2}\/|\/|file:)/;
+
+/**
+ * Where `specifier` loads from, or null for a package the hook does not swap.
+ * Throws for a relative or absolute specifier that resolves to nothing: a
+ * broken local import would otherwise leave a closure that looks complete.
+ */
 async function resolveFrom(specifier: string, parent: string): Promise<string | null> {
     const result = await resolveLikeServer(specifier, { parentURL: pathToFileURL(parent).href }, () => null);
     if (!result?.url?.startsWith('file:')) {
+        if (LOCAL_SPECIFIER.test(specifier)) {
+            throw new Error(`Cannot resolve '${specifier}' imported by ${parent}`);
+        }
         return null;
     }
     return fileURLToPath(result.url);
@@ -61,8 +71,8 @@ async function resolveFrom(specifier: string, parent: string): Promise<string | 
 
 /**
  * Every fork and upstream source file reachable from `entries`, absolute
- * paths. Throws if an entry is missing; files under `node_modules` are left
- * out.
+ * paths. Throws if an entry is missing or a local import resolves to
+ * nothing; files under `node_modules` are left out.
  */
 export async function serverModuleClosure(entries: string[]): Promise<string[]> {
     const seen = new Set<string>();

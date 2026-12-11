@@ -133,6 +133,7 @@ describe('classifyFile', () => {
             'client-desktop/shims/agent-rpc.ts',
             'client-web/shims/database.ts',
             'client-desktop/shims/database.ts',
+            'client-web/shims/settings-helpers.ts',
             'client-desktop/device/outbox.ts',
             'src-electron/serverConnection.js'
         ]) {

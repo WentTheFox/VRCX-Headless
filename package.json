@@ -45,7 +45,9 @@
         "prepare": "node -e \"const f='scripts/git-hooks.mts';if(require('fs').existsSync(f))require('child_process').spawnSync(process.execPath,[f,'install'],{stdio:'inherit'})\""
     },
     "devDependencies": {
-        "@playwright/test": "^1.65.1"
+        "@playwright/test": "^1.65.1",
+        "acorn": "^8.18.0",
+        "yaml": "^2.9.0"
     },
     "engines": {
         "node": ">=24.15.0",

@@ -3,7 +3,8 @@
  * Fails if a file under tests/fixtures/ looks like it holds a real person's data: an id the anonymiser did not make
  * (`usr_`, `wrld_` and the other prefixed ids, or an old 10-character user id), a player name other than `Player NNN`
  * where a line names a player (joins and leaves, sign-in, avatar switches and the rest the anonymiser knows), or a user
- * folder in a path other than `user`, or credentials in a URL. Recorded logs go through
+ * folder in a path other than `user`, or credentials in a URL. A golden `.expected.json` file's player-name fields are
+ * held to the same `Player NNN` rule. Recorded logs go through
  * scripts/anonymise-vrchat-log.mts first; this catches one that skipped it, or a hand edit. It checks with the
  * anonymiser's own patterns.
  *
@@ -67,6 +68,42 @@ export function findProblems(text: string): string[] {
     return problems;
 }
 
+/**
+ * Where a golden row (`[file, time, type, ...fields]`, LogWatcher's shape) holds a player's display name: the raw-text
+ * patterns above only know log lines, so a golden row's names are checked here.
+ */
+const GOLDEN_PLAYER_FIELD: Record<string, number> = {
+    'player-joined': 3,
+    'player-left': 3,
+    'avatar-change': 3,
+    'sticker-spawn': 4
+};
+
+/** Problems in a golden `.expected.json` file's rows, as `row N: ...`: player names that are not `Player NNN`. */
+export function findGoldenProblems(text: string): string[] {
+    let rows: unknown;
+    try {
+        rows = JSON.parse(text);
+    } catch (err) {
+        return [`not valid JSON (${err.message})`];
+    }
+    if (!Array.isArray(rows)) {
+        return ['not an array of rows'];
+    }
+    const problems = [];
+    rows.forEach((row, index) => {
+        if (!Array.isArray(row)) {
+            return;
+        }
+        const field = GOLDEN_PLAYER_FIELD[row[2]];
+        const name = field === undefined ? undefined : row[field];
+        if (typeof name === 'string' && name !== '' && !FAKE_PLAYER.test(name)) {
+            problems.push(`row ${index + 1}: display name "${name}" is not of the form "Player NNN"`);
+        }
+    });
+    return problems;
+}
+
 function* files(dir: string): Generator<string> {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
         const path = join(dir, entry.name);
@@ -85,7 +122,9 @@ export function main(argv: string[], io = { log: console.log, error: console.err
     let failed = false;
     for (const path of files(dir)) {
         count++;
-        for (const problem of findProblems(readFileSync(path, 'utf8'))) {
+        const text = readFileSync(path, 'utf8');
+        const golden = path.endsWith('.expected.json') ? findGoldenProblems(text) : [];
+        for (const problem of [...findProblems(text), ...golden]) {
             io.error(`${relative(root, path)} ${problem}`);
             failed = true;
         }

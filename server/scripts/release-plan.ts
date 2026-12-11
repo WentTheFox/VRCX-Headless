@@ -107,6 +107,9 @@ const WIRE_PATTERNS = [
     /^shared\//, // the sync protocol and the client link
     /^client-(?:web|desktop)\/shims\/(?:rpc-client|agent-rpc)\.ts$/, // client half of the RPC codec
     /^client-(?:web|desktop)\/shims\/database\.ts$/, // the client's database gate
+    // Shipped in the server image for its settings handler (server/Dockerfile),
+    // so a change to it needs the server redeployed.
+    /^client-web\/shims\/settings-helpers\.ts$/,
     /^client-desktop\/device\//, // the device's log reader and outbox
     /^src-electron\/serverConnection\.js$/ // Electron half of the server connection
 ];
