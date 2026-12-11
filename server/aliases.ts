@@ -75,7 +75,7 @@ export const aliases = {
     // `src/stores/activity.js`'s "now" for bounding a still-open self
     // activity session. The real file's `Date.now()` is correct on a live
     // client (the computation only runs while that client is open); the
-    // server bounds it to desktop-agent connectivity instead — see the
+    // server bounds it by the device registry instead — see the
     // shim's own doc comment for the live bug this fixes (100% overlap with
     // no desktop client ever open).
     'vrcx/src/shared/utils/clock.js': 'server/src/shims/clock.ts'
