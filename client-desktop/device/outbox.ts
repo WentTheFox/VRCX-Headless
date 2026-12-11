@@ -277,12 +277,22 @@ export async function openOutbox(
         }
     }
 
+    // A record whose fsync failed is written again, marked `r: 1`, at the start of the next segment
+    // (`src-electron/deviceOutbox.js`). The copy is kept only when the record before it is not the same one.
+    let previous: string | null = null;
     for (const { seq, bytes, records } of stored) {
         segment(seq).bytes = bytes;
         for (const record of records) {
-            if (isRecord(record)) {
-                apply(seq, record);
+            if (!isRecord(record)) {
+                continue;
             }
+            const { r: copyMark, ...original } = record as OutboxRecord & { r?: unknown };
+            const encoded = JSON.stringify(original);
+            if (copyMark === 1 && encoded === previous) {
+                continue;
+            }
+            previous = encoded;
+            apply(seq, original);
         }
     }
 

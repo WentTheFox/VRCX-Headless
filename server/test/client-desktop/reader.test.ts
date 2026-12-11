@@ -185,6 +185,64 @@ describe('the device reader', () => {
         expect(server.all()[3]).toMatchObject({ replay: false });
     });
 
+    // The server counts copies of a line in one second; so does the reader, or a live line logged twice would be
+    // stored once live and twice by a later replay of the same log.
+    it('stores every copy of a line logged twice in one second', async () => {
+        const { native, reader, server } = await setup({ cursor: at(0) });
+        await reader.started();
+        native.write([line(1), line(1), line(2)]);
+        native.pass();
+        await reader.tick();
+        await eventually(() => expect(summary(server.all())).toEqual(['state:initial', 'p1', 'p1', 'p2']));
+        // Upstream's Get() then reads the same three lines again: each copy is matched, and none is stored again.
+        expect(await reader.Get()).toEqual([line(1), line(1), line(2)]);
+        await reader.tick();
+        expect(summary(server.all())).toEqual(['state:initial', 'p1', 'p1', 'p2']);
+    });
+
+    // The night clocks go back, LogWatcher stamps the first run of the repeated hour an hour ahead; the second run's
+    // lines, earlier than those, must still be stored.
+    it('stores live lines earlier than a run stamped ahead of the clock', async () => {
+        const { native, reader, server } = await setup({ cursor: at(0), now: BASE + 3_600_000 });
+        await reader.started();
+        native.write([
+            line(10, 'player-joined', 'output_log_a.txt', 'before'),
+            line(7200, 'player-joined', 'output_log_a.txt', 'ahead-1'),
+            line(7201, 'player-joined', 'output_log_a.txt', 'ahead-2')
+        ]);
+        native.pass();
+        await reader.tick();
+        // The clocks have gone back: the repeated hour's second run, at its right times.
+        native.write([
+            line(3000, 'player-joined', 'output_log_a.txt', 'back-1'),
+            line(3001, 'player-joined', 'output_log_a.txt', 'back-2')
+        ]);
+        native.pass();
+        await reader.tick();
+        await eventually(() =>
+            expect(summary(server.all())).toEqual(['state:initial', 'before', 'ahead-1', 'ahead-2', 'back-1', 'back-2'])
+        );
+        // The lines ahead are not stored again when Get() reads them too.
+        await reader.Get();
+        await reader.tick();
+        expect(summary(server.all())).toHaveLength(6);
+    });
+
+    // An NTP correction can set the clock back below the newest line stored: the lines after it are still new.
+    it('stores lines after the clock went back below the newest line stored', async () => {
+        const { native, reader, server, setClock } = await setup({ cursor: at(0), now: BASE + 7_200_000 });
+        await reader.started();
+        native.write([line(7000, 'player-joined', 'output_log_a.txt', 'fast-clock')]);
+        native.pass();
+        await reader.tick();
+        await eventually(() => expect(summary(server.all())).toContain('fast-clock'));
+        setClock(BASE + 3_000_000);
+        native.write([line(3000, 'player-joined', 'output_log_a.txt', 'after-correction')]);
+        native.pass();
+        await reader.tick();
+        await eventually(() => expect(summary(server.all())).toContain('after-correction'));
+    });
+
     it('remembers the event lines it copied, so upstream’s row for one is not forwarded again', async () => {
         const { native, reader, server } = await setup({ cursor: at(0) });
         await reader.started();

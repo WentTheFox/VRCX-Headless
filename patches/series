@@ -72,3 +72,6 @@ split-seams/preload-server-logout.patch
 build-and-packaging/package-ws-and-transfer-page.patch
 split-seams/desktop-server-logout-wiring.patch
 split-seams/unavailable-entity-notice.patch
+split-seams/logwatcher-update-lock.patch
+split-seams/logwatcher-whole-lines.patch
+split-seams/now-playing-line-memory.patch

@@ -54,7 +54,16 @@ function describeIssues(error: z.ZodError): string {
         .join('; ');
 }
 
-/** Answers a request under `/api/device/`. */
+/**
+ * Answers a request under `/api/device/`.
+ *
+ * A route takes the device id from its body, and is not bound to the session
+ * that sent it: any desktop session may post `events`, `forget` or
+ * `release-seat` for any device. That holds because every session on a server
+ * is its one owner's (TOTP sign-in), and a browser's cookie session is
+ * refused here. A server with several users would need each device bound to
+ * the session that first said hello for it.
+ */
 export async function handleDeviceRoute(
     req: http.IncomingMessage,
     url: URL,

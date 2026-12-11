@@ -292,68 +292,88 @@ function createOutboxFiles({
     function append(key, record, durable) {
         assertKey(key);
         let buffer;
+        let copy = null;
         try {
             buffer = encodeAppend(record);
+            if (durable && record !== null && typeof record === 'object' && !Array.isArray(record)) {
+                copy = encodeAppend({ ...record, r: 1 });
+            }
         } catch (err) {
             return Promise.reject(err);
         }
-        return queue(key, async () => {
-            let state = active.get(key);
-            if (!state) {
-                throw new Error('Read the outbox before appending to it');
-            }
-            if (state.file && state.bytes > 0 && state.bytes + buffer.length > segmentMaxBytes) {
-                const next = state.seq + 1;
-                await closeActive(key);
-                state = { seq: next, bytes: 0, file: null, dirty: false, timer: null };
-                active.set(key, state);
-            }
-            if (!state.file) {
-                // The first folder this created, if any: its parent must record it.
-                const created = await fs.mkdir(folder(key), { recursive: true });
-                if (created !== undefined) {
-                    await syncDir(path.dirname(created));
-                    if (created !== folder(key)) {
-                        await syncDir(root);
-                    }
+        return queue(key, () => writeRecord(key, buffer, durable, copy));
+    }
+
+    /**
+     * Writes one encoded record, inside the key's queue.
+     *
+     * @param {string} key
+     * @param {Buffer} buffer
+     * @param {boolean} durable
+     * @param {Buffer | null} copy The record marked as a copy (`r: 1`), written again if its fsync fails
+     * @returns {Promise<{ seq: number; bytes: number; synced?: false }>}
+     */
+    async function writeRecord(key, buffer, durable, copy) {
+        let state = active.get(key);
+        if (!state) {
+            throw new Error('Read the outbox before appending to it');
+        }
+        if (state.file && state.bytes > 0 && state.bytes + buffer.length > segmentMaxBytes) {
+            const next = state.seq + 1;
+            await closeActive(key);
+            state = { seq: next, bytes: 0, file: null, dirty: false, timer: null };
+            active.set(key, state);
+        }
+        if (!state.file) {
+            // The first folder this created, if any: its parent must record it.
+            const created = await fs.mkdir(folder(key), { recursive: true });
+            if (created !== undefined) {
+                await syncDir(path.dirname(created));
+                if (created !== folder(key)) {
+                    await syncDir(root);
                 }
-                state.file = await fs.open(segmentPath(key, state.seq), 'a');
-                await syncDir(folder(key));
             }
-            let written = 0;
+            state.file = await fs.open(segmentPath(key, state.seq), 'a');
+            await syncDir(folder(key));
+        }
+        let written = 0;
+        try {
+            ({ bytesWritten: written } = await state.file.write(buffer));
+        } catch (err) {
+            await abandonSegment(key, state);
+            throw err;
+        }
+        if (written !== buffer.length) {
+            await abandonSegment(key, state);
+            throw new Error(`Short write to the device outbox (${written} of ${buffer.length} bytes)`);
+        }
+        state.bytes += buffer.length;
+        state.dirty = true;
+        if (durable) {
             try {
-                ({ bytesWritten: written } = await state.file.write(buffer));
+                await syncActive(state);
             } catch (err) {
+                // A failed fsync can drop the written pages (Linux does), and a durable record is one the log
+                // cannot give again. Later lines go to a new segment, and the record is written there again,
+                // marked as a copy: reading the outbox keeps the copy only when the record before it is not
+                // the same, so a record that did survive is not stored twice. If that fsync fails too, the
+                // record counts as stored, as a line waiting for its batch's fsync does.
+                warn(`device outbox ${key}: a record was written but its fsync failed (${err?.message ?? err})`);
+                const seq = state.seq;
                 await abandonSegment(key, state);
-                throw err;
-            }
-            if (written !== buffer.length) {
-                await abandonSegment(key, state);
-                throw new Error(`Short write to the device outbox (${written} of ${buffer.length} bytes)`);
-            }
-            state.bytes += buffer.length;
-            state.dirty = true;
-            if (durable) {
-                try {
-                    await syncActive(state);
-                } catch (err) {
-                    // The record is in the file, and a reopen reads it: it counts as stored, as a line waiting
-                    // for its batch's fsync does. Writing it again would store it twice. Later lines go to a new
-                    // segment.
-                    warn(`device outbox ${key}: a record was written but its fsync failed (${err?.message ?? err})`);
-                    const seq = state.seq;
-                    await abandonSegment(key, state);
-                    return { seq, bytes: state.bytes, synced: false };
+                if (copy !== null) {
+                    return writeRecord(key, copy, durable, null);
                 }
-            } else if (!state.timer) {
-                const current = state;
-                current.timer = setTimeout(() => {
-                    current.timer = null;
-                    void queue(key, () => syncActive(current)).catch(() => undefined);
-                }, flushDelayMs);
+                return { seq, bytes: state.bytes, synced: false };
             }
-            return { seq: state.seq, bytes: state.bytes };
-        });
+        } else if (!state.timer) {
+            const current = state;
+            current.timer = setTimeout(() => {
+                current.timer = null;
+                void queue(key, () => syncActive(current)).catch(() => undefined);
+            }, flushDelayMs);
+        }
+        return { seq: state.seq, bytes: state.bytes };
     }
 
     /**

@@ -457,8 +457,9 @@ describe('the device sender', () => {
     });
 });
 
-// A durable write whose bytes reached the file but whose fsync failed is read back by any reopen, so it counts as
-// stored: written again, the same game-state change would reach the server twice, once under each number.
+// A durable write whose fsync failed is written again, marked as a copy, in the next segment: a reopen keeps the copy
+// only when the record itself is not there, so the game-state change reaches the server once, whether a failed fsync
+// kept its bytes or dropped them (Linux can drop the dirty pages).
 describe('a write that reached the file but was not synced', () => {
     it('counts as stored: sent once, on one stream, and found once after a reopen', async () => {
         const { createOutboxFiles, serverKey } = createRequire(import.meta.url)(
@@ -510,6 +511,64 @@ describe('a write that reached the file but was not synced', () => {
                 '4:state:initial'
             ]);
             expect([...server.streams.keys()]).toEqual(['stream-1']);
+            await sender.stop();
+            await first.files.read(key);
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
+    });
+
+    it('keeps the copy when the failed fsync dropped the record', async () => {
+        const { createOutboxFiles, serverKey } = createRequire(import.meta.url)(
+            '../../../overlay/src-electron/deviceOutbox.js'
+        );
+        const root = mkdtempSync(path.join(os.tmpdir(), 'unsynced-'));
+        const key = serverKey('https://vrcx.example');
+        let failSync = false;
+        const fs = {
+            ...fsPromises,
+            open: async (...args: Parameters<typeof fsPromises.open>) => {
+                const handle = await fsPromises.open(...args);
+                const write = handle.write.bind(handle);
+                let lastWrite = 0;
+                handle.write = (async (buffer: Buffer) => {
+                    const result = await write(buffer);
+                    lastWrite = result.bytesWritten;
+                    return result;
+                }) as never;
+                handle.sync = async () => {
+                    if (failSync) {
+                        failSync = false;
+                        // The pages of the last record are gone, as a failed fsync on Linux can leave them.
+                        const file = String(args[0]);
+                        const { size } = await fsPromises.stat(file);
+                        await fsPromises.truncate(file, size - lastWrite);
+                        throw new Error('EIO');
+                    }
+                };
+                return handle;
+            }
+        };
+        const run = () => {
+            const files = createOutboxFiles({ root, fs, platform: 'win32', warn: () => undefined });
+            return {
+                files,
+                bridge: {
+                    read: async () => ({ key, ...(await files.read(key)) }),
+                    append: (k: string, record: unknown, durable: boolean) => files.append(k, record, durable),
+                    trim: (k: string, seqs: number[]) => files.trim(k, seqs)
+                }
+            };
+        };
+        try {
+            const first = run();
+            const { sender } = await setup({ files: first.bridge as never });
+            await sender.append(logLine(1));
+            failSync = true;
+            await sender.append(stateAt('2026-12-10T10:00:01.000Z', true));
+            await sender.append(stateAt('2026-12-10T10:00:02.000Z', false));
+            const reopened = await openOutbox(run().bridge);
+            expect(summary(reopened.peek(10))).toEqual(['1:location', '2:state', '3:state']);
             await sender.stop();
             await first.files.read(key);
         } finally {
