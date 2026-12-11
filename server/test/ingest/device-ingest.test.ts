@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { trackStatement } from '../../src/db/scopes.ts';
 import { createDeviceChannel } from '../../src/device/channel.ts';
 import { createDeviceIngest, hashLine, secondOf } from '../../src/ingest/device-ingest.ts';
-import { batch, stateEvent } from '../device/fixtures.ts';
+import { batch, hello, stateEvent } from '../device/fixtures.ts';
 import { fakeGame, FILE, ingestWorld, line, replayed } from './fixtures.ts';
 
 let world: Awaited<ReturnType<typeof ingestWorld>> | null = null;
@@ -62,6 +62,55 @@ describe('device ingest', () => {
         expect(await world.handle.sql.Execute('SELECT last_n FROM device')).toEqual([[0]]);
         settle();
         expect((await reply).body).toEqual({ acked: 1 });
+    });
+
+    // Two idle desktops' lines take turns. Passing proves a line whose write failed puts upstream's memory back before
+    // the next line (here another desktop's) runs: put back later, it would undo what that line changed.
+    it("puts a failed line's memory back before another desktop's line runs", async () => {
+        const history: string[] = [];
+        let memory = 'start';
+        const set = (value: string) => {
+            memory = value;
+            history.push(value);
+        };
+        const failing = Promise.withResolvers<void>();
+        let firstAttempt = true;
+        world = await ingestWorld({
+            upstream: () => ({
+                parseRawGameLog: (dt, type) => ({ dt, type }),
+                addGameLogEntry: async (entry: { type: string }) => {
+                    set(entry.type);
+                    if (entry.type === 'first' && firstAttempt) {
+                        firstAttempt = false;
+                        void trackStatement(failing.promise).catch(() => {});
+                    }
+                },
+                locationStore: { lastLocation: { playerList: new Map() }, setLastLocation() {} },
+                runLastLocationResetFlow: async () => {},
+                game: fakeGame({ setString: async () => {} }, async () => {}),
+                gameLogDisabled: () => false,
+                handleGameLogNotification: () => {},
+                currentUserId: () => '',
+                notificationsReady: () => true,
+                saveMemory: () => {
+                    const saved = memory;
+                    return () => set(`restored ${saved}`);
+                }
+            })
+        });
+        const first = world.send([line(T, 'first')]);
+        await expect.poll(() => history).toContain('first');
+        const other = hello();
+        await world.channel.hello(other);
+        const second = world.channel.events(batch(other, 1, [{ ...line(T, 'second'), n: 1 }]));
+        for (let i = 0; i < 5; i++) {
+            // oxlint-disable-next-line eslint/no-await-in-loop -- each waits for the writer's queue before it
+            await world.handle.sql.Execute('SELECT 1');
+        }
+        failing.reject(new Error('disk I/O error'));
+        await Promise.all([first, second]);
+        expect(history.indexOf('restored start')).toBeGreaterThan(-1);
+        expect(history.indexOf('second')).toBeGreaterThan(history.indexOf('restored start'));
     });
 
     it('drops a replayed line older than the cursor, and one already counted in its second', async () => {

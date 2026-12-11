@@ -95,7 +95,7 @@ export class Sessions {
                 return 'wait';
             }
             log.info('Device game session started', { deviceId: device.id, at: event.at, initial: event.initial });
-            await this.#game?.opened(device, {
+            await this.#openGame(device, {
                 at: event.at,
                 initial: event.initial,
                 steamVRRunning: event.steamVRRunning
@@ -129,17 +129,36 @@ export class Sessions {
         }
         const at = new Date(this.#now()).toJSON();
         log.info('Device game session started from a keep-alive', { deviceId: device.id, at });
-        await this.#game?.opened(device, { at, initial: true, steamVRRunning: device.steamVRRunning });
+        await this.#openGame(device, { at, initial: true, steamVRRunning: device.steamVRRunning });
         return true;
     }
 
-    /** Closes a device's session, if it has one, and ends its game. @returns Whether it had one */
+    /**
+     * Starts the game of a session the seat has just opened. If that fails the
+     * seat is given up again, so the resent event opens it afresh: kept, the
+     * event would find a session open whose game never started.
+     */
+    async #openGame(device: DeviceEntry, open: SessionOpen) {
+        try {
+            await this.#game?.opened(device, open);
+        } catch (err) {
+            await this.seat.close(device, 'its game could not be started');
+            throw err;
+        }
+    }
+
+    /**
+     * Closes a device's session, if it has one, and ends its game. The seat is
+     * held until the game has ended: released first, another desktop could open
+     * a session whose game this close then stops, and a failed close could not
+     * be tried again. @returns Whether it had one
+     */
     async close(device: DeviceEntry, close: SessionClose): Promise<boolean> {
-        if (!(await this.seat.close(device, `${close.why}, at ${close.at}`))) {
+        if (!device.sessionOpen) {
             return false;
         }
         await this.#game?.closed(device, close);
-        return true;
+        return this.seat.close(device, `${close.why}, at ${close.at}`);
     }
 
     /**

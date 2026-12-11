@@ -35,15 +35,12 @@ function storedRow(row: WrittenRow): { id: number; createdAt: string } | null {
 }
 
 /**
- * The commit gate's `afterWrite`: records the row in the same database scope
- * as the write. A failure is logged, not thrown: the row is stored already,
- * and upstream's flow must not fail for the fork's bookkeeping.
- *
- * Not in the row's transaction: upstream's location flow writes outside one,
- * and opening one around its insert would change how its statements queue.
- * A crash between the two leaves one API join unrecorded, which costs at most
- * what the record prevents, for that one visit: an unseen device's replay may
- * start after its log's join, and the API row is kept beside the log's.
+ * The commit gate's `afterWrite`: records the row in the write's own
+ * transaction (both writers are atomic in the gate), so the row and its
+ * record are stored together or not at all. A failure is thrown, failing the
+ * write: an API join stored without its record would be taken for a log's,
+ * and move an unseen device's replay cursor past the log's own join and the
+ * players who joined with it.
  */
 export function apiRowRecorder(sql: SQLiteContract, userId: () => string | null = () => null) {
     return async (method: string, result: unknown): Promise<void> => {
@@ -82,10 +79,11 @@ async function record(
             continue;
         }
         try {
-            // oxlint-disable-next-line eslint/no-await-in-loop -- a handful of rows, in the write's own scope
+            // oxlint-disable-next-line eslint/no-await-in-loop -- a handful of rows, in the write's own transaction
             await recordApiRow(sql, { ...row, kind, userId });
         } catch (err) {
             log.warn(failure, { message: err instanceof Error ? err.message : String(err) });
+            throw err;
         }
     }
 }

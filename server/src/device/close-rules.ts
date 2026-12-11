@@ -67,6 +67,8 @@ export class CloseRules {
     #closeAfterMs: number;
     #offlineSince: number | null = null;
     #elsewhereSince: number | null = null;
+    /** The open session the checks last saw, and when (the server's clock): its grace periods start no earlier. */
+    #session: { key: string; seenAt: number } | null = null;
     #timer: ReturnType<typeof setInterval> | null = null;
     #checking: Promise<unknown> = Promise.resolve();
 
@@ -101,24 +103,44 @@ export class CloseRules {
         return run;
     }
 
-    async #check(): Promise<{ deviceId: string; close: SessionClose }[]> {
-        const now = this.#now();
+    /** Reads the account's presence now, and moves the timers it drives. */
+    #samplePresence(now: number) {
         const presence = this.#options.presence();
         this.#offlineSince = presence?.offline ? (this.#offlineSince ?? now) : null;
         this.#elsewhereSince =
             presence !== null && !presence.offline && OTHER_PLATFORMS.has(presence.platform ?? '')
                 ? (this.#elsewhereSince ?? now)
                 : null;
+    }
+
+    /** Notes the session `holder` holds, so evidence from before it opened does not count against it. */
+    #noteSession(holder: DeviceEntry, now: number) {
+        const key = `${holder.id} ${holder.sessionStartedAt ?? ''}`;
+        if (this.#session?.key !== key) {
+            this.#session = { key, seenAt: now };
+        }
+    }
+
+    async #check(): Promise<{ deviceId: string; close: SessionClose }[]> {
+        const now = this.#now();
+        this.#samplePresence(now);
         const holder = this.#options.sessions.seat.holder();
         if (holder === null) {
+            this.#session = null;
             return [];
         }
+        this.#noteSession(holder, now);
         const close = this.#ruleFor(holder, now);
         if (close === null) {
             return [];
         }
-        // The device may have come back while its turn came.
-        const stillApplies = (device: DeviceEntry) => this.#ruleFor(device, this.#now())?.why === close.why;
+        // The device may have come back, or the account's presence changed, while its turn came.
+        const stillApplies = (device: DeviceEntry) => {
+            const at = this.#now();
+            this.#samplePresence(at);
+            this.#noteSession(device, at);
+            return this.#ruleFor(device, at)?.why === close.why;
+        };
         if (!(await this.#options.close(holder.id, close, stillApplies))) {
             return [];
         }
@@ -127,7 +149,10 @@ export class CloseRules {
 
     #ruleFor(holder: DeviceEntry, now: number): SessionClose | null {
         const serverTime = new Date(now).toJSON();
-        const lasted = (since: number | null) => since !== null && now - since >= this.#closeAfterMs;
+        // Idle time before this session's game started is not its grace period.
+        const sessionSeenAt = this.#session?.seenAt ?? now;
+        const lasted = (since: number | null) =>
+            since !== null && now - Math.max(since, sessionSeenAt) >= this.#closeAfterMs;
         if (this.#options.sessions.stateOf(holder) === 'detached') {
             if (this.#offlineSince !== null) {
                 return { why: 'VRChat shows the account offline', at: serverTime, seen: 'server' };
@@ -143,10 +168,16 @@ export class CloseRules {
                         now - device.lastContact < DETACH_AFTER_MS
                 );
             if (other !== undefined) {
+                // A time from before this session began belongs to an earlier game of the other device's.
+                const otherAt =
+                    other.stateAt !== null &&
+                    (holder.sessionStartedAt === null || other.stateAt >= holder.sessionStartedAt)
+                        ? other.stateAt
+                        : null;
                 return {
                     why: `the game is running on ${other.name ?? other.id}`,
-                    at: other.stateAt ?? serverTime,
-                    seen: other.stateAt === null ? 'server' : 'unwatched'
+                    at: otherAt ?? serverTime,
+                    seen: otherAt === null ? 'server' : 'unwatched'
                 };
             }
             if (lasted(this.#elsewhereSince)) {

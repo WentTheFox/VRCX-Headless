@@ -52,6 +52,50 @@ describe('device session', () => {
         expect(stateOf(device.deviceId)).toBe('idle');
     });
 
+    it('gives the seat up when the game fails to start, so the resent event opens it', async () => {
+        let failures = 1;
+        let opened = 0;
+        scratch.channel.sessions.useGame({
+            async opened() {
+                opened++;
+                if (failures-- > 0) {
+                    throw new Error('seed query failed');
+                }
+            },
+            async closed() {},
+            async attached() {}
+        });
+        const device = await connect();
+        await scratch.channel.events(batch(device, 1, [stateEvent(1, true)])).catch(() => {});
+        expect(stateOf(device.deviceId)).toBe('idle');
+        expect(scratch.channel.seat.holder()).toBeNull();
+        await scratch.channel.events(batch(device, 1, [stateEvent(1, true)]));
+        expect(opened).toBe(2);
+        expect(stateOf(device.deviceId)).toBe('running');
+    });
+
+    it('holds the seat until the game has stopped, and keeps the session when stopping it fails', async () => {
+        const stopping = Promise.withResolvers<void>();
+        scratch.channel.sessions.useGame({
+            async opened() {},
+            closed: () => stopping.promise,
+            async attached() {}
+        });
+        const device = await connect();
+        await scratch.channel.events(batch(device, 1, [stateEvent(1, true)]));
+        const stopped = scratch.channel.events(batch(device, 2, [stateEvent(2, false)])).catch(() => {});
+        // Another desktop starting its game while the close runs must not take the seat from under it.
+        const other = await connect();
+        expect((await scratch.channel.events(batch(other, 1, [stateEvent(1, true)]))).body).toMatchObject({
+            wait: true
+        });
+        expect(scratch.channel.seat.holder()?.id).toBe(device.deviceId);
+        stopping.reject(new Error('could not store the session'));
+        await stopped;
+        // Still open, so the stop can be tried again.
+        expect(scratch.channel.seat.holder()?.id).toBe(device.deviceId);
+    });
+
     it('detaches after a minute without contact, and runs again at the next event', async () => {
         const device = await connect();
         await scratch.channel.events(batch(device, 1, [stateEvent(1, true)]));

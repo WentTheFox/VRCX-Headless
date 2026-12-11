@@ -163,6 +163,8 @@ export class DeviceRegistry {
         device.lastContact = now;
         device.gameRunning = body.gameRunning;
         device.steamVRRunning = body.steamVRRunning;
+        // The hello's state carries no time: one kept from an earlier state event may be another game's.
+        device.stateAt = null;
         device.runningAtHello = body.gameRunning;
         device.nextN = Math.max(device.nextN, device.lastN + 1);
         await this.save(device);

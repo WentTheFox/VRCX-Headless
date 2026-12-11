@@ -89,9 +89,10 @@ export async function processBatch(batch: DeviceBatchType, deps: BatchDeps): Pro
     }
     if (deps.seat.admit(device.id) === 'wait') {
         // Nothing is processed while another device plays, but its state is kept: it is the game state now.
+        // Only a time that goes with the game state the batch reports now: a replayed state event can be an earlier game's.
         const newestState = batch.events.findLast((event) => event.kind === 'state');
         if (newestState?.kind === 'state') {
-            device.stateAt = newestState.at;
+            device.stateAt = newestState.gameRunning === batch.gameRunning ? newestState.at : null;
         }
         await deps.registry.save(device);
         return { status: 200, body: { acked: device.lastN, wait: true } };

@@ -440,6 +440,19 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
                     }
                 })
             );
+        // Settled, and put back after a failed write, inside the replay turn: outside it the next line (another
+        // device's) could change upstream's memory while this one's writes settle, and the restore would undo that.
+        let failed: unknown = null;
+        let settledInTurn = false;
+        const settleInTurn = async () => {
+            // What the work leaves running from here on is not part of it.
+            scope.closed = true;
+            failed = await settled(scope);
+            settledInTurn = true;
+            if (failed !== null) {
+                restoreMemory?.();
+            }
+        };
         // The API path writes nothing while a session is open, so a session's line needs no hold.
         if (!mode.live) {
             options.holdFrames?.();
@@ -453,32 +466,42 @@ export function createDeviceIngest(options: DeviceIngestOptions): DeviceIngest {
                         noteEventTime(event);
                         restore = saveLastLocation(loaded.locationStore);
                         await inContext();
-                        return { context: fromLastLocation(loaded.locationStore.lastLocation, file) };
+                        const left = { context: fromLastLocation(loaded.locationStore.lastLocation, file) };
+                        await settleInTurn();
+                        // A line that threw keeps the state it left, as on a desktop; one that failed to store is
+                        // tried again from the state before it.
+                        if (failed !== null || (threw !== null && !mode.keepThrown)) {
+                            restore?.();
+                        }
+                        return left;
                     });
                 } else {
-                    ran = await runInReplayContext(loaded.locationStore, device.replayContext, file, inContext);
+                    ran = await runInReplayContext(loaded.locationStore, device.replayContext, file, async () => {
+                        await inContext();
+                        await settleInTurn();
+                    });
                 }
             } catch (err) {
                 threw = err ?? new Error('The line threw');
             } finally {
-                // What the work leaves running from here on is not part of it.
                 scope.closed = true;
             }
-            const failed = await settled(scope);
-            // A failed statement is a storage failure even when the flow, awaiting it, threw it on. A line that threw
-            // keeps its rows and the state it left, as on a desktop; one that failed to store is tried again from the
-            // state before it.
+            if (!settledInTurn) {
+                // The turn itself failed before the work's writes were waited for.
+                failed = await settled(scope);
+                if (failed !== null) {
+                    restoreMemory?.();
+                }
+            }
+            // A failed statement is a storage failure even when the flow, awaiting it, threw it on.
             const outcome: LineOutcome =
                 failed !== null
                     ? { kind: 'storage', err: failed }
                     : ran === null || threw !== null
                       ? { kind: 'threw', err: threw, context: ran?.context ?? null }
                       : { kind: 'stored', context: ran.context };
-            if (outcome.kind === 'storage' || ran === null || (outcome.kind === 'threw' && !mode.keepThrown)) {
+            if (ran === null) {
                 restore?.();
-            }
-            if (outcome.kind === 'storage') {
-                restoreMemory?.();
             }
             return outcome;
         } finally {

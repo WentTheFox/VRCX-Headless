@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { anonymiseLog, main as anonymiseMain } from '../../scripts/anonymise-vrchat-log.mts';
-import { findProblems, main as checkMain } from '../../scripts/check-fixtures.mts';
+import { findGoldenProblems, findProblems, main as checkMain } from '../../scripts/check-fixtures.mts';
 
 const KEY = Buffer.alloc(32, 7);
 const REAL_ID = 'usr_4f76a584-9d4b-46f6-8209-8305eb683661';
@@ -241,5 +241,30 @@ describe('the anonymiser and fixture check on disk', () => {
         expect(findProblems(line('20:00:00', '[Behaviour] OnPlayerLeft Night Owl'))).toEqual([
             'line 1: display name "Night Owl" is not of the form "Player NNN"'
         ]);
+    });
+
+    it('checks the player names in golden rows, which no log-line pattern sees', () => {
+        const fakeId = 'usr_00000000-0000-4000-8000-000000000001';
+        const rows = [
+            ['a.txt', '2026-02-14T19:58:27', 'player-joined', 'Night Owl', fakeId],
+            ['a.txt', '2026-02-14T19:58:28', 'player-joined', 'Player 001', fakeId],
+            ['a.txt', '2026-02-14T19:58:29', 'player-left', 'Night Owl', fakeId],
+            ['a.txt', '2026-02-14T19:58:30', 'avatar-change', 'Night Owl', 'Avatar 001'],
+            ['a.txt', '2026-02-14T19:58:31', 'sticker-spawn', fakeId, 'Night Owl', 'inv_x'],
+            ['a.txt', '2026-02-14T19:58:32', 'location', 'wrld_x', 'Night Owl World']
+        ];
+        expect(findGoldenProblems(JSON.stringify(rows))).toEqual([
+            'row 1: display name "Night Owl" is not of the form "Player NNN"',
+            'row 3: display name "Night Owl" is not of the form "Player NNN"',
+            'row 4: display name "Night Owl" is not of the form "Player NNN"',
+            'row 5: display name "Night Owl" is not of the form "Player NNN"'
+        ]);
+        expect(findGoldenProblems('{')[0]).toMatch(/^not valid JSON/);
+
+        dir = mkdtempSync(join(tmpdir(), 'vrchat-log-'));
+        writeFileSync(join(dir, 'a.expected.json'), JSON.stringify(rows.slice(0, 1)));
+        const errors = [];
+        expect(checkMain([dir], { log: () => {}, error: (e) => errors.push(e) })).toBe(1);
+        expect(errors[0]).toContain('row 1: display name "Night Owl"');
     });
 });

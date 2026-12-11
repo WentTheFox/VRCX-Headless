@@ -155,6 +155,54 @@ describe('close rules', () => {
         expect(scratch.channel.sessions.stateOf(scratch.channel.registry.get(device.deviceId))).toBe('running');
     });
 
+    it('does not close a session whose account came back online before its turn', async () => {
+        const device = await playing();
+        now += DETACH_AFTER_MS;
+        presence = { offline: true, platform: null };
+        const turn = Promise.withResolvers<void>();
+        const held = scratch.channel.inTurn(device.deviceId, () => turn.promise);
+        const checked = rules.check();
+        await vi.waitFor(() => expect(presenceRead).toBeGreaterThan(0));
+        // The device stays silent, but VRChat shows the account online again while the close waits.
+        presence = { offline: false, platform: 'standalonewindows' };
+        turn.resolve();
+        await held;
+        expect(await checked).toEqual([]);
+        expect(holder()).toBe(device.deviceId);
+    });
+
+    it('gives a session its full N minutes, however long the account showed offline before its game started', async () => {
+        presence = { offline: true, platform: null };
+        // Offline with no session open, long enough to have run out the grace period.
+        await rules.check();
+        now += N;
+        const device = await playing();
+        expect(await rules.check()).toEqual([]);
+        now += N - 1;
+        await scratch.channel.events(batch(device, 2, [], { gameRunning: true }));
+        expect(await rules.check()).toEqual([]);
+        now += 1;
+        await scratch.channel.events(batch(device, 2, [], { gameRunning: true }));
+        expect((await rules.check())[0].close.why).toBe('VRChat does not see the game the device reports');
+    });
+
+    it('stamps a close at the server’s time when the other device’s state time is from an earlier game', async () => {
+        const device = await playing();
+        now += DETACH_AFTER_MS;
+        const other = hello({ name: 'Laptop', gameRunning: true });
+        await scratch.channel.hello(other);
+        // Waits for the seat; its replayed state event is yesterday's game.
+        await scratch.channel.events(
+            batch(other, 1, [stateEvent(1, true, '2026-12-09T20:00:00.000Z')], { gameRunning: true })
+        );
+        expect(await rules.check()).toEqual([
+            {
+                deviceId: device.deviceId,
+                close: { why: 'the game is running on Laptop', at: new Date(now).toJSON(), seen: 'server' }
+            }
+        ]);
+    });
+
     it('reads the account’s presence from upstream’s current user', () => {
         expect(presenceOf(null)).toBeNull();
         expect(presenceOf({ id: 'usr_me', $locationTag: 'offline', presence: { platform: '' } })).toEqual({
