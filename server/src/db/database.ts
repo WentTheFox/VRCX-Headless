@@ -27,7 +27,7 @@ import { createConfigVersionTable, installConfigVersions, type ConfigVersionRead
 import { setFence } from './fence.ts';
 import { Gateway, ShutdownError } from './gateway.ts';
 import { startCheckpoints } from './maintenance.ts';
-import { scopeDatabaseCalls } from './scopes.ts';
+import { currentLane, Scope, scopeDatabaseCalls } from './scopes.ts';
 import { startWriterWorker } from './writer-client.ts';
 
 /**
@@ -166,6 +166,12 @@ export async function openDatabase(
         const gate = installCommitGate(database, options.publish ?? (() => {}), {
             // A direct connection has stored each statement by the time it returns.
             afterCommit: gateway === null ? (fn) => fn() : (fn) => gateway.afterCommit(fn),
+            // A transaction of its own unless the call already runs in one.
+            atomic:
+                gateway === null
+                    ? undefined
+                    : (fn) =>
+                          gateway.inCallTransaction ? fn() : gateway.runInTransaction(new Scope(currentLane()), fn),
             afterWrite: apiRowRecorder(sql, () => dbVars.userId || null)
         });
         publishChanged = (set) => gate.publishChanged(set);

@@ -299,6 +299,27 @@ describe('applyPendingImport', () => {
         ]);
     });
 
+    it('rotates the session secret when the revoked sessions cannot be read', async () => {
+        makeDatabase(serverDb, {
+            VRCX_databaseVersion: '18',
+            VRCX_ServerTotpSecret: 'TOTP',
+            VRCX_ServerSessionSecret: 'SESSION'
+        });
+        const db = new DatabaseSync(serverDb);
+        // Unreadable as the server reads it: no `exp` column.
+        db.exec('CREATE TABLE revoked_session (jti TEXT PRIMARY KEY)');
+        db.close();
+        const incoming = path.join(dir, 'desktop.sqlite3');
+        makeDatabase(incoming, { VRCX_databaseVersion: '17', VRCX_ServerSessionSecret: 'IMPORTED' });
+        stageImportFile(incoming, serverDb);
+
+        expect(await applyPendingImport(serverDb)).toBe(true);
+
+        expect(readConfig(serverDb, 'VRCX_ServerTotpSecret')).toBe('TOTP');
+        // Neither the server's secret, whose revocations are lost, nor the imported one: the server issues a new one.
+        expect(readConfig(serverDb, 'VRCX_ServerSessionSecret')).toBeUndefined();
+    });
+
     it('applies onto a server that has no database yet', async () => {
         const incoming = path.join(dir, 'desktop.sqlite3');
         makeDatabase(incoming, { VRCX_databaseVersion: '17' });

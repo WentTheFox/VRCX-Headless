@@ -137,3 +137,52 @@ describe('config versions', () => {
         ).toEqual({ ok: true, result: { value: 'd', version: 0 } });
     });
 });
+
+describe('config versions on a direct connection', () => {
+    let directDir: string;
+    let direct: DatabaseHandle;
+    const directPublished: ConfigMessageBody[] = [];
+
+    beforeAll(async () => {
+        directDir = mkdtempSync(path.join(tmpdir(), 'vrcx-config-versions-direct-'));
+        direct = await openDatabase({
+            databasePath: path.join(directDir, 'VRCX.sqlite3'),
+            create: true,
+            connection: 'direct',
+            publish: (message) => void directPublished.push(message as ConfigMessageBody)
+        });
+        await migrate(direct);
+    });
+
+    afterAll(async () => {
+        await direct.close();
+        rmSync(directDir, { recursive: true, force: true });
+    });
+
+    it('stores neither the value nor its version, and publishes nothing, when the write fails after storing', async () => {
+        await direct.configRepository.setString('VRCX_directCrash', 'before');
+        const before = await direct.configVersions.getVersion('VRCX_directCrash');
+        directPublished.length = 0;
+        const execute = direct.sql.Execute.bind(direct.sql);
+        vi.spyOn(direct.sql, 'Execute').mockImplementation((sql, args) => {
+            if (sql.includes('config_version (key, version)')) {
+                throw new Error('injected failure after the write');
+            }
+            return execute(sql, args);
+        });
+        await expect(direct.configRepository.setString('VRCX_directCrash', 'after')).rejects.toThrow(
+            /injected failure/
+        );
+        vi.restoreAllMocks();
+        expect(await direct.configVersions.readStored('VRCX_directCrash')).toBe('before');
+        expect(await direct.configVersions.getVersion('VRCX_directCrash')).toBe(before);
+        expect(directPublished).toEqual([]);
+    });
+
+    it('commits concurrent writes one at a time, each with its own version', async () => {
+        const before = await direct.configVersions.getVersion('VRCX_directBurst');
+        await Promise.all(['a', 'b', 'c'].map((value) => direct.configRepository.setString('VRCX_directBurst', value)));
+        expect(await direct.configVersions.readStored('VRCX_directBurst')).toBe('c');
+        expect(await direct.configVersions.getVersion('VRCX_directBurst')).toBe(before + 3);
+    });
+});

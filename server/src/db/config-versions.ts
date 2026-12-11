@@ -98,8 +98,38 @@ export function installConfigVersions(
 ): ConfigVersionReader {
     const reader = configVersionReader(sql);
     const gateway = sql instanceof Gateway ? sql : null;
-    // A direct connection has stored each statement by the time it returns.
-    const afterCommit = gateway === null ? (fn: () => void) => fn() : (fn: () => void) => gateway.afterCommit(fn);
+    // A direct connection's write runs in a savepoint of its own (`inDirectSavepoint`), and what follows its commit
+    // waits for the release.
+    let directAfterRelease: (() => void)[] | null = null;
+    const afterCommit =
+        gateway === null
+            ? (fn: () => void) => (directAfterRelease === null ? fn() : directAfterRelease.push(fn))
+            : (fn: () => void) => gateway.afterCommit(fn);
+    // One direct write at a time: its statements await, and another's must not land inside its savepoint.
+    let directTail: Promise<unknown> = Promise.resolve();
+    const runDirectSavepoint = async (change: () => Promise<void>): Promise<void> => {
+        const after: (() => void)[] = [];
+        directAfterRelease = after;
+        await sql.ExecuteNonQuery('SAVEPOINT config_write');
+        try {
+            await change();
+        } catch (err) {
+            directAfterRelease = null;
+            await sql.ExecuteNonQuery('ROLLBACK TO config_write');
+            await sql.ExecuteNonQuery('RELEASE config_write');
+            throw err;
+        }
+        directAfterRelease = null;
+        await sql.ExecuteNonQuery('RELEASE config_write');
+        for (const callback of after) {
+            callback();
+        }
+    };
+    const inDirectSavepoint = (change: () => Promise<void>): Promise<void> => {
+        const run = directTail.then(() => runDirectSavepoint(change));
+        directTail = run.catch(() => {});
+        return run;
+    };
     // The class's own methods, not whatever an earlier open installed: every process shares the one repository.
     const prototype = Object.getPrototypeOf(configRepository);
     const setString: (key: unknown, value: string) => Promise<void> = prototype.setString;
@@ -147,7 +177,12 @@ export function installConfigVersions(
 
     const write = async (method: string, key: unknown, stored: string | null): Promise<void> => {
         const typedKey = String(key);
-        if (gateway === null || gateway.inCallTransaction) {
+        if (gateway === null) {
+            // The value and its version commit together here too, whatever the connection mode.
+            await inDirectSavepoint(() => changeAndRaise(method, typedKey, stored));
+            return;
+        }
+        if (gateway.inCallTransaction) {
             await changeAndRaise(method, typedKey, stored);
             return;
         }

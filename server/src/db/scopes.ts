@@ -87,13 +87,27 @@ export function trackStatement<T>(outcome: T): T {
 }
 
 /**
- * Resolves once every statement `scope` issued has settled.
+ * Resolves once every statement `scope` issued has settled, those issued while
+ * it waits included: a chain the call left behind that awaits one statement and
+ * then issues another adds it after the wait began. It waits until a turn of
+ * the event loop passes with nothing outstanding, so every continuation queued
+ * by a statement that settled has run. A statement issued later still (from a
+ * timer) is not waited for.
  *
  * @returns The first of them to fail (in the order they were issued), or null
  */
 export async function settled(scope: Scope): Promise<unknown> {
-    await Promise.all(scope.statements);
-    return scope.firstError;
+    for (;;) {
+        while (scope.statements.size > 0) {
+            // oxlint-disable-next-line eslint/no-await-in-loop -- each wait can add statements to the next
+            await Promise.all(scope.statements);
+        }
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one turn with nothing outstanding ends the wait
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        if (scope.statements.size === 0) {
+            return scope.firstError;
+        }
+    }
 }
 
 /** Runs `fn`, and everything it starts, in `scope`, leaving any scope the caller was in. */

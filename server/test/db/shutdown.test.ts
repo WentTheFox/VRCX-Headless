@@ -148,7 +148,9 @@ describe('Gateway.close', () => {
         await open({ maxInFlight: 1 });
         const slow = outcome(runAsSeparateCaller(() => gateway.Execute(SLOW_SQL)));
         const held = Array.from({ length: 5 }, (_, i) => outcome(runAsSeparateCaller(() => insert(`f${i}`))));
-        setFence(fence);
+        // The process's flag, which the gateway reads, and not the worker's: a held insert that reached the worker
+        // would run, so only the gateway failing them itself passes.
+        setFence();
         const started = Date.now();
         await gateway.close({ deadlineMs: 5000, closeDeadlineMs: 50 });
         expect(Date.now() - started).toBeLessThan(2000);

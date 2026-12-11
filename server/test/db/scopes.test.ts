@@ -180,4 +180,23 @@ describe('statement tracking', () => {
         expect(await settled(scope)).toBe(first);
         expect(scope.statements.size).toBe(0);
     });
+
+    it('waits for a statement a dropped chain issues after one it awaited', async () => {
+        const scope = new Scope('interactive');
+        let finishFirst: () => void = () => {};
+        const followUp = new Error('follow-up');
+        runInScope(scope, () => {
+            // Not awaited by the call: awaits one statement, then issues another.
+            void (async () => {
+                await trackStatement(new Promise<void>((resolve) => (finishFirst = resolve)));
+                await Promise.resolve();
+                await Promise.resolve();
+                await trackStatement(Promise.reject(followUp));
+            })().catch(() => {});
+        });
+        const outcome = settled(scope);
+        finishFirst();
+        expect(await outcome).toBe(followUp);
+        expect(scope.statements.size).toBe(0);
+    });
 });

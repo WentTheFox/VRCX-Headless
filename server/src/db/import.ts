@@ -277,14 +277,15 @@ function readRevokedSessions(file: string): [string, number][] {
 /**
  * @param replaceRevoked Clear the imported `revoked_session` first, because the server's own list is the authority for
  *   the session secret being carried over. Otherwise the server's rows are merged in, each keeping the later expiry.
+ * @param dropSessionSecret Remove any session secret the imported database holds, so the server issues a new one.
  */
 function writeServerState(
     file: string,
     values: Map<string, string>,
     revoked: [string, number][],
-    { replaceRevoked }: { replaceRevoked: boolean }
+    { replaceRevoked, dropSessionSecret = false }: { replaceRevoked: boolean; dropSessionSecret?: boolean }
 ) {
-    if (values.size === 0 && revoked.length === 0 && !replaceRevoked) {
+    if (values.size === 0 && revoked.length === 0 && !replaceRevoked && !dropSessionSecret) {
         return;
     }
     const sqlite = new SQLiteShim();
@@ -306,6 +307,12 @@ function writeServerState(
                         { '@jti': jti, '@exp': exp }
                     );
                 }
+            }
+            if (dropSessionSecret) {
+                // The server issues a new one at start, which no earlier token matches.
+                sqlite.ExecuteNonQuery('DELETE FROM configs WHERE `key` = @key', {
+                    '@key': configRowKey(SESSION_SECRET_CONFIG_KEY)
+                });
             }
             for (const [key, value] of values) {
                 sqlite.ExecuteNonQuery('INSERT OR REPLACE INTO configs (`key`, `value`) VALUES (@key, @value)', {
@@ -357,13 +364,24 @@ export async function applyPendingImport(databasePath: string, { keep = 1 }: { k
     const hadDatabase = existsSync(databasePath);
     let owned: Map<string, string> = new Map();
     let revoked: [string, number][] = [];
+    let rotateSessionSecret = false;
     let backedUp = false;
     if (hadDatabase) {
         try {
             owned = readConfigKeys(databasePath, SERVER_OWNED_CONFIG_KEYS);
-            revoked = readRevokedSessions(databasePath);
         } catch (err) {
             log.warn('Could not read the server secrets from the current database', {
+                message: err instanceof Error ? err.message : String(err)
+            });
+        }
+        try {
+            revoked = readRevokedSessions(databasePath);
+        } catch (err) {
+            // The secret without its revocations would make every signed-out, unexpired token valid again: rotate it
+            // instead, so every device signs in again.
+            rotateSessionSecret = true;
+            owned.delete(SESSION_SECRET_CONFIG_KEY);
+            log.warn('Could not read the revoked sessions from the current database; every device must sign in again', {
                 message: err instanceof Error ? err.message : String(err)
             });
         }
@@ -372,7 +390,10 @@ export async function applyPendingImport(databasePath: string, { keep = 1 }: { k
         backedUp = (await backupDatabaseBeforeStartup(databasePath, { keep: Math.max(1, keep) })) !== null;
     }
 
-    writeServerState(pending, owned, revoked, { replaceRevoked: owned.has(SESSION_SECRET_CONFIG_KEY) });
+    writeServerState(pending, owned, revoked, {
+        replaceRevoked: owned.has(SESSION_SECRET_CONFIG_KEY),
+        dropSessionSecret: rotateSessionSecret
+    });
 
     rmSync(`${databasePath}-wal`, { force: true });
     rmSync(`${databasePath}-shm`, { force: true });

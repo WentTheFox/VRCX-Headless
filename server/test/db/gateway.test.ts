@@ -531,6 +531,8 @@ describe('afterCommit', () => {
             expect(ran).toEqual([]);
             await pending;
         });
+        // `settled` waits a turn with nothing outstanding before it answers.
+        await new Promise((resolve) => setImmediate(resolve));
         await new Promise((resolve) => setImmediate(resolve));
         expect(ran).toEqual(['settled']);
     });
