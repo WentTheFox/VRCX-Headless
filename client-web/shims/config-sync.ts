@@ -17,7 +17,7 @@ import configRepository from '../../vrcx/src/services/config.js';
 import { SETTINGS_KEYS_BY_KEY } from '../../shared/protocol/settings-keys.ts';
 
 import type { ClientConfigRepository } from './config.ts';
-import { setStaleBaseHandler } from './config-repository.ts';
+import { setHeldRemoteHandler, setStaleBaseHandler } from './config-repository.ts';
 import { settingsLive } from './settings-live.ts';
 
 const TOAST_ID = 'headless-config-changed';
@@ -194,3 +194,14 @@ export function handleStaleBase(key: string, current: { value: unknown; version:
 }
 
 setStaleBaseHandler(handleStaleBase);
+
+/**
+ * Another device's change that arrived while this client was writing the same
+ * key, and that the server stored after this client's write: shown now, as a
+ * `config` message is.
+ */
+export function handleHeldRemote(key: string, removed: boolean, value: unknown) {
+    applySetting(key, removed, value);
+}
+
+setHeldRemoteHandler(handleHeldRemote);

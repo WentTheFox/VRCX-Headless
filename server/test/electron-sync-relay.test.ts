@@ -66,6 +66,8 @@ const rpcFetch = vi.fn<(init?: RequestInit) => Promise<Response>>();
 const realFetch = globalThis.fetch;
 
 let connection: any;
+const storedServers = (url: string) => JSON.stringify([{ url, token: 'token-1', isDefault: true }]);
+const storage = new Map([['VRCX_Servers', storedServers(SERVER)]]);
 
 beforeAll(async () => {
     globalThis.fetch = async (url: any, init?: RequestInit) => {
@@ -80,7 +82,6 @@ beforeAll(async () => {
         }
         throw new Error(`unexpected fetch ${url}`);
     };
-    const storage = new Map([['VRCX_Servers', JSON.stringify([{ url: SERVER, token: 'token-1', isDefault: true }])]]);
     const { install } = require('../../overlay/src-electron/serverConnection.js');
     connection = install({
         getMainWindow: () => ({
@@ -247,6 +248,27 @@ describe('the RPC relay', () => {
         await vi.waitFor(() => expect(sent.map((s) => s.payload?.type)).toContain('versionMismatch'));
         expect(updateInfo).toHaveBeenCalledTimes(1);
         expect(rpcFetch).not.toHaveBeenCalled();
+    });
+
+    // The version was checked for the server the request started with; after a switch it must not go, with the new
+    // server's token, to the one whose version was never compared.
+    it('sends no RPC when the server changes while its version is checked', async () => {
+        connection.setServerVersion('http://elsewhere', '0.0.0');
+        let answer: (response: Response) => void = () => {};
+        updateInfo.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+        rpcFetch.mockImplementation(async () => new Response('{"ok":true}', { status: 200 }));
+        const rpc = ipcHandle.get('vrcx-rpc')({}, '{}', {}, { timeoutMs: 1000 });
+        await vi.waitFor(() => expect(updateInfo).toHaveBeenCalledTimes(1));
+        storage.set('VRCX_Servers', storedServers('https://other.example'));
+        try {
+            await connection.connectDefaultServer();
+            answer(Response.json({ serverVersion: APP_VERSION, release: null }));
+            expect(await rpc).toMatchObject({ transportError: 'refused' });
+            expect(rpcFetch).not.toHaveBeenCalled();
+        } finally {
+            storage.set('VRCX_Servers', storedServers(SERVER));
+            await connection.connectDefaultServer();
+        }
     });
 
     it('asks once for a version the server does not report, then lets RPCs through for a while', async () => {

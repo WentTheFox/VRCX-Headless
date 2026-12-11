@@ -266,9 +266,16 @@ export class ConfigCache {
         this.#setLocal(normalized, stored);
     }
 
+    /** Whether this client has a write of `key` on its way. */
+    isWriting(key: unknown): boolean {
+        return this.#inFlight.has(normalizeConfigKey(key));
+    }
+
     /**
      * The server stored a write: `stored` is what this client sent, `version`
-     * the key's version after it. A newer version heard meanwhile is kept.
+     * the key's version after it. A newer version heard meanwhile is kept, and
+     * so is the value of a later write of this client's still on its way: only
+     * the version moves then, which that write's `base` is taken from.
      */
     recordWrite(key: unknown, stored: string | null, version: number | null) {
         const normalized = normalizeConfigKey(key);
@@ -277,15 +284,33 @@ export class ConfigCache {
         if (version !== null && held !== undefined && held.version > version) {
             return;
         }
+        if (this.#inFlight.has(normalized)) {
+            if (version !== null && held !== undefined) {
+                this.#entries.set(normalized, { ...held, version });
+            }
+            return;
+        }
         this.#setLocal(normalized, stored, version);
     }
 
-    /** The server refused a write: what it stores now is not known here, so the next read asks it. */
+    /**
+     * The server refused a write: what it stores now is not known here, so the
+     * next read asks it, unless a later write of this client's is on its way,
+     * whose value is shown meanwhile.
+     */
     abandonWrite(key: unknown) {
         const normalized = normalizeConfigKey(key);
         this.#endWrite(normalized);
+        if (this.#inFlight.has(normalized)) {
+            return;
+        }
         const version = this.#entries.get(normalized)?.version ?? 0;
         this.#entries.set(normalized, { kind: 'remote', stored: null, version });
+    }
+
+    /** A write this client began and then did not send: the value held stays as it is. */
+    cancelWrite(key: unknown) {
+        this.#endWrite(normalizeConfigKey(key));
     }
 
     /**

@@ -1172,15 +1172,22 @@ ipcMain.handle('vrcx-rpc', async (_event, body, headers, options) => {
         return { transportError: 'refused', error: 'RPC headers must be strings without line breaks' };
     }
     const timeoutMs = rpcTimeoutMs(options?.timeoutMs);
+    // The request goes to the server the version was checked for: a switch while the check awaits must not send it,
+    // with the new server's token, to a server whose version was never compared.
+    const url = serverUrl;
+    const token = serverToken;
     if (isNewerThanServer(await activeServerVersion({ fetchIfStale: false }))) {
         return { ok: false, error: 'versionMismatch' };
     }
+    if (serverUrl !== url || serverToken !== token) {
+        return { transportError: 'refused', error: 'The server changed while the request was being checked' };
+    }
     try {
-        const response = await fetch(`${serverUrl}/api/rpc`, {
+        const response = await fetch(`${url}/api/rpc`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
-                Authorization: `Bearer ${serverToken}`,
+                Authorization: `Bearer ${token}`,
                 ...forwarded
             },
             body,

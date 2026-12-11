@@ -47,23 +47,39 @@ function isServerKept(key: string): boolean {
 
 const normalize = normalizeConfigKey;
 
-/** Lowercased keys being applied from another device, each with how many applies hold it. */
-const mutedKeys = new Map<string, number>();
+/** Any value: a mute that keeps every write of its key local. */
+const ANY_VALUE = Symbol('any value');
+
+/** Lowercased keys being applied from another device, each with the stored values its applies hold. */
+const mutedKeys = new Map<string, (string | null | typeof ANY_VALUE)[]>();
+
+function isMuted(key: string, stored: string | null): boolean {
+    return mutedKeys.get(key)?.some((value) => value === ANY_VALUE || value === stored) === true;
+}
 
 /**
  * Runs `fn` with this client's writes of `key` kept local: a store field set
  * while applying another device's change to `key` cannot echo it back to the
- * server. Only that key: a change the person makes to any other setting
- * meanwhile is sent as usual.
+ * server. Only that key, and with `stored`, only a write of that value: the
+ * apply awaits, and a change the person makes meanwhile, to this setting or
+ * any other, is sent as usual.
+ *
+ * @param [stored] The stored form of the value being applied; every write of the key is kept local without it
  */
-export async function withConfigWritesMuted<T>(key: string, fn: () => T | Promise<T>): Promise<T> {
+export async function withConfigWritesMuted<T>(
+    key: string,
+    fn: () => T | Promise<T>,
+    stored?: string | null
+): Promise<T> {
     const muted = normalize(key);
-    mutedKeys.set(muted, (mutedKeys.get(muted) ?? 0) + 1);
+    const value = stored === undefined ? ANY_VALUE : stored;
+    mutedKeys.set(muted, [...(mutedKeys.get(muted) ?? []), value]);
     try {
         return await fn();
     } finally {
-        const left = (mutedKeys.get(muted) ?? 1) - 1;
-        if (left === 0) {
+        const left = [...(mutedKeys.get(muted) ?? [])];
+        left.splice(left.indexOf(value), 1);
+        if (left.length === 0) {
             mutedKeys.delete(muted);
         } else {
             mutedKeys.set(muted, left);
@@ -108,6 +124,21 @@ export function setStaleBaseHandler(handler: StaleBaseHandler | null) {
     staleBaseHandler = handler;
 }
 
+/** Shows another device's change held back while this client wrote the same key; installed by settings sync. */
+export type HeldRemoteHandler = (key: string, removed: boolean, value: unknown) => void;
+
+let heldRemoteHandler: HeldRemoteHandler | null = null;
+
+export function setHeldRemoteHandler(handler: HeldRemoteHandler | null) {
+    heldRemoteHandler = handler;
+}
+
+/** How a write of one key ended, for the write queued behind it. */
+type WriteOutcome = 'stored' | 'stale' | 'failed';
+
+/** Another device's change to a key this client is writing, applied once those writes have settled. */
+type HeldRemote = { key: string; removed: boolean; hasValue: boolean; value: unknown; version: number };
+
 /** Whether a snapshot reply has the shape the cache reads. */
 function isSnapshot(reply: any): boolean {
     return reply !== null && typeof reply === 'object' && reply.keys !== null && typeof reply.keys === 'object';
@@ -122,6 +153,15 @@ export class SharedClientConfigRepository {
     /** The sync hub's epoch the last resync's snapshot was taken in; unknown for the first snapshot. */
     #snapshotEpoch: string | null | undefined = undefined;
     #rpc: ConfigRpc;
+    /**
+     * Per lowercased key, how this client's last write of it ends. Writes of
+     * one key are sent one after another, so each whole-value write's `base`
+     * is the version the one before it stored, and a retried write cannot land
+     * after a later one.
+     */
+    #writes = new Map<string, Promise<WriteOutcome>>();
+    /** Per lowercased key, the newest change another device made while this client was writing it. */
+    #held = new Map<string, HeldRemote>();
 
     constructor(rpc: ConfigRpc) {
         this.#rpc = rpc;
@@ -193,7 +233,29 @@ export class SharedClientConfigRepository {
      * @returns False when this client already holds that version or a newer one, and nothing changed
      */
     applyRemote(key: string, removed: boolean, hasValue: boolean, value: any, version?: number): boolean {
+        const normalized = normalize(key);
+        if (this.#writes.has(normalized)) {
+            // This client's write may be stored after it: shown once the writes have settled, if it is still newer.
+            // Without a version its order against the write is unknown, and the write is the later one here.
+            const held = this.#held.get(normalized);
+            if ((version ?? 0) > 0 && (held === undefined || version > held.version)) {
+                this.#held.set(normalized, { key, removed, hasValue, value, version });
+            }
+            return false;
+        }
         return this.#cache.applyConfigMessage(key, removed, hasValue, value, version ?? 0);
+    }
+
+    /** Applies the change held back while this client wrote `normalized`, if the server stored it after the writes. */
+    #applyHeld(normalized: string) {
+        const held = this.#held.get(normalized);
+        this.#held.delete(normalized);
+        if (held === undefined) {
+            return;
+        }
+        if (this.#cache.applyConfigMessage(held.key, held.removed, held.hasValue, held.value, held.version)) {
+            heldRemoteHandler?.(held.key, held.removed, held.hasValue ? held.value : undefined);
+        }
     }
 
     async remove(key) {
@@ -291,25 +353,61 @@ export class SharedClientConfigRepository {
         const key = args[0];
         const normalized = normalize(key);
         const stored = storedFormOf(method, args[1]);
-        if (mutedKeys.has(normalized)) {
+        if (isMuted(normalized, stored)) {
             // Applying another device's change to this key: the cache follows, and nothing is sent back.
             this.#cache.setLocal(key, stored);
             return;
         }
+        const serverKept = isServerKept(normalized);
         if (isWholeValue(key)) {
-            // Its `base` is the version the snapshot gives.
+            // Its `base` is the version the snapshot gives, which skips a key with a write on its way.
             await this.#whenReady();
+        }
+        if (!serverKept) {
+            // Reads answer the new value at once, though the write may wait for an earlier one.
+            this.#cache.beginWrite(key, stored);
+        }
+        const before = this.#writes.get(normalized);
+        const run = (async () =>
+            this.#send(method, args, stored, serverKept, before === undefined ? 'stored' : await before))();
+        const outcome = run.catch((): WriteOutcome => 'failed');
+        this.#writes.set(normalized, outcome);
+        void outcome.then(() => {
+            if (this.#writes.get(normalized) === outcome) {
+                this.#writes.delete(normalized);
+                this.#applyHeld(normalized);
+            }
+        });
+        await run;
+    }
+
+    /**
+     * Sends one write, once the write of the key before it has ended.
+     *
+     * @param before How the write before it ended
+     */
+    async #send(
+        method: string,
+        args: any[],
+        stored: string | null,
+        serverKept: boolean,
+        before: WriteOutcome
+    ): Promise<WriteOutcome> {
+        const key = args[0];
+        if (isWholeValue(key) && before === 'stale') {
+            // Made on top of the value the server refused: this client now shows the server's.
+            this.#cache.cancelWrite(key);
+            return 'stale';
         }
         const base = isWholeValue(key) ? this.#cache.versionOf(key) : undefined;
         const send = () => this.#rpc(method, args, base === undefined ? undefined : { base });
-        if (isServerKept(normalized)) {
+        if (serverKept) {
             const version = replyVersion(await send());
             if (version !== null) {
                 this.#cache.noteVersion(key, version);
             }
-            return;
+            return 'stored';
         }
-        this.#cache.beginWrite(key, stored);
         let reply: any;
         try {
             reply = await send();
@@ -324,8 +422,9 @@ export class SharedClientConfigRepository {
             console.warn(`A change to ${String(key)} was refused: it was changed elsewhere first`);
             this.#cache.takeServerValue(key, current.value, current.version);
             staleBaseHandler?.(String(key), current);
-            return;
+            return 'stale';
         }
         this.#cache.recordWrite(key, stored, replyVersion(reply));
+        return 'stored';
     }
 }

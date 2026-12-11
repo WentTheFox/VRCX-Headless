@@ -14,7 +14,11 @@ vi.mock('../../client-desktop/shims/agent-rpc.ts', () => ({ rpcCall: desktopRpcC
 
 import { ClientConfigRepository as DesktopConfigRepository } from '../../client-desktop/shims/config.ts';
 import { ClientConfigRepository as WebConfigRepository } from '../../client-web/shims/config.ts';
-import { setStaleBaseHandler } from '../../client-web/shims/config-repository.ts';
+import {
+    setHeldRemoteHandler,
+    setStaleBaseHandler,
+    withConfigWritesMuted
+} from '../../client-web/shims/config-repository.ts';
 import { IGNORED_CONFIG_WRITE_KEYS, SERVER_WRITTEN_CONFIG_PREFIXES } from '../../shared/protocol/access.ts';
 import type { ConfigSnapshotType } from '../../shared/protocol/messages.ts';
 import { checkConfigWrite } from '../src/rpc-access.ts';
@@ -331,6 +335,123 @@ describe('config shim', () => {
         expect(config.versionOf('sharedFeedFilters')).toBe(2);
         expect(handler).toHaveBeenCalledWith('sharedFeedFilters', { value: '["theirs"]', version: 2 });
         setStaleBaseHandler(null);
+    });
+});
+
+// Writes of one key go one after another: a whole-value write's base is the version the write before it stored, and
+// a retried write cannot land after a later one.
+describe('writes of one key', () => {
+    it('sends the second whole-value write after the first, with the version the first stored as its base', async () => {
+        const config = new Repository();
+        const answers: ((reply: unknown) => void)[] = [];
+        serve(
+            { sharedfeedfilters: { value: '["a"]', version: 1 } },
+            () => new Promise((resolve) => answers.push(resolve))
+        );
+        await config.getString('sharedFeedFilters', '{}');
+        const first = config.setString('sharedFeedFilters', '["b"]');
+        const second = config.setString('sharedFeedFilters', '["c"]');
+        await vi.waitFor(() => expect(calls('setString')).toHaveLength(1));
+        // The later value is shown while both are on their way.
+        expect(await config.getString('sharedFeedFilters', '{}')).toBe('["c"]');
+        answers[0]({ version: 2 });
+        await first;
+        // The first write's reply moves only the version: the value shown stays the later one.
+        expect(await config.getString('sharedFeedFilters', '{}')).toBe('["c"]');
+        await vi.waitFor(() => expect(calls('setString')).toHaveLength(2));
+        expect(calls('setString')[1]).toEqual(['config', 'setString', ['sharedFeedFilters', '["c"]'], { base: 2 }]);
+        answers[1]({ version: 3 });
+        await second;
+        expect(await config.getString('sharedFeedFilters', '{}')).toBe('["c"]');
+        expect(config.versionOf('sharedFeedFilters')).toBe(3);
+    });
+
+    it('drops a whole-value write made on top of one the server refused as stale', async () => {
+        const config = new Repository();
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        let refuse: (err: unknown) => void = () => {};
+        serve(
+            { sharedfeedfilters: { value: '["a"]', version: 1 } },
+            () => new Promise((_, reject) => (refuse = reject))
+        );
+        await config.getString('sharedFeedFilters', '{}');
+        const first = config.setString('sharedFeedFilters', '["a","b"]');
+        const second = config.setString('sharedFeedFilters', '["a","b","c"]');
+        await vi.waitFor(() => expect(calls('setString')).toHaveLength(1));
+        refuse(Object.assign(new Error('staleBase'), { code: 'staleBase', current: { value: '["x"]', version: 2 } }));
+        await first;
+        await second;
+        expect(calls('setString')).toHaveLength(1);
+        expect(await config.getString('sharedFeedFilters', '{}')).toBe('["x"]');
+    });
+
+    it('sends a later single-value write after an earlier one still on its way', async () => {
+        const config = new Repository();
+        const answers: ((reply: unknown) => void)[] = [];
+        serve({}, () => new Promise((resolve) => answers.push(resolve)));
+        const first = config.setString('VRCX_autoAcceptInviteRequests', 'All');
+        const second = config.setString('VRCX_autoAcceptInviteRequests', 'Off');
+        await vi.waitFor(() => expect(calls('setString')).toHaveLength(1));
+        await Promise.resolve();
+        expect(calls('setString')).toHaveLength(1);
+        answers[0]({ version: 1 });
+        await first;
+        await vi.waitFor(() => expect(calls('setString')).toHaveLength(2));
+        answers[1]({ version: 2 });
+        await second;
+        expect(await config.getString('VRCX_autoAcceptInviteRequests', '')).toBe('Off');
+    });
+
+    it("shows another device's change heard during a write once the write is stored, if the server stored it later", async () => {
+        const config = new Repository();
+        const held = vi.fn();
+        setHeldRemoteHandler(held);
+        let answer: (reply: unknown) => void = () => {};
+        serve({ vrcx_a: { value: 'old', version: 1 } }, () => new Promise((resolve) => (answer = resolve)));
+        await config.getString('VRCX_a', '');
+        const write = config.setString('VRCX_a', 'mine');
+        await vi.waitFor(() => expect(calls('setString')).toHaveLength(1));
+        // Not applied over this client's write yet: the server may store the write after it.
+        expect(config.applyRemote('VRCX_a', false, true, 'theirs', 3)).toBe(false);
+        expect(await config.getString('VRCX_a', '')).toBe('mine');
+        answer({ version: 2 });
+        await write;
+        await vi.waitFor(() => expect(held).toHaveBeenCalledWith('VRCX_a', false, 'theirs'));
+        expect(await config.getString('VRCX_a', '')).toBe('theirs');
+        setHeldRemoteHandler(null);
+    });
+
+    it("keeps its own value when another device's change heard during the write was stored before it", async () => {
+        const config = new Repository();
+        const held = vi.fn();
+        setHeldRemoteHandler(held);
+        let answer: (reply: unknown) => void = () => {};
+        serve({ vrcx_a: { value: 'old', version: 1 } }, () => new Promise((resolve) => (answer = resolve)));
+        await config.getString('VRCX_a', '');
+        const write = config.setString('VRCX_a', 'mine');
+        await vi.waitFor(() => expect(calls('setString')).toHaveLength(1));
+        config.applyRemote('VRCX_a', false, true, 'theirs', 2);
+        answer({ version: 3 });
+        await write;
+        await Promise.resolve();
+        expect(held).not.toHaveBeenCalled();
+        expect(await config.getString('VRCX_a', '')).toBe('mine');
+        setHeldRemoteHandler(null);
+    });
+
+    // Applying another device's change awaits; a change the person makes meanwhile, to the same setting, is theirs.
+    it('keeps local only the writes of the value being applied', async () => {
+        const config = new Repository();
+        serve({}, () => ({ version: 5 }));
+        await withConfigWritesMuted(
+            'VRCX_a',
+            async () => {
+                await config.setString('VRCX_a', 'applied');
+                await config.setString('VRCX_a', 'person');
+            },
+            'applied'
+        );
+        expect(calls('setString')).toEqual([['config', 'setString', ['VRCX_a', 'person']]]);
     });
 });
 

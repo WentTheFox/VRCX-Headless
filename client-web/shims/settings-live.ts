@@ -102,10 +102,15 @@ export function createSettingsLive(deps: {
             const stores = await deps.stores();
             const stored = removed ? null : value === undefined ? await deps.read(row.key) : storedFormOfValue(value);
             const context: SettingsApplyContext = { stores, helpers: UPSTREAM_SETTINGS_HELPERS, read: deps.read };
-            await withConfigWritesMuted(row.key, async () => {
-                await applySetting(row, stored, context);
-                await CLIENT_EFFECTS[row.key.toLowerCase()]?.(stores);
-            });
+            // Only writes of the value applied are kept local: one the person makes meanwhile is sent.
+            await withConfigWritesMuted(
+                row.key,
+                async () => {
+                    await applySetting(row, stored, context);
+                    await CLIENT_EFFECTS[row.key.toLowerCase()]?.(stores);
+                },
+                stored
+            );
             return 'applied';
         }
     };
