@@ -1,8 +1,8 @@
 /*
- * Fork, web client only: the phone layout's styles (MobileLayout.vue imports this file). Every selector targets
- * an attribute or id upstream sets (data-slot, #x-app) and never one of its utility classes, and
- * __tests__/mobileSelectors.test.js checks each still appears in upstream's source, so a sync that renames one fails
- * a named test instead of the layout breaking quietly.
+ * Fork, web client only: the phone layout's styles (MobileLayout.vue imports this file). Selectors target an
+ * attribute or id upstream sets (data-slot, #x-app), or, for the entity dialogs, which have neither, the classes
+ * that lay them out (x-dialog, flex-none w-77). __tests__/mobileSelectors.test.js checks each still appears in
+ * upstream's source, so a sync that renames one fails a named test instead of the layout breaking quietly.
  *
  * 768px is upstream's phone width (SidebarProvider's useMediaQuery, and constants.js).
  */
@@ -13,6 +13,10 @@
 }
 
 @media (max-width: 768px) {
+    :root {
+        --vrcx-mobile-tab-bar-height: 56px;
+    }
+
     /* The visible height, without what a phone's address bar covers (upstream sizes it 100vh). The insets are
        for a notch and rounded corners; the tab bar pads the bottom. */
     #x-app {
@@ -85,6 +89,57 @@
         display: none;
     }
 
+    /* Upstream's large dialogs (its x-dialog class: the user, world, avatar and group dialogs, the editors and
+       exporters) become a sheet from the bottom of the screen, as tall as it allows less a strip of the page
+       above. The entity dialogs have no close button: tapping that strip closes them, as on a desktop, and so
+       does the back gesture (backNavigation.js). Upstream centres them with Tailwind's translate and puts the
+       entity dialog 10vh down in an inline style, hence the !important. The smaller dialogs already fit a
+       phone's width. */
+    [data-slot='dialog-content'].x-dialog {
+        top: auto !important;
+        bottom: 0 !important;
+        left: 0 !important;
+        translate: none !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        height: calc(100dvh - 3rem - env(safe-area-inset-top)) !important;
+        max-height: none !important;
+        border-width: 1px 0 0;
+        border-radius: 1rem 1rem 0 0;
+        padding: 1rem 0.75rem calc(1rem + env(safe-area-inset-bottom));
+        overflow-y: auto !important;
+    }
+
+    /* The entity dialogs lay out a fixed 308 px profile column beside their tabs, which leaves the tabs no room
+       on a phone. Stacked, the profile comes first and the tabs follow it, full width, and the sheet scrolls as
+       one. The avatar dialog wraps both columns in a display: contents box. */
+    [data-slot='dialog-content'].x-dialog div:has(> [class~='flex-none'][class~='w-77']),
+    [data-slot='dialog-content'].x-dialog div:has(> [class~='contents'] > [class~='flex-none'][class~='w-77']) {
+        flex-direction: column;
+        flex: none;
+        min-height: auto;
+    }
+
+    [data-slot='dialog-content'].x-dialog [class~='flex-none'][class~='w-77'] {
+        width: auto;
+        padding-right: 0;
+        overflow: visible;
+    }
+
+    [data-slot='dialog-content'].x-dialog [class~='flex-none'][class~='w-77'] ~ [class~='flex-1'] {
+        flex: none;
+        min-height: calc(100dvh - 6rem);
+        padding-left: 0;
+        padding-top: 0.75rem;
+    }
+
+    /* Toasts shown at the bottom of the screen (upstream's default) sit above the tab bar instead of over it,
+       where they took its taps until they went. vue-sonner places them with an inline offset, hence the
+       !important. Toasts at the top need nothing. */
+    [data-sonner-toaster][data-y-position='bottom'] {
+        bottom: calc(var(--vrcx-mobile-tab-bar-height) + env(safe-area-inset-bottom) + 0.5rem) !important;
+    }
+
     .vrcx-mobile-tab-bar {
         display: flex;
         flex-shrink: 0;
@@ -101,7 +156,7 @@
         justify-content: center;
         gap: 2px;
         min-width: 0;
-        min-height: 56px;
+        min-height: var(--vrcx-mobile-tab-bar-height);
         border: 0;
         background: none;
         color: var(--muted-foreground);

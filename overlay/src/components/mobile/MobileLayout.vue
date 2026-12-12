@@ -17,12 +17,16 @@
      * tab bar, and `mobile.css` shows one panel at a time: the page, or the friends panel full width (the
      * "friends" view). Nothing here saves a setting: the panel sizes and the nav state are shared with the
      * owner's other devices, and a phone must not change their layout.
+     *
+     * Also at phone width, the back gesture closes the entity dialog a level at a time (`backNavigation.js`).
      */
-    import { onUnmounted, ref } from 'vue';
+    import { onUnmounted, ref, watch } from 'vue';
     import { useMediaQuery } from '@vueuse/core';
     import { useRouter } from 'vue-router';
 
+    import { useUiStore } from '../../stores';
     import { watchState } from '../../services/watchState';
+    import { installDialogBackNavigation } from './backNavigation';
     import { closeNavSheet, openNavSheet } from './navSheet';
     import { MOBILE_QUERY } from './constants';
 
@@ -49,10 +53,42 @@
         }
     }
 
+    /**
+     * Calls back after each navigation to another address. The router also runs its hooks when the back gesture
+     * pops one of the dialog's history entries, which keeps the address: that is not a navigation here.
+     */
+    function afterAddressChange(callback) {
+        return router.afterEach((to, from, failure) => {
+            if (!failure && to.fullPath !== from.fullPath) {
+                callback();
+            }
+        });
+    }
+
     // Any navigation (a tab, the menu sheet, a link in a page) shows the page it went to.
-    const removeAfterEach = router.afterEach(() => {
-        view.value = 'page';
-        closeNavSheet();
-    });
-    onUnmounted(removeAfterEach);
+    onUnmounted(
+        afterAddressChange(() => {
+            view.value = 'page';
+            closeNavSheet();
+        })
+    );
+
+    const uiStore = useUiStore();
+    let removeBackNavigation = null;
+    watch(
+        isPhone,
+        (phone) => {
+            removeBackNavigation?.();
+            removeBackNavigation = phone
+                ? installDialogBackNavigation({
+                      depth: () => uiStore.dialogCrumbs.length,
+                      stepBack: () => uiStore.jumpBackDialogCrumb(),
+                      watchDepth: (onChange) => watch(() => uiStore.dialogCrumbs.length, onChange),
+                      onRouteChange: afterAddressChange
+                  })
+                : null;
+        },
+        { immediate: true }
+    );
+    onUnmounted(() => removeBackNavigation?.());
 </script>

@@ -39,10 +39,17 @@ function upstreamSource() {
 describe('the phone layout against upstream', () => {
     const source = upstreamSource();
 
-    // data-mobile-view is the shell's own (MobileLayout.vue).
+    // data-mobile-view is the shell's own (MobileLayout.vue); the toaster's are vue-sonner's, checked below.
     const attributes = [...css.matchAll(/\[(data-[a-z-]+)='([^']+)'\]/g)]
-        .filter(([, name]) => name !== 'data-mobile-view')
+        .filter(([, name]) => name !== 'data-mobile-view' && name !== 'data-y-position')
         .map(([, name, value]) => `${name}="${value}"`);
+
+    it("places bottom toasts by vue-sonner's own attributes", () => {
+        // mobile.css lifts '[data-sonner-toaster][data-y-position='bottom']' above the tab bar.
+        expect(css).toContain("[data-sonner-toaster][data-y-position='bottom']");
+        const sonner = readFileSync(path.join(SRC, '../node_modules/vue-sonner/lib/index.css'), 'utf8');
+        expect(sonner).toContain("[data-sonner-toaster][data-y-position='bottom']");
+    });
 
     it.each([...new Set(attributes)])('upstream still renders %s', (attribute) => {
         expect(source).toContain(attribute);
@@ -71,6 +78,32 @@ describe('the phone layout against upstream', () => {
         for (const attribute of OPEN_NAV_SHEET_SELECTOR.match(/data-(slot|mobile)="[^"]+"/g)) {
             expect(sidebar).toContain(attribute);
         }
+    });
+
+    it('finds the entity dialogs as the sheet styles expect them', () => {
+        // mobile.css makes upstream's x-dialog a sheet, and stacks a fixed profile column ('flex-none w-77')
+        // above the 'flex-1' tabs column that follows it.
+        const container = read('components/dialogs/MainDialogContainer.vue');
+        expect(container).toMatch(/case 'avatar':\s*return '[^']*\bx-dialog\b/);
+        for (const dialog of [
+            'UserDialog/UserDialog.vue',
+            'WorldDialog/WorldDialog.vue',
+            'AvatarDialog/AvatarDialog.vue',
+            'GroupDialog/GroupDialog.vue'
+        ]) {
+            const source = read(`components/dialogs/${dialog}`);
+            expect(source, dialog).toMatch(/class="[^"]*\bflex-row\b/);
+            expect(source, dialog).toMatch(/class="flex-none w-77\b[^"]*"[\s\S]*?class="flex-1\b/);
+        }
+    });
+
+    it('can step back through the entity dialog from the back gesture', () => {
+        // backNavigation.js reads the dialog's depth from the crumbs, and steps back as the back crumb does.
+        const ui = read('stores/ui.js');
+        expect(ui).toContain('const dialogCrumbs = ref([]);');
+        expect(ui).toMatch(/function jumpBackDialogCrumb\(\) \{[\s\S]*?closeMainDialog\(\)/);
+        expect(ui).toMatch(/function closeMainDialog\(\) \{[\s\S]*?clearDialogCrumbs\(\);/);
+        expect(ui).toMatch(/return \{[\s\S]*\bdialogCrumbs,[\s\S]*\bjumpBackDialogCrumb\b/);
     });
 
     it('finds the friends panel last in the main layout', () => {
