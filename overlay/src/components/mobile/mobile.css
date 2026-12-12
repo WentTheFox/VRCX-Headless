@@ -150,17 +150,87 @@
         max-width: 100%;
     }
 
+    /* Some pages size these with an inline flex (the Feed's search box is 'flex: 0.4'), hence the !important. */
     .data-table > .mb-2:first-child > div > [class~='flex-1'],
     .data-table > .mb-2:first-child > div > :has(input) {
-        flex: 1 1 12rem;
+        flex: 1 1 12rem !important;
+        min-width: 0;
+        margin-left: 0;
+    }
+
+    /* A toggle group of filters (All, GPS, Online, Offline...) is wider than a phone by itself: it takes a line
+       of its own and scrolls sideways within it. */
+    .data-table > .mb-2:first-child [data-slot='toggle-group'] {
+        flex: 1 1 100% !important;
+        min-width: 0;
+        overflow-x: auto;
+        max-width: 100%;
+    }
+
+    /* The same for the pages whose toolbar is not a table's: the first row of a page (upstream's x-container),
+       or of its tabs (Search), and Friends Locations' own toolbar. A page laid out as a grid keeps its one
+       column to the screen's width, so a toolbar that cannot shrink no longer widens what is below it: Friends
+       Locations sizes its cards from that width, and showed two columns half off the screen. */
+    .x-container.grid,
+    .friend-view {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .x-container > .flex:not(.flex-col):first-child,
+    .x-container div:has(> [data-slot='tabs-list'] + .flex),
+    .friend-view__toolbar,
+    .friend-view__actions {
+        flex-wrap: wrap;
+        row-gap: 0.5rem;
         min-width: 0;
     }
 
-    /* A toggle group of filters (All, GPS, Online, Offline...) is wider than a phone by itself: it scrolls
-       sideways within its own line. */
-    .data-table > .mb-2:first-child [data-slot='toggle-group'] {
-        overflow-x: auto;
+    :is(
+            .x-container > .flex:not(.flex-col):first-child,
+            .x-container div:has(> [data-slot='tabs-list'] + .flex),
+            .friend-view__toolbar
+        )
+        :is([data-slot='input-group'], .friend-view__search, .friend-view__actions),
+    .x-container div:has(> [data-slot='tabs-list'] + .flex) > [class~='flex-1'] {
+        flex: 1 1 12rem;
+        width: auto;
+        min-width: 0;
+    }
+
+    /* The Favourites pages split the screen sideways, the groups beside the favourites, which left the
+       favourites a sliver at the edge. Stacked, the groups come first (up to 40% of the height, scrolling
+       within it) and the favourites fill the rest. The split is resized by dragging, which saves its size: the
+       handle is not offered, so a phone never changes it. Upstream sizes the panels inline, hence !important. */
+    .favorites-splitter {
+        flex-direction: column !important;
+    }
+
+    .favorites-splitter > [data-slot='resizable-handle'] {
+        display: none;
+    }
+
+    .favorites-splitter > [data-slot='resizable-panel']:first-of-type {
+        flex: 0 1 auto !important;
+        max-height: 40%;
+        overflow-y: auto;
+    }
+
+    .favorites-splitter > [data-slot='resizable-panel']:first-of-type > div {
+        padding-right: 0;
+    }
+
+    .favorites-splitter > [data-slot='resizable-panel']:last-of-type {
+        flex: 1 1 0 !important;
+        min-height: 0;
+        padding-top: 0.75rem;
+    }
+
+    /* A row of tabs wider than the screen (Search's entity tabs, Friends Locations' filters) scrolls sideways. */
+    [data-slot='tabs-list'] {
         max-width: 100%;
+        min-width: 0;
+        overflow-x: auto;
+        justify-content: flex-start;
     }
 
     /* Toasts shown at the bottom of the screen (upstream's default) sit above the tab bar instead of over it,
