@@ -29,5 +29,9 @@ export const clientWebAliases = {
     // `serve` command runs the one real 1Hz daemon loop; a second one
     // ticking in every browser tab would just be redundant duplicate
     // polling.
-    'vrcx/src/stores/updateLoop.js': 'client-web/shims/update-loop.ts'
+    'vrcx/src/stores/updateLoop.js': 'client-web/shims/update-loop.ts',
+
+    // The phone layout: a wrapper that renders upstream's layout unchanged and adds a tab bar at phone width.
+    // An overlay file, so Tailwind and `@/` imports reach it; only this alias loads it.
+    'vrcx/src/views/Layout/MainLayout.vue': 'vrcx/src/components/mobile/MobileLayout.vue'
 };

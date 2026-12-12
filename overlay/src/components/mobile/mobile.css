@@ -1,0 +1,284 @@
+/*
+ * Fork, web client only: the phone layout's styles (MobileLayout.vue imports this file). Selectors target an
+ * attribute or id upstream sets (data-slot, #x-app), or, for the entity dialogs, which have neither, the classes
+ * that lay them out (x-dialog, flex-none w-77). __tests__/mobileSelectors.test.js checks each still appears in
+ * upstream's source, so a sync that renames one fails a named test instead of the layout breaking quietly.
+ *
+ * 768px is upstream's phone width (SidebarProvider's useMediaQuery, and constants.js).
+ */
+
+/* On a desktop the shell takes no box of its own. */
+.vrcx-mobile-shell {
+    display: contents;
+}
+
+@media (max-width: 768px) {
+    :root {
+        --vrcx-mobile-tab-bar-height: 56px;
+    }
+
+    /* The visible height, without what a phone's address bar covers (upstream sizes it 100vh). The insets are
+       for a notch and rounded corners; the tab bar pads the bottom. */
+    #x-app {
+        height: 100dvh;
+        box-sizing: border-box;
+        padding-top: env(safe-area-inset-top);
+        padding-left: env(safe-area-inset-left);
+        padding-right: env(safe-area-inset-right);
+    }
+
+    .vrcx-mobile-shell {
+        display: flex;
+        flex-direction: column;
+        flex: 1 1 auto;
+        min-width: 0;
+        min-height: 0;
+    }
+
+    /* One panel at a time: the page, or (the friends view) the friends panel, full width. Upstream's panel
+       sizes are inline styles kept in a shared setting, so they are overridden here, never changed. */
+    .vrcx-mobile-shell
+        [data-slot='sidebar-inset']
+        > [data-slot='resizable-panel-group']
+        > [data-slot='resizable-handle'] {
+        display: none;
+    }
+
+    .vrcx-mobile-shell
+        [data-slot='sidebar-inset']
+        > [data-slot='resizable-panel-group']
+        > [data-slot='resizable-panel']:first-child {
+        flex: 1 1 100% !important;
+    }
+
+    .vrcx-mobile-shell
+        [data-slot='sidebar-inset']
+        > [data-slot='resizable-panel-group']
+        > [data-slot='resizable-panel']:last-child {
+        display: none;
+    }
+
+    .vrcx-mobile-shell[data-mobile-view='friends']
+        [data-slot='sidebar-inset']
+        > [data-slot='resizable-panel-group']
+        > [data-slot='resizable-panel']:first-child {
+        display: none;
+    }
+
+    .vrcx-mobile-shell[data-mobile-view='friends']
+        [data-slot='sidebar-inset']
+        > [data-slot='resizable-panel-group']
+        > [data-slot='resizable-panel']:last-child {
+        display: block;
+        flex: 1 1 100% !important;
+        max-width: none !important;
+    }
+
+    /* The button that re-opens a collapsed friends panel, and the nav menu's resize strip: the tab bar does both
+       jobs here, and the strip would catch touches along the left of the page. */
+    .vrcx-mobile-shell [data-slot='sidebar-inset'] > [data-slot='button'],
+    .vrcx-mobile-shell [data-slot='sidebar-wrapper'] > div:not([data-slot]) {
+        display: none;
+    }
+
+    /* The menu sheet's "Collapse Menu": it collapses the menu on the owner's other devices (a shared setting)
+       and does nothing useful on a phone, where the menu is a sheet. Found by its icon, its only stable mark. */
+    [data-slot='sidebar'][data-mobile='true']
+        [data-slot='sidebar-footer']
+        [data-slot='sidebar-menu-item']:has(.ri-side-bar-line) {
+        display: none;
+    }
+
+    /* Upstream's large dialogs (its x-dialog class: the user, world, avatar and group dialogs, the editors and
+       exporters) become a sheet from the bottom of the screen, as tall as it allows less a strip of the page
+       above. The entity dialogs have no close button: tapping that strip closes them, as on a desktop, and so
+       does the back gesture (backNavigation.js). Upstream centres them with Tailwind's translate and puts the
+       entity dialog 10vh down in an inline style, hence the !important. The smaller dialogs already fit a
+       phone's width. */
+    [data-slot='dialog-content'].x-dialog {
+        top: auto !important;
+        bottom: 0 !important;
+        left: 0 !important;
+        translate: none !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        height: calc(100dvh - 3rem - env(safe-area-inset-top)) !important;
+        max-height: none !important;
+        border-width: 1px 0 0;
+        border-radius: 1rem 1rem 0 0;
+        padding: 1rem 0.75rem calc(1rem + env(safe-area-inset-bottom));
+        overflow-y: auto !important;
+    }
+
+    /* The entity dialogs lay out a fixed 308 px profile column beside their tabs, which leaves the tabs no room
+       on a phone. Stacked, the profile comes first and the tabs follow it, full width, and the sheet scrolls as
+       one. The avatar dialog wraps both columns in a display: contents box. */
+    [data-slot='dialog-content'].x-dialog div:has(> [class~='flex-none'][class~='w-77']),
+    [data-slot='dialog-content'].x-dialog div:has(> [class~='contents'] > [class~='flex-none'][class~='w-77']) {
+        flex-direction: column;
+        flex: none;
+        min-height: auto;
+    }
+
+    [data-slot='dialog-content'].x-dialog [class~='flex-none'][class~='w-77'] {
+        width: auto;
+        padding-right: 0;
+        overflow: visible;
+    }
+
+    [data-slot='dialog-content'].x-dialog [class~='flex-none'][class~='w-77'] ~ [class~='flex-1'] {
+        flex: none;
+        min-height: calc(100dvh - 6rem);
+        padding-left: 0;
+        padding-top: 0.75rem;
+    }
+
+    /* A table page's toolbar (the filters, toggles and search above upstream's DataTableLayout, in its toolbar
+       slot) is one row that ran off the right of the screen, out of reach. It wraps instead: the groups that
+       keep their size stay whole, and a search box takes a line of its own when it has no room. The tables
+       themselves already scroll sideways inside their box. */
+    .data-table > .mb-2:first-child > div {
+        flex-wrap: wrap;
+        gap: 0.5rem;
+    }
+
+    /* Its groups wrap too: the Friend List puts its search, bulk-unfriend switch and buttons in one. */
+    .data-table > .mb-2:first-child > div > * {
+        flex-wrap: wrap;
+        row-gap: 0.5rem;
+        margin-right: 0;
+        max-width: 100%;
+    }
+
+    /* Some pages size these with an inline flex (the Feed's search box is 'flex: 0.4'), hence the !important. */
+    .data-table > .mb-2:first-child > div > [class~='flex-1'],
+    .data-table > .mb-2:first-child > div > :has(input) {
+        flex: 1 1 12rem !important;
+        min-width: 0;
+        margin-left: 0;
+    }
+
+    /* A toggle group of filters (All, GPS, Online, Offline...) is wider than a phone by itself: it takes a line
+       of its own and scrolls sideways within it. */
+    .data-table > .mb-2:first-child [data-slot='toggle-group'] {
+        flex: 1 1 100% !important;
+        min-width: 0;
+        overflow-x: auto;
+        max-width: 100%;
+    }
+
+    /* The same for the pages whose toolbar is not a table's: the first row of a page (upstream's x-container),
+       or of its tabs (Search), and Friends Locations' own toolbar. A page laid out as a grid keeps its one
+       column to the screen's width, so a toolbar that cannot shrink no longer widens what is below it: Friends
+       Locations sizes its cards from that width, and showed two columns half off the screen. */
+    .x-container.grid,
+    .friend-view {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .x-container > .flex:not(.flex-col):first-child,
+    .x-container div:has(> [data-slot='tabs-list'] + .flex),
+    .friend-view__toolbar,
+    .friend-view__actions {
+        flex-wrap: wrap;
+        row-gap: 0.5rem;
+        min-width: 0;
+    }
+
+    :is(
+            .x-container > .flex:not(.flex-col):first-child,
+            .x-container div:has(> [data-slot='tabs-list'] + .flex),
+            .friend-view__toolbar
+        )
+        :is([data-slot='input-group'], .friend-view__search, .friend-view__actions),
+    .x-container div:has(> [data-slot='tabs-list'] + .flex) > [class~='flex-1'] {
+        flex: 1 1 12rem;
+        width: auto;
+        min-width: 0;
+    }
+
+    /* The Favourites pages split the screen sideways, the groups beside the favourites, which left the
+       favourites a sliver at the edge. Stacked, the groups come first (up to 40% of the height, scrolling
+       within it) and the favourites fill the rest. The split is resized by dragging, which saves its size: the
+       handle is not offered, so a phone never changes it. Upstream sizes the panels inline, hence !important. */
+    .favorites-splitter {
+        flex-direction: column !important;
+    }
+
+    .favorites-splitter > [data-slot='resizable-handle'] {
+        display: none;
+    }
+
+    .favorites-splitter > [data-slot='resizable-panel']:first-of-type {
+        flex: 0 1 auto !important;
+        max-height: 40%;
+        overflow-y: auto;
+    }
+
+    .favorites-splitter > [data-slot='resizable-panel']:first-of-type > div {
+        padding-right: 0;
+    }
+
+    .favorites-splitter > [data-slot='resizable-panel']:last-of-type {
+        flex: 1 1 0 !important;
+        min-height: 0;
+        padding-top: 0.75rem;
+    }
+
+    /* A row of tabs wider than the screen (Search's entity tabs, Friends Locations' filters) scrolls sideways. */
+    [data-slot='tabs-list'] {
+        max-width: 100%;
+        min-width: 0;
+        overflow-x: auto;
+        justify-content: flex-start;
+    }
+
+    /* Toasts shown at the bottom of the screen (upstream's default) sit above the tab bar instead of over it,
+       where they took its taps until they went. vue-sonner places them with an inline offset, hence the
+       !important. Toasts at the top need nothing. */
+    [data-sonner-toaster][data-y-position='bottom'] {
+        bottom: calc(var(--vrcx-mobile-tab-bar-height) + env(safe-area-inset-bottom) + 0.5rem) !important;
+    }
+
+    .vrcx-mobile-tab-bar {
+        display: flex;
+        flex-shrink: 0;
+        border-top: 1px solid var(--border);
+        background: var(--sidebar);
+        padding-bottom: env(safe-area-inset-bottom);
+    }
+
+    .vrcx-mobile-tab {
+        display: flex;
+        flex: 1 1 0;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 2px;
+        min-width: 0;
+        min-height: var(--vrcx-mobile-tab-bar-height);
+        border: 0;
+        background: none;
+        color: var(--muted-foreground);
+        font-size: 11px;
+        line-height: 1.2;
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+    }
+
+    .vrcx-mobile-tab > span {
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .vrcx-mobile-tab[aria-current='page'] {
+        color: var(--foreground);
+    }
+
+    .vrcx-mobile-tab:focus-visible {
+        outline: 2px solid var(--ring);
+        outline-offset: -2px;
+    }
+}
