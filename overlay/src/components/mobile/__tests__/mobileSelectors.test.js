@@ -97,6 +97,16 @@ describe('the phone layout against upstream', () => {
         }
     });
 
+    it("finds a table page's toolbar where the wrap rule expects it", () => {
+        // mobile.css wraps the toolbar slot's content: '.data-table > .mb-2:first-child > div'.
+        const layout = read('components/ui/data-table/DataTableLayout.vue');
+        expect(layout).toMatch(/<template>\s*<div :class="\['flex flex-col min-w-0 data-table'/);
+        expect(layout).toMatch(
+            /<template>\s*<div[^>]*>\s*<div v-if="\$slots\.toolbar" class="mb-2">\s*<slot name="toolbar">/
+        );
+        expect(read('components/ui/toggle-group/ToggleGroup.vue')).toContain('data-slot="toggle-group"');
+    });
+
     it('can step back through the entity dialog from the back gesture', () => {
         // backNavigation.js reads the dialog's depth from the crumbs, and steps back as the back crumb does.
         const ui = read('stores/ui.js');
