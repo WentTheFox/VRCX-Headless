@@ -15,6 +15,17 @@
 - **Upstream's data-layer tests are thin.** One test covers ~190 repository methods; `server/test/db.test.ts` is the closest thing to a migration regression test.
 - **Node version.** Root `package.json` requires Node ≥24.15; the server alone needs ≥22.5 (`node:sqlite` with `setReturnArrays`).
 
+### The browser client on a phone
+
+How the phone layout works is in [phone-layout.md](phone-layout.md). These stay desktop-only, or work differently on a phone:
+
+- **Drag and drop.** Reordering the nav menu, favourites and the dashboard, and the screenshot metadata tool's drop zone (its Browse button works), need a mouse.
+- **Hover-only information.** What upstream shows only in a tooltip or hover card is not reachable by tap. Context menus do open on a long press.
+- **Resizing panels.** The main layout's panels, the nav menu's width and the favourites split are not offered on a phone, so a phone never changes the sizes the desktop saved.
+- **Installing needs HTTPS.** A browser offers "Add to Home screen" as an app only over HTTPS or on `localhost`; over plain HTTP on a LAN address the client works as a browser tab. There is no service worker and no offline mode.
+- **The status bar stays.** It takes a row above the tab bar, with the server name cut short at phone width.
+- **The theme colour is fixed.** The browser's address bar takes the dark theme's colour whatever theme is chosen.
+
 ### Upstream's self-updater is disabled
 
 The `.no-updater` marker (`overlay/.no-updater`, at the app root once applied; bundled via `electron-builder.config.js`'s `files`) sets upstream's own `noUpdater` flag (`src-electron/main.js`). Upstream's updater checks `api0.vrcx.app`, upstream's release channel: left on, "Auto Download" would install a genuine upstream build over the fork. `noUpdater` hides its Settings section, its update checks and the General tab's "Latest Version" row. It is not repointed at this fork, because its response shape and its string version comparison are tied to that API.
