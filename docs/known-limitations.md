@@ -23,7 +23,7 @@ How the phone layout works is in [phone-layout.md](phone-layout.md). These stay 
 - **Hover-only information.** What upstream shows only in a tooltip or hover card is not reachable by tap. Context menus do open on a long press.
 - **Resizing panels.** The main layout's panels, the nav menu's width and the favourites split are not offered on a phone, so a phone never changes the sizes the desktop saved.
 - **Installing needs HTTPS.** A browser offers "Add to Home screen" as an app only over HTTPS or on `localhost`; over plain HTTP on a LAN address the client works as a browser tab. There is no service worker and no offline mode.
-- **The status bar stays.** It takes a row above the tab bar, with the server name cut short at phone width.
+- **The status bar stays.** It takes a row above the tab bar. At phone width it keeps its left part (the server, what is playing) and drops the clocks and uptime; what does not fit is cut off at the screen's edge.
 - **The theme colour is fixed.** The browser's address bar takes the dark theme's colour whatever theme is chosen.
 
 ### Upstream's self-updater is disabled
