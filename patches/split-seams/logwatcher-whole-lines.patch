@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: LogWatcher never reads a half-written last line
+
+VRChat writes its log as the game runs, so LogWatcher's pass can reach the
+end of the file while a line is still being written. StreamReader returns
+that partial line as if it were whole, and LogWatcher then resumes from
+wherever StreamReader's buffer stopped: the first half is parsed on its own,
+and its rest is read on the next pass as a separate line that no parser
+recognises. The line is lost. The desktop forwards LogWatcher's items to the
+server as the game log, so a lost line is a lost game-log row.
+
+LogWatcher reads through a fork line reader (overlay Dotnet/LogLineReader.cs)
+that returns only lines a line ending has finished, holds back a trailing
+unfinished line, and reports where the next pass must resume: the start of
+that line. The edits are the reader in ParseLog's loop and where the next
+pass resumes; they sit inside upstream's method, so they cannot be an alias
+or an overlay file.
+
+Patch-Topic: split-seams
+Patch-Name: logwatcher-whole-lines
+---
+ Dotnet/LogWatcher.cs | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/Dotnet/LogWatcher.cs b/Dotnet/LogWatcher.cs
+index 554ba74b1a035d4bbbe5b46fea9e3e5fe731202f..329cddac1f608076a30bc7b0a177515042b7cb3a 100644
+--- a/Dotnet/LogWatcher.cs
++++ b/Dotnet/LogWatcher.cs
+@@ -176,13 +176,13 @@ namespace VRCX
+             {
+                 using var stream = new FileStream(fileInfo.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 65536, FileOptions.SequentialScan);
+                 stream.Position = logContext.Position;
+-                using var streamReader = new StreamReader(stream, Encoding.UTF8);
++                var streamReader = new LogLineReader(stream);
+                 while (true)
+                 {
+                     line = streamReader.ReadLine();
+                     if (line == null)
+                     {
+-                        logContext.Position = stream.Position;
++                        logContext.Position = streamReader.Position;
+                         break;
+                     }
+ 

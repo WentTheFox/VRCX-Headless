@@ -1,60 +1,63 @@
 /**
- * `server/src/shims/clock.ts` — the server-side override of
- * `src/shared/utils/clock.js` that bounds `src/stores/activity.js`'s
- * still-open self-session fill to desktop-agent connectivity instead of the
- * live wall clock. See that shim's own doc comment for the bug this fixes.
+ * `server/src/shims/clock.ts`, the server's override of
+ * `src/shared/utils/clock.js`: an open self activity session counts as online
+ * only up to the last time a desktop was in touch, read from the device
+ * registry. See that shim's doc comment for the bug this fixes.
  */
-import { EventEmitter } from 'node:events';
-
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { desktopAgent } from '../src/agent.ts';
-import { now } from '../src/shims/clock.ts';
+import type { DeviceEntry } from '../src/device/registry.ts';
+import { now, useDeviceHorizon } from '../src/shims/clock.ts';
 
-class FakeSocket extends EventEmitter {
-    OPEN: any;
-    readyState: any;
+const T0 = Date.parse('2026-12-10T12:00:00Z');
 
-    constructor() {
-        super();
-        this.OPEN = 1;
-        this.readyState = 1;
-    }
+function device(id: string, fields: Partial<DeviceEntry> = {}): DeviceEntry {
+    return { id, sessionOpen: false, lastContact: null, ...fields } as DeviceEntry;
+}
 
-    send() {}
-
-    close() {
-        this.readyState = 3;
-        this.emit('close');
-    }
+/** A registry of `devices`, where a session is in touch while `attached` says so. */
+function horizonOf(devices: DeviceEntry[], attached: (device: DeviceEntry) => boolean = () => false) {
+    useDeviceHorizon({ registry: { list: () => devices }, attached });
 }
 
 describe('server clock shim', () => {
     beforeEach(() => {
         vi.useFakeTimers();
+        vi.setSystemTime(T0);
     });
 
     afterEach(() => {
-        desktopAgent.socket?.removeAllListeners();
-        desktopAgent.socket = null;
+        useDeviceHorizon(null);
         vi.useRealTimers();
     });
 
-    it('advances with the wall clock while a desktop agent is connected', () => {
-        const socket = new FakeSocket();
-        desktopAgent.attach(socket);
+    it('advances with the wall clock while the seat holder is in touch', () => {
+        horizonOf([device('a', { sessionOpen: true, lastContact: T0 })], () => true);
         const t0 = now();
         vi.advanceTimersByTime(30_000);
         expect(now()).toBe(t0 + 30_000);
     });
 
-    it('stops advancing once the desktop agent disconnects', () => {
-        const socket = new FakeSocket();
-        desktopAgent.attach(socket);
+    it("stops at the seat holder's last contact once it goes quiet", () => {
+        const holder = device('a', { sessionOpen: true, lastContact: T0 + 2_000 });
+        let inTouch = true;
+        horizonOf([holder, device('b', { lastContact: T0 + 60_000 })], () => inTouch);
         vi.advanceTimersByTime(2_000);
-        socket.close();
-        const frozenAt = now();
+        inTouch = false;
         vi.advanceTimersByTime(24 * 60 * 60 * 1000);
-        expect(now()).toBe(frozenAt);
+        expect(now()).toBe(T0 + 2_000);
+    });
+
+    it("uses the newest device's last contact when no session is open", () => {
+        horizonOf([device('a', { lastContact: T0 - 5_000 }), device('b', { lastContact: T0 - 1_000 }), device('c')]);
+        vi.advanceTimersByTime(60_000);
+        expect(now()).toBe(T0 - 1_000);
+    });
+
+    it('never runs on with the wall clock when no desktop is known', () => {
+        horizonOf([]);
+        const before = now();
+        vi.advanceTimersByTime(60 * 60 * 1000);
+        expect(now()).toBe(before);
     });
 });

@@ -2,7 +2,8 @@
   <!--
     Fork-only (CLAUDE.md §5). Tests for the pure/portable halves of the fork's native code. The sources
     are linked, not referenced, because VRCX-Electron.csproj is a Library that needs the OpenVR/Node
-    interop to build. Windows-only registry tests skip themselves on other OSes.
+    interop to build. Windows-only registry tests skip themselves on other OSes. Upstream's LogWatcher is
+    tested here too, against the logs in tests/fixtures/vrchat-logs (UPDATE_GOLDEN=1 rewrites their golden files).
     Run: dotnet test tests/dotnet/VRCX.Tests
   -->
   <PropertyGroup>
@@ -11,6 +12,8 @@
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
     <RootNamespace>VRCX.Tests</RootNamespace>
+    <!-- The Electron build's flag: drops LogWatcher.cs's CefSharp branches. No other linked file checks it. -->
+    <DefineConstants>$(DefineConstants);LINUX</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>
@@ -21,6 +24,14 @@
     <Compile Include="..\..\..\vrcx\Dotnet\Overlay\Electron\GLContextWindows.cs" Link="Linked\GLContextWindows.cs" />
     <Compile Include="..\..\..\vrcx\Dotnet\Overlay\Electron\GLTextureWriter.cs" Link="Linked\GLTextureWriter.cs" />
     <Compile Include="..\..\..\vrcx\Dotnet\Overlay\OpenVR\openvr_api.cs" Link="Linked\openvr_api.cs" />
+    <Compile Include="..\..\..\vrcx\Dotnet\LogWatcher.cs" Link="Linked\LogWatcher.cs" />
+    <Compile Include="..\..\..\vrcx\Dotnet\LogLineReader.cs" Link="Linked\LogLineReader.cs" />
+    <Compile Include="..\Shared\ProgramStub.cs" Link="Shared\ProgramStub.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\fixtures\vrchat-logs\**" CopyToOutputDirectory="PreserveNewest"
+          Link="fixtures\vrchat-logs\%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>
