@@ -2,6 +2,15 @@
 
 Fork-only changes, newest first. Upstream VRCX changes are not listed here.
 
+## v20261114.20.0 (2026-12-14)
+
+The server container must be redeployed for this release.
+
+### Requires a server redeploy
+
+- Fix remaining review items across device channel, sync, config and phone layout (f6c8441)
+- Keep Basic-auth GETs from merging with a resync's auth/user read (f932411)
+
 ## v20261114.19.0 (2026-12-14)
 
 The server container must be redeployed for this release.
