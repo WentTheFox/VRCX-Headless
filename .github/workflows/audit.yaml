@@ -54,6 +54,12 @@ jobs:
               console.error('::error::pnpm audit gave no report (a registry or network error?)');
               process.exit(1);
           }
+          const counted = (report.metadata.vulnerabilities.high ?? 0) + (report.metadata.vulnerabilities.critical ?? 0);
+          if (counted > 0 && Object.keys(report.advisories ?? {}).length === 0) {
+              // A newer pnpm may report advisories in another shape; reading it as "none" would close an open issue as clean.
+              console.error('::error::pnpm audit counts high or critical advisories but lists none (did its report format change?)');
+              process.exit(1);
+          }
           const found = Object.values(report.advisories ?? {}).filter((a) => ['high', 'critical'].includes(a.severity));
           const lines = found
               .sort((a, b) => a.module_name.localeCompare(b.module_name))

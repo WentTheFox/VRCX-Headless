@@ -120,7 +120,7 @@ jobs:
       - name: Run shard ${{ matrix.shard }} (${{ env.VRCX_SCENARIO_RUN }})
         run: >-
           pnpm exec vitest run --config server/vitest.integration.config.ts
-          --shard=${{ matrix.shard }}/3 --passWithNoTests
+          --shard=${{ matrix.shard }}/3
           --reporter=default --reporter=junit
           --outputFile.junit=scenarios-${{ matrix.shard }}.xml
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
