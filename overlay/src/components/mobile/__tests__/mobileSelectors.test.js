@@ -107,6 +107,31 @@ describe('the phone layout against upstream', () => {
         expect(read('components/ui/toggle-group/ToggleGroup.vue')).toContain('data-slot="toggle-group"');
     });
 
+    it('finds the page toolbars and the favourites split the stylesheet stacks', () => {
+        // Page toolbars: the first row of an x-container page, or of its tabs (Search).
+        expect(read('views/MyAvatars/MyAvatars.vue')).toMatch(
+            /<div class="x-container grid[^"]*"[^>]*>\s*<div class="flex\b/
+        );
+        expect(read('views/Search/Search.vue')).toMatch(
+            /<div class="x-container\b[^"]*">\s*<Tabs[\s\S]*?>\s*<div class="[^"]*\bflex\b/
+        );
+        const locations = read('views/FriendsLocations/FriendsLocations.vue');
+        for (const name of [
+            'friend-view x-container',
+            'friend-view__toolbar',
+            'friend-view__actions',
+            'friend-view__search'
+        ]) {
+            expect(locations, name).toContain(name);
+        }
+        // The favourites pages: a horizontal split of two panels, the groups first.
+        for (const page of ['FavoritesFriend.vue', 'FavoritesWorld.vue', 'FavoritesAvatar.vue']) {
+            const source = read(`views/Favorites/${page}`);
+            expect(source, page).toMatch(/<ResizablePanelGroup[^>]*class="[^"]*\bfavorites-splitter\b/);
+            expect(source.match(/<ResizablePanel\b/g), page).toHaveLength(2);
+        }
+    });
+
     it('can step back through the entity dialog from the back gesture', () => {
         // backNavigation.js reads the dialog's depth from the crumbs, and steps back as the back crumb does.
         const ui = read('stores/ui.js');
