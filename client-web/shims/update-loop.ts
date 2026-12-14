@@ -11,18 +11,18 @@ import { defineStore } from 'pinia';
 
 import { installCurrentInstanceSync } from './current-instance-sync.ts';
 
-export const useUpdateLoopStore = defineStore('UpdateLoop', () => {
-    function updateLoop() {
-        // Fork addition: this is the boot-time hook every client already has,
-        // so the Current Instance snapshot starts syncing here.
-        installCurrentInstanceSync();
-    }
-    function setIpcTimeout() {}
-    function setNextCurrentUserRefresh() {}
-    function setNextDiscordUpdate() {}
-    function setNextGroupInstanceRefresh() {}
-    function setNextClearVRCXCacheCheck() {}
+function updateLoop() {
+    // Fork addition: this is the boot-time hook every client already has,
+    // so the Current Instance snapshot starts syncing here.
+    installCurrentInstanceSync();
+}
+function setIpcTimeout() {}
+function setNextCurrentUserRefresh() {}
+function setNextDiscordUpdate() {}
+function setNextGroupInstanceRefresh() {}
+function setNextClearVRCXCacheCheck() {}
 
+export const useUpdateLoopStore = defineStore('UpdateLoop', () => {
     return {
         // Found live: src/stores/auth.js and src/coordinators/authCoordinator.js
         // call updateLoopStore.setNextCurrentUserRefresh(...) directly

@@ -45,7 +45,7 @@ index ee56b4216d1cfd1662e76961289ff756909fa721..5968e98482fe6b6fbb6bd5ed8d3f9ff8
          'src-electron/libs/linux/libopenvr_api.so',
          '.no-updater'
 diff --git a/src-electron/main.js b/src-electron/main.js
-index 7c0cb58a4d82833dab7f648fb72e83f48713d25f..4b602d3d06dbe0255603937bbed686cdc41e21f8 100644
+index 6b99dad63954213a35ce676126e6342e8adbdb09..e8fedf1c4586a4afbd253f8dbe353b0b32ae2f3c 100644
 --- a/src-electron/main.js
 +++ b/src-electron/main.js
 @@ -78,8 +78,8 @@ let tray = null;
@@ -59,7 +59,7 @@ index 7c0cb58a4d82833dab7f648fb72e83f48713d25f..4b602d3d06dbe0255603937bbed686cd
  
  // Get launch arguments
  let appImagePath = process.env.APPIMAGE;
-@@ -454,8 +454,8 @@ ipcMain.handle('app:getCanSelfUpdate', () => {
+@@ -453,8 +453,8 @@ ipcMain.handle('app:getCanSelfUpdate', () => {
      return false;
  });
  
@@ -70,7 +70,7 @@ index 7c0cb58a4d82833dab7f648fb72e83f48713d25f..4b602d3d06dbe0255603937bbed686cd
  });
  
  function tryRelaunchWithArgs(args) {
-@@ -851,23 +851,41 @@ function destroyTray() {
+@@ -850,23 +850,41 @@ function destroyTray() {
      }
  }
  
@@ -127,7 +127,7 @@ index 7c0cb58a4d82833dab7f648fb72e83f48713d25f..4b602d3d06dbe0255603937bbed686cd
      tray = new Tray(trayIcon);
      const contextMenu = Menu.buildFromTemplate([
          {
-@@ -902,11 +920,13 @@ function createTray() {
+@@ -901,11 +919,13 @@ function createTray() {
  }
  
  /**
@@ -145,10 +145,10 @@ index 7c0cb58a4d82833dab7f648fb72e83f48713d25f..4b602d3d06dbe0255603937bbed686cd
  }
  
 diff --git a/src-electron/preload.js b/src-electron/preload.js
-index 651650dc9438c18c0288769a37e2004fdf0a474a..fd7fae4d1eac1886ffceeeff2b08b4cc4624a337 100644
+index 87e4eaa2aad9c0eef72745798e33f192a413ed60..80a6c317e195d50769cb359c2857fef980a502f3 100644
 --- a/src-electron/preload.js
 +++ b/src-electron/preload.js
-@@ -82,7 +82,7 @@ contextBridge.exposeInMainWorld('electron', {
+@@ -95,7 +95,7 @@ contextBridge.exposeInMainWorld('electron', {
      getClipboardText: () => ipcRenderer.invoke('app:getClipboardText'),
      getNoUpdater: () => ipcRenderer.invoke('app:getNoUpdater'),
      getCanSelfUpdate: () => ipcRenderer.invoke('app:getCanSelfUpdate'),

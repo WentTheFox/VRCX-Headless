@@ -176,6 +176,34 @@ describe('HeadlessServerStatus.vue (web client)', () => {
         expect(text()).toContain('status_bar.headless_api_keys_open');
     });
 
+    it('shows which desktop holds the game seat, with no way to release it', async () => {
+        fetch.mockImplementation(async (url) =>
+            url === '/api/health'
+                ? {
+                      ok: true,
+                      json: async () => ({
+                          ok: true,
+                          result: { seat: { holder: { id: 'dev-1', name: 'Desk' }, waiting: [{ id: 'dev-2' }] } }
+                      })
+                  }
+                : { ok: true }
+        );
+        await mountComponent({ open: true });
+        expect(wrapper.find('[data-testid="headless-seat"]').text()).toContain('Desk');
+        expect(text()).toContain('status_bar.headless_seat_waiting:{"count":1}');
+        expect(buttonByText('status_bar.headless_release_seat')).toBeUndefined();
+    });
+
+    it('shows the seat as free when no desktop plays', async () => {
+        fetch.mockImplementation(async (url) =>
+            url === '/api/health'
+                ? { ok: true, json: async () => ({ ok: true, result: { seat: { holder: null, waiting: [] } } }) }
+                : { ok: true }
+        );
+        await mountComponent({ open: true });
+        expect(wrapper.find('[data-testid="headless-seat"]').text()).toContain('status_bar.headless_seat_free');
+    });
+
     it('survives unusable storage', async () => {
         vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
             throw new Error('blocked');
@@ -242,5 +270,45 @@ describe('HeadlessServerStatus.vue (desktop)', () => {
         await flushPromises();
         expect(agent.signInServer).toHaveBeenCalledWith('https://other:9010');
         expect(agent.switchServer).not.toHaveBeenCalled();
+    });
+
+    it('hides the seat until the desktop can read the server health', async () => {
+        vi.stubGlobal('location', { origin: 'file://', host: '', assign: vi.fn() });
+        window.vrcxDesktopAgent = desktopAgent();
+        await mountComponent({ open: true });
+        expect(wrapper.find('[data-testid="headless-seat"]').exists()).toBe(false);
+    });
+
+    it('releases the seat through the desktop agent', async () => {
+        vi.stubGlobal('location', { origin: 'file://', host: '', assign: vi.fn() });
+        const agent = desktopAgent({
+            getServerHealth: vi
+                .fn()
+                .mockResolvedValue({ seat: { holder: { id: 'dev-1', name: 'Desk' }, waiting: [] } }),
+            releaseSeat: vi.fn().mockResolvedValue({ httpStatus: 200, body: { released: true } })
+        });
+        window.vrcxDesktopAgent = agent;
+        await mountComponent({ open: true });
+        expect(wrapper.find('[data-testid="headless-seat"]').text()).toContain('Desk');
+        await buttonByText('status_bar.headless_release_seat').trigger('click');
+        await flushPromises();
+        expect(agent.releaseSeat).toHaveBeenCalledWith({ deviceId: 'dev-1' });
+        expect(agent.getServerHealth).toHaveBeenCalledTimes(2);
+        expect(text()).not.toContain('status_bar.headless_release_seat_failed');
+    });
+
+    it('says so when the server refuses to release the seat', async () => {
+        vi.stubGlobal('location', { origin: 'file://', host: '', assign: vi.fn() });
+        const agent = desktopAgent({
+            getServerHealth: vi
+                .fn()
+                .mockResolvedValue({ seat: { holder: { id: 'dev-1', name: 'Desk' }, waiting: [] } }),
+            releaseSeat: vi.fn().mockResolvedValue({ httpStatus: 403, body: { ok: false } })
+        });
+        window.vrcxDesktopAgent = agent;
+        await mountComponent({ open: true });
+        await buttonByText('status_bar.headless_release_seat').trigger('click');
+        await flushPromises();
+        expect(text()).toContain('status_bar.headless_release_seat_failed');
     });
 });

@@ -17,21 +17,19 @@
  * real VRChat call through the server's /api/rpc `webapi`
  * target instead of InteropApi.WebApi's real .NET object.
  *
- * Everything else here is untouched: AppApi/LogWatcher/Discord/
- * AssetBundleManager/AppApiVrElectron stay the real
- * InteropApi.* objects — VR overlay, Discord RPC, log tailing,
- * registry and screenshots are genuinely machine-local
- * capabilities that never touched the database or VRChat's API
- * in the first place, so the renderer's own direct native calls
- * keep working exactly as they do today. The *server* reaching
- * back into this same capability over the new agent channel
- * (server/src/agent.ts) is additional, not a replacement for
- * this.
+ * LogWatcher becomes the device reader (client-desktop/device/reader.ts),
+ * which wraps the native object, hands upstream the same lines and copies
+ * them to the device channel for the server. Everything else here is
+ * untouched: AppApi/Discord/AssetBundleManager/AppApiVrElectron stay the
+ * real InteropApi.* objects, since VR overlay, Discord RPC, registry and
+ * screenshots are machine-local capabilities that never touched the
+ * database or VRChat's API.
  */
 import { installUnhandledRejectionReporting } from '../../vrcx/src/shared/utils/unhandledRejectionReporting.js';
+import { currentDeviceChannel, installDeviceReader, type DesktopDeviceAgent } from '../device/reader.ts';
 import { isLocalDesktopMode } from './mode.ts';
 import { entityCacheTarget } from './entity-cache-target.ts';
-import { installPipelineRelay } from './pipeline-relay.ts';
+import { installDesktopLink } from './install-link.ts';
 import { updateService } from './update-service.ts';
 import { userCacheTarget } from './user-cache-target.ts';
 import { webApiTarget } from './webapi-target.ts';
@@ -46,7 +44,30 @@ export function installDesktopGlobals() {
         };
         return;
     }
-    installPipelineRelay();
+    // Started at once: the main process already holds a session, or this page would not have loaded.
+    void installDesktopLink({
+        // The device channel says hello again whenever the sync link reconnects.
+        wrapActions: (actions) => ({
+            ...actions,
+            onStateChange(state) {
+                actions.onStateChange(state);
+                if (state === 'connected') {
+                    void currentDeviceChannel()?.then((channel) => channel?.sender.reconnect());
+                }
+            }
+        })
+    }).start();
+    // The game log goes to the server through the device reader; a preload without the device channel keeps the
+    // native LogWatcher.
+    const agent = window.vrcxDesktopAgent as Partial<DesktopDeviceAgent> | undefined;
+    if (typeof agent?.outboxRead === 'function' && window.LogWatcher) {
+        window.LogWatcher = installDeviceReader({
+            agent: agent as DesktopDeviceAgent,
+            native: window.LogWatcher,
+            game: window.AppApi,
+            storage: window.VRCXStorage
+        });
+    }
     window.UserCache = userCacheTarget;
     window.EntityCache = entityCacheTarget;
     window.WebApi = webApiTarget;

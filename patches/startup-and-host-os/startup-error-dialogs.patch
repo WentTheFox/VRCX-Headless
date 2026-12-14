@@ -14,7 +14,7 @@ Patch-Name: startup-error-dialogs
  1 file changed, 16 insertions(+), 2 deletions(-)
 
 diff --git a/src-electron/main.js b/src-electron/main.js
-index a5df700b7a9073927017b02418c7c4af73ffbbb1..390f6c63ba50cec505f1b932c07665de034c948e 100644
+index 4925fec5270e214271f75aa127f125059211b4be..e75a1205306d15ba8ee33c2b714480ddeb3cf110 100644
 --- a/src-electron/main.js
 +++ b/src-electron/main.js
 @@ -107,8 +107,22 @@ tryRelaunchWithArgs(args);

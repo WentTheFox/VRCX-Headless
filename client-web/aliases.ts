@@ -29,5 +29,9 @@ export const clientWebAliases = {
     // `serve` command runs the one real 1Hz daemon loop; a second one
     // ticking in every browser tab would just be redundant duplicate
     // polling.
-    'vrcx/src/stores/updateLoop.js': 'client-web/shims/update-loop.ts'
+    'vrcx/src/stores/updateLoop.js': 'client-web/shims/update-loop.ts',
+
+    // The temporary auto-accept list is the server's: only the server
+    // answers invite requests, so a browser reads and changes its list.
+    'vrcx/src/shared/utils/tempAutoAccept.js': 'client-web/shims/temp-auto-accept.ts'
 };

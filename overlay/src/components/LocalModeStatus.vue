@@ -97,7 +97,7 @@
 
     // The desktop's local mode (src-electron/desktopMode.js): where it is
     // switched to headless mode. `transfer` sends this computer's database to
-    // the server (server/src/db-import.ts); `use-server` only connects to one
+    // the server (server/src/db/import.ts); `use-server` only connects to one
     // that already has its data. Both end in a relaunch.
     const agent = window.vrcxDesktopAgent;
 

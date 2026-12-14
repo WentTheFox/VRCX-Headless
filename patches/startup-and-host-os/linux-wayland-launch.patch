@@ -18,7 +18,7 @@ Patch-Name: linux-wayland-launch
  1 file changed, 66 insertions(+), 5 deletions(-)
 
 diff --git a/src-electron/main.js b/src-electron/main.js
-index fb9570f9939cfe32c851f914d0a1c02d73c2353b..a5df700b7a9073927017b02418c7c4af73ffbbb1 100644
+index b716f9c38d6c0ca745339b9d4977b03c1459390d..4925fec5270e214271f75aa127f125059211b4be 100644
 --- a/src-electron/main.js
 +++ b/src-electron/main.js
 @@ -12,7 +12,7 @@ const {
@@ -59,7 +59,7 @@ index fb9570f9939cfe32c851f914d0a1c02d73c2353b..a5df700b7a9073927017b02418c7c4af
  tryCopyFromWinePrefix();
  const userDataPath = getElectronUserDataPath();
  console.log('Electron userData path:', userDataPath);
-@@ -314,6 +329,36 @@ ipcMain.handle('app:setTrayIconNotification', (_event, notify) => {
+@@ -313,6 +328,36 @@ ipcMain.handle('app:setTrayIconNotification', (_event, notify) => {
      setTrayIconNotification(notify);
  });
  
@@ -95,8 +95,8 @@ index fb9570f9939cfe32c851f914d0a1c02d73c2353b..a5df700b7a9073927017b02418c7c4af
 +
  /**
   * Loads the real, unmodified upstream app — same debug/hot-reload branch as
-  * before phase 5, just factored out so both the initial boot path and a
-@@ -792,6 +837,21 @@ function updateDesktopFile() {
+  * before the fork, just factored out so both the initial boot path and a
+@@ -791,6 +836,21 @@ function updateDesktopFile() {
      const applicationsDir = path.join(homePath, '.local/share/applications');
      const existingDesktopFilePath = path.join(applicationsDir, desktopFileName);
  
@@ -118,7 +118,7 @@ index fb9570f9939cfe32c851f914d0a1c02d73c2353b..a5df700b7a9073927017b02418c7c4af
      // Found live the same day, on a machine with a custom CA cert imported
      // (`customCaCertPath`'s own doc comment above): even with that
      // self-relaunch's `env: process.env` fix, the *packaged* AppImage build
-@@ -811,6 +871,7 @@ function updateDesktopFile() {
+@@ -810,6 +870,7 @@ function updateDesktopFile() {
      // launch after any `vrcx-import-ca-cert`/`vrcx-remove-ca-cert` call,
      // since `updateDesktopFile()` runs unconditionally on every startup.
      const caCertPrefix = fs.existsSync(customCaCertPath) ? `env NODE_EXTRA_CA_CERTS=${customCaCertPath} ` : '';
@@ -126,7 +126,7 @@ index fb9570f9939cfe32c851f914d0a1c02d73c2353b..a5df700b7a9073927017b02418c7c4af
  
      // note that when using spawnSync you DO NOT quote any paths as they are passed directly to the process
      try {
-@@ -818,14 +879,14 @@ function updateDesktopFile() {
+@@ -817,14 +878,14 @@ function updateDesktopFile() {
          if (fs.existsSync(existingDesktopFilePath)) {
              var editResult = spawnSync('desktop-file-edit', [
                  '--set-key=Exec',
@@ -143,7 +143,7 @@ index fb9570f9939cfe32c851f914d0a1c02d73c2353b..a5df700b7a9073927017b02418c7c4af
              }
          } else {
              const exeDir = path.dirname(app.getPath('exe'));
-@@ -833,7 +894,7 @@ function updateDesktopFile() {
+@@ -832,7 +893,7 @@ function updateDesktopFile() {
  
              var installResult = spawnSync('desktop-file-install', [
                  '--set-key=Exec',
@@ -152,7 +152,7 @@ index fb9570f9939cfe32c851f914d0a1c02d73c2353b..a5df700b7a9073927017b02418c7c4af
                  `--dir=${applicationsDir}`,
                  '--rebuild-mime-info-cache',
                  packageAppImagePath
-@@ -842,7 +903,7 @@ function updateDesktopFile() {
+@@ -841,7 +902,7 @@ function updateDesktopFile() {
              if (installResult.error) {
                  console.log(`Error trying to install ${desktopFileName} file: `, installResult.error.message);
              } else {

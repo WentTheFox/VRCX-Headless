@@ -130,3 +130,23 @@ export function fitVrcBackupsToBudget(backups, newest) {
     }
     return result;
 }
+
+// When this device last showed an automatic backup's error; machine-local.
+export const AUTO_VRC_BACKUP_ERROR_SHOWN_KEY = 'VRCX_autoVrcBackupErrorShownAt';
+
+/**
+ * Whether to show an automatic backup's error now. A failed automatic backup
+ * leaves the shared date where it was, so it is retried every hour; its
+ * error is shown at most once a day per device, not on every retry.
+ *
+ * @param {number} nowMs
+ * @returns {Promise<boolean>} True when shown, which is then recorded
+ */
+export async function shouldShowAutoVrcBackupError(nowMs) {
+    const shownAt = Number(await VRCXStorage.Get(AUTO_VRC_BACKUP_ERROR_SHOWN_KEY));
+    if (Number.isFinite(shownAt) && shownAt > 0 && nowMs - shownAt < AUTO_VRC_BACKUP_INTERVAL_MS) {
+        return false;
+    }
+    await VRCXStorage.Set(AUTO_VRC_BACKUP_ERROR_SHOWN_KEY, String(nowMs));
+    return true;
+}

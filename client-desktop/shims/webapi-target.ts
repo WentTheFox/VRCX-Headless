@@ -13,10 +13,14 @@
  * by `request.js`'s `$throw`. Built correctly here from the start instead
  * of rediscovering the same bug.
  */
+import { isPipelineTokenRequest, LOCAL_AUTH_REPLY } from '../../client-web/shims/pipeline-token.ts';
 import { rpcCall } from './agent-rpc.ts';
 
 export const webApiTarget = {
     async Execute(options) {
+        if (isPipelineTokenRequest(options)) {
+            return { ...LOCAL_AUTH_REPLY };
+        }
         try {
             return await rpcCall('webapi', 'Execute', [options]);
         } catch (err) {

@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Delete old prints on the server only
+
+With "auto-delete old prints" on, every process deleted the oldest prints
+when the account neared its limit: the server and each connected app, at
+sign-in and on every created-print pipeline frame. Two processes deleted
+the same print and the second got a 404, and with the server now acting for
+the user, a client must not send such requests on its own. In an app
+attached to a VRCX server (the browser client, or the desktop in headless
+mode; overlay src/shared/utils/serverAttached.js) the clean-up stops after
+its two refreshes, so an open Gallery print tab still shows the new print,
+and the server's notice of each deletion refreshes it again. The server and
+the desktop in local mode behave as upstream's.
+
+The sign-in path calls this private function directly, so no alias or store
+override reaches it, and the refreshes before the deletion are upstream's
+only print-table refresh on a created-print frame: the hook has to be an
+early return at this point in the function.
+
+Patch-Topic: fork-hooks
+Patch-Name: old-print-cleanup-on-server
+---
+ src/stores/gallery.js | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/src/stores/gallery.js b/src/stores/gallery.js
+index 2fbbd0a583472988d3d2e597a9e686920316e2e5..0fe07e37700e9a2c03d2864a4e996066ed91483f 100644
+--- a/src/stores/gallery.js
++++ b/src/stores/gallery.js
+@@ -20,6 +20,7 @@ import { useAuthStore } from './auth';
+ import { useModalStore } from './modal';
+ import { watchState } from '../services/watchState';
+ import { database } from '../services/database';
++import { isServerAttached } from '../shared/utils/serverAttached';
+ 
+ import configRepository from '../services/config';
+ 
+@@ -585,6 +586,9 @@ export const useGalleryStore = defineStore('Gallery', () => {
+         }
+         await refreshPrintTable();
+         await refreshPrintFavorites();
++        if (isServerAttached()) {
++            return;
++        }
+         const printLimit = authStore.cachedPermissions.maxUserPrints - 2; // 2 reserved for new prints
+         const printCount = printTable.value.length;
+         if (printCount <= printLimit) {

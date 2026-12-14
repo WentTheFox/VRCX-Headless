@@ -18,7 +18,7 @@ Patch-Name: relaunch-after-update
  3 files changed, 41 insertions(+), 3 deletions(-)
 
 diff --git a/src-electron/main.js b/src-electron/main.js
-index 6ac349028dffe512a9d5f3edc6d88f6f1996c638..dd3543c25508b8f0e532fedb478bc53dd53c5c51 100644
+index 693dde03852b5c327a736fa88d095dbf482dfd3f..c1d1fb70c4bd3bd7c28b5622029608f227c0e81b 100644
 --- a/src-electron/main.js
 +++ b/src-electron/main.js
 @@ -18,6 +18,7 @@ const os = require('os');
@@ -29,7 +29,7 @@ index 6ac349028dffe512a9d5f3edc6d88f6f1996c638..dd3543c25508b8f0e532fedb478bc53d
  const {
      getOverlayFrameTransport,
      getOverlayShmPath,
-@@ -348,8 +349,25 @@ ipcMain.handle('notification:showNotification', (_event, title, body, icon) => {
+@@ -347,8 +348,25 @@ ipcMain.handle('notification:showNotification', (_event, title, body, icon) => {
      notification.show();
  });
  
@@ -56,7 +56,7 @@ index 6ac349028dffe512a9d5f3edc6d88f6f1996c638..dd3543c25508b8f0e532fedb478bc53d
          const options = {
              execPath: process.execPath,
              args: process.argv.slice(1)
-@@ -364,6 +382,25 @@ ipcMain.handle('app:restart', () => {
+@@ -363,6 +381,25 @@ ipcMain.handle('app:restart', () => {
          app.relaunch();
          app.quit();
      }
@@ -82,7 +82,7 @@ index 6ac349028dffe512a9d5f3edc6d88f6f1996c638..dd3543c25508b8f0e532fedb478bc53d
  });
  
  ipcMain.handle('app:getOverlayWindow', () => {
-@@ -1265,6 +1302,7 @@ app.on('before-quit', function () {
+@@ -1264,6 +1301,7 @@ app.on('before-quit', function () {
  
      // Mark it as a quitting state to make macOS Dock's "Quit" action take effect.
      appIsQuitting = true;
@@ -91,10 +91,10 @@ index 6ac349028dffe512a9d5f3edc6d88f6f1996c638..dd3543c25508b8f0e532fedb478bc53d
      destroyTray();
  
 diff --git a/src-electron/preload.js b/src-electron/preload.js
-index 9c0e93ea785475abb863accba2b7be56df30da9a..edfb03f7ac21fe8026315ae5a4e15718a790022a 100644
+index 243c44154830ed87f27739231c495a3ca422ef00..7dde5f9eeacc88aa87c2d02d192cca90bf4ae021 100644
 --- a/src-electron/preload.js
 +++ b/src-electron/preload.js
-@@ -94,7 +94,7 @@ contextBridge.exposeInMainWorld('electron', {
+@@ -107,7 +107,7 @@ contextBridge.exposeInMainWorld('electron', {
      onBrowserFocus: (callback) => registerManagedListener('onBrowserFocus', callback),
      onBrowserBlur: (callback) => registerManagedListener('onBrowserBlur', callback),
      desktopNotification: (title, body, icon) => ipcRenderer.invoke('notification:showNotification', title, body, icon),

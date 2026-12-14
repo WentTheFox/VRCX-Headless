@@ -3,7 +3,7 @@
  * "Switch to headless server" panel in `HeadlessServerStatus.vue`):
  *
  * - `vrcx-mode-transfer`: move this machine's database to a server. A consistent snapshot of VRCX.sqlite3 is streamed to
- *   the server's `PUT /api/import` (`server/src/db-import.ts`), then the app relaunches in headless mode. The server
+ *   the server's `PUT /api/import` (`server/src/db/import.ts`), then the app relaunches in headless mode. The server
  *   restarts to apply it, so the new session waits for it (`sessionRetry.js`).
  * - `vrcx-mode-use-server`: join a server that already has its data (a second machine) without sending anything. The
  *   local database is left alone.
@@ -12,7 +12,7 @@
  * (`vrcx-mode-oidc-start` / `-poll`, a device login).
  *
  * Neither goes through `serverConnection.js`'s `connectToServer`: that opens
- * the agent channel and loads the app, and this install is still local.
+ * the server session and loads the app, and this install is still local.
  *
  * The window is replaced by `client-desktop/transfer.html` for the duration so
  * nothing writes to the database being copied. Its state lives here, because
