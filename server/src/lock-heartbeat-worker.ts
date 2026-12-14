@@ -9,4 +9,6 @@ import { parentPort, workerData } from 'node:worker_threads';
 
 import { runLockHeartbeat } from './lock.ts';
 
+// A worker thread's port, not a window: there is no origin to name.
+// oxlint-disable-next-line unicorn/require-post-message-target-origin
 runLockHeartbeat(workerData, () => parentPort?.postMessage('lost'));

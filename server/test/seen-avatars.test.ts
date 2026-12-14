@@ -9,8 +9,9 @@ import path from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { migrate, openDatabase } from '../src/db.ts';
+import { migrate, openDatabase } from '../src/db/database.ts';
 import { BACKFILL_BATCH, backfill } from '../src/seen-avatars.ts';
+import { recordStatementScopes } from './helpers/statement-scopes.ts';
 
 const USER_ID = 'usr_12345678-1234-1234-1234-123456789abc';
 const AUTHOR = 'usr_aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
@@ -31,8 +32,8 @@ describe('seen_avatars', () => {
         await migrate(handle, { userId: USER_ID });
     });
 
-    afterAll(() => {
-        handle?.close();
+    afterAll(async () => {
+        await handle?.close();
         rmSync(dir, { recursive: true, force: true });
     });
 
@@ -47,6 +48,24 @@ describe('seen_avatars', () => {
         previousCurrentAvatarImageUrl: '',
         previousCurrentAvatarThumbnailImageUrl: '',
         ...overrides
+    });
+
+    it('runs the login backfill as a caller of its own, outside the initUserTables call', async () => {
+        const recorded = recordStatementScopes();
+        try {
+            await handle.database.initUserTables(USER_ID);
+            await vi.waitFor(() =>
+                expect(recorded.statements.some(({ sql }) => /_feed_avatar WHERE id > @cursor/.test(sql))).toBe(true)
+            );
+        } finally {
+            recorded.restore();
+        }
+        const login = recorded.statements[0].scope;
+        expect(login).toBeDefined();
+        const backfillScopes = recorded.statements
+            .filter(({ sql }) => /_feed_avatar WHERE id > @cursor/.test(sql))
+            .map(({ scope }) => scope);
+        expect(backfillScopes.every((scope) => scope !== undefined && scope !== login)).toBe(true);
     });
 
     it('records an avatar the first time a feed event sees it', async () => {

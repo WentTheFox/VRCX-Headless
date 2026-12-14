@@ -20,6 +20,8 @@
  */
 import sqliteService from '../../vrcx/src/services/sqlite.js';
 import { extractFileId } from '../../vrcx/src/shared/utils/fileUtils.js';
+import { ShutdownError } from './db/gateway.ts';
+import { runAsSeparateCaller } from './db/scopes.ts';
 import { log } from './log.ts';
 
 /** Feed rows read, merged and written per turn of the event loop. */
@@ -111,11 +113,11 @@ async function readMeta(key) {
  * holds more than one batch in memory. Safe to run while new events arrive:
  * upserts are idempotent and order-independent.
  *
- * Every SQLite call here is synchronous (`node:sqlite`), and `await`ing one
- * only yields to other promises, not to timers or sockets. So one batch is one
- * uninterrupted stretch of the event loop, and it has to stay short: each
- * batch is a single read, a single write statement and the cursor update, then
- * a real yield.
+ * On the long-running server its statements run off the main thread, on the
+ * writer worker, but the rows are still mapped here, and with a direct
+ * connection (the short commands) every call is synchronous. So each batch is
+ * a single read, a single write statement and the cursor update, then a real
+ * yield.
  *
  * Found live (2026-12-05): this used to write one row per statement, 5000 feed
  * rows per batch. Each statement is its own commit and WAL sync, so on a
@@ -134,6 +136,7 @@ export async function backfill(userPrefix: string) {
         const batch: Map<string, Record<string, any>> = new Map();
         let lastId = cursor;
         let count = 0;
+        // oxlint-disable-next-line eslint/no-await-in-loop -- batches run in turn so the server stays responsive
         await sqliteService.execute(
             (row) => {
                 const [id, createdAt, ownerId, avatarName, imageUrl, thumbnailImageUrl] = row;
@@ -181,20 +184,36 @@ export async function backfill(userPrefix: string) {
                 entry.first ?? now,
                 entry.last ?? now
             ]);
+            // oxlint-disable-next-line eslint/no-await-in-loop -- batches run in turn so the server stays responsive
             await sqliteService.executeNonQuery(UPSERT_BATCH, { '@rows': JSON.stringify(rows) });
         }
         cursor = lastId;
         scanned += count;
+        // oxlint-disable-next-line eslint/no-await-in-loop -- batches run in turn so the server stays responsive
         await sqliteService.executeNonQuery(
             'INSERT INTO seen_avatars_meta (key, value) VALUES (@key, @value) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
             { '@key': BACKFILL_KEY, '@value': String(cursor) }
         );
         // A real yield: timers and sockets get a turn before the next batch.
+        // oxlint-disable-next-line eslint/no-await-in-loop -- yields between batches
         await new Promise((resolve) => setImmediate(resolve));
     }
     if (scanned > 0) {
         log.info(`seen_avatars backfill: scanned ${scanned} feed rows in ${Date.now() - started}ms`);
     }
+}
+
+/**
+ * A backfill cut short by shutdown resumes from its cursor at the next start,
+ * so that is not worth a warning, as with the other work shutdown refuses.
+ */
+function logBackfillFailure(table: string, err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (err instanceof ShutdownError) {
+        log.debug(`${table} backfill stopped by shutdown: ${message}`);
+        return;
+    }
+    log.warn(`${table} backfill failed: ${message}`);
 }
 
 /**
@@ -207,8 +226,9 @@ export function installSeenAvatars(database: Record<string, Function>, dbVars: {
         await sqliteService.executeNonQuery(CREATE_TABLE);
         await sqliteService.executeNonQuery(CREATE_META);
         const prefix = dbVars.userPrefix;
-        // Background, not awaited: a large feed must not delay login.
-        backfill(prefix).catch((err) => log.warn(`seen_avatars backfill failed: ${err.message}`));
+        // Background, not awaited: a large feed must not delay login. A caller
+        // of its own, so its statements are not counted as the login call's.
+        runAsSeparateCaller(() => backfill(prefix)).catch((err) => logBackfillFailure('seen_avatars', err));
         return result;
     };
 
@@ -230,23 +250,26 @@ export function installSeenAvatars(database: Record<string, Function>, dbVars: {
         return row;
     };
 
-    database.getSeenAvatarsByOwner = async function getSeenAvatarsByOwner(ownerId) {
-        const rows = [];
-        await sqliteService.execute(
-            (row) => {
-                rows.push({
-                    ownerId: row[0],
-                    fileId: row[1],
-                    name: row[2],
-                    imageUrl: row[3],
-                    thumbnailImageUrl: row[4],
-                    firstSeen: row[5],
-                    lastSeen: row[6]
-                });
-            },
-            'SELECT owner_id, file_id, avatar_name, image_url, thumbnail_image_url, first_seen, last_seen FROM seen_avatars WHERE owner_id = @owner_id ORDER BY last_seen DESC',
-            { '@owner_id': ownerId }
-        );
-        return rows;
-    };
+    database.getSeenAvatarsByOwner = getSeenAvatarsByOwner;
+}
+
+/** The read the client calls over RPC. */
+async function getSeenAvatarsByOwner(ownerId) {
+    const rows = [];
+    await sqliteService.execute(
+        (row) => {
+            rows.push({
+                ownerId: row[0],
+                fileId: row[1],
+                name: row[2],
+                imageUrl: row[3],
+                thumbnailImageUrl: row[4],
+                firstSeen: row[5],
+                lastSeen: row[6]
+            });
+        },
+        'SELECT owner_id, file_id, avatar_name, image_url, thumbnail_image_url, first_seen, last_seen FROM seen_avatars WHERE owner_id = @owner_id ORDER BY last_seen DESC',
+        { '@owner_id': ownerId }
+    );
+    return rows;
 }

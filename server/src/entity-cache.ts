@@ -131,7 +131,9 @@ export function writeEntities(type: 'world' | 'avatar' | 'group', entities: any[
             .filter((entity) => entity && isValidId(type, entity.id))
             // A real response replaces a backfilled row's partial data. The
             // writer merges over the stored object, and `undefined` is dropped
-            // when it is serialized, so this clears the flag.
+            // when it is serialized, so this clears the flag. A copy, because
+            // the entity objects belong to the response upstream also reads.
+            // oxlint-disable-next-line oxc/no-map-spread
             .map((entity) => ({ ...entity, $backfilled: undefined })),
         type
     );
@@ -192,8 +194,9 @@ export function extractEntities(
 }
 
 /**
- * Called by the WebApi shim with every response. Fire-and-forget, never
- * affects the response.
+ * Called by the WebApi shim with every response that came from the VRChat
+ * API origin on every hop, with `options.url` the URL actually fetched; it
+ * never sees another host's. Fire-and-forget, never affects the response.
  */
 export function recordFromResponse(options: Record<string, any>, result: { Item1: number; Item2: string }) {
     try {

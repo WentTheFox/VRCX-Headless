@@ -1,5 +1,5 @@
 /**
- * `server/src/db-import.ts` - the desktop client's one-time database transfer.
+ * `server/src/db/import.ts` - the desktop client's one-time database transfer.
  * The load-bearing properties: a bad upload never reaches the live database,
  * and applying one keeps the server's own secrets (otherwise every client
  * token and API key dies) and takes a backup first.
@@ -14,7 +14,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { backupDirectoryFor } from '../src/db-backup.ts';
+import { backupDirectoryFor } from '../src/db/backup.ts';
 import {
     SERVER_OWNED_CONFIG_KEYS,
     configRowKey,
@@ -26,7 +26,7 @@ import {
     resolveImportMaxBytes,
     stageImportFile,
     validateImportFile
-} from '../src/db-import.ts';
+} from '../src/db/import.ts';
 
 const TARGET = 18;
 
@@ -62,7 +62,7 @@ function readConfig(file: string, key: string): string | undefined {
 }
 
 function readBytes(file: string): Buffer {
-    return readFileSync(file) as Buffer;
+    return readFileSync(file);
 }
 
 describe('validateImportFile', () => {
@@ -95,13 +95,14 @@ describe('validateImportFile', () => {
     it('rejects a database newer than the server, with a 409', () => {
         const file = path.join(dir, 'new.sqlite3');
         makeDatabase(file, { VRCX_databaseVersion: String(TARGET + 1) });
-        expect.assertions(2);
+        let error: unknown;
         try {
             validateImportFile(file, { targetVersion: TARGET });
         } catch (err) {
-            expect(err).toBeInstanceOf(ImportError);
-            expect((err as ImportError).status).toBe(409);
+            error = err;
         }
+        expect(error).toBeInstanceOf(ImportError);
+        expect((error as ImportError).status).toBe(409);
     });
 });
 
@@ -128,7 +129,7 @@ describe('receiveImport', () => {
         const result = await receiveImport(upload(body), serverDb, { expectedSha256: sha256 });
         expect(result).toMatchObject({ bytes: body.length, version: 17, sha256 });
         expect(hasPendingImport(serverDb)).toBe(true);
-        expect(readdirSync(path.dirname(serverDb)).sort()).toEqual(['VRCX.sqlite3.import-pending']);
+        expect(readdirSync(path.dirname(serverDb)).toSorted()).toEqual(['VRCX.sqlite3.import-pending']);
     });
 
     it('rejects a checksum mismatch and stages nothing', async () => {
@@ -199,6 +200,124 @@ describe('applyPendingImport', () => {
         expect(readConfig(serverDb, 'VRCX_ServerApiKeys')).toBe('[{"id":1}]');
         // `keep: 0` (backups disabled) still backs up, because an import replaces everything.
         expect(readdirSync(backupDirectoryFor(serverDb))).toHaveLength(1);
+    });
+
+    it('still backs up and applies the import when the request record cannot be emptied', async () => {
+        makeDatabase(serverDb, { VRCX_databaseVersion: '18', lastUserLoggedIn: 'usr_server' });
+        const db = new DatabaseSync(serverDb);
+        db.exec('CREATE TABLE rpc_request (id TEXT PRIMARY KEY, reply TEXT)');
+        db.exec("INSERT INTO rpc_request VALUES ('one', 'a stored reply')");
+        // Copied into the snapshot, where it makes emptying the table fail.
+        db.exec("CREATE TRIGGER keep BEFORE DELETE ON rpc_request BEGIN SELECT RAISE(ABORT, 'kept'); END");
+        db.close();
+        const incoming = path.join(dir, 'desktop.sqlite3');
+        makeDatabase(incoming, { VRCX_databaseVersion: '17', lastUserLoggedIn: 'usr_desktop' });
+        stageImportFile(incoming, serverDb);
+
+        expect(await applyPendingImport(serverDb)).toBe(true);
+        expect(readConfig(serverDb, 'lastUserLoggedIn')).toBe('usr_desktop');
+        expect(readdirSync(backupDirectoryFor(serverDb)).filter((file) => file.endsWith('.sqlite3.gz'))).toHaveLength(
+            1
+        );
+    });
+
+    it("carries the server's revoked sessions into the imported database", async () => {
+        makeDatabase(serverDb, { VRCX_databaseVersion: '18' });
+        const db = new DatabaseSync(serverDb);
+        db.exec('CREATE TABLE revoked_session (jti TEXT PRIMARY KEY, exp INTEGER)');
+        db.prepare('INSERT INTO revoked_session (jti, exp) VALUES (?, ?)').run('jti-logged-out', 4102444800000);
+        db.close();
+        const incoming = path.join(dir, 'desktop.sqlite3');
+        makeDatabase(incoming, { VRCX_databaseVersion: '17' });
+        stageImportFile(incoming, serverDb);
+
+        expect(await applyPendingImport(serverDb)).toBe(true);
+
+        const swapped = new DatabaseSync(serverDb, { readOnly: true });
+        try {
+            expect(swapped.prepare('SELECT jti, exp FROM revoked_session').all()).toEqual([
+                { jti: 'jti-logged-out', exp: 4102444800000 }
+            ]);
+        } finally {
+            swapped.close();
+        }
+    });
+
+    /** Creates `revoked_session` in `file` holding `rows`. */
+    function addRevoked(file: string, rows: [string, number][]) {
+        const db = new DatabaseSync(file);
+        db.exec('CREATE TABLE revoked_session (jti TEXT PRIMARY KEY, exp INTEGER)');
+        for (const [jti, exp] of rows) {
+            db.prepare('INSERT INTO revoked_session (jti, exp) VALUES (?, ?)').run(jti, exp);
+        }
+        db.close();
+    }
+
+    function readRevoked(file: string) {
+        const db = new DatabaseSync(file, { readOnly: true });
+        try {
+            return db.prepare('SELECT jti, exp FROM revoked_session ORDER BY jti').all();
+        } finally {
+            db.close();
+        }
+    }
+
+    it("keeps a revocation the imported database marks expired, and drops the imported database's own list", async () => {
+        makeDatabase(serverDb, { VRCX_databaseVersion: '18', VRCX_ServerSessionSecret: 'SESSION' });
+        addRevoked(serverDb, [['jti-logged-out', 4102444800000]]);
+        const incoming = path.join(dir, 'desktop.sqlite3');
+        makeDatabase(incoming, { VRCX_databaseVersion: '17' });
+        // Expired rows are pruned at startup, which would make the logged-out
+        // token valid again under the carried-over secret.
+        addRevoked(incoming, [
+            ['jti-logged-out', 0],
+            ['jti-from-elsewhere', 4102444800000]
+        ]);
+        stageImportFile(incoming, serverDb);
+
+        expect(await applyPendingImport(serverDb)).toBe(true);
+
+        expect(readRevoked(serverDb)).toEqual([{ jti: 'jti-logged-out', exp: 4102444800000 }]);
+    });
+
+    it("merges the server's revocations into the imported list when no session secret is carried over", async () => {
+        makeDatabase(serverDb, { VRCX_databaseVersion: '18' });
+        addRevoked(serverDb, [['jti-logged-out', 4102444800000]]);
+        const incoming = path.join(dir, 'desktop.sqlite3');
+        makeDatabase(incoming, { VRCX_databaseVersion: '17', VRCX_ServerSessionSecret: 'IMPORTED' });
+        addRevoked(incoming, [
+            ['jti-logged-out', 0],
+            ['jti-imported', 4102444800000]
+        ]);
+        stageImportFile(incoming, serverDb);
+
+        expect(await applyPendingImport(serverDb)).toBe(true);
+
+        expect(readRevoked(serverDb)).toEqual([
+            { jti: 'jti-imported', exp: 4102444800000 },
+            { jti: 'jti-logged-out', exp: 4102444800000 }
+        ]);
+    });
+
+    it('rotates the session secret when the revoked sessions cannot be read', async () => {
+        makeDatabase(serverDb, {
+            VRCX_databaseVersion: '18',
+            VRCX_ServerTotpSecret: 'TOTP',
+            VRCX_ServerSessionSecret: 'SESSION'
+        });
+        const db = new DatabaseSync(serverDb);
+        // Unreadable as the server reads it: no `exp` column.
+        db.exec('CREATE TABLE revoked_session (jti TEXT PRIMARY KEY)');
+        db.close();
+        const incoming = path.join(dir, 'desktop.sqlite3');
+        makeDatabase(incoming, { VRCX_databaseVersion: '17', VRCX_ServerSessionSecret: 'IMPORTED' });
+        stageImportFile(incoming, serverDb);
+
+        expect(await applyPendingImport(serverDb)).toBe(true);
+
+        expect(readConfig(serverDb, 'VRCX_ServerTotpSecret')).toBe('TOTP');
+        // Neither the server's secret, whose revocations are lost, nor the imported one: the server issues a new one.
+        expect(readConfig(serverDb, 'VRCX_ServerSessionSecret')).toBeUndefined();
     });
 
     it('applies onto a server that has no database yet', async () => {

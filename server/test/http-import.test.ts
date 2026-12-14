@@ -1,5 +1,5 @@
 /**
- * `PUT /api/import` (server/src/http-server.ts + db-import.js) over real
+ * `PUT /api/import` (server/src/http-server.ts + db/import.ts) over real
  * HTTP: needs a session, stages a valid database, rejects a bad one, and
  * tells `serve` to restart only after the response is out.
  */
@@ -12,8 +12,8 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { hasPendingImport } from '../src/db-import.ts';
-import { openDatabase } from '../src/db.ts';
+import { hasPendingImport } from '../src/db/import.ts';
+import { openDatabase } from '../src/db/database.ts';
 import { setServerTotp } from '../src/http-auth.ts';
 import { createHttpServer } from '../src/http-server.ts';
 import { generateTotpCode, generateTotpSecret } from '../src/totp.ts';
@@ -25,12 +25,13 @@ let origin = '';
 let token = '';
 let stagedCalls = 0;
 let desktopDb: Buffer;
+let secret = '';
 
 beforeAll(async () => {
     dir = mkdtempSync(path.join(tmpdir(), 'vrcx-headless-http-import-'));
     handle = await openDatabase({ databasePath: path.join(dir, 'VRCX.sqlite3'), create: true });
     await handle.configRepository.init();
-    const secret = generateTotpSecret();
+    secret = generateTotpSecret();
     await setServerTotp(handle, secret);
 
     ({ server } = await createHttpServer(handle, {
@@ -75,6 +76,25 @@ describe('PUT /api/import', () => {
         const response = await put(desktopDb);
         expect(response.status).toBe(401);
         expect(hasPendingImport(handle.databasePath)).toBe(false);
+    });
+
+    it("refuses the browser's session cookie and stages nothing", async () => {
+        const login = await fetch(`${origin}/api/web/login`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ code: generateTotpCode(secret) })
+        });
+        const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0];
+        expect(cookie).toMatch(/^vrcx_session=./);
+
+        // A database body is not JSON, so the cookie rule stops it first.
+        const asUpload = await put(desktopDb, { Cookie: cookie, Origin: origin });
+        expect(asUpload.status).toBe(403);
+        // Past that rule, the route itself takes only a bearer token.
+        const asJson = await put('{}', { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json' });
+        expect(asJson.status).toBe(401);
+        expect(hasPendingImport(handle.databasePath)).toBe(false);
+        expect(stagedCalls).toBe(0);
     });
 
     it('rejects a body that is not a database, without asking for a restart', async () => {

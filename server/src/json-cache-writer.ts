@@ -75,9 +75,11 @@ ON CONFLICT (${key}) DO UPDATE SET data = excluded.data, fetched_at = excluded.f
         }
         const now = new Date().toISOString();
         for (let start = 0; start < items.length; start += WRITE_CHUNK) {
+            // oxlint-disable-next-line eslint/no-await-in-loop -- yields between batches
             await new Promise((resolve) => setImmediate(resolve));
             const chunk = items.slice(start, start + WRITE_CHUNK);
             try {
+                // oxlint-disable-next-line eslint/no-await-in-loop -- batches run in turn so the server stays responsive
                 const stored = await readStored(
                     chunk.map((item) => item.id),
                     scope
@@ -87,6 +89,7 @@ ON CONFLICT (${key}) DO UPDATE SET data = excluded.data, fetched_at = excluded.f
                     const previous = merged.get(item.id) ?? stored.get(item.id);
                     merged.set(item.id, previous ? { ...previous, ...item } : item);
                 }
+                // oxlint-disable-next-line eslint/no-await-in-loop -- batches run in turn so the server stays responsive
                 await sqliteService.executeNonQuery(upsertBatch, {
                     '@scope': scope,
                     '@rows': JSON.stringify([...merged].map(([id, item]) => [id, JSON.stringify(item)])),
