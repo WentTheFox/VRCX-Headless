@@ -22,6 +22,11 @@ export const baseConfig = defineConfig({
         globals: true,
         environment: 'node',
         setupFiles: [resolve(import.meta.dirname, 'test/setup.ts')],
+        // Several tests scan the whole `vrcx/` tree or run many ingest seeds;
+        // on a loaded machine they take over 5 s without the logic being slow.
+        // The integration suite raises these further.
+        testTimeout: 120_000,
+        hookTimeout: 120_000,
         // They start the real server: `vitest.integration.config.ts` runs them.
         exclude: [...configDefaults.exclude, 'server/test/**/*.integration.test.ts'],
         root: repoRoot

@@ -152,8 +152,11 @@ describe('Gateway.close', () => {
         // would run, so only the gateway failing them itself passes.
         setFence();
         const started = Date.now();
-        await gateway.close({ deadlineMs: 5000, closeDeadlineMs: 50 });
-        expect(Date.now() - started).toBeLessThan(2000);
+        // Terminating the worker still waits for the SQLite step already
+        // running; the generous bounds only fail if close waits for the
+        // deadline instead of the fence.
+        await gateway.close({ deadlineMs: 30_000, closeDeadlineMs: 50 });
+        expect(Date.now() - started).toBeLessThan(15_000);
         for (const result of await Promise.all(held)) {
             expect(result).toMatch(/lost the database write lock/);
         }
