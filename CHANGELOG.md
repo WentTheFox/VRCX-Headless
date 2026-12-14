@@ -2,6 +2,27 @@
 
 Fork-only changes, newest first. Upstream VRCX changes are not listed here.
 
+## v20261114.19.0 (2026-12-14)
+
+The server container must be redeployed for this release.
+
+### Requires a server redeploy
+
+- Add the test harness, contract checks and CI tooling ([#60](https://github.com/WentTheFox/VRCX-Headless/pull/60)) by [@matty](https://github.com/matty)
+- Move the database onto a writer worker ([#61](https://github.com/WentTheFox/VRCX-Headless/pull/61)) by [@matty](https://github.com/matty)
+- Server commits event rows, with a resumable sync stream and access checks ([#62](https://github.com/WentTheFox/VRCX-Headless/pull/62)) by [@matty](https://github.com/matty)
+- Replace the desktop agent with a device channel ([#63](https://github.com/WentTheFox/VRCX-Headless/pull/63)) by [@matty](https://github.com/matty)
+- Connect the clients through a shared link ([#64](https://github.com/WentTheFox/VRCX-Headless/pull/64)) by [@matty](https://github.com/matty)
+- Give the browser client a phone layout ([#67](https://github.com/WentTheFox/VRCX-Headless/pull/67)) by [@matty](https://github.com/matty)
+- Polish the phone layout: unread dots on the tabs, toasts and toolbars that fit ([#72](https://github.com/WentTheFox/VRCX-Headless/pull/72)) by [@matty](https://github.com/matty)
+- Cap a device batch by size, so a replay of long lines cannot wedge the sender (d4b7fb4)
+
+### Client-only changes
+
+- Fit the sign-in page on a phone, and start without a speech API ([#66](https://github.com/WentTheFox/VRCX-Headless/pull/66)) by [@matty](https://github.com/matty)
+- Wrap the table pages' toolbars on a phone ([#69](https://github.com/WentTheFox/VRCX-Headless/pull/69)) by [@matty](https://github.com/matty)
+- Make the phone's back gesture follow the browser's history, and test the phone shell (7cde08c)
+
 ## v20261114.18.0 (2026-12-09)
 
 The server container must be redeployed for this release.
