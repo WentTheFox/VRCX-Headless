@@ -27,6 +27,9 @@
         "test": "pnpm run vrcx:stale && pnpm --dir vrcx exec vitest run",
         "test:coverage": "pnpm run vrcx:stale && pnpm --dir vrcx exec vitest run --coverage",
         "test:server": "pnpm run vrcx:stale && vitest run --config server/vitest.config.ts",
+        "test:integration": "pnpm run vrcx:stale && vitest run --config server/vitest.integration.config.ts",
+        "test:browser": "pnpm run prod-web && playwright test",
+        "soak": "pnpm run vrcx:stale && node --disable-warning=ExperimentalWarning --import ./server/register-hooks.mts server/test/soak/soak.ts",
         "server": "node --disable-warning=ExperimentalWarning --import ./server/register-hooks.mts server/src/cli.ts",
         "openapi": "node --disable-warning=ExperimentalWarning --import ./server/register-hooks.mts server/scripts/generate-openapi.ts",
         "upstream-changelog": "node server/scripts/upstream-changelog.ts",
@@ -34,10 +37,18 @@
         "lint:fix": "oxlint --disable-nested-config --fix --fix-suggestions",
         "format": "oxfmt",
         "format:check": "oxfmt --check",
-        "typecheck": "tsc -p .",
+        "typecheck": "tsc -p . && tsc -p tsconfig.protocol.json",
+        "typecheck:protocol": "tsc -p tsconfig.protocol.json",
+        "typecheck:upstream": "tsc -p tsconfig.upstream-contract.json",
         "typecheck:js": "pnpm --dir vrcx run typecheck:js",
         "hooks:install": "node scripts/git-hooks.mts install",
         "prepare": "node -e \"const f='scripts/git-hooks.mts';if(require('fs').existsSync(f))require('child_process').spawnSync(process.execPath,[f,'install'],{stdio:'inherit'})\""
+    },
+    "devDependencies": {
+        "@playwright/test": "^1.65.1",
+        "acorn": "^8.18.0",
+        "yaml": "^2.9.0",
+        "zod": "^4.6.6"
     },
     "engines": {
         "node": ">=24.15.0",

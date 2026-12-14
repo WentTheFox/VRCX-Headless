@@ -11,4 +11,6 @@ import { register } from 'node:module';
 import { installGlobals } from './src/globals.ts';
 
 installGlobals();
-register('./hooks.mts', import.meta.url);
+register('./hooks.mts', import.meta.url, {
+    data: { aliasModule: new URL('./aliases.ts', import.meta.url).href }
+});

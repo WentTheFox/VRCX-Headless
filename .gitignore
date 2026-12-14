@@ -1,6 +1,9 @@
 node_modules/
 build/
 coverage/
+# Playwright's output (pnpm run test:browser)
+test-results/
+playwright-report/
 obj/
 obj1/
 .idea/

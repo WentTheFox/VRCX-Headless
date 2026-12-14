@@ -21,10 +21,11 @@
         "server/globals.d.ts",
         "server/**/*.ts",
         "server/**/*.mts",
+        "shared/**/*.ts",
         "client-web/**/*.ts",
         "client-desktop/**/*.ts",
         "scripts/**/*.ts",
         "scripts/**/*.mts"
     ],
-    "exclude": ["**/node_modules", "vrcx"]
+    "exclude": ["**/node_modules", "vrcx", "server/test/contract/*.check.ts"]
 }

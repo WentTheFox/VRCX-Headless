@@ -1,0 +1,13 @@
+2026.02.21 14:30:11 Debug      -  [Always] Build: 1735 (Release)
+2026.02.21 14:30:12 Log        -  VR Disabled
+2026.02.21 14:30:20 Log        -  [Behaviour] Destination fetching: wrld_00000000-0000-4000-8000-0000000000a5
+2026.02.21 14:30:24 Log        -  [Behaviour] Entering Room: World 005
+2026.02.21 14:30:24 Log        -  [Behaviour] Joining wrld_00000000-0000-4000-8000-0000000000a5:55555~region(use)
+2026.02.21 14:30:25 Log        -  [Behaviour] OnPlayerJoined Player 001 (usr_00000000-0000-4000-8000-000000000001)
+2026.02.21 14:30:26 Log        -  [Behaviour] OnPlayerJoined Player 009 (usr_00000000-0000-4000-8000-000000000009)
+2026.02.21 14:31:02 Log        -  [Behaviour] Switching Player 001 to avatar Fox ♡ Café
+2026.02.21 14:35:00 Log        -  [Always] uSpeak: SetInputDevice 0 (2 total) 'Desktop Microphone'
+2026.02.21 14:50:02 Log        -  [Always] uSpeak: OnAudioConfigurationChanged - devicesChanged = True, resetting mic..
+2026.02.21 14:50:03 Log        -  [Always] uSpeak: SetInputDevice 0 (2 total) 'USB Microphone'
+2026.02.21 15:10:40 Log        -  [Behaviour] OnPlayerLeft Player 009 (usr_00000000-0000-4000-8000-000000000009)
+2026.02.21 15:12:00 Log        -  VRCApplication: OnApplicationQuit at 3709.12

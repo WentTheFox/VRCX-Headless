@@ -1,0 +1,40 @@
+2026.02.14 19:58:02 Debug      -  [Always] Build: 1735 (Release)
+2026.02.14 19:58:03 Log        -  Initializing VRSDK.
+2026.02.14 19:58:04 Log        -  STEAMVR HMD Model: Index
+2026.02.14 19:58:09 Log        -  [Always] uSpeak: SetInputDevice 0 (2 total) 'Headset Microphone'
+2026.02.14 19:58:15 Debug      -  User Authenticated: Player 001 (usr_00000000-0000-4000-8000-000000000001)
+2026.02.14 19:58:20 Log        -  [Behaviour] Destination fetching: wrld_00000000-0000-4000-8000-0000000000a1
+2026.02.14 19:58:24 Log        -  [Behaviour] Entering Room: World 001
+2026.02.14 19:58:24 Log        -  [Behaviour] Joining wrld_00000000-0000-4000-8000-0000000000a1:10001~private(usr_00000000-0000-4000-8000-000000000001)~region(eu)
+2026.02.14 19:58:24 Log        -  [Behaviour] Joining or Creating Room: World 001
+2026.02.14 19:58:26 Log        -  [Behaviour] Successfully joined room
+2026.02.14 19:58:27 Log        -  [Behaviour] Initialized PlayerAPI "Player 001" is local
+2026.02.14 19:58:27 Log        -  [Behaviour] OnPlayerJoined Player 001 (usr_00000000-0000-4000-8000-000000000001)
+2026.02.14 19:58:30 Log        -  [Behaviour] OnPlayerJoined Player 002 (usr_00000000-0000-4000-8000-000000000002)
+2026.02.14 19:58:41 Log        -  [Behaviour] Switching Player 002 to avatar Avatar 001
+2026.02.14 19:59:02 Log        -  [Behaviour] Switching Player 001 to avatar Avatar 002
+2026.02.14 20:04:15 Log        -  [Video Playback] Attempting to resolve URL 'https://www.youtube.com/'
+2026.02.14 20:04:16 Log        -  [Video Playback] Resolving URL 'https://www.youtube.com/'
+2026.02.14 20:10:00 Log        -  [Behaviour] OnPlayerJoined Player 003 (usr_00000000-0000-4000-8000-000000000003)
+2026.02.14 20:15:33 Log        -  [Behaviour] OnPlayerLeft Player 002 (usr_00000000-0000-4000-8000-000000000002)
+2026.02.14 20:15:33 Log        -  [Behaviour] OnPlayerLeftRoom
+2026.02.14 20:20:05 Log        -  [Behaviour] Instantiated a (Clone [800004] Portals/PortalInternalDynamic)
+2026.02.14 20:31:07 Log        -  [VRC Camera] Took screenshot to: C:\Users\user\Pictures\VRChat\2026-02\VRChat_2026-02-14_20-31-07.412_1920x1080.png
+2026.02.14 20:40:12 Log        -  [Behaviour] Destination fetching: wrld_00000000-0000-4000-8000-0000000000a2
+2026.02.14 20:40:13 Log        -  [Behaviour] OnLeftRoom
+2026.02.14 20:40:20 Log        -  [Behaviour] Entering Room: World 002
+2026.02.14 20:40:20 Log        -  [Behaviour] Joining wrld_00000000-0000-4000-8000-0000000000a2:20002~hidden(usr_00000000-0000-4000-8000-000000000004)~region(us)
+2026.02.14 20:40:23 Log        -  [Behaviour] OnPlayerJoined Player 001 (usr_00000000-0000-4000-8000-000000000001)
+2026.02.14 20:40:23 Log        -  [Behaviour] OnPlayerJoined Player 004 (usr_00000000-0000-4000-8000-000000000004)
+2026.02.14 20:40:24 Log        -  [Behaviour] OnPlayerJoined Player 005 (usr_00000000-0000-4000-8000-000000000005)
+2026.02.14 20:52:40 Log        -  [String Download] Attempting to load String from URL 'https://pastebin.com/'
+2026.02.14 21:05:09 Debug      -  nowplaying {"id":"Main-1","type":"mediaPlay","mediaTime":12.5}
+2026.02.14 21:10:44 Log        -  [Behaviour] OnPlayerLeft Player 005 (usr_00000000-0000-4000-8000-000000000005)
+2026.02.14 21:30:00 Log        -  [Behaviour] Destination fetching: wrld_00000000-0000-4000-8000-0000000000a3
+2026.02.14 21:30:01 Log        -  [Behaviour] OnLeftRoom
+2026.02.14 21:30:09 Log        -  [Behaviour] Entering Room: World 003
+2026.02.14 21:30:09 Log        -  [Behaviour] Joining wrld_00000000-0000-4000-8000-0000000000a3:30003~group(grp_00000000-0000-4000-8000-0000000000c1)~groupAccessType(public)~region(eu)
+2026.02.14 21:30:12 Log        -  [Behaviour] OnPlayerJoined Player 001 (usr_00000000-0000-4000-8000-000000000001)
+2026.02.14 21:30:15 Log        -  [Behaviour] OnPlayerJoined Player 006 (usr_00000000-0000-4000-8000-000000000006)
+2026.02.14 21:44:17 Log        -  VRCApplication: HandleApplicationQuit at 13456.789
+2026.02.14 21:44:17 Log        -  [Behaviour] OnLeftRoom

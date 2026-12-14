@@ -41,6 +41,8 @@ jobs:
           cache: pnpm
       - uses: ./.github/actions/install-deps
       - run: pnpm run format:check
+      # Cheap, so it rides along: test fixtures must hold no real user ids or display names.
+      - run: node scripts/check-fixtures.mts
 
   # The fork's own code (server/, client-web/, client-desktop/, scripts/) is
   # TypeScript, run by Node's type stripping and bundled by Vite. This is the
@@ -57,6 +59,10 @@ jobs:
           cache: pnpm
       - uses: ./.github/actions/install-deps
       - run: pnpm run typecheck
+      # Upstream's JSDoc types against the fork's facades of the upstream
+      # functions it calls; its own project, since the root one types every
+      # upstream export as `any`.
+      - run: pnpm run typecheck:upstream
 
   test_js:
     # The main ruleset requires this name; the suite now runs in vrcx/.
@@ -150,3 +156,7 @@ jobs:
       - name: Test the fork's native helpers
         timeout-minutes: 10
         run: dotnet test tests/dotnet/VRCX.Tests -c Release
+      # Nothing runs the log dump tool in CI; building it keeps it compiling against upstream's LogWatcher.
+      - name: Build the log dump tool
+        timeout-minutes: 10
+        run: dotnet build tests/dotnet/LogDump -c Release

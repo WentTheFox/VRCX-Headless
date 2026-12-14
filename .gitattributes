@@ -57,6 +57,9 @@ Version                     text eol=lf
 # exactly what vrcx:export writes (patches/README.md).
 patches/series              merge=union
 
+# Recorded VRChat logs are test data: keep their bytes, line endings included.
+tests/fixtures/vrchat-logs/*.txt  -text
+
 # binary files
 *.png   binary
 *.ico   binary

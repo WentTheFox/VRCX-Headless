@@ -15,6 +15,8 @@
  * - The reports are Istanbul JSON (`--coverage.reporter=json`) from any number of suites; a line is covered if any suite
  *   ran it. A file counts only if a report lists it, so run the suites with `--coverage.include` covering the source
  *   folders, or a new file no test loads would not count at all.
+ * - The suites' `include` patterns must name every extension the fork writes (`.ts`, `.mts`): a file whose extension is
+ *   missing there is skipped here without a word.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -231,7 +233,7 @@ for (const [file, lines] of changed) {
         }
     }
     if (uncovered.length) {
-        missed.push([file, uncovered.sort((a, b) => a - b)]);
+        missed.push([file, uncovered.toSorted((a, b) => a - b)]);
     }
 }
 
@@ -259,7 +261,7 @@ const percent = (covered / coverable) * 100;
 console.log(`Changed-line coverage since ${from}: ${covered}/${coverable} = ${percent.toFixed(2)}% (minimum ${min}%).`);
 if (missed.length) {
     console.log('Changed lines no test runs:');
-    for (const [file, lines] of missed.sort(([a], [b]) => a.localeCompare(b))) {
+    for (const [file, lines] of missed.toSorted(([a], [b]) => a.localeCompare(b))) {
         console.log(`  ${file}: ${ranges(lines)}`);
     }
 }

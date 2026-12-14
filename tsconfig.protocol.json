@@ -1,0 +1,21 @@
+{
+    // The wire contract under the strictest settings, written out rather than
+    // taken from @tsconfig/strictest so no package is added for them.
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+        "strict": true,
+        "noImplicitAny": true,
+        "exactOptionalPropertyTypes": true,
+        "noUncheckedIndexedAccess": true,
+        "noImplicitOverride": true,
+        "noPropertyAccessFromIndexSignature": true,
+        "noFallthroughCasesInSwitch": true,
+        "noImplicitReturns": true,
+        "noUnusedLocals": true,
+        "noUnusedParameters": true,
+        "useUnknownInCatchVariables": true,
+        "checkJs": false
+    },
+    "include": ["shared/protocol/**/*.ts"],
+    "exclude": ["**/node_modules"]
+}

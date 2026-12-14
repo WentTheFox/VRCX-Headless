@@ -4,28 +4,64 @@
  * Two jobs, both in service of the "never edit `src/**`" invariant:
  *
  * 1. Emulate Vite's resolver, so VRCX's extensionless / directory imports (`from '../database'`) work under plain Node.
- * 2. Apply the alias map in ./aliases.ts, swapping browser-only modules for headless stubs at resolution time.
+ * 2. Apply an alias map, swapping browser-only modules for headless stubs at resolution time.
  *
- * It also forces `format: 'module'` for everything under `src/`, because the
- * root package.json has no `"type": "module"` and Node would otherwise parse
- * those ESM files as CommonJS.
+ * The alias set comes from the registration data (`initialize`): the server
+ * registers ./aliases.ts (register-hooks.mts), and the test harness's
+ * headless client registers its own (server/test/harness/client-aliases.ts).
+ * Registered without data, the hook uses ./aliases.ts.
+ *
+ * It also forces `format: 'module'` for everything under `vrcx/src/` and
+ * `shared/`, because neither has a package.json with `"type": "module"` and
+ * Node would otherwise parse those ESM files as CommonJS.
  */
 import { existsSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { aliases, packageAliases, resolveExtensions, resolveIndexFiles } from './aliases.ts';
+import * as serverAliases from './aliases.ts';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const srcRoot = path.join(repoRoot, 'vrcx', 'src');
+/** Folders of ESM files with no `"type": "module"` package.json above them. */
+const forcedEsmRoots = [path.join(repoRoot, 'vrcx', 'src'), path.join(repoRoot, 'shared')];
+
+type AliasSet = {
+    aliases: Record<string, string>;
+    packageAliases: Record<string, string>;
+    resolveExtensions: readonly string[];
+    resolveIndexFiles: readonly string[];
+};
 
 /** Alias map with absolute, normalised keys. */
-const aliasMap = new Map(
-    Object.entries(aliases).map(([from, to]) => [path.join(repoRoot, from), path.join(repoRoot, to)])
-);
+let aliasMap: Map<string, string>;
 
 /** Bare npm specifier -> absolute shim path. */
-const packageAliasMap = new Map(Object.entries(packageAliases).map(([from, to]) => [from, path.join(repoRoot, to)]));
+let packageAliasMap: Map<string, string>;
+
+let resolveExtensions: readonly string[];
+let resolveIndexFiles: readonly string[];
+
+function buildMaps(set: AliasSet) {
+    aliasMap = new Map(
+        Object.entries(set.aliases).map(([from, to]) => [path.join(repoRoot, from), path.join(repoRoot, to)])
+    );
+    packageAliasMap = new Map(Object.entries(set.packageAliases).map(([from, to]) => [from, path.join(repoRoot, to)]));
+    ({ resolveExtensions, resolveIndexFiles } = set);
+}
+
+buildMaps(serverAliases);
+
+/**
+ * Node's hook for the data passed to `register()`.
+ *
+ * @param [data] `aliasModule` is the file URL of a module exporting `aliases`, `packageAliases`,
+ *   `resolveExtensions` and `resolveIndexFiles`, which replace the server's
+ */
+export async function initialize(data?: { aliasModule?: string }) {
+    if (data?.aliasModule) {
+        buildMaps(await import(data.aliasModule));
+    }
+}
 
 /**
  * Resolve a path the way Vite would: exact file, then with extensions, then as
@@ -79,12 +115,15 @@ export async function resolve(specifier: string, context: { parentURL?: string }
         const resolved = resolveLikeVite(requested);
 
         if (resolved) {
-            const target = aliasMap.get(resolved) ?? resolved;
+            // A replacement may import the module it replaces, to choose
+            // between the two at run time (client-desktop's dispatchers).
+            const aliased = aliasMap.get(resolved);
+            const target = aliased && aliased !== parentPath ? aliased : resolved;
             return {
                 url: pathToFileURL(target).href,
-                // `vrcx/src/**` is ESM-by-convention but lives under a package.json
-                // with no "type" field, so Node needs to be told explicitly.
-                format: target.startsWith(srcRoot)
+                // ESM by convention, under a package.json with no "type"
+                // field, so Node needs to be told explicitly.
+                format: forcedEsmRoots.some((root) => target.startsWith(root))
                     ? target.endsWith('.ts')
                         ? 'module-typescript'
                         : 'module'

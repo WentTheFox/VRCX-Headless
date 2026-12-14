@@ -93,16 +93,35 @@ class P {
     }
 }`;
 
+// Short sleeps, so a run takes seconds. Every wait that ends as soon as its condition holds gets a generous
+// limit, so a loaded machine is slow rather than wrong; a test of what happens when a limit runs out sets that
+// limit short itself.
 const FAST = {
     pollMs: 200,
     killWaitMs: 300,
-    oldExitPolls: 10,
-    installerPolls: 25,
+    oldExitPolls: 150,
+    installerPolls: 150,
     settleMs: 0,
-    relaunchWaitMs: 1500,
+    relaunchWaitMs: 20_000,
     stableWaitMs: 300,
     relaunchAttempts: 3
 };
+
+// Each run's dummies get their own image names. The script finds the app by image name, and the clean-up kills
+// by image name, so two runs of this file at once (the pre-push hook in several worktrees) would otherwise see
+// and kill each other's processes.
+const RUN_TAG = `${process.pid}-${Math.random().toString(36).slice(2, 6)}`;
+
+/** Resolves once `condition()` holds; throws after `timeoutMs`. */
+async function waitUntil(condition: () => boolean, what: string, timeoutMs = 30_000) {
+    const deadline = Date.now() + timeoutMs;
+    while (!condition()) {
+        if (Date.now() > deadline) {
+            throw new Error(`timed out after ${timeoutMs} ms waiting for ${what}`);
+        }
+        await new Promise((r) => setTimeout(r, 50));
+    }
+}
 
 describe.skipIf(!canRunReal)('apply-update.vbs against dummy executables (Windows)', { timeout: 60_000 }, () => {
     let root;
@@ -144,10 +163,14 @@ describe.skipIf(!canRunReal)('apply-update.vbs against dummy executables (Window
         }
     });
 
-    /** A dummy exe under `dir` named `name`, configured by `cfg`. */
-    function makeExe(dir, name, cfg = {}) {
+    /**
+     * A dummy exe under `dir`, configured by `cfg`. Named `name` plus this run's tag, except `update.exe`, the
+     * name the script waits on; installers are left to exit by themselves, never killed by name.
+     */
+    function makeExe(dir, name, cfg: Record<string, string | number> = {}) {
         fs.mkdirSync(dir, { recursive: true });
-        const file = path.join(dir, name);
+        const unique = name === 'update.exe' ? name : name.replace(/\.exe$/, ` ${RUN_TAG}.exe`);
+        const file = path.join(dir, unique);
         fs.copyFileSync(dummyExe, file);
         fs.writeFileSync(
             `${file}.cfg`,
@@ -155,7 +178,9 @@ describe.skipIf(!canRunReal)('apply-update.vbs against dummy executables (Window
                 .map(([k, v]) => `${k}=${v}`)
                 .join('\n')
         );
-        spawnedNames.add(name);
+        if (unique !== 'update.exe') {
+            spawnedNames.add(unique);
+        }
         return file;
     }
 
@@ -165,9 +190,7 @@ describe.skipIf(!canRunReal)('apply-update.vbs against dummy executables (Window
         const child = spawn(file, [], { detached: true, stdio: 'ignore', windowsHide: true });
         child.unref();
         spawnedPids.push(child.pid);
-        for (let i = 0; i < 200 && runs(file) === before; i++) {
-            await new Promise((r) => setTimeout(r, 50));
-        }
+        await waitUntil(() => runs(file) > before, `${path.basename(file)} to start`);
         expect(runs(file)).toBe(before + 1);
         return child.pid;
     }
@@ -219,17 +242,18 @@ describe.skipIf(!canRunReal)('apply-update.vbs against dummy executables (Window
         const oldPid = await start(app);
         // The relaunched app should stay up, unlike the old one that is meant to exit.
         // The dummy may still hold its .cfg open just after logging its start, so retry on EBUSY/EPERM.
-        for (let i = 0; ; i++) {
+        const deadline = Date.now() + 30_000;
+        for (;;) {
             try {
                 fs.writeFileSync(`${app}.cfg`, 'sleep=30000');
                 break;
             } catch (e) {
-                if (i >= 40 || !['EBUSY', 'EPERM'].includes(e.code)) throw e;
+                if (Date.now() > deadline || !['EBUSY', 'EPERM'].includes(e.code)) throw e;
                 await new Promise((r) => setTimeout(r, 50));
             }
         }
         fs.rmSync(`${app}.ran`);
-        return { base, app, updateExe, oldPid, appName };
+        return { base, app, updateExe, oldPid, appName: path.basename(app) };
     }
 
     const opts = (c) => ({
@@ -281,10 +305,11 @@ describe.skipIf(!canRunReal)('apply-update.vbs against dummy executables (Window
 
     it('kills an old app that never exits, then carries on', async () => {
         const c = await setup('vrcx-dummy-four.exe', { oldCfg: { sleep: 60000 } });
-        const log = lines(await runScript(opts(c)));
+        const log = lines(await runScript({ ...opts(c), timings: { oldExitPolls: 10 } }));
 
-        expect(log[1]).toMatch(/^old process still alive after \d+ checks, killing it$/);
-        expect(alive(c.oldPid)).toBe(false);
+        expect(log[1]).toMatch(/^old process still alive after 10 checks, killing it$/);
+        // taskkill returns before the process is fully gone.
+        await waitUntil(() => !alive(c.oldPid), 'the old app to be gone');
         expect(log).toContain('running installer');
         expect(runs(c.app)).toBe(1);
     });
@@ -300,7 +325,8 @@ describe.skipIf(!canRunReal)('apply-update.vbs against dummy executables (Window
         const log = lines(await runScript({ ...opts(c), pid: strangerPid }));
 
         expect(log.join('\n')).not.toContain('killing it');
-        expect(Date.now() - startedAt).toBeLessThan(FAST.oldExitPolls * FAST.pollMs + 5000);
+        // Waiting on the stranger would take the whole window (30 s) before killing it.
+        expect(Date.now() - startedAt).toBeLessThan(FAST.oldExitPolls * FAST.pollMs);
         expect(alive(strangerPid)).toBe(true);
         expect(log).toContain('running installer');
         expect(runs(c.app)).toBe(1);
@@ -321,7 +347,9 @@ describe.skipIf(!canRunReal)('apply-update.vbs against dummy executables (Window
     it('retries the relaunch when the app dies right after starting, and gives up after the last attempt', async () => {
         const c = await setup('vrcx-dummy-seven.exe', { oldCfg: { sleep: 100 } });
         fs.writeFileSync(`${c.app}.cfg`, 'sleep=0');
-        const log = lines(await runScript({ ...opts(c), timings: { relaunchWaitMs: 600 } }));
+        // A short window to see each launch, and a long stable wait, so a launch still exiting under load is
+        // gone by the second look rather than counted as running.
+        const log = lines(await runScript({ ...opts(c), timings: { relaunchWaitMs: 600, stableWaitMs: 3000 } }));
 
         expect(log.filter((l) => l.startsWith('relaunch attempt'))).toEqual([
             'relaunch attempt 1',
