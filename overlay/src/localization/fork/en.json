@@ -6,7 +6,8 @@
         "tab_bar": {
             "label": "Main",
             "friends": "Friends",
-            "more": "More"
+            "more": "More",
+            "unread": "New"
         }
     },
     "side_panel": {

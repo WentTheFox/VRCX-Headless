@@ -9,9 +9,11 @@
                         class="inline-block size-2 rounded-full shrink-0"
                         :class="status.reachable ? 'bg-status-online' : 'bg-status-offline-alt'" />
                     <span class="text-foreground text-[11px]">{{ t('status_bar.headless') }}</span>
-                    <span v-if="status.label" class="text-[10px] text-foreground max-w-[120px] truncate">{{
-                        status.label
-                    }}</span>
+                    <span
+                        v-if="status.label"
+                        class="vrcx-headless-status-label text-[10px] text-foreground max-w-[120px] truncate"
+                        >{{ status.label }}</span
+                    >
                 </div>
             </TooltipWrapper>
         </PopoverTrigger>

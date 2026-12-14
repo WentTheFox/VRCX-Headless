@@ -132,6 +132,50 @@ describe('the phone layout against upstream', () => {
         }
     });
 
+    it("finds the status bar's sections where the stylesheet trims them", () => {
+        // mobile.css hides '[data-slot='sidebar-wrapper'] + div > div > div:last-child': the status bar follows the
+        // SidebarProvider, its context-menu trigger wraps a left and a right section, and the right one is last.
+        expect(read('views/Layout/MainLayout.vue')).toMatch(/<\/SidebarProvider>\s*<StatusBar \/>/);
+        const bar = read('components/StatusBar.vue');
+        expect(bar).toMatch(/<template>\s*<div\b[^>]*>\s*<ContextMenu>\s*<ContextMenuTrigger as-child>\s*<div\b/);
+        expect(bar).toMatch(/<!-- Right section -->\s*<div class="[^"]*\bml-auto\b/);
+        expect(bar.indexOf('<!-- Right section -->')).toBeGreaterThan(bar.indexOf('<HeadlessServerStatus'));
+        expect(read('components/ui/sidebar/SidebarProvider.vue')).toContain('data-slot="sidebar-wrapper"');
+        expect(read('components/HeadlessServerStatus.vue')).toContain('vrcx-headless-status-label');
+    });
+
+    it("shows upstream's unread dots on the tabs", () => {
+        // MobileTabBar.vue reads notifiedMenus and getMenuDotColor; upstream clears a menu's dot when its page opens.
+        const ui = read('stores/ui.js');
+        expect(ui).toMatch(/return \{[\s\S]*\bnotifiedMenus,[\s\S]*\bgetMenuDotColor\b/);
+        expect(ui).toMatch(/function getMenuDotColor\(menus\)/);
+        expect(ui).toMatch(/router\.currentRoute\.value\.name,[\s\S]*?removeNotify\(name\);/);
+    });
+
+    it('lifts the Noty toasts from where upstream puts them', () => {
+        // mobile.css moves '#noty_layout__bottomLeft' above the tab bar.
+        expect(read('plugins/noty.js')).toMatch(/\} else \{[\s\S]*?layout: 'bottomLeft'/);
+        expect(css).toContain('#noty_layout__bottomLeft');
+    });
+
+    it('finds the pages the stylesheet lays out one column wide', () => {
+        // Tools: a grid of Items inside the options container, indented by its wrapper.
+        const tools = read('views/Tools/Tools.vue');
+        expect(tools).toMatch(/<div class="options-container">[\s\S]*?<div class="mt-5 px-5">/);
+        expect(tools).toMatch(/<div class="grid grid-cols-2[^"]*"[^>]*>\s*<ToolItem\b/);
+        expect(read('views/Tools/components/ToolItem.vue')).toMatch(/<template>\s*<Item\b/);
+        // Charts: a toolbar row of the options container, which wraps.
+        expect(read('views/Charts/components/InstanceActivity.vue')).toContain(
+            '<div class="options-container flex items-center justify-between'
+        );
+        // Keyboard hints are <kbd> elements.
+        expect(read('components/ui/kbd/Kbd.vue')).toMatch(/<template>\s*<kbd\b/);
+        // Notifications: its search box is in a group beside the filter select.
+        expect(read('views/Notifications/Notification.vue')).toMatch(
+            /<SelectTrigger[\s\S]*?<\/Select>\s*<div class="flex flex-row justify-end">\s*<InputGroupSearch/
+        );
+    });
+
     it('can step back through the entity dialog from the back gesture', () => {
         // backNavigation.js reads the dialog's depth from the crumbs, and steps back as the back crumb does.
         const ui = read('stores/ui.js');

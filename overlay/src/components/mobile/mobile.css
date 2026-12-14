@@ -15,6 +15,12 @@
 @media (max-width: 768px) {
     :root {
         --vrcx-mobile-tab-bar-height: 56px;
+        /* Upstream's status bar, which stays above the tab bar (its h-[22px] and a 1px top border). */
+        --vrcx-mobile-status-bar-height: 23px;
+        /* What a toast at the bottom of the screen must stay above. */
+        --vrcx-mobile-bottom-chrome: calc(
+            var(--vrcx-mobile-tab-bar-height) + var(--vrcx-mobile-status-bar-height) + env(safe-area-inset-bottom)
+        );
     }
 
     /* The visible height, without what a phone's address bar covers (upstream sizes it 100vh). The insets are
@@ -89,6 +95,24 @@
         display: none;
     }
 
+    /* The status bar (upstream's StatusBar.vue, after the layout's SidebarProvider) keeps its left section: the
+       server's connection, which opens the server switcher, and what is playing. Its right section (clocks, zoom,
+       uptime) left the server's name a few letters long; the phone shows its own clock. */
+    .vrcx-mobile-shell [data-slot='sidebar-wrapper'] + div > div > div:last-child:not(:first-child) {
+        display: none;
+    }
+
+    /* Keyboard shortcut hints (Ctrl K by the friends panel's search, Ctrl D in the menu, Alt arrows on Search):
+       a phone has no keyboard to press them with. */
+    kbd {
+        display: none !important;
+    }
+
+    /* The server's name in the status bar has the room the right section left (HeadlessServerStatus.vue). */
+    .vrcx-headless-status-label {
+        max-width: none !important;
+    }
+
     /* Upstream's large dialogs (its x-dialog class: the user, world, avatar and group dialogs, the editors and
        exporters) become a sheet from the bottom of the screen, as tall as it allows less a strip of the page
        above. The entity dialogs have no close button: tapping that strip closes them, as on a desktop, and so
@@ -106,8 +130,23 @@
         max-height: none !important;
         border-width: 1px 0 0;
         border-radius: 1rem 1rem 0 0;
-        padding: 1rem 0.75rem calc(1rem + env(safe-area-inset-bottom));
+        padding: 1.25rem 0.75rem calc(1rem + env(safe-area-inset-bottom));
         overflow-y: auto !important;
+    }
+
+    /* A sheet's grab handle: it says the sheet sits over the page, which the strip above it or back closes. */
+    [data-slot='dialog-content'].x-dialog::before {
+        content: '';
+        position: absolute;
+        top: 0.5rem;
+        left: 50%;
+        width: 2.5rem;
+        height: 0.25rem;
+        margin-left: -1.25rem;
+        border-radius: 9999px;
+        background: var(--muted-foreground);
+        opacity: 0.4;
+        pointer-events: none;
     }
 
     /* The entity dialogs lay out a fixed 308 px profile column beside their tabs, which leaves the tabs no room
@@ -150,6 +189,26 @@
         max-width: 100%;
     }
 
+    /* A select that opens the toolbar (Notifications' filter) takes the room it is given, not half of it. */
+    .data-table > .mb-2:first-child > div > [data-slot='select-trigger'] {
+        flex: 1 1 12rem;
+        max-width: 100%;
+    }
+
+    /* A search box inside a group (Notifications' search beside its refresh button) fills the group, instead of
+       sitting at its right end with a margin. */
+    .data-table > .mb-2:first-child > div > :has(> [data-slot='input-group']) {
+        flex: 1 1 100%;
+        flex-wrap: nowrap;
+        gap: 0.5rem;
+    }
+
+    .data-table > .mb-2:first-child > div > * > [data-slot='input-group'] {
+        flex: 1 1 0 !important;
+        min-width: 0 !important;
+        margin-left: 0 !important;
+    }
+
     /* Some pages size these with an inline flex (the Feed's search box is 'flex: 0.4'), hence the !important. */
     .data-table > .mb-2:first-child > div > [class~='flex-1'],
     .data-table > .mb-2:first-child > div > :has(input) {
@@ -158,10 +217,12 @@
         margin-left: 0;
     }
 
-    /* A toggle group of filters (All, GPS, Online, Offline...) is wider than a phone by itself: it takes a line
-       of its own and scrolls sideways within it. */
+    /* A toggle group of filters (All, GPS, Online, Offline...) can be wider than a phone by itself: it keeps its
+       size where it fits, and otherwise takes the line and scrolls sideways within it. A small one (the Game
+       Log's list or table switch) stays beside the buttons next to it. */
     .data-table > .mb-2:first-child [data-slot='toggle-group'] {
-        flex: 1 1 100% !important;
+        flex: 0 1 auto !important;
+        flex-wrap: nowrap !important;
         min-width: 0;
         overflow-x: auto;
         max-width: 100%;
@@ -178,6 +239,8 @@
 
     .x-container > .flex:not(.flex-col):first-child,
     .x-container div:has(> [data-slot='tabs-list'] + .flex),
+    .x-container .options-container.flex,
+    .x-container .options-container.flex > div,
     .friend-view__toolbar,
     .friend-view__actions {
         flex-wrap: wrap;
@@ -197,6 +260,19 @@
         min-width: 0;
     }
 
+    /* The Tools page lays its tools out two to a row, indented under each category, which cut every description
+       short: one to a row, at the page's width. */
+    .x-container .options-container > div:has([data-slot='item']) {
+        padding-left: 0;
+        padding-right: 0;
+    }
+
+    .x-container .options-container div:has(> [data-slot='item']) {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0.5rem;
+        margin-left: 0;
+    }
+
     /* The Favourites pages split the screen sideways, the groups beside the favourites, which left the
        favourites a sliver at the edge. Stacked, the groups come first (up to 40% of the height, scrolling
        within it) and the favourites fill the rest. The split is resized by dragging, which saves its size: the
@@ -213,6 +289,9 @@
         flex: 0 1 auto !important;
         max-height: 40%;
         overflow-y: auto;
+        /* A line where the groups end, so a group cut off at the bottom reads as more to scroll to. */
+        border-bottom: 1px solid var(--border);
+        padding-bottom: 0.5rem;
     }
 
     .favorites-splitter > [data-slot='resizable-panel']:first-of-type > div {
@@ -237,7 +316,17 @@
        where they took its taps until they went. vue-sonner places them with an inline offset, hence the
        !important. Toasts at the top need nothing. */
     [data-sonner-toaster][data-y-position='bottom'] {
-        bottom: calc(var(--vrcx-mobile-tab-bar-height) + env(safe-area-inset-bottom) + 0.5rem) !important;
+        bottom: calc(var(--vrcx-mobile-bottom-chrome) + 0.5rem) !important;
+    }
+
+    /* The same for upstream's other toasts (Noty, at the bottom left: the sign-in greeting, and others), which
+       covered the status bar and the tab bar. Across the screen, as a phone's width allows one at a time. */
+    #noty_layout__bottomLeft {
+        bottom: calc(var(--vrcx-mobile-bottom-chrome) + 0.5rem) !important;
+        left: calc(0.75rem + env(safe-area-inset-left)) !important;
+        right: calc(0.75rem + env(safe-area-inset-right)) !important;
+        width: auto !important;
+        max-width: none !important;
     }
 
     .vrcx-mobile-tab-bar {
@@ -254,7 +343,7 @@
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        gap: 2px;
+        gap: 0;
         min-width: 0;
         min-height: var(--vrcx-mobile-tab-bar-height);
         border: 0;
@@ -266,15 +355,49 @@
         -webkit-tap-highlight-color: transparent;
     }
 
-    .vrcx-mobile-tab > span {
+    .vrcx-mobile-tab-label {
         max-width: 100%;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
     }
 
+    /* The icon sits in a pill, filled on the tab that is showing: a colour change alone was hard to see. */
+    .vrcx-mobile-tab-icon {
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 3.5rem;
+        height: 1.625rem;
+        border-radius: 9999px;
+        transition: background-color 150ms ease;
+    }
+
     .vrcx-mobile-tab[aria-current='page'] {
         color: var(--foreground);
+        font-weight: 600;
+    }
+
+    .vrcx-mobile-tab[aria-current='page'] .vrcx-mobile-tab-icon {
+        background: var(--accent);
+    }
+
+    /* Upstream's unread dot, on the icon's top right. */
+    .vrcx-mobile-tab-dot {
+        position: absolute;
+        top: 0.125rem;
+        right: 1rem;
+        width: 0.5rem;
+        height: 0.5rem;
+        border-radius: 9999px;
+        box-shadow: 0 0 0 2px var(--sidebar);
+    }
+
+    /* A tapped tab keeps the focus, and with it the browser's focus box; only a keyboard user needs to see it. */
+    .vrcx-mobile-tab:focus:not(:focus-visible) {
+        outline: none;
+        box-shadow: none;
     }
 
     .vrcx-mobile-tab:focus-visible {
