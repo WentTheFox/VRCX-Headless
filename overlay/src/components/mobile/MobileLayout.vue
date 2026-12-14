@@ -22,7 +22,7 @@
      */
     import { onUnmounted, ref, watch } from 'vue';
     import { useMediaQuery } from '@vueuse/core';
-    import { useRouter } from 'vue-router';
+    import { isNavigationFailure, NavigationFailureType, useRouter } from 'vue-router';
 
     import { useUiStore } from '../../stores';
     import { watchState } from '../../services/watchState';
@@ -65,9 +65,23 @@
         });
     }
 
+    /**
+     * Calls back after a navigation to another address, and after one the router refused as a duplicate, which is
+     * a tap on the page already showing: it has to show that page too, and close the menu sheet that was used.
+     */
+    function afterNavigationAttempt(callback) {
+        return router.afterEach((to, from, failure) => {
+            if (
+                failure ? isNavigationFailure(failure, NavigationFailureType.duplicated) : to.fullPath !== from.fullPath
+            ) {
+                callback();
+            }
+        });
+    }
+
     // Any navigation (a tab, the menu sheet, a link in a page) shows the page it went to.
     onUnmounted(
-        afterAddressChange(() => {
+        afterNavigationAttempt(() => {
             view.value = 'page';
             closeNavSheet();
         })
