@@ -2,6 +2,13 @@
     "nav_menu": {
         "github": "VRCX Headless on GitHub"
     },
+    "mobile": {
+        "tab_bar": {
+            "label": "Main",
+            "friends": "Friends",
+            "more": "More"
+        }
+    },
     "side_panel": {
         "offline_for": "Offline for",
         "settings": {

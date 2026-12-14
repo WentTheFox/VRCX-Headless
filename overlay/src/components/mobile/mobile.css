@@ -1,0 +1,129 @@
+/*
+ * Fork, web client only: the phone layout's styles (MobileLayout.vue imports this file). Every selector targets
+ * an attribute or id upstream sets (data-slot, #x-app) and never one of its utility classes, and
+ * __tests__/mobileSelectors.test.js checks each still appears in upstream's source, so a sync that renames one fails
+ * a named test instead of the layout breaking quietly.
+ *
+ * 768px is upstream's phone width (SidebarProvider's useMediaQuery, and constants.js).
+ */
+
+/* On a desktop the shell takes no box of its own. */
+.vrcx-mobile-shell {
+    display: contents;
+}
+
+@media (max-width: 768px) {
+    /* The visible height, without what a phone's address bar covers (upstream sizes it 100vh). The insets are
+       for a notch and rounded corners; the tab bar pads the bottom. */
+    #x-app {
+        height: 100dvh;
+        box-sizing: border-box;
+        padding-top: env(safe-area-inset-top);
+        padding-left: env(safe-area-inset-left);
+        padding-right: env(safe-area-inset-right);
+    }
+
+    .vrcx-mobile-shell {
+        display: flex;
+        flex-direction: column;
+        flex: 1 1 auto;
+        min-width: 0;
+        min-height: 0;
+    }
+
+    /* One panel at a time: the page, or (the friends view) the friends panel, full width. Upstream's panel
+       sizes are inline styles kept in a shared setting, so they are overridden here, never changed. */
+    .vrcx-mobile-shell
+        [data-slot='sidebar-inset']
+        > [data-slot='resizable-panel-group']
+        > [data-slot='resizable-handle'] {
+        display: none;
+    }
+
+    .vrcx-mobile-shell
+        [data-slot='sidebar-inset']
+        > [data-slot='resizable-panel-group']
+        > [data-slot='resizable-panel']:first-child {
+        flex: 1 1 100% !important;
+    }
+
+    .vrcx-mobile-shell
+        [data-slot='sidebar-inset']
+        > [data-slot='resizable-panel-group']
+        > [data-slot='resizable-panel']:last-child {
+        display: none;
+    }
+
+    .vrcx-mobile-shell[data-mobile-view='friends']
+        [data-slot='sidebar-inset']
+        > [data-slot='resizable-panel-group']
+        > [data-slot='resizable-panel']:first-child {
+        display: none;
+    }
+
+    .vrcx-mobile-shell[data-mobile-view='friends']
+        [data-slot='sidebar-inset']
+        > [data-slot='resizable-panel-group']
+        > [data-slot='resizable-panel']:last-child {
+        display: block;
+        flex: 1 1 100% !important;
+        max-width: none !important;
+    }
+
+    /* The button that re-opens a collapsed friends panel, and the nav menu's resize strip: the tab bar does both
+       jobs here, and the strip would catch touches along the left of the page. */
+    .vrcx-mobile-shell [data-slot='sidebar-inset'] > [data-slot='button'],
+    .vrcx-mobile-shell [data-slot='sidebar-wrapper'] > div:not([data-slot]) {
+        display: none;
+    }
+
+    /* The menu sheet's "Collapse Menu": it collapses the menu on the owner's other devices (a shared setting)
+       and does nothing useful on a phone, where the menu is a sheet. Found by its icon, its only stable mark. */
+    [data-slot='sidebar'][data-mobile='true']
+        [data-slot='sidebar-footer']
+        [data-slot='sidebar-menu-item']:has(.ri-side-bar-line) {
+        display: none;
+    }
+
+    .vrcx-mobile-tab-bar {
+        display: flex;
+        flex-shrink: 0;
+        border-top: 1px solid var(--border);
+        background: var(--sidebar);
+        padding-bottom: env(safe-area-inset-bottom);
+    }
+
+    .vrcx-mobile-tab {
+        display: flex;
+        flex: 1 1 0;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 2px;
+        min-width: 0;
+        min-height: 56px;
+        border: 0;
+        background: none;
+        color: var(--muted-foreground);
+        font-size: 11px;
+        line-height: 1.2;
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+    }
+
+    .vrcx-mobile-tab > span {
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .vrcx-mobile-tab[aria-current='page'] {
+        color: var(--foreground);
+    }
+
+    .vrcx-mobile-tab:focus-visible {
+        outline: 2px solid var(--ring);
+        outline-offset: -2px;
+    }
+}
