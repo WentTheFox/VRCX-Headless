@@ -2,7 +2,13 @@
 <html>
     <head>
         <meta charset="utf-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
+        <!-- Pinch zoom stays on (a phone user may need it). viewport-fit=cover lets the app reach under a notch
+             and home indicator, which the mobile stylesheet pads with the safe-area insets; resizes-content
+             shrinks the layout for the on-screen keyboard so it does not cover the focused field. -->
+        <meta
+            name="viewport"
+            content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
+        />
         <meta name="referrer" content="no-referrer" />
         <title>VRCX Headless Web</title>
         <style>
