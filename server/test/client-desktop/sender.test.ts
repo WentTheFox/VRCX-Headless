@@ -17,8 +17,10 @@ import { openOutbox, type DeviceEvent } from '../../../client-desktop/device/out
 import {
     BACKOFF_FIRST_MS,
     KEEP_ALIVE_MS,
+    SENDER_BATCH_MAX_BYTES,
     WAIT_RETRY_MS,
     createDeviceSender,
+    limitBatchBytes,
     type DeviceSender,
     type SenderOptions
 } from '../../../client-desktop/device/sender.ts';
@@ -595,5 +597,28 @@ describe('the device identity', () => {
             'server-b': 'stream-b'
         });
         expect((await loadIdentity(storage, 'server-a')).stream()).toBe('stream-a');
+    });
+});
+
+describe('limitBatchBytes', () => {
+    const line = (size: number) => ({ text: 'x'.repeat(size) });
+
+    it('keeps a batch that fits whole', () => {
+        const events = [line(10), line(10), line(10)];
+        expect(limitBatchBytes(events)).toEqual(events);
+    });
+
+    it('cuts a batch at the byte limit, so the server never answers 413 to the same batch again', () => {
+        const events = Array.from({ length: 500 }, () => line(4 * 1024));
+        const cut = limitBatchBytes(events);
+        expect(cut.length).toBeGreaterThan(0);
+        expect(cut.length).toBeLessThan(events.length);
+        expect(JSON.stringify(cut).length).toBeLessThanOrEqual(SENDER_BATCH_MAX_BYTES);
+        expect(cut).toEqual(events.slice(0, cut.length));
+    });
+
+    it('always sends the first event, however long it is', () => {
+        const events = [line(SENDER_BATCH_MAX_BYTES * 2), line(1)];
+        expect(limitBatchBytes(events)).toEqual([events[0]]);
     });
 });

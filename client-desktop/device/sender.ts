@@ -25,6 +25,24 @@ import type { CarriedEntry, Outbox, OutboxEntry, UnnumberedEvent } from './outbo
 
 /** What the reader sends at most per request; the server accepts up to 1,000, leaving room for a later reader. */
 export const SENDER_BATCH_MAX = 500;
+/**
+ * What one request's events take at most, serialised. The server refuses a body over 1 MiB with a 413, which a count
+ * limit alone cannot prevent for long lines: the same batch would be refused on every retry. One event always goes,
+ * so the batch only ever shrinks to a single line.
+ */
+export const SENDER_BATCH_MAX_BYTES = 768 * 1024;
+
+/** The leading part of `events` that fits `maxBytes` once serialised, at least one event. */
+export function limitBatchBytes<T>(events: T[], maxBytes: number = SENDER_BATCH_MAX_BYTES): T[] {
+    let total = 2;
+    for (let i = 0; i < events.length; i += 1) {
+        total += JSON.stringify(events[i]).length + 1;
+        if (total > maxBytes && i > 0) {
+            return events.slice(0, i);
+        }
+    }
+    return events;
+}
 export const KEEP_ALIVE_MS = 15_000;
 export const WAIT_RETRY_MS = 30_000;
 export const BACKOFF_FIRST_MS = 1_000;
@@ -397,7 +415,7 @@ export function createDeviceSender(options: SenderOptions): DeviceSender {
                 await sleep(failureDelay(failures, retryAfter));
                 return;
             }
-            const batch = outbox.peek(SENDER_BATCH_MAX).filter((event) => event.n > lastN);
+            const batch = limitBatchBytes(outbox.peek(SENDER_BATCH_MAX).filter((event) => event.n > lastN));
             if (batch.length > 0) {
                 await send(batch);
             } else {
