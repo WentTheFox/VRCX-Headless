@@ -375,6 +375,7 @@ scenario('S43', 'Saved logins whose password only the server holds', async () =>
     await client.setState('stores.auth.loginForm.websocket', fake.wsBase);
     await client.setState('stores.auth.loginForm.saveCredentials', true);
     await client.callAction('auth', 'login').catch(() => {});
+    // Resync's pending cookie `auth/user` request must not be merged with this Basic-auth login.
     await waitFor(() => basicLogins().length >= before + 2, 30_000);
     const [secondLogin, thirdLogin] = basicLogins().slice(before);
     expect(basicCredentials(secondLogin)).toEqual({ username: second.username, password: second.password });

@@ -79,3 +79,4 @@ split-seams/now-playing-line-memory.patch
 fork-hooks/resync-alert-mute.patch
 fork-hooks/resync-request-toasts.patch
 fork-hooks/old-print-cleanup-on-server.patch
+split-seams/request-merge-by-auth.patch

@@ -1,0 +1,79 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Merge GET requests only within one Authorization header
+
+A client's resync reads auth/user with the session cookie while a manual login sends a Basic auth request to the same URL. request() merged only by URL, so the login joined the pending cookie request and never reached VRChat; with the sync epoch rotating on an account switch, the client resyncs at that moment and the next login could silently do nothing. Include the Authorization header in the merge key so different accounts' requests stay separate.
+
+The merge cache lives inside upstream's request module and request() is the only entry point for it; aliasing the module would replace the whole request layer.
+
+Patch-Topic: split-seams
+Patch-Name: request-merge-by-auth
+---
+ src/services/request.js | 26 ++++++++++++++++++++++----
+ 1 file changed, 22 insertions(+), 4 deletions(-)
+
+diff --git a/src/services/request.js b/src/services/request.js
+index 05f6b54d18f2a5fbcea8e35db4076a6f380b6020..bffc195834f2aac7a34f6d00110a190e86e5be46 100644
+--- a/src/services/request.js
++++ b/src/services/request.js
+@@ -13,6 +13,23 @@ import webApiService from './webapi.js';
+ const pendingGetRequests = new Map();
+ export let failedGetRequests = new Map();
+ 
++/**
++ * The key GET requests are merged by: the URL and the Authorization header,
++ * since a login's Basic auth and the session cookie hit the same URL as
++ * different accounts.
++ *
++ * @param {{ method?: string; url: string; headers?: Record<string, string> }} init
++ * @returns {string}
++ */
++function getMergeKey(init) {
++    if (init.method !== 'GET') {
++        return '';
++    }
++    const headers = init.headers && typeof init.headers === 'object' ? init.headers : {};
++    const authorizationKey = Object.keys(headers).find((key) => key.toLowerCase() === 'authorization');
++    return `${init.url}\n${authorizationKey ? headers[authorizationKey] : ''}`;
++}
++
+ const t = i18n.global.t;
+ 
+ /**
+@@ -90,6 +107,7 @@ export function request(endpoint, options) {
+     }
+     let req;
+     const init = buildRequestInit(endpoint, options);
++    const mergeKey = getMergeKey(init);
+     if (init.method === 'GET') {
+         // don't retry recent 404/403
+         if (failedGetRequests.has(endpoint)) {
+@@ -101,13 +119,13 @@ export function request(endpoint, options) {
+             failedGetRequests.delete(endpoint);
+         }
+         // merge requests
+-        req = pendingGetRequests.get(init.url);
++        req = pendingGetRequests.get(mergeKey);
+         if (typeof req !== 'undefined') {
+             if (req.time >= Date.now() - 10000) {
+                 // 10s
+                 return req.req;
+             }
+-            pendingGetRequests.delete(init.url);
++            pendingGetRequests.delete(mergeKey);
+         }
+     }
+     req = webApiService
+@@ -223,9 +241,9 @@ export function request(endpoint, options) {
+         // Fork (VRCX-Headless): nothing else holds this copy of the promise, so a
+         // failed GET rejected it unhandled even when the caller caught `req`.
+         req.finally(() => {
+-            pendingGetRequests.delete(init.url);
++            pendingGetRequests.delete(mergeKey);
+         }).catch(() => {});
+-        pendingGetRequests.set(init.url, {
++        pendingGetRequests.set(mergeKey, {
+             req,
+             time: Date.now()
+         });
