@@ -11,6 +11,17 @@
         />
         <meta name="referrer" content="no-referrer" />
         <title>VRCX Headless Web</title>
+        <!-- Install to the home screen: the manifest and icons are in upstream's public folder
+             (overlay/src/public/web-app/), copied to the build's root. There is no service worker on purpose: the
+             server installs newer client bundles itself, and a worker's cache would serve a stale client against
+             a newer server. Installing needs HTTPS or localhost; over plain HTTP the client stays a browser tab. -->
+        <link rel="manifest" href="/web-app/manifest.json" />
+        <link rel="icon" type="image/png" sizes="192x192" href="/web-app/icon-192.png" />
+        <link rel="apple-touch-icon" href="/web-app/apple-touch-icon.png" />
+        <meta name="apple-mobile-web-app-capable" content="yes" />
+        <meta name="mobile-web-app-capable" content="yes" />
+        <meta name="apple-mobile-web-app-title" content="VRCX" />
+        <meta name="theme-color" content="#1a1a1e" />
         <style>
             /* Only used before the real app mounts (server login gate) —
                the real app brings its own theme via @/styles/globals.css. */
