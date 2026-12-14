@@ -20,6 +20,7 @@
  */
 import { watch } from 'vue';
 
+import { runAsCatchUp } from './ingest/catch-up-scope.ts';
 import { watchState } from '../../vrcx/src/services/watchState.js';
 import { wsState } from '../../vrcx/src/services/websocket.js';
 import { log } from './log.ts';
@@ -62,14 +63,10 @@ export async function loginWithCredentials(
     }: { username: string; password: string; endpoint?: string; websocket?: string },
     { timeoutMs = 120_000 }: { timeoutMs?: number } = {}
 ): Promise<any> {
-    stores.auth.loginForm.value = {
-        ...stores.auth.loginForm.value,
-        username,
-        password,
-        endpoint,
-        websocket,
-        saveCredentials: true
-    };
+    // The store unwraps its `loginForm` ref, so the form's fields are set on
+    // it directly: assigning `.value` here only added a stray property, and
+    // `login()` sent an empty username to the default endpoint.
+    Object.assign(stores.auth.loginForm, { username, password, endpoint, websocket, saveCredentials: true });
     await stores.auth.login();
     await waitUntil(
         () => watchState.isLoggedIn,
@@ -88,7 +85,7 @@ export async function loginWithCredentials(
 export async function restoreSession(
     stores: ReturnType<typeof import('../../vrcx/src/stores/index.js').createGlobalStores>,
     { timeoutMs = 30_000 }: { timeoutMs?: number } = {}
-): Promise<any | null> {
+): Promise<any> {
     await stores.auth.autoLoginAfterMounted();
     try {
         await waitUntil(() => watchState.isLoggedIn, timeoutMs, 'Timed out waiting for session restore');
@@ -146,6 +143,67 @@ export function startUpdateLoopOnce(stores: { updateLoop: { updateLoop: () => un
 const RETRY_DELAYS_MS = [10_000, 30_000, 60_000];
 const RETRY_STEADY_STATE_MS = 5 * 60_000;
 
+/** The running restore loops' "try now" functions; at most one in practice. */
+const restoreKicks: Set<() => Promise<void>> = new Set();
+let restoringNow: Promise<void> | null = null;
+
+/**
+ * Runs the server's session restore at once, instead of when the retry loop
+ * next wakes, and starts the loop's delays again from the first. Called when
+ * a client signs in through the server's cookie jar while the server is
+ * signed out: the client would otherwise have no sync channel (refused until
+ * the server's account is ready) for up to the loop's steady delay.
+ * Concurrent calls share one restore; a no-op while signed in or with no
+ * loop running.
+ */
+export function restoreNow(): Promise<void> {
+    if (watchState.isLoggedIn || restoreKicks.size === 0) {
+        return Promise.resolve();
+    }
+    if (restoringNow === null) {
+        restoringNow = Promise.all([...restoreKicks].map((kick) => kick()))
+            .then(() => undefined)
+            .finally(() => {
+                restoringNow = null;
+            });
+    }
+    return restoringNow;
+}
+
+let accountInitialised = false;
+const signedInWithFriends = () => watchState.isLoggedIn && watchState.isFriendsLoaded;
+let accountInitialisedWatch: Promise<void> | null = null;
+
+/**
+ * Resolves once the server's own sign-in has loaded the friends list for the
+ * first time (`watchState.isLoggedIn && watchState.isFriendsLoaded`), the
+ * point after which the one-shot initialisers have run. The first call starts
+ * watching.
+ */
+export function whenAccountInitialised(): Promise<void> {
+    if (accountInitialisedWatch === null) {
+        accountInitialisedWatch = new Promise<void>((resolve) => {
+            if (signedInWithFriends()) {
+                accountInitialised = true;
+                resolve();
+                return;
+            }
+            const stop = watch(signedInWithFriends, (ready) => {
+                if (!ready) return;
+                accountInitialised = true;
+                stop();
+                resolve();
+            });
+        });
+    }
+    return accountInitialisedWatch;
+}
+
+/** Whether clients may connect to the sync channel: initialised once, and signed in with the friends list loaded now. */
+export function accountReady(): boolean {
+    return accountInitialised && watchState.isLoggedIn && watchState.isFriendsLoaded;
+}
+
 /**
  * Keeps retrying `restoreSession()` in the background after `serve`'s own
  * one-shot boot attempt didn't resolve with a logged-in user.
@@ -178,7 +236,7 @@ const RETRY_STEADY_STATE_MS = 5 * 60_000;
  */
 export async function scheduleSessionRestoreRetries(
     stores: ReturnType<typeof import('../../vrcx/src/stores/index.js').createGlobalStores>,
-    handle: import('./db.ts').DatabaseHandle,
+    handle: import('./db/database.ts').DatabaseHandle,
     {
         restoreSessionFn = restoreSession,
         waitForPipelineConnectedFn = waitForPipelineConnected,
@@ -201,6 +259,7 @@ export async function scheduleSessionRestoreRetries(
     let attempt = 0;
     let stopped = false;
     let timer: NodeJS.Timeout | null = null;
+    let running: Promise<void> | null = null;
 
     async function tick() {
         if (stopped) {
@@ -215,6 +274,7 @@ export async function scheduleSessionRestoreRetries(
         }
         const user = await restoreSessionFn(stores).catch(() => null);
         if (user?.id) {
+            restoreKicks.delete(kick);
             log.info('VRChat session restored after a retry', {
                 attempts: attempt
             });
@@ -231,13 +291,53 @@ export async function scheduleSessionRestoreRetries(
             attempt,
             nextAttemptInMs: delay
         });
-        timer = setTimeout(tick, delay);
+        schedule(delay);
     }
 
-    timer = setTimeout(tick, retryDelaysMs[0]);
+    // A config write can still throw: log it and keep retrying, rather than
+    // leave an unhandled rejection and a loop that has stopped for good.
+    function run(): Promise<void> {
+        timer = null;
+        running = tick()
+            .catch((err) => {
+                log.error('VRChat session restore retry failed', { attempt, message: err.message });
+                if (!stopped) {
+                    schedule(retryDelaysMs[attempt] ?? steadyStateMs);
+                }
+            })
+            .finally(() => {
+                running = null;
+            });
+        return running;
+    }
+
+    function schedule(delay: number) {
+        timer = setTimeout(() => {
+            void run();
+        }, delay);
+    }
+
+    // `restoreNow()`: one attempt at once, after which the delays start again from the first.
+    const kick = (): Promise<void> => {
+        if (stopped) {
+            return Promise.resolve();
+        }
+        if (running !== null) {
+            return running;
+        }
+        if (timer) {
+            clearTimeout(timer);
+        }
+        attempt = -1;
+        return run();
+    };
+    restoreKicks.add(kick);
+
+    schedule(retryDelaysMs[0]);
 
     return () => {
         stopped = true;
+        restoreKicks.delete(kick);
         if (timer) {
             clearTimeout(timer);
         }
@@ -264,9 +364,17 @@ export async function scheduleSessionRestoreRetries(
  * @param options Test seams only.
  * @returns Stops watching and any running retry loop
  */
+/** `restore`, run as the server's catch-up (`ingest/catch-up-scope.ts`). */
+export function asCatchUp(restore: typeof restoreSession): typeof restoreSession {
+    return (stores, options) => runAsCatchUp(() => restore(stores, options));
+}
+
+/** A sign-in after the session ended: what it fetches, clients apply with alerts muted. */
+export const restoreAsCatchUp: typeof restoreSession = asCatchUp(restoreSession);
+
 export function superviseSession(
     stores: ReturnType<typeof import('../../vrcx/src/stores/index.js').createGlobalStores>,
-    handle: import('./db.ts').DatabaseHandle,
+    handle: import('./db/database.ts').DatabaseHandle,
     { scheduleFn = scheduleSessionRestoreRetries }: { scheduleFn?: typeof scheduleSessionRestoreRetries } = {}
 ): () => void {
     let lastUserId: string | null = watchState.isLoggedIn ? (stores.user.currentUser?.id ?? null) : null;
@@ -289,7 +397,9 @@ export function superviseSession(
             try {
                 log.warn('Logged out of VRChat at runtime; retrying with backoff', { userId: lastUserId });
                 stopRetries = await scheduleFn(stores, handle, {
-                    resumeUserId: lastUserId
+                    resumeUserId: lastUserId,
+                    // Each attempt is the server's catch-up: what its sign-in fetches, clients apply muted.
+                    restoreSessionFn: restoreAsCatchUp
                 });
             } catch (err) {
                 log.error('Failed to schedule session recovery', {
@@ -309,3 +419,8 @@ export function superviseSession(
 }
 
 export { watchState, wsState };
+
+/** Whether the server is signed in to VRChat now, as the app sees it. */
+export function isSignedIn(): boolean {
+    return watchState.isLoggedIn === true;
+}

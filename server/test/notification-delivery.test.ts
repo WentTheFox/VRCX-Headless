@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { migrate, openDatabase } from '../src/db.ts';
+import { migrate, openDatabase } from '../src/db/database.ts';
 
 // The game-log notification fallback's database half (src/services/database/notifications.js), run against real
 // SQLite: replaying the same game log any number of times must change nothing.

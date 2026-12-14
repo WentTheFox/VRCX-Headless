@@ -9,11 +9,15 @@
 import { readFileSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 
-import { desktopAgent } from './agent.ts';
+import { ShutdownError } from './db/gateway.ts';
+import { runInLane } from './db/scopes.ts';
+import { runAsCatchUp } from './ingest/catch-up-scope.ts';
 import { log } from './log.ts';
-import { installPipelineRelayPolyfill } from './pipeline-relay.ts';
+import { NATIVE_ANSWERS, type NativeClass } from './native-answers.ts';
+import { runAsServer } from './rpc-caller.ts';
 
 export const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -154,6 +158,62 @@ export function installCloseEventPolyfill() {
  * the closure does that today and guessing at a merge strategy for a case
  * that doesn't exist yet is more likely to be wrong than helpful.
  */
+/** When a pipeline frame reached the socket, and when its handler started, in `performance.now()` milliseconds. */
+export type PipelineFrameTiming = { arrivedAt: number; startedAt: number };
+
+let pipelineFrameObserver: ((timing: PipelineFrameTiming) => void) | null = null;
+
+/** Hears of every frame a wrapped socket delivers, for measuring how long frames wait. Null stops it. */
+export function observePipelineFrames(observer: ((timing: PipelineFrameTiming) => void) | null) {
+    pipelineFrameObserver = observer;
+}
+
+let frameHolds = 0;
+const heldFrames: (() => unknown)[] = [];
+
+/**
+ * Holds the pipeline's incoming frames, in order, until every hold is
+ * released. Device ingest holds them while it runs a line with no session
+ * open, whose replay context is installed in place of the shared location: a
+ * `user-location` frame handled then would write into the replay's context.
+ */
+export function holdIncomingFrames(): void {
+    frameHolds++;
+}
+
+/** Releases one hold; the last delivers the frames held, in the order they arrived. */
+export function releaseIncomingFrames(): void {
+    frameHolds = Math.max(0, frameHolds - 1);
+    if (frameHolds > 0) {
+        return;
+    }
+    // A frame's handler cannot hold frames again synchronously: ingest holds them only around its own lines.
+    while (heldFrames.length > 0) {
+        const deliver = heldFrames.shift();
+        try {
+            void deliver?.();
+        } catch (err) {
+            log.error('A held pipeline frame failed', err);
+        }
+    }
+}
+
+/** Frames waiting for a hold to be released. */
+export function heldFrameCount(): number {
+    return heldFrames.length;
+}
+
+/**
+ * Also runs each message handler in the database's interactive lane
+ * (`db/scopes.ts`), so a pipeline frame's statements go ahead of background
+ * work. Upstream assigns its handler once, as `socket.onmessage`
+ * (`src/services/websocket.js`); a handler added with `addEventListener`
+ * would not be in the lane, which a test of upstream's source guards.
+ *
+ * The `onopen` handler runs as the server's catch-up (`ingest/catch-up-scope.ts`):
+ * after an unexpected close, upstream's handler refreshes notifications and
+ * friends, and what that learns reaches clients tagged as catch-up.
+ */
 export function installWebSocketUserAgentPolyfill() {
     if ((globalThis.WebSocket as any)?.__vrcxUserAgentPatched) {
         return;
@@ -161,12 +221,60 @@ export function installWebSocketUserAgentPolyfill() {
     const NativeWebSocket = globalThis.WebSocket;
     const userAgent = buildUserAgent(readVersion());
     class UserAgentWebSocket extends NativeWebSocket {
+        #onmessage: ((event: MessageEvent) => unknown) | null = null;
+        #onopen: ((event: Event) => unknown) | null = null;
+
+        get onopen() {
+            return this.#onopen;
+        }
+
+        set onopen(handler: ((event: Event) => unknown) | null) {
+            this.#onopen = typeof handler === 'function' ? handler : null;
+            // oxlint-disable-next-line unicorn/prefer-add-event-listener -- upstream assigns onopen; this setter is what wraps it
+            super.onopen =
+                typeof handler === 'function' ? (event: Event) => runAsCatchUp(() => handler.call(this, event)) : null;
+        }
+
         constructor(url: string | URL, options?: any) {
             super(url, options === undefined ? { headers: { 'User-Agent': userAgent } } : options);
         }
+
+        // undici may upgrade an idle keep-alive connection that a client's RPC
+        // opened, and its events then carry that client's caller. The pipeline
+        // is always the server's own, so every event (property handlers,
+        // listeners and the timers they start) runs as the server.
+        dispatchEvent(event: Event): boolean {
+            return runAsServer(() => super.dispatchEvent(event));
+        }
+
+        get onmessage() {
+            return this.#onmessage;
+        }
+
+        set onmessage(handler: ((event: MessageEvent) => unknown) | null) {
+            this.#onmessage = typeof handler === 'function' ? handler : null;
+            if (typeof handler !== 'function') {
+                // oxlint-disable-next-line unicorn/prefer-add-event-listener -- clears the handler the setter installed
+                super.onmessage = null;
+                return;
+            }
+            // oxlint-disable-next-line unicorn/prefer-add-event-listener -- upstream assigns onmessage; this setter is what wraps it
+            super.onmessage = (event: MessageEvent) => {
+                const deliver = () => {
+                    const startedAt = performance.now();
+                    pipelineFrameObserver?.({ arrivedAt: event.timeStamp, startedAt });
+                    return runInLane('interactive', () => handler.call(this, event));
+                };
+                if (frameHolds > 0 || heldFrames.length > 0) {
+                    heldFrames.push(deliver);
+                    return undefined;
+                }
+                return deliver();
+            };
+        }
     }
     (UserAgentWebSocket as any).__vrcxUserAgentPatched = true;
-    globalThis.WebSocket = UserAgentWebSocket as any;
+    globalThis.WebSocket = UserAgentWebSocket;
 }
 
 /**
@@ -309,64 +417,61 @@ export function installVrcxStoragePolyfill() {
 }
 
 /**
- * Native methods whose last call is resent to a newly attached desktop agent,
- * keyed by the polyfill's class name. Each sets state that upstream only
- * re-sends when it changes, and sending it twice is harmless. Anything that
- * returns data, consumes something on the device or raises an alert must not
- * be listed.
+ * What a native method not in `NATIVE_ANSWERS` does: under the tests it
+ * throws, so a call the scan missed fails a test; in production it is logged
+ * once per method and answers `undefined`, as every method did before the
+ * table.
  */
-export const REPLAYED_AGENT_METHODS: Record<string, Set<string>> = {
-    Discord: new Set(['SetAssets', 'SetActive']),
-    AppApi: new Set(['SetVR'])
-};
+let unlistedNativeMethod: 'throw' | 'warn' = process.env.VITEST ? 'throw' : 'warn';
+const warnedUnlisted = new Set<string>();
+
+/** Sets what an unlisted native method does; for tests of the production path. */
+export function setUnlistedNativeMethod(mode: 'throw' | 'warn') {
+    unlistedNativeMethod = mode;
+    warnedUnlisted.clear();
+}
+
+function answerFromTable(className: NativeClass, method: string): unknown {
+    const answer = Object.hasOwn(NATIVE_ANSWERS[className], method) ? NATIVE_ANSWERS[className][method] : undefined;
+    if (answer) {
+        return answer();
+    }
+    const name = `${className}.${method}`;
+    if (unlistedNativeMethod === 'throw') {
+        throw new Error(`native method not in the answer table: ${name}`);
+    }
+    if (!warnedUnlisted.has(name)) {
+        warnedUnlisted.add(name);
+        log.warn(`native method not in the answer table: ${name}; answering undefined`);
+    }
+    return undefined;
+}
 
 /**
  * Shared `Proxy` factory behind `AppApi`/`LogWatcher`/`Discord`/
  * `AssetBundleManager` below. Each backs a C# object bound over CEF/Electron
- * IPC by `src/plugins/interopApi.js` (the client's only injection point) —
- * none has a headless equivalent, and none has a fixed method list worth
- * enumerating up front (every call site in `src/**` is a bare
- * `SomeGlobal.SomeMethod(...)`), so a `Proxy` answers arbitrary method names
- * instead of hand-listing all of them, same as phase 2b's original `AppApi`
- * shape.
+ * IPC by `src/plugins/interopApi.js`, none has a headless equivalent, and every
+ * call site in `src/**` is a bare `SomeGlobal.SomeMethod(...)`, so a `Proxy`
+ * answers any method name.
  *
- * Phase 5 changes what happens when one of those methods is actually
- * called: if a desktop agent is connected (`server/src/agent.ts` — the
- * *real* `InteropApi.callMethod` running in an Electron main process
- * elsewhere), the call forwards there and returns whatever the real native
- * object answers. With no agent connected, it falls back to exactly phase
- * 2b's original behaviour — a logged no-op — so a DB/API-only deployment
- * with no desktop client attached keeps working completely unchanged.
+ * Every call answers from `NATIVE_ANSWERS` (`server/src/native-answers.ts`),
+ * what a machine without VRChat would say: `VrcClosedGracefully` is true, so
+ * the crash check never decides the game crashed. Nothing is forwarded to a
+ * desktop, even with one attached: the desktop drives its own outputs
+ * (Discord presence, the VRChat settings backup), and a forwarded call would
+ * make the server a second writer of them. A method the table does not list
+ * throws under the tests, and outside them is logged once at `warn` and
+ * answers `undefined`.
  *
- * `overrides` are real, non-forwarded implementations that take priority
- * either way — `AppApi.GetVersion` is the one example, needed because
- * `src/stores/vrcxUpdater.js`'s update-check logic calls `.replace()` on the
- * result with no null-check, at store-setup scope, found live in phase 2b
- * by actually eager-instantiating every store and reading the next crash.
+ * `overrides` take priority: `AppApi.GetVersion` must answer the server's
+ * version, because `src/stores/vrcxUpdater.js` calls `.replace()` on it at
+ * store-setup scope.
  */
-function createAgentAwarePolyfill(
-    className: string,
-    overrides: Record<string, (...args: any[]) => Promise<any>> = {},
-    agentClassName = className
+function createNativeAnswerPolyfill(
+    className: NativeClass,
+    overrides: Record<string, (...args: any[]) => Promise<any>> = {}
 ): Record<string, any> {
     const cache = new Map();
-    // Last args forwarded per method, replayed to a freshly attached agent
-    // (see agent.ts's `'attach'` doc comment) so a real reconnect doesn't get
-    // silently skipped by an upstream store's own "only if changed" guard,
-    // which has no idea the native object behind the agent is now a
-    // completely different instance. Only for the setters in
-    // `REPLAYED_AGENT_METHODS`: replaying every method used to resend one-shot
-    // calls too, such as the last overlay alert, or `GetLaunchCommand`, which
-    // returns and clears a launch link waiting on the device.
-    const replayed = REPLAYED_AGENT_METHODS[className] ?? new Set();
-    const lastArgs = new Map();
-    desktopAgent.on('attach', () => {
-        for (const [prop, args] of lastArgs) {
-            desktopAgent.call(agentClassName, prop, args).catch((err) => {
-                log.debug(`${className}.${prop} replay to newly attached agent failed`, { err: err?.message });
-            });
-        }
-    });
     return new Proxy(
         {},
         {
@@ -379,20 +484,7 @@ function createAgentAwarePolyfill(
                 }
                 let fn = cache.get(prop);
                 if (!fn) {
-                    fn = async (...args) => {
-                        if (desktopAgent.isConnected()) {
-                            if (replayed.has(prop)) {
-                                lastArgs.set(prop, args);
-                            }
-                            return desktopAgent.call(agentClassName, prop, args);
-                        }
-                        // Logged at `debug`, not `info` like
-                        // `server/src/shims/app-actions.ts`'s UI-action
-                        // suppressions — some of these (`CheckGameRunning`)
-                        // are on `updateLoop`'s poll path and would
-                        // otherwise spam the log every cycle.
-                        log.debug(`${className}.${prop} suppressed (no desktop agent connected)`, { args });
-                    };
+                    fn = async () => answerFromTable(className, prop);
                     cache.set(prop, fn);
                 }
                 return fn;
@@ -405,8 +497,8 @@ function createAgentAwarePolyfill(
  * ~81 methods spread across `Dotnet/AppApi/**` — screenshot handling, VR
  * overlay, registry, game-process detection, window focus, and so on. Every
  * call site found in the store/coordinator closure is fire-and-forget
- * (grepped — nothing reads a return value beyond `GetVersion`), so a
- * generic agent-forward-or-no-op is enough; `CheckGameRunning`,
+ * (grepped — nothing reads a return value beyond `GetVersion`), so the
+ * answer table is enough; `CheckGameRunning`,
  * `IPCAnnounceStart`, `FlashWindow` and `PopulateImageHosts` are the ones
  * actually reached on the server's normal paths (`updateLoop.js`,
  * `auth.js`, `userCoordinator.js`) rather than only from UI event handlers
@@ -417,21 +509,9 @@ export function installAppApiPolyfill() {
     if (globalThis.AppApi !== undefined) {
         return;
     }
-    // `AppApi` (Dotnet/AppApi/Common/AppApiCommonBase.cs) is an *abstract*
-    // base class — there is no real .NET object by that literal name to
-    // construct, only the concrete platform subclass. Found live: the
-    // desktop's real `interopApi.callMethod('AppApi', 'CheckGameRunning', [])`
-    // failed with a node-api-dotnet "No overload was found for the supplied
-    // number of arguments (0)" on every `updateLoop` tick, even though the
-    // real, concrete method takes zero arguments — because 'AppApi' itself
-    // isn't an instantiable class. `AppApiElectron` (src-electron/main.js's
-    // own `getDotNetObject('AppApiElectron')`) is the one this agent channel
-    // always talks to — phase 5 has no CEF/Windows agent target.
-    globalThis.AppApi = createAgentAwarePolyfill(
-        'AppApi',
-        { GetVersion: async () => globalThis.VERSION },
-        'AppApiElectron'
-    );
+    globalThis.AppApi = createNativeAnswerPolyfill('AppApi', {
+        GetVersion: async () => NATIVE_ANSWERS.AppApi.GetVersion()
+    });
 }
 
 /**
@@ -440,29 +520,27 @@ export function installAppApiPolyfill() {
  * `src/coordinators/gameLogCoordinator.js`'s `updateGameLog()` calls
  * `gameLogService.getAll()` → `LogWatcher.Get()` unconditionally (not
  * `LINUX`-gated, unlike `updateLoop.js`'s own `LogWatcher.GetLogLines()`
- * poll) — this is the concrete, already-reachable payoff for agent-aware
- * forwarding: no upstream edit needed to "unlock" it, it just starts doing
- * something instead of nothing once a desktop agent connects.
+ * poll), and gets the table's empty answer: the desktop reads its own log.
  */
 export function installLogWatcherPolyfill() {
     if (globalThis.LogWatcher !== undefined) {
         return;
     }
-    globalThis.LogWatcher = createAgentAwarePolyfill('LogWatcher');
+    globalThis.LogWatcher = createNativeAnswerPolyfill('LogWatcher');
 }
 
 /**
  * `Dotnet/Discord.cs` — Discord Rich Presence, native IPC to the local
  * Discord client. `src/stores/settings/discordPresence.js`'s
  * `updateDiscord()` calls `Discord.SetAssets`/`SetActive` unconditionally,
- * from `saveDiscordOption()` — same "already reachable, just inert until an
- * agent connects" shape as `LogWatcher` above.
+ * from `saveDiscordOption()`. Inert here: the desktop's own loop drives the
+ * presence, so the server never becomes a second writer of it.
  */
 export function installDiscordPolyfill() {
     if (globalThis.Discord !== undefined) {
         return;
     }
-    globalThis.Discord = createAgentAwarePolyfill('Discord');
+    globalThis.Discord = createNativeAnswerPolyfill('Discord');
 }
 
 /**
@@ -473,17 +551,15 @@ export function installAssetBundleManagerPolyfill() {
     if (globalThis.AssetBundleManager !== undefined) {
         return;
     }
-    globalThis.AssetBundleManager = createAgentAwarePolyfill('AssetBundleManager');
+    globalThis.AssetBundleManager = createNativeAnswerPolyfill('AssetBundleManager');
 }
 
 /**
  * `src/stores/settings/notifications.js` calls `speechSynthesis.getVoices()`
  * at store-setup scope, and `.cancel()`/`.speak()` from its TTS actions.
- * This is CLAUDE.md §3.7's `speechSynthesis` entry ("phase 5: route to a
- * desktop agent") — real TTS output only ever makes sense coming out of a
- * speaker on someone's desktop, so this stays a stub through phase 2b
- * regardless; it exists only so eager store instantiation (step 5) doesn't
- * crash on the empty voice list, not as an attempt at the phase 5 routing.
+ * Real TTS output only makes sense from a speaker on someone's desktop, which
+ * speaks its own alerts, so this is a permanent stub; it exists only so eager
+ * store instantiation doesn't crash on the empty voice list.
  */
 export function installSpeechSynthesisPolyfill() {
     if (globalThis.speechSynthesis !== undefined) {
@@ -705,6 +781,11 @@ export function installNarrowWindowPolyfill() {
  */
 export function installUnhandledRejectionReporting() {
     process.on('unhandledRejection', (reason) => {
+        // A statement refused because the database is closing: expected
+        // until the process exits, from work that cannot be stopped.
+        if (reason instanceof ShutdownError) {
+            return;
+        }
         log.error('Unhandled rejection (server continuing)', reason);
     });
 }
@@ -717,7 +798,7 @@ export function installUnhandledRejectionReporting() {
  * All three platform flags are false on the server: it is neither the
  * CEF/Windows build, the Electron/Linux build, nor the browser build.
  * `src/services/sqlite.js` branches only on `LINUX`, so this selects the
- * plain `SQLite.Execute` path; the shim in ./shims/sqlite.ts implements
+ * plain `SQLite.Execute` path; the shim in ./db/connection.ts implements
  * `ExecuteJson` too, so either value works. `WEB` was missing here entirely
  * until found live (2026-08-25): `src/stores/settings/general.js`'s
  * `initGeneralSettings()` reads it as a bare `if (!WEB)` guard around
@@ -742,7 +823,6 @@ export function installGlobals() {
     installConnectAttemptTimeout();
     installCloseEventPolyfill();
     installWebSocketUserAgentPolyfill();
-    installPipelineRelayPolyfill();
     installMatchMediaPolyfill();
     installVrcxStoragePolyfill();
     installAppApiPolyfill();

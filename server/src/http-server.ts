@@ -1,7 +1,7 @@
 /**
  * The phase 3 HTTP/WS transport: TOTP auth → session cookie, the
- * generic `/api/rpc` dispatcher (`server/src/rpc.ts`), and the `/api/stream`
- * pipeline fan-out (`server/src/pipeline-relay.ts`). Raw `node:http` — three
+ * generic `/api/rpc` dispatcher (`server/src/rpc.ts`), and the `/api/sync`
+ * channel (`server/src/sync/`). Raw `node:http` — three
  * routes plus one WS upgrade doesn't justify a framework — with the `ws`
  * package for the WebSocket *server* role specifically, since Node's
  * built-in `WebSocket` only covers the client role (already what the
@@ -20,23 +20,28 @@ import path from 'node:path';
 
 import { WebSocketServer } from 'ws';
 
-import { desktopAgent } from './agent.ts';
 import { API_KEYS_PAGE } from './api-keys-page.ts';
 import { createApiKey, listApiKeys, revokeApiKey, SCOPES } from './api-keys.ts';
-import { ImportError, receiveImport } from './db-import.ts';
-import { groupInstanceRelay } from './group-instance-relay.ts';
+import { ImportError, receiveImport } from './db/import.ts';
 import {
     checkTotpCode,
     createSession,
     destroySession,
     hasServerTotp,
+    loadRevokedSessions,
+    onSessionReplaced,
+    onSessionRevoked,
+    readBearerToken,
+    refreshSession,
     readSessionToken,
     SESSION_COOKIE_NAME,
     SESSION_TTL_MS,
     setServerTotp,
     validateSession
 } from './http-auth.ts';
+import { LoginThrottle } from './login-throttle.ts';
 import { log } from './log.ts';
+import { publicOriginFromEnv, refuseCookieRequest, type OriginContext } from './request-origin.ts';
 import {
     finishWebLogin,
     OIDC_STATE_COOKIE_NAME,
@@ -45,15 +50,21 @@ import {
     startDeviceLogin,
     startWebLogin
 } from './oidc.ts';
-import { pipelineRelay } from './pipeline-relay.ts';
 import { handlePublicApi } from './public-api.ts';
-import { configChangeFrame, normalizeClientId } from './config-sync.ts';
-import { rpcReplacer } from './rpc-codec.ts';
-import { dispatchRpc } from './rpc.ts';
+import { normalizeClientId } from './config-sync.ts';
+import { rpcReplacer } from '../../shared/protocol/codec.ts';
+import { Gateway } from './db/gateway.ts';
+import type { DeviceChannel } from './device/channel.ts';
+import { handleDeviceRoute, isDeviceRoute } from './device/routes.ts';
+import { collectHealth, EventLoopDelay, healthLogFields } from './http/health.ts';
+import { RpcReliability } from './http/rpc-reliability.ts';
+import { CLOSE_CODES } from '../../shared/protocol/version.ts';
 import { runAsRpcClient } from './rpc-caller.ts';
+import type { SyncHub } from './sync/hub.ts';
+import { handleSyncUpgrade, SYNC_PATH } from './sync/upgrade.ts';
 import { checkForUpdateSafe } from './update-check.ts';
 import { getUpdateInfo } from './update-release.ts';
-import { checkForWebBundleUpdate, getWebClientRoots, readInstalledWebBundle } from './web-bundle.ts';
+import { checkForWebBundleUpdate, getWebClientRoots, readServedWebBundle } from './web-bundle.ts';
 import { generateTotpSecret, totpProvisioningUri, verifyTotpCode } from './totp.ts';
 
 /** Every route that only exists for the 6-digit code. */
@@ -64,6 +75,20 @@ const TOTP_ROUTES = new Set([
     '/api/totp/confirm',
     '/api/web/totp/confirm'
 ]);
+
+/** Close code for a socket whose session was logged out or expired. */
+export const SESSION_ENDED_CLOSE_CODE = 4005;
+
+/** How often sockets are checked for a session that has expired. */
+const SESSION_EXPIRY_SWEEP_MS = 60 * 1000;
+
+/** The session a sync connection's socket belongs to now (a refresh moves it). */
+function jtiOf(session: { socket: unknown }): string | undefined {
+    return (session.socket as { sessionJti?: string }).sessionJti;
+}
+
+/** The largest frame a sync client may send the server; it sends none of its own. */
+const SYNC_MAX_PAYLOAD_BYTES = 1024;
 
 const MAX_BODY_BYTES = 1024 * 1024; // 1 MiB: every route but a signed-in /api/rpc
 /**
@@ -271,10 +296,14 @@ function readJsonBody(req: http.IncomingMessage, limit: number = MAX_BODY_BYTES)
  * instead of patching one more call site the next time this shape of bug
  * resurfaces. See `client-web/shims/rpc-client.ts` and
  * `client-desktop/shims/agent-rpc.ts` for the matching client-side revival.
- * The tagging itself lives in `rpc-codec.ts`, which the clients also use for
+ * The tagging itself lives in `shared/protocol/codec.ts`, which the clients also use for
  * the arguments they send.
  */
 const jsonReplacer = rpcReplacer;
+
+function isRpcPath(url: string | undefined): boolean {
+    return new URL(url ?? '/', 'http://localhost').pathname === '/api/rpc';
+}
 
 function sendJson(res: http.ServerResponse, status: number, body: any, headers: Record<string, string> = {}) {
     const payload = JSON.stringify(body, jsonReplacer);
@@ -314,7 +343,7 @@ function expiredSessionCookieHeader(secure: boolean): string {
  * cookie-only `/api/web/*` mirrors below.
  *
  * @param includeToken Whether the raw token also rides in the
- *   JSON body. `true` for the desktop agent — not same-origin, so it can't
+ *   JSON body. `true` for the desktop client — not same-origin, so it can't
  *   rely on the cookie at all and needs the raw value to send back as
  *   `Authorization: Bearer <token>`. `false` for the browser's `/api/web/*`
  *   routes: the whole point of those is that the token _never_ reaches
@@ -322,17 +351,80 @@ function expiredSessionCookieHeader(secure: boolean): string {
  *   discards — an `HttpOnly` cookie is worthless against XSS if the same
  *   response that sets it also hands the value back in a JS-readable body.
  */
+/** One throttle per database: in practice one per server process. */
+const loginThrottles = new WeakMap<object, LoginThrottle>();
+
+/**
+ * Checks a sign-in's TOTP code under the server's attempt limit
+ * (`login-throttle.ts`). Answers the request itself when the code is not taken.
+ *
+ * @returns Whether the code is right and may be taken
+ */
+async function checkLoginCode(
+    handle: import('./db/database.ts').DatabaseHandle,
+    res: http.ServerResponse,
+    code: string
+): Promise<boolean> {
+    let throttle = loginThrottles.get(handle);
+    if (throttle === undefined) {
+        throttle = new LoginThrottle();
+        loginThrottles.set(handle, throttle);
+    }
+    const waitMs = throttle.retryAfterMs();
+    if (waitMs > 0) {
+        const seconds = Math.ceil(waitMs / 1000);
+        sendJson(
+            res,
+            429,
+            { ok: false, error: `Too many wrong codes; try again in ${seconds} s` },
+            { 'Retry-After': String(seconds) }
+        );
+        return false;
+    }
+    if (!(await checkTotpCode(handle, code))) {
+        throttle.noteFailure();
+        sendJson(res, 401, { ok: false, error: 'Invalid code' });
+        return false;
+    }
+    return true;
+}
+
 async function sendNewSession(
-    handle: import('./db.ts').DatabaseHandle,
+    handle: import('./db/database.ts').DatabaseHandle,
     res: http.ServerResponse,
     secure: boolean,
     includeToken: boolean
 ) {
-    const token = await createSession(handle);
+    sendSession(res, await createSession(handle), secure, includeToken);
+}
+
+function sendSession(res: http.ServerResponse, token: string, secure: boolean, includeToken: boolean) {
     const body = includeToken ? { ok: true, token } : { ok: true };
     sendJson(res, 200, body, {
         'Set-Cookie': sessionCookieHeader(token, secure)
     });
+}
+
+/**
+ * Replaces a session on refresh (`refreshSession`): the old session's sockets
+ * move to the new one instead of closing, since a browser launch refreshes the
+ * cookie every tab shares and closing the other tabs' streams would make each
+ * run upstream's full reconnect refresh. A tab that refreshes the same old
+ * cookie moments later gets the same new one.
+ */
+async function sendRefreshedSession(
+    handle: import('./db/database.ts').DatabaseHandle,
+    res: http.ServerResponse,
+    oldToken: string | undefined,
+    secure: boolean,
+    includeToken: boolean
+) {
+    const token = await refreshSession(handle, oldToken);
+    if (!token) {
+        sendJson(res, 401, { ok: false, error: 'Not authenticated' });
+        return;
+    }
+    sendSession(res, token, secure, includeToken);
 }
 
 function oidcStateCookie(value, maxAge, secure: boolean) {
@@ -355,7 +447,7 @@ function sendOidcError(res: http.ServerResponse, status: number, message: string
  * Provider sign-in routes. Returns false for a path it doesn't handle.
  */
 async function handleOidcRoute(
-    handle: import('./db.ts').DatabaseHandle,
+    handle: import('./db/database.ts').DatabaseHandle,
     req: http.IncomingMessage,
     res: http.ServerResponse,
     secure: boolean,
@@ -477,9 +569,10 @@ async function handleOidcRoute(
  *   it ever were". Only honour `X-Forwarded-Proto` when this is explicitly
  *   set — trusting it unconditionally would let anyone who can reach the
  *   listener directly (bypassing the proxy) claim their own plain-HTTP
- *   request was secure.
+ *   request was secure. Also makes the Origin check of cookie requests
+ *   compare with `X-Forwarded-Proto` and `X-Forwarded-Host`.
  * @param options.onImportStaged Called once a database import
- *   (`PUT /api/import`, db-import.ts) is staged and answered; `serve` shuts
+ *   (`PUT /api/import`, db/import.ts) is staged and answered; `serve` shuts
  *   down so the staged file is swapped in on the next start.
  * @param options.ready Resolves once the database is open
  *   and the app is mounted. When given, the listener may start earlier
@@ -495,14 +588,28 @@ export interface HttpServerOptions {
     getCachedUser?: (id: string) => any;
     fetchUser?: (id: string) => Promise<any>;
     trustProxy?: boolean;
+    /** The origin browsers reach this server at; defaults to `VRCX_PUBLIC_ORIGIN`. */
+    publicOrigin?: string | null;
     onImportStaged?: () => void;
-    onConfigWrite?: (request: any, originClientId: any) => void;
     ready?: Promise<void>;
+    /** The sync hub `/api/sync` connects clients to; without one the route is refused like an unknown path. */
+    syncHub?: SyncHub;
+    /** Whether the server's account is initialised, so sync clients may connect; true when not given. */
+    accountReady?: () => boolean;
+    /** The server's MAJOR.MINOR, told to a client speaking another protocol. */
+    serverVersion?: string;
+    /** Whether the server is signed in to VRChat, for `/api/health`. */
+    signedIn?: () => boolean;
+    /** The desktops' channel (`/api/device/*`); without it the device routes answer 404. */
+    deviceChannel?: DeviceChannel;
     oidc?: any;
     [key: string]: any;
 }
 
-export async function createHttpServer(handle: import('./db.ts').DatabaseHandle, options: HttpServerOptions = {}) {
+export async function createHttpServer(
+    handle: import('./db/database.ts').DatabaseHandle,
+    options: HttpServerOptions = {}
+) {
     const ready: Promise<void> | null = options.ready ?? null;
     // Unlike phase 3's original password-auth design, an unconfigured
     // server is allowed to start: /api/totp/setup and /api/totp/confirm
@@ -519,7 +626,7 @@ export async function createHttpServer(handle: import('./db.ts').DatabaseHandle,
             );
         }
     };
-    if (ready) {
+    if (ready !== null) {
         // The database may not be open yet; check once it is.
         ready.then(warnIfNoTotp, () => {});
     } else {
@@ -530,29 +637,59 @@ export async function createHttpServer(handle: import('./db.ts').DatabaseHandle,
     const trustProxy = Boolean(options.trustProxy);
     const isSecureRequest = (req: http.IncomingMessage): boolean =>
         useHttps || (trustProxy && req.headers['x-forwarded-proto'] === 'https');
-    // Tells the other clients about a config write; see config-sync.ts.
+    const publicOrigin = options.publicOrigin !== undefined ? options.publicOrigin : publicOriginFromEnv();
+    const originContext = (req: http.IncomingMessage): OriginContext => ({
+        secure: isSecureRequest(req),
+        trustProxy,
+        publicOrigin
+    });
+    // Request ids and the record of what each one did (`http/rpc-reliability.ts`).
+    const reliability = new RpcReliability(handle);
+    const eventLoop = new EventLoopDelay();
+    eventLoop.start();
+    const deviceChannel = options.deviceChannel ?? null;
+    const health = () =>
+        collectHealth({
+            loop: eventLoop,
+            hub: options.syncHub ?? null,
+            gateway: () => (handle.sql instanceof Gateway ? handle.sql.stats() : null),
+            requestsInFlight: () => reliability.inFlight,
+            signedIn: options.signedIn,
+            configRepository: handle.configRepository,
+            serverVersion: options.serverVersion ?? '0.0',
+            devices: deviceChannel === null ? undefined : () => deviceChannel.health()
+        });
     const requestOptions = {
         ...options,
-        onConfigWrite: (request, originClientId) => {
-            const frame = configChangeFrame(request);
-            if (frame === null) {
-                return;
-            }
-            for (const client of streamClients) {
-                if (client.readyState === client.OPEN && (!originClientId || client.clientId !== originClientId)) {
-                    client.send(frame);
-                }
-            }
-        }
+        deviceChannel,
+        originContext,
+        reliability,
+        health
     };
     // Until `ready` resolves, requests are accepted and held. `serve` starts
     // this listener before it opens the database, so a client connecting
     // during the startup backup waits for it instead of getting
     // ECONNREFUSED. Headers are already parsed here; the body stays buffered
     // on the socket, so the client's own timeout is the only limit.
-    let gateState: 'pending' | 'ready' | 'failed' = ready ? 'pending' : 'ready';
-    if (ready) {
-        ready.then(
+    // Revoked sessions are loaded before anything is let through, so a token
+    // revoked before a restart is never accepted after it.
+    // The request record's table exists before the first `/api/rpc` call runs.
+    const startReliability = () =>
+        reliability.start().catch((err) => {
+            log.error('Could not set up the request record; recorded RPC calls will fail', {
+                message: err instanceof Error ? err.message : String(err)
+            });
+        });
+    const gate: Promise<void> | null =
+        ready !== null ? ready.then(() => loadRevokedSessions(handle)).then(startReliability) : null;
+    if (gate === null) {
+        await loadRevokedSessions(handle);
+        await startReliability();
+    }
+    let shuttingDown = false;
+    let gateState: 'pending' | 'ready' | 'failed' = gate !== null ? 'pending' : 'ready';
+    if (gate !== null) {
+        gate.then(
             () => {
                 gateState = 'ready';
             },
@@ -581,12 +718,27 @@ export async function createHttpServer(handle: import('./db.ts').DatabaseHandle,
         });
     };
     const requestListener = (req, res) => {
+        // A held `/api/rpc` call could not be told apart from one that ran, so
+        // it is answered at once: the client retries it, knowing nothing ran.
+        if ((gateState === 'pending' || shuttingDown) && isRpcPath(req.url)) {
+            sendJson(res, 503, { ok: false, code: 'notStarted', error: 'The server is starting or stopping' });
+            return;
+        }
+        // A desktop's events are not processed before the stores are restored, nor before the instance of a session
+        // left open is rebuilt; it retries, as for any failure.
+        if (
+            (gateState !== 'ready' || shuttingDown || deviceChannel?.held()) &&
+            isDeviceRoute(new URL(req.url ?? '/', 'http://localhost').pathname)
+        ) {
+            sendJson(res, 503, { ok: false, error: 'The server is starting or stopping' }, { 'Retry-After': '5' });
+            return;
+        }
         if (gateState === 'ready') {
             dispatch(req, res);
         } else if (gateState === 'failed') {
             sendJson(res, 503, { ok: false, error: 'Server failed to start' });
         } else {
-            ready.then(
+            gate.then(
                 () => dispatch(req, res),
                 () => {
                     if (!res.headersSent && !res.writableEnded) {
@@ -603,43 +755,10 @@ export async function createHttpServer(handle: import('./db.ts').DatabaseHandle,
     // database upload (`PUT /api/import`) on a slow link. Headers still have
     // their own, shorter limit.
     server.requestTimeout = IMPORT_REQUEST_TIMEOUT_MS;
+    server.on('close', () => eventLoop.stop());
 
-    const wss = new WebSocketServer({ noServer: true });
-    const streamClients: Set<import('ws').WebSocket> = new Set();
-
-    pipelineRelay.on('frame', (data) => {
-        for (const client of streamClients) {
-            if (client.readyState === client.OPEN) {
-                client.send(data);
-            }
-        }
-    });
-
-    // Shaped to look like a real pipeline frame (see group-instance-relay.ts's
-    // own header) so it rides the exact same connection/client set as the
-    // frames above, rather than needing a second WebSocket.
-    //
-    // Cached and replayed to each newly-connecting client below: the real
-    // poll this relays (src/stores/updateLoop.js) runs on a 5-minute cycle
-    // starting the instant `serve` boots — well before the HTTP server even
-    // starts listening — so without a replay, any client connecting after
-    // that first tick (i.e. every real client) would see an empty Groups
-    // sidebar for up to 5 minutes rather than the state the server already
-    // has. Found live, not predicted: a fresh browser login landed with
-    // `groupInstances.length === 0` despite the server's own poll having
-    // already run.
-    let lastGroupInstancesFrame = null;
-    groupInstanceRelay.on('update', (payload) => {
-        lastGroupInstancesFrame = JSON.stringify({
-            type: 'vrcx-headless-group-instances',
-            content: JSON.stringify(payload)
-        });
-        for (const client of streamClients) {
-            if (client.readyState === client.OPEN) {
-                client.send(lastGroupInstancesFrame);
-            }
-        }
-    });
+    // Sync clients only receive; nothing they may send (pongs, a close) comes near this, so a larger frame is an error.
+    const syncWss = new WebSocketServer({ noServer: true, maxPayload: SYNC_MAX_PAYLOAD_BYTES });
 
     const dispatchUpgrade = (req, socket, head) => {
         handleUpgrade(req, socket, head).catch((err) => {
@@ -663,7 +782,7 @@ export async function createHttpServer(handle: import('./db.ts').DatabaseHandle,
         // Pause the raw socket so the handshake bytes stay put until the
         // database is open; `ws` then completes it exactly as usual.
         socket.pause();
-        ready.then(
+        gate.then(
             () => {
                 if (socket.destroyed) {
                     return;
@@ -677,71 +796,91 @@ export async function createHttpServer(handle: import('./db.ts').DatabaseHandle,
 
     async function handleUpgrade(req: http.IncomingMessage, socket: import('node:net').Socket, head: Buffer) {
         const url = new URL(req.url, 'http://localhost');
-        // src/services/websocket.js (unmodified) always builds its URL as
-        // `${AppDebug.websocketDomain}/?auth=${token}` — an extra '/' the
-        // client-web/bootstrap.ts override can't avoid adding, since it
-        // only controls websocketDomain, not the concatenation. So the
-        // real request path is '/api/stream/', not '/api/stream'.
-        const isStream = url.pathname === '/api/stream' || url.pathname === '/api/stream/';
-        const isAgent = url.pathname === '/api/agent';
-        if (!isStream && !isAgent) {
-            socket.destroy();
+        if (url.pathname === SYNC_PATH && options.syncHub) {
+            await handleSyncUpgrade(req, socket, head, {
+                handle,
+                wss: syncWss,
+                hub: options.syncHub,
+                originContext: originContext(req),
+                accountReady: options.accountReady ?? (() => true),
+                serverVersion: options.serverVersion ?? '0.0'
+            });
             return;
         }
-        // The desktop agent (phase 5) isn't same-origin, so it authenticates
-        // with `Authorization: Bearer <token>` instead of the cookie the
-        // browser client relies on — readSessionToken accepts either.
-        if (!(await validateSession(handle, readSessionToken(req)))) {
-            socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
-            socket.destroy();
-            return;
-        }
-        wss.handleUpgrade(req, socket, head, (ws) => {
-            if (isAgent) {
-                desktopAgent.attach(ws);
-                return;
-            }
-            ws.clientId = normalizeClientId(url.searchParams.get('client'));
-            streamClients.add(ws);
-            ws.on('close', () => streamClients.delete(ws));
-            if (lastGroupInstancesFrame !== null) {
-                ws.send(lastGroupInstancesFrame);
-            }
-        });
+        // The stream relay and the agent channel were sockets of earlier releases; like any other path, not upgraded.
+        socket.destroy();
     }
 
+    const stopRevokedListener = onSessionRevoked((jti) => {
+        options.syncHub?.closeWhere((session) => jtiOf(session) === jti, SESSION_ENDED_CLOSE_CODE, 'Session ended');
+    });
+    const stopReplacedListener = onSessionReplaced((oldJti, next) => {
+        for (const client of syncWss.clients) {
+            if (client.sessionJti === oldJti) {
+                client.sessionJti = next.jti;
+                client.sessionExp = next.exp;
+            }
+        }
+    });
+    // One sweep rather than a timer per socket: a 180-day session is beyond
+    // setTimeout's range.
+    const expirySweep = setInterval(() => {
+        const now = Date.now();
+        options.syncHub?.closeWhere(
+            (session) => {
+                const exp = (session.socket as any).sessionExp;
+                return typeof exp === 'number' && exp <= now;
+            },
+            SESSION_ENDED_CLOSE_CODE,
+            'Session ended'
+        );
+    }, SESSION_EXPIRY_SWEEP_MS);
+    expirySweep.unref();
+
     /**
-     * Closes every upgraded socket (stream clients and the desktop agent).
-     * `server.close()` never ends these: Node detaches an upgraded socket from
-     * the HTTP server, so `closeAllConnections()` can't reach them either.
+     * Closes every sync socket. `server.close()` never ends these: Node
+     * detaches an upgraded socket from the HTTP server, so
+     * `closeAllConnections()` can't reach them either.
      *
      * @param [force] Terminate instead of sending a close frame
      */
     const closeSockets = (force: boolean = false) => {
-        for (const client of wss.clients) {
-            if (force) {
+        clearInterval(expirySweep);
+        stopRevokedListener();
+        stopReplacedListener();
+        if (force) {
+            for (const client of syncWss.clients) {
                 client.terminate();
-            } else {
-                // 1012 (Service Restart), not 1001: upstream's
-                // `src/services/websocket.js` reads 1000/1001 as a clean close
-                // and then skips its catch-up refresh on reconnect, so a
-                // client kept the friend state it had before the server went
-                // away and missed whatever changed meanwhile.
-                client.close(1012, 'Server restarting');
             }
+        } else {
+            // A sync client reconnects with back-off and resumes or rebuilds; 4003 says why it was closed.
+            options.syncHub?.closeAll(CLOSE_CODES.shuttingDown, 'Server shutting down');
         }
     };
 
     return {
         server,
-        streamClientCount: () => streamClients.size,
+        syncClientCount: () => options.syncHub?.stats().sessions ?? 0,
         closeSockets,
+        /** From now on `/api/rpc` answers `notStarted`; called before the sockets close. */
+        beginShutdown: () => {
+            shuttingDown = true;
+            reliability.stop();
+            eventLoop.stop();
+        },
+        /** What `/api/health` answers. */
+        health,
+        /** The figures for the once-a-minute log line; each call starts the next line's longest block afresh. */
+        healthLogFields: async () => {
+            const figures = await health();
+            return healthLogFields(figures, eventLoop.takeMaxSinceLastLog());
+        },
         useHttps
     };
 }
 
 async function handleRequest(
-    handle: import('./db.ts').DatabaseHandle,
+    handle: import('./db/database.ts').DatabaseHandle,
     req: http.IncomingMessage,
     res: http.ServerResponse,
     secure: boolean,
@@ -749,6 +888,17 @@ async function handleRequest(
 ) {
     const url = new URL(req.url, 'http://localhost');
     const oidc = options.oidc ?? null;
+
+    // A browser's state-changing cookie request must come from this server's
+    // own pages, as JSON (request-origin.ts). Bearer requests are exempt.
+    if (url.pathname.startsWith('/api/') && options.originContext) {
+        const refused = refuseCookieRequest(req, options.originContext(req));
+        if (refused) {
+            log.warn('Cross-origin request refused', { path: url.pathname, reason: refused });
+            sendJson(res, 403, { ok: false, error: 'Cross-origin request refused' });
+            return;
+        }
+    }
 
     // Provider sign-in (see ./oidc.ts). Its routes answer 404 unless
     // `VRCX_OIDC_*` is configured, like the API routes do without
@@ -842,8 +992,7 @@ async function handleRequest(
             sendJson(res, 400, { ok: false, error: 'code is required' });
             return;
         }
-        if (!(await checkTotpCode(handle, body.code))) {
-            sendJson(res, 401, { ok: false, error: 'Invalid code' });
+        if (!(await checkLoginCode(handle, res, body.code))) {
             return;
         }
         await sendNewSession(handle, res, secure, true);
@@ -853,7 +1002,7 @@ async function handleRequest(
     // Cookie-only mirror of /api/login, for the browser client
     // (client-web/bootstrap.ts) — identical check, but the response never
     // carries the raw token (see sendNewSession's own doc comment). The
-    // desktop agent keeps using the bearer route above; it isn't
+    // desktop client keeps using the bearer route above; it isn't
     // same-origin, so an HttpOnly cookie wouldn't help it anyway.
     if (req.method === 'POST' && url.pathname === '/api/web/login') {
         const body = await readJsonBody(req);
@@ -861,8 +1010,7 @@ async function handleRequest(
             sendJson(res, 400, { ok: false, error: 'code is required' });
             return;
         }
-        if (!(await checkTotpCode(handle, body.code))) {
-            sendJson(res, 401, { ok: false, error: 'Invalid code' });
+        if (!(await checkLoginCode(handle, res, body.code))) {
             return;
         }
         await sendNewSession(handle, res, secure, false);
@@ -944,16 +1092,12 @@ async function handleRequest(
     // call this on every launch instead of a read-only validity probe, so
     // "reopen within the window" slides the window forward indefinitely
     // rather than counting down from the original login. The old token is
-    // revoked immediately (`destroySession`) so a launch doesn't leave a
-    // trail of still-valid tokens behind it.
+    // revoked immediately (`refreshSession`) so a launch doesn't leave a
+    // trail of still-valid tokens behind it; its sockets move to the new one.
+    // Bearer only: it returns the token in its body, so a browser must not be
+    // able to trade its cookie for one. The browser uses the route below.
     if (req.method === 'POST' && url.pathname === '/api/session/refresh') {
-        const existingToken = readSessionToken(req);
-        if (!(await validateSession(handle, existingToken))) {
-            sendJson(res, 401, { ok: false, error: 'Not authenticated' });
-            return;
-        }
-        await destroySession(handle, existingToken);
-        await sendNewSession(handle, res, secure, true);
+        await sendRefreshedSession(handle, res, readBearerToken(req), secure, true);
         return;
     }
 
@@ -964,13 +1108,7 @@ async function handleRequest(
     // most: it's the one moment an attacker with persistent XSS could
     // reliably wait for and steal from, with no user interaction needed.
     if (req.method === 'POST' && url.pathname === '/api/web/session/refresh') {
-        const existingToken = readSessionToken(req);
-        if (!(await validateSession(handle, existingToken))) {
-            sendJson(res, 401, { ok: false, error: 'Not authenticated' });
-            return;
-        }
-        await destroySession(handle, existingToken);
-        await sendNewSession(handle, res, secure, false);
+        await sendRefreshedSession(handle, res, readSessionToken(req), secure, false);
         return;
     }
 
@@ -981,9 +1119,11 @@ async function handleRequest(
     }
 
     // The desktop client's one-time "switch to headless" transfer of its local
-    // database (db-import.ts). Streamed, so it bypasses readJsonBody's limits.
+    // database (db/import.ts). Streamed, so it bypasses readJsonBody's limits.
+    // Bearer only, as the desktop sends it: a web page must not be able to
+    // replace the server's database.
     if (req.method === 'PUT' && url.pathname === '/api/import') {
-        if (!(await validateSession(handle, readSessionToken(req)))) {
+        if (!(await validateSession(handle, readBearerToken(req)))) {
             sendJson(res, 401, { ok: false, error: 'Not authenticated' });
             return;
         }
@@ -1010,6 +1150,16 @@ async function handleRequest(
         return;
     }
 
+    if (isDeviceRoute(url.pathname) && options.deviceChannel) {
+        const reply = await handleDeviceRoute(req, url, {
+            handle,
+            channel: options.deviceChannel,
+            readBody: () => readJsonBody(req)
+        });
+        sendJson(res, reply.status, reply.body);
+        return;
+    }
+
     if (req.method === 'POST' && url.pathname === '/api/rpc') {
         if (!(await validateSession(handle, readSessionToken(req)))) {
             sendJson(res, 401, { ok: false, error: 'Not authenticated' });
@@ -1017,11 +1167,22 @@ async function handleRequest(
         }
         const body = await readJsonBody(req, MAX_RPC_BODY_BYTES);
         const clientId = normalizeClientId(req.headers['x-vrcx-client']);
-        const result = await runAsRpcClient(clientId, () => dispatchRpc(handle, body, options));
-        if (result.ok) {
-            options.onConfigWrite?.(body, clientId);
+        const reliability: RpcReliability = options.reliability ?? new RpcReliability(handle);
+        // A config write is published once it commits (`db/config-versions.ts`), never by a repeat.
+        const { httpStatus, body: reply } = await runAsRpcClient(clientId, () =>
+            reliability.handle(body, req.headers['x-vrcx-request'], options)
+        );
+        sendJson(res, httpStatus, reply);
+        return;
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/health') {
+        if (!(await validateSession(handle, readSessionToken(req)))) {
+            sendJson(res, 401, { ok: false, error: 'Not authenticated' });
+            return;
         }
-        sendJson(res, 200, result);
+        const health = options.health ?? (() => collectHealth({ loop: new EventLoopDelay(), serverVersion: '0.0' }));
+        sendJson(res, 200, { ok: true, result: await health() });
         return;
     }
 
@@ -1058,7 +1219,7 @@ async function handleRequest(
                     message: err instanceof Error ? err.message : String(err)
                 });
             });
-            sendJson(res, 200, { ...info, webClient: readInstalledWebBundle() });
+            sendJson(res, 200, { ...info, webClient: readServedWebBundle() });
         } catch (err) {
             // e.g. an invalid VRCX_UPDATE_REPO / saved repo — report it,
             // don't silently check somewhere else.

@@ -13,8 +13,19 @@ import path from 'node:path';
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { openDatabase } from '../src/db.ts';
-import { scheduleSessionRestoreRetries, startUpdateLoopOnce, superviseSession, watchState } from '../src/session.ts';
+import { openDatabase } from '../src/db/database.ts';
+import { log } from '../src/log.ts';
+import {
+    accountReady,
+    loginWithCredentials,
+    restoreAsCatchUp,
+    restoreNow,
+    scheduleSessionRestoreRetries,
+    startUpdateLoopOnce,
+    superviseSession,
+    watchState,
+    whenAccountInitialised
+} from '../src/session.ts';
 
 describe('scheduleSessionRestoreRetries', () => {
     let dir: string;
@@ -29,8 +40,8 @@ describe('scheduleSessionRestoreRetries', () => {
         await handle.configRepository.init();
     });
 
-    afterAll(() => {
-        handle?.close();
+    afterAll(async () => {
+        await handle?.close();
         rmSync(dir, { recursive: true, force: true });
     });
 
@@ -125,6 +136,54 @@ describe('scheduleSessionRestoreRetries', () => {
         stop();
     });
 
+    it('restoreNow restores at once from the steady delay, shares one restore, and starts the delays again', async () => {
+        await handle.configRepository.setString('lastUserLoggedIn', 'usr_test');
+        let finish: (value: unknown) => void;
+        const restoreSessionFn = vi
+            .fn()
+            .mockResolvedValueOnce(null)
+            .mockResolvedValueOnce(null)
+            .mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)))
+            .mockResolvedValue(null);
+        const stop = await scheduleSessionRestoreRetries(fakeStores(), handle, {
+            restoreSessionFn,
+            retryDelaysMs: [10_000, 30_000],
+            steadyStateMs: 300_000
+        });
+        await vi.advanceTimersByTimeAsync(40_000);
+        expect(restoreSessionFn).toHaveBeenCalledTimes(2);
+
+        // The loop now waits 5 minutes; a client's sign-in does not.
+        const first = restoreNow();
+        const second = restoreNow();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(restoreSessionFn).toHaveBeenCalledTimes(3);
+        finish(null);
+        await Promise.all([first, second]);
+        expect(restoreSessionFn).toHaveBeenCalledTimes(3);
+
+        // The failed attempt is followed by the first delay again, not the steady one.
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(restoreSessionFn).toHaveBeenCalledTimes(4);
+        stop();
+        await restoreNow();
+        expect(restoreSessionFn).toHaveBeenCalledTimes(4);
+    });
+
+    it('restoreNow does nothing while signed in', async () => {
+        await handle.configRepository.setString('lastUserLoggedIn', 'usr_test');
+        const restoreSessionFn = vi.fn().mockResolvedValue(null);
+        const stop = await scheduleSessionRestoreRetries(fakeStores(), handle, { restoreSessionFn });
+        watchState.isLoggedIn = true;
+        try {
+            await restoreNow();
+            expect(restoreSessionFn).not.toHaveBeenCalled();
+        } finally {
+            watchState.isLoggedIn = false;
+            stop();
+        }
+    });
+
     it('the returned stop function prevents any further retries', async () => {
         await handle.configRepository.setString('lastUserLoggedIn', 'usr_test');
         const restoreSessionFn = vi.fn().mockResolvedValue(null);
@@ -160,6 +219,34 @@ describe('scheduleSessionRestoreRetries', () => {
         expect(restoreSessionFn).toHaveBeenCalledTimes(1);
         expect(await handle.configRepository.getString('lastUserLoggedIn', '')).toBe('usr_resume');
         expect(stores.auth.loginForm.lastUserLoggedIn).toBe('usr_resume');
+        stop();
+    });
+
+    it('logs a retry whose config write fails and tries again', async () => {
+        const setString = vi.fn().mockRejectedValueOnce(new Error('disk I/O error')).mockResolvedValue(undefined);
+        const failingHandle = { configRepository: { setString } } as unknown as typeof handle;
+        const restoreSessionFn = vi.fn().mockResolvedValue({ id: 'usr_resume' });
+        const stores = fakeStores();
+        const errorLog = vi.spyOn(log, 'error').mockImplementation(() => {});
+        const stop = await scheduleSessionRestoreRetries(stores, failingHandle, {
+            restoreSessionFn,
+            waitForPipelineConnectedFn: vi.fn().mockResolvedValue(undefined),
+            retryDelaysMs: [1_000, 2_000],
+            resumeUserId: 'usr_resume'
+        });
+
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(errorLog).toHaveBeenCalledWith(
+            'VRChat session restore retry failed',
+            expect.objectContaining({ message: 'disk I/O error' })
+        );
+        expect(restoreSessionFn).not.toHaveBeenCalled();
+
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(setString).toHaveBeenCalledTimes(2);
+        expect(restoreSessionFn).toHaveBeenCalledTimes(1);
+        expect(stores.updateLoop.updateLoop).toHaveBeenCalledTimes(1);
+        errorLog.mockRestore();
         stop();
     });
 
@@ -221,7 +308,7 @@ describe('superviseSession', () => {
 
         watchState.isLoggedIn = false;
         await vi.waitFor(() => expect(scheduleFn).toHaveBeenCalledTimes(1));
-        expect(scheduleFn.mock.calls[0][2]).toEqual({ resumeUserId: 'usr_a' });
+        expect(scheduleFn.mock.calls[0][2]).toEqual({ resumeUserId: 'usr_a', restoreSessionFn: restoreAsCatchUp });
 
         watchState.isLoggedIn = true;
         await vi.waitFor(() => expect(stopRetries).toHaveBeenCalledTimes(1));
@@ -237,5 +324,65 @@ describe('superviseSession', () => {
         await new Promise((r) => setTimeout(r, 20));
         expect(scheduleFn).not.toHaveBeenCalled();
         stop();
+    });
+});
+
+describe('accountReady', () => {
+    afterEach(() => {
+        watchState.isLoggedIn = false;
+        watchState.isFriendsLoaded = false;
+    });
+
+    it('is false until the first sign-in has loaded the friends list, then follows the session', async () => {
+        const initialised = whenAccountInitialised();
+        expect(accountReady()).toBe(false);
+        watchState.isLoggedIn = true;
+        await new Promise((r) => setTimeout(r, 0));
+        expect(accountReady()).toBe(false);
+        watchState.isFriendsLoaded = true;
+        await initialised;
+        expect(accountReady()).toBe(true);
+        watchState.isFriendsLoaded = false;
+        expect(accountReady()).toBe(false);
+    });
+});
+
+describe('loginWithCredentials', () => {
+    afterEach(() => {
+        watchState.isLoggedIn = false;
+    });
+
+    it("fills the store's unwrapped login form, so login() sends the typed account to the typed endpoint", async () => {
+        // A Pinia setup store hands out `loginForm` unwrapped: the form's
+        // fields sit on the object itself, not under `.value`.
+        const loginForm: Record<string, any> = { username: '', password: '', endpoint: '', websocket: '' };
+        let sent: Record<string, any> | null = null;
+        const stores: Record<string, any> = {
+            auth: {
+                loginForm,
+                login: vi.fn(async () => {
+                    sent = { ...loginForm };
+                    watchState.isLoggedIn = true;
+                })
+            },
+            user: { currentUser: { id: 'usr_a' } }
+        };
+
+        const user = await loginWithCredentials(stores as any, {
+            username: 'name',
+            password: 'secret',
+            endpoint: 'http://localhost:1/api/1',
+            websocket: 'ws://localhost:1'
+        });
+
+        expect(user).toEqual({ id: 'usr_a' });
+        expect(sent).toMatchObject({
+            username: 'name',
+            password: 'secret',
+            endpoint: 'http://localhost:1/api/1',
+            websocket: 'ws://localhost:1',
+            saveCredentials: true
+        });
+        expect(loginForm).not.toHaveProperty('value');
     });
 });

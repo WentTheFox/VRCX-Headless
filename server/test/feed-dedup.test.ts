@@ -13,9 +13,8 @@ import path from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { migrate, openDatabase } from '../src/db.ts';
+import { migrate, openDatabase } from '../src/db/database.ts';
 import { runAsRpcClient } from '../src/rpc-caller.ts';
-import { flushPacedSQLite } from '../src/shims/sqlite.ts';
 
 const TEST_USER_ID = 'usr_12345678-1234-1234-1234-123456789abc';
 
@@ -32,8 +31,8 @@ describe('feed write deduplication', () => {
         await migrate(handle, { userId: TEST_USER_ID });
     });
 
-    afterAll(() => {
-        handle?.close();
+    afterAll(async () => {
+        await handle?.close();
         rmSync(dir, { recursive: true, force: true });
     });
 
@@ -189,7 +188,7 @@ describe('feed write deduplication', () => {
             );
 
             expect(gpsRowCount(location)).toBe(1);
-            expect((client as any).rowId).toBe((server as any).rowId);
+            expect((client as any).rowId).toBe(server.rowId);
         });
 
         it('collapses onto the server row for every client, once each', async () => {
@@ -258,6 +257,44 @@ describe('feed write deduplication', () => {
         });
     });
 
+    describe('status changes', () => {
+        const status = (userId, created_at, statusDescription, previousStatusDescription) => ({
+            created_at,
+            userId,
+            displayName: 'StatusFriend',
+            status: 'active',
+            statusDescription,
+            previousStatus: 'active',
+            previousStatusDescription
+        });
+        const statusRows = (userId) =>
+            handle.sqlite.Execute(
+                `SELECT status_description FROM ${handle.dbVars.userPrefix}_feed_status WHERE user_id = @user_id ORDER BY id`,
+                { '@user_id': userId }
+            );
+
+        it('keeps two description-only changes a moment apart', async () => {
+            const userId = 'usr_status-text-twice';
+            await handle.database.addStatusToDatabase(status(userId, '2026-08-20T04:00:00.000Z', 'first', 'zero'));
+            await handle.database.addStatusToDatabase(status(userId, '2026-08-20T04:00:02.000Z', 'second', 'first'));
+
+            expect(statusRows(userId)).toEqual([['first'], ['second']]);
+        });
+
+        it('collapses a client-fetched change onto the pipeline write of the same change', async () => {
+            const userId = 'usr_status-fetched';
+            const server = await handle.database.addStatusToDatabase(
+                status(userId, '2026-08-20T05:00:00.000Z', 'busy now', 'free')
+            );
+            const client = await runAsRpcClient('clientAAAA1', () =>
+                handle.database.addStatusToDatabase(status(userId, '2026-08-20T05:00:00.700Z', 'busy now', 'free'))
+            );
+
+            expect(statusRows(userId)).toEqual([['busy now']]);
+            expect(client.rowId).toBe(server.rowId);
+        });
+    });
+
     it('treats a date it cannot parse as never matching, as the SQL did', async () => {
         const entry = {
             created_at: 'not a date',
@@ -289,14 +326,12 @@ describe('friend log history write deduplication', () => {
         await migrate(handle, { userId: TEST_USER_ID });
     });
 
-    afterAll(() => {
-        handle?.close();
+    afterAll(async () => {
+        await handle?.close();
         rmSync(dir, { recursive: true, force: true });
     });
 
     async function friendLogRowCount(userId) {
-        // The write is fire-and-forget upstream, so it can still be queued.
-        await flushPacedSQLite();
         return handle.sqlite.Execute(
             `SELECT COUNT(*) FROM ${handle.dbVars.userPrefix}_friend_log_history WHERE user_id = @user_id`,
             { '@user_id': userId }
@@ -400,9 +435,6 @@ describe('friend log history write deduplication', () => {
 
     describe('groupChange notifications', () => {
         const count = async (message) => {
-            // Notification writes are fire-and-forget upstream, so they can
-            // still be queued when the count is read.
-            await flushPacedSQLite();
             return handle.sqlite.Execute(
                 `SELECT COUNT(*) FROM ${handle.dbVars.userPrefix}_notifications WHERE message = @message`,
                 { '@message': message }

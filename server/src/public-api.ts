@@ -2,7 +2,9 @@
  * The read-only, API-key-authenticated surface under `/api/v1/*`, for
  * external consumers (a stream overlay, a Discord bot, a personal site…).
  * Everything here reads the server's local cache — the SQLite database and
- * the already-logged-in VRChat user — and never calls VRChat itself, so a
+ * the already-logged-in VRChat user. The one exception is a user the cache
+ * lacks or holds stale: `resolveUser` fetches it once, shares the request
+ * between concurrent callers and remembers a failure for a while, so a
  * misbehaving consumer can't burn the account's rate limit.
  *
  * Deliberately a hand-written allowlist of endpoints, not a window onto
@@ -52,7 +54,7 @@ function readJsonBody(req: import('node:http').IncomingMessage): Promise<any> {
  * path isn't a `/api/v1/*` route at all, so the caller falls through
  */
 export async function handlePublicApi(
-    handle: import('./db.ts').DatabaseHandle,
+    handle: import('./db/database.ts').DatabaseHandle,
     req: import('node:http').IncomingMessage,
     url: URL,
     options: {
@@ -135,7 +137,7 @@ export async function handlePublicApi(
  * `/api/keys` and upgrade requests, doesn't exist here: 404 / socket closed.
  */
 export function createPublicApiServer(
-    handle: import('./db.ts').DatabaseHandle,
+    handle: import('./db/database.ts').DatabaseHandle,
     options: {
         apiEnabled?: boolean;
         getCurrentUser?: () => any;
@@ -143,7 +145,7 @@ export function createPublicApiServer(
         [key: string]: any;
     } = {}
 ): import('node:http').Server {
-    const listener = async (req, res) => {
+    const respond = async (req, res) => {
         let result;
         try {
             const url = new URL(req.url, 'http://localhost');
@@ -169,6 +171,12 @@ export function createPublicApiServer(
             'Cache-Control': 'no-store'
         });
         res.end(payload);
+    };
+    const listener = (req, res) => {
+        respond(req, res).catch((err) => {
+            log.error('Public API response failed', { path: req.url?.split('?')[0], message: err.message });
+            res.destroy();
+        });
     };
     const server = options.tls
         ? https.createServer({ cert: options.tls.cert, key: options.tls.key }, listener)

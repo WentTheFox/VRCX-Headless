@@ -55,7 +55,10 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /**
  * @returns The local user's id, '' if unknown
  */
-async function resolveSelfId(handle: import('./db.ts').DatabaseHandle, getCurrentUser: () => any): Promise<string> {
+async function resolveSelfId(
+    handle: import('./db/database.ts').DatabaseHandle,
+    getCurrentUser: () => any
+): Promise<string> {
     return getCurrentUser()?.id || (await handle.configRepository.getString('lastUserLoggedIn', ''));
 }
 
@@ -73,8 +76,8 @@ async function resolveSelfId(handle: import('./db.ts').DatabaseHandle, getCurren
  * @returns Newest
  * first
  */
-function computeTogether(
-    handle: import('./db.ts').DatabaseHandle,
+async function computeTogether(
+    handle: import('./db/database.ts').DatabaseHandle,
     selfId: string,
     {
         userId,
@@ -82,14 +85,14 @@ function computeTogether(
         days,
         maxOthers
     }: { userId?: string; userIds?: Set<string>; days: number; maxOthers: number | null }
-): { userId: string; start: string; end: string; durationMs: number; otherPlayerCount: number }[] {
+): Promise<{ userId: string; start: string; end: string; durationMs: number; otherPlayerCount: number }[]> {
     const since = new Date(Date.now() - days * DAY_MS).toISOString();
-    const stays = handle.sqlite.Execute(
+    const stays = await handle.sql.Execute(
         `SELECT created_at, location, time FROM gamelog_location
          WHERE created_at >= @since AND time > 0 AND location != ''`,
         { '@since': since }
     );
-    const leaves = handle.sqlite.Execute(
+    const leaves = await handle.sql.Execute(
         `SELECT user_id, location, created_at, time FROM gamelog_join_leave
          WHERE type = 'OnPlayerLeft' AND user_id != '' AND time > 0
            AND created_at >= @since`,
@@ -146,7 +149,7 @@ function computeTogether(
             });
         }
     }
-    return results.sort((x, y) => y.start.localeCompare(x.start));
+    return results.toSorted((x, y) => y.start.localeCompare(x.start));
 }
 
 const ref = (name) => ({ $ref: `#/components/schemas/${name}` });
@@ -264,7 +267,7 @@ const okEnvelope = (key, schema) => ({
 });
 
 export type RouteContext = {
-    handle: import('./db.ts').DatabaseHandle;
+    handle: import('./db/database.ts').DatabaseHandle;
     getCurrentUser: () => any;
     getCachedUser: (id: string) => any;
     resolveUser: (id: string) => Promise<any>;
@@ -288,6 +291,11 @@ export type Route = {
 };
 
 const MAX_IDS = 50;
+
+/** A JSON body's number, read with the same bounds as a query parameter. */
+function numberParam(value: unknown, fallback: number, max: number) {
+    return intParam(typeof value === 'number' ? String(value) : null, fallback, max);
+}
 
 /** @param friend A friend store context */
 function publicFriend(friend: any) {
@@ -396,7 +404,7 @@ function togetherHandler(fromPath: boolean) {
     return async ({ handle, getCurrentUser, url, params }) => {
         const days = Math.max(1, intParam(url.searchParams.get('days'), MAX_DAYS, MAX_DAYS));
         const maxRaw = url.searchParams.get('maxOthers');
-        const all = computeTogether(handle, await resolveSelfId(handle, getCurrentUser), {
+        const all = await computeTogether(handle, await resolveSelfId(handle, getCurrentUser), {
             userId: fromPath ? params.userId : undefined,
             days,
             maxOthers: maxRaw === null ? null : intParam(maxRaw, 0, 1e6)
@@ -569,13 +577,11 @@ export const routes: Route[] = [
                     body: { ok: false, error: `body must include "ids": [1-${MAX_IDS} distinct "usr_…" ids]` }
                 };
             }
-            const num = (value, fallback, max) =>
-                intParam(typeof value === 'number' ? String(value) : null, fallback, max);
-            const days = Math.max(1, num(body.days, MAX_DAYS, MAX_DAYS));
-            const maxOthers = typeof body.maxOthers === 'number' ? num(body.maxOthers, 0, 1e6) : null;
-            const limit = Math.max(1, num(body.limit, DEFAULT_LIMIT, MAX_LIMIT));
-            const offset = num(body.offset, 0, 1e9);
-            const all = computeTogether(handle, await resolveSelfId(handle, getCurrentUser), {
+            const days = Math.max(1, numberParam(body.days, MAX_DAYS, MAX_DAYS));
+            const maxOthers = typeof body.maxOthers === 'number' ? numberParam(body.maxOthers, 0, 1e6) : null;
+            const limit = Math.max(1, numberParam(body.limit, DEFAULT_LIMIT, MAX_LIMIT));
+            const offset = numberParam(body.offset, 0, 1e9);
+            const all = await computeTogether(handle, await resolveSelfId(handle, getCurrentUser), {
                 userIds: new Set(ids),
                 days,
                 maxOthers
@@ -757,9 +763,9 @@ export const routes: Route[] = [
                 };
             }
             const friends = getFriends()
-                .map((friend) => ({ ...publicFriend(friend), ...noteFor(friend.id) }))
+                .map((friend) => Object.assign(publicFriend(friend), noteFor(friend.id)))
                 .filter((friend) => !states || states.includes(friend.state))
-                .sort(
+                .toSorted(
                     (x, y) =>
                         x.displayName.localeCompare(y.displayName, undefined, { sensitivity: 'base' }) ||
                         x.id.localeCompare(y.id)
