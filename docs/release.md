@@ -15,10 +15,12 @@
 
 **`<vrcx-date-no-dots>.<minor>.<patch>`**, real semver with the VRCX base as the major: `20260718.1.0` is the first fork release on VRCX 2026.07.18. The fixed-width date sorts as an integer.
 
-- **MINOR**: anything that needs the server redeployed (`server/**`, the shared `src/services/**` data layer, schema changes, anything the server executes or serves).
-- **PATCH**: client-only (UI, `src-electron/**`, `client-desktop/**`, `Dotnet/**`, client shims). Resets on the next MINOR. The desktop updater relies on this split (§9).
+- **MINOR**: anything that needs the server redeployed (`server/**`, the shared `src/services/**` data layer, schema changes, anything the server executes or serves), and the wire modules: `shared/**`, the client RPC codec and database shims (`client-{web,desktop}/shims/{rpc-client,agent-rpc,database}.ts`), `client-desktop/device/**` and `src-electron/serverConnection.js`. They are client code, but a PATCH would let a client speak a protocol its server does not.
+- **PATCH**: client code outside the wire modules (UI, `src-electron/**`, `client-desktop/**`, `Dotnet/**`, client shims). Resets on the next MINOR. The desktop updater relies on this split (§9).
 
-The bump is **derived from the changed files** by `server/scripts/release-plan.ts`, in the Release Plan workflow. Unrecognised paths count as server, since an unneeded redeploy is cheap and a client-only build against unbumped server code is not. A new upstream date in `vrcx/Version` (a `vrcx:bump` to a new release) restarts at `<new-date>.1.0`. A patch counts as the upstream paths it touches, an overlay file as its path in `vrcx/`, and any other pin move as a server change. Docs, tests and release tooling produce no release.
+A MINOR that changes a message on `/api/sync` also raises `PROTOCOL` in `shared/protocol/version.ts`. The server closes a client of another protocol with code 4002, whose reason says which side is newer and gives the server's version, and the client stops reconnecting and says so. A desktop also compares its own MAJOR.MINOR with the server's (`GET /api/update-info`) before it opens the socket or sends an RPC: an app newer than its server sends nothing ([`architecture/sync-channel.md`](architecture/sync-channel.md)).
+
+The bump is **derived from the changed files** by `server/scripts/release-plan.ts`, in the Release Plan workflow. Unrecognised paths count as server, since an unneeded redeploy is cheap and a client-only build against unbumped server code is not. A new upstream date in `vrcx/Version` (a `vrcx:bump` to a new release) restarts at `<new-date>.1.0`. A patch counts as the upstream paths it touches, an overlay file as its path in `vrcx/`, and any other pin move as a server change. Docs, tests and release tooling produce no release, nor does the fork's root tooling the image never loads (`scripts/**`, `.githooks/**`, `tsconfig*.json`, the knip and dependency-cruiser configs, `server/vitest*.config.ts`, `*.d.ts`).
 
 Sources:
 
@@ -52,6 +54,60 @@ The Release Plan workflow (`.github/workflows/release-plan.yaml`) keeps one open
    git push origin "$tag"
    ```
    Without push access from a checkout, run the **Release Tag** workflow (`.github/workflows/release-tag.yaml`) on `main` instead: it computes and pushes the tag and dispatches both release workflows. Don't do both.
+
+### Release-candidate checks
+
+Run once against tagged builds, not in the test suite.
+
+**The rollback check (S28).** Before the first release in which the server writes the game log from the desktop's device channel, check a rollback from it to `v20261114.18.0`, the newest tag before it, and forward again. That release has none of the device channel: its desktop writes the game log itself through the server, as a client write, and has no outbox. Both use upstream at the same pin (`3db59411`), so the database schema version is the same and neither side migrates.
+
+1. Run the server image and the desktop build of the new release, signed in, with the game running and a game session open on the server.
+2. Cut the desktop's network for a minute while playing, so lines queue in its outbox, then stop the server with them still queued.
+3. Copy the database (`VRCX.sqlite3` with its `-wal`) while the server is stopped. Start the `v20261114.18.0` server image on the same database, and install the `v20261114.18.0` desktop by hand.
+4. Check the rollback:
+   - the older server starts on the database and takes its lock (the same `VRCX.sqlite3.lock` file both use);
+   - the tables the new release added (`device`, `device_dead_letter`, `device_api_location`, `config_version`, `rpc_request`, `revoked_session`) are left as they are and ignored; it added no column to upstream's tables;
+   - the older desktop leaves the outbox folder (`device-outbox` in VRCX's data folder) untouched, and reads VRChat's log from the newest game-log row's time (upstream's `getLastDateGameLogDatabase`, at most 24 hours back), so the lines that were queued are stored from the log itself: compare the session's rows with the VRChat log;
+   - no game-log row twice: the duplicate query below returns nothing;
+   - a revoked session works again, since the older server keeps revocations in memory and ignores the stored ones: before step 2, sign in a test desktop or `curl` session, keep a copy of its bearer token and log it out (`/api/health` with `Authorization: Bearer <token>` answers 401); here the same request answers 200. Expected; it closes again going forward (step 6).
+5. Go forward again: stop the older server, then start the new server image on the same database and the new desktop build.
+6. Check the forward step:
+   - the new desktop finds its outbox as it left it, says `hello` on the same stream, and sends what the server had not acknowledged; the rows the older desktop already stored are ignored by the tables' unique keys;
+   - the session the new server stored before the rollback is rebuilt at boot and closed or kept by the desktop's first state event, and writes no second "left" row for a player whose leave the older desktop stored;
+   - if the server answers `restart`, the desktop carries its state events and forwarded lines into a new stream, sends `hello` again and replays from the server's cursor;
+   - no row twice and none missing; a setting changed during the rollback is shown by every client after it reconnects;
+   - the token kept before step 2 is refused again: `/api/health` with it answers 401.
+
+The queries, with `pnpm run server -- query "…" --db=<database>`, on the copy and after each step: the counts may only grow by the lines played since, and the duplicate query must return nothing. It groups the tables' unique keys by the second, so the same line stored twice with its time written two ways shows too.
+
+```sql
+SELECT 'location', COUNT(*) FROM gamelog_location UNION ALL
+SELECT 'join_leave', COUNT(*) FROM gamelog_join_leave UNION ALL
+SELECT 'event', COUNT(*) FROM gamelog_event UNION ALL
+SELECT 'video_play', COUNT(*) FROM gamelog_video_play UNION ALL
+SELECT 'portal_spawn', COUNT(*) FROM gamelog_portal_spawn UNION ALL
+SELECT 'resource_load', COUNT(*) FROM gamelog_resource_load;
+
+SELECT 'location', substr(created_at, 1, 19) AS at, location, COUNT(*) FROM gamelog_location
+  GROUP BY at, location HAVING COUNT(*) > 1 UNION ALL
+SELECT 'join_leave', substr(created_at, 1, 19) AS at, type || ' ' || display_name, COUNT(*) FROM gamelog_join_leave
+  GROUP BY at, type, display_name HAVING COUNT(*) > 1 UNION ALL
+SELECT 'event', substr(created_at, 1, 19) AS at, data, COUNT(*) FROM gamelog_event
+  GROUP BY at, data HAVING COUNT(*) > 1;
+```
+
+Record the result in the release pull request.
+
+### Checks owed after the release of the device channel
+
+The first release in which the server writes the game log from desktops' lines, and keeps the game seat, was built and tested against the fake VRChat only (`docs/architecture/testing.md`). These are owed once, by the owner, on real play and real builds, and recorded in the release pull request or an issue:
+
+1. **The dry-run comparison, on a copy of the database.** Build the server and the desktop from commit `84d89e09`, where the server runs each device line through upstream's game-log flow without storing it and compares what it would store with the desktop's own row. Run that server on a copy of `VRCX.sqlite3` (with its `-wal`) and play. `/api/health`'s `dryRun` reports the counts (`matched`, `serverOnly`, `desktopOnly`, `differs`, `explained`, `refusedWrites`), and each difference is logged at `warn` as `ingest dry-run difference`; the counts reset at each restart, so note them after each session. It passes after at least ten complete sessions with no unexplained difference that between them include a server restart mid-session, a world hop, videos, a game exit, and a session with the game log disabled (`VRCX_gameLogDisabled`). The offline counterpart, on recorded logs, is `server/scripts/gamelog-replay.ts` ([`decisions/0010`](decisions/0010-server-game-log-replay.md)).
+2. **S28**, the rollback to `v20261114.18.0` and forward again, above.
+3. **By hand, with a real desktop and VRChat:** Auto Change Status changes the account's status when the instance empties and fills; Discord shows the game-log location; an overlay alert appears once with the overlay setting on "Always"; on a PC without VRChat installed, a connected desktop takes no automatic settings backup and the last-backup date stays.
+4. **Desktop builds, on Windows and on Linux:** the release's desktop connects in headless mode and survives a restart of the server and of itself mid-game with its outbox drained afterwards (`/api/health`); a desktop newer than its server shows the downgrade message and the server logs no RPC from it; a desktop mid-game across a server restart keeps its player list and raises no burst of alerts.
+5. **A real account:** `login`, `whoami`, `pipeline` and `serve` against VRChat; on a copy of a real database, saved accounts are listed, clicking one signs in, and no reply carries a password; `migrate`, `tables` and `query` on the copy.
+6. **In a browser:** cutting the server for about 90 seconds while changing a setting shows one "may not be saved" toast, then "saved" if the change reached the server before it stopped, or "never received it" if not; logging out in one tab closes the other tab's stream; behind a reverse proxy that rewrites `Host`, with `VRCX_PUBLIC_ORIGIN` set, the browser works and the desktop refreshes its session.
 
 ### Changelog
 

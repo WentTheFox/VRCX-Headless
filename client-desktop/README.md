@@ -46,6 +46,26 @@ Sessions survive `serve` restarts and are refreshed at every launch, so this scr
 
 When several servers are known, the screen lists them all: clicking one reuses its stored session, and **Set default** chooses which one the next launch connects to. A self-signed server certificate can be imported from this screen.
 
+## Device outbox (headless mode)
+
+The desktop sends its game-log lines and game state to the server over the device channel (`/api/device/*`, its bearer session only; `client-desktop/device/`). Events wait in an outbox on disk until the server acknowledges them, so a game start or stop, with its exact time, survives the server being down and the app or the machine restarting.
+
+- **Where:** under VRCX's own data folder, one folder per server: `%APPDATA%\VRCX\device-outbox\<server>\` on Windows, `~/.config/VRCX/device-outbox/<server>/` on Linux. Not the Electron profile, which Linux keeps in `~/.cache`. Switching servers leaves the other server's outbox on disk; it is sent when the desktop next uses that server.
+- **Format:** numbered segment files (`00000001.seg`, …), append-only, one record per line, each line with a CRC-32 of its JSON. A line torn by a crash is skipped on the next start. A segment is deleted whole once everything in it is acknowledged; files are never rewritten.
+- **Durability:** game-state events and forwarded crash-relaunch lines are fsynced before they count as stored; log lines, which can be read again from VRChat's log, are fsynced in batches about every 500 ms.
+- **Caps:** 100,000 events or 50 MiB. When full, the log lines are dropped (the log is replayed from the server's cursor instead); game-state events and crash-relaunch lines never are.
+- **Replay:** after the server answers `restart`, or the outbox overflows, the desktop starts a new stream and replays the log from the server's cursor. Until that replay starts, live log lines are not stored, and a replay that fails or is cut short has the lines it stored discarded before the next one. No line is lost only because the device reader replays across log files from the server's cursor, and the server's cursor (a time and a hash of the line) skips lines it has already seen.
+- The stream id and the device id are kept in `VRCX.json` (`VRCX_DeviceStreams`, `VRCX_DeviceId`). Deleting a server's outbox folder loses its unsent game-state events and forwarded lines (such as the crash-relaunch row), which no log line can bring back; unsent log lines are replayed, from the VRChat log files that still exist.
+
+## Device reader (headless mode)
+
+In headless mode `window.LogWatcher` is the device reader (`client-desktop/device/reader.ts`), which wraps the native LogWatcher: upstream gets the same lines as before, and each line is also copied to the outbox. Screenshots, stickers and the other desktop-only line types stay out of it, except VRChat quitting. The server stores the game-log rows of these lines; the desktop's own game-log writes are answered empty, and the rows arrive from the server. The one row only the desktop can compute, that it relaunched VRChat after a crash, is added to the outbox as a line of its own (`client-desktop/device/forward-line.ts`).
+
+- It runs from start-up, signed in or not, and whether or not the server can be reached: game-state changes and log lines are stored from the first second. Upstream is handed log lines only while signed in, as before.
+- It reads the log from one second before the server's cursor. If the server cannot be reached at start, it reads from the newest line it stored instead (`VRCX_DeviceReaderCursors` in `VRCX.json`), and when the server answers it reads again only the lines the server lacks and puts them ahead of what it stored. That pending read is kept with the cursor, so it still happens if the app is closed or stops before the server answers.
+- After an overflow or a `restart` it reads every log file written since the server's cursor, so the replay crosses from one VRChat session's file to the next.
+- It needs a preload with the device channel; with an older one the native LogWatcher is left in place.
+
 ## Troubleshooting (Linux)
 
 **Opens to the setup screen although it was paired.** The _default_ server (★) is probably the unreachable one, e.g. an old test server. Pick another entry, and use **Set default**.
