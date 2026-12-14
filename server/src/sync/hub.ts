@@ -47,7 +47,7 @@ export function createSyncHub({
     serverVersion?: string;
     serverName?: string;
 } = {}) {
-    const epoch = randomEpoch().slice(0, 64);
+    let epoch = randomEpoch().slice(0, 64);
     const maxResumeBytes = limits.maxResumeBytes ?? 4 * 1024 * 1024;
     const buffer = new ReplayBuffer({ limits: limits.buffer, now });
     const sessions = new Set<ClientSession>();
@@ -156,6 +156,19 @@ export function createSyncHub({
         }
     }
 
+    /**
+     * Starts a new epoch after the server's VRChat account changed without a restart: every replayable
+     * message so far belongs to the old account, so it is dropped, numbering starts again, and every
+     * connected client is closed to reconnect and rebuild in the new epoch.
+     */
+    function rotateEpoch(reason = 'Account changed'): string {
+        epoch = randomEpoch().slice(0, 64);
+        lastSeq = 0;
+        buffer.clear();
+        closeAll(CLOSE_CODES.accountSwitched, reason);
+        return epoch;
+    }
+
     /** Called by the pipeline tap for every frame, relayed or not, so health can tell a quiet pipeline from a dead one. */
     function notePipelineFrame() {
         lastPipelineFrameAt = now();
@@ -191,10 +204,13 @@ export function createSyncHub({
     }
 
     return {
-        epoch,
+        get epoch() {
+            return epoch;
+        },
         publish,
         connect,
         resumePlan,
+        rotateEpoch,
         closeAll,
         closeWhere,
         stats,

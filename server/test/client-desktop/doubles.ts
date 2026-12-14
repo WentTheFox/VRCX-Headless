@@ -84,6 +84,8 @@ export function fakeServer(cursor = '2026-12-10T09:00:00.000Z') {
         wait: 0,
         /** Batches to process whose reply is then lost. */
         dropReply: 0,
+        /** Largest serialised batch body accepted; larger answers 413 as the server's HTTP layer does. */
+        maxBodyBytes: 1024 * 1024,
         restartNext: false,
         /** Indexes of the requests that failed. */
         failedAt: [] as number[],
@@ -126,9 +128,36 @@ export function fakeServer(cursor = '2026-12-10T09:00:00.000Z') {
                 server.failedAt.push(requests.length - 1);
                 throw new Error('network down');
             }
-            if (!DeviceBatch.safeParse(body).success) {
-                // As the server refuses a batch outside the protocol, a larger one than it accepts included.
-                return { httpStatus: 400, body: { ok: false } };
+            if (JSON.stringify(body).length > server.maxBodyBytes) {
+                return { httpStatus: 413, body: { ok: false, error: 'Request body too large' } };
+            }
+            const parsed = DeviceBatch.safeParse(body);
+            if (!parsed.success) {
+                // As the server refuses a batch outside the protocol, naming the offending event when it can.
+                const issue = parsed.error.issues.find(
+                    (one) => one.path[0] === 'events' && typeof one.path[1] === 'number'
+                );
+                const index = issue === undefined ? undefined : assertNumber(issue.path[1]);
+                return {
+                    httpStatus: 400,
+                    body: {
+                        ok: false,
+                        error: 'Invalid batch',
+                        ...(index === undefined ? {} : { index, reason: 'invalid-event' })
+                    }
+                };
+            }
+            const misnumbered = body.events.findIndex((event, index) => event.n !== body.first + index);
+            if (misnumbered !== -1) {
+                return {
+                    httpStatus: 400,
+                    body: {
+                        ok: false,
+                        error: `Event ${misnumbered} is numbered ${body.events[misnumbered].n}, not ${body.first + misnumbered}`,
+                        index: misnumbered,
+                        reason: 'misnumbered'
+                    }
+                };
             }
             const known = streams.get(body.stream);
             if (server.restartNext || !known || body.first > known.lastN + 1) {
@@ -154,6 +183,10 @@ export function fakeServer(cursor = '2026-12-10T09:00:00.000Z') {
         }
     };
     return server;
+}
+
+function assertNumber(value: unknown): number | undefined {
+    return typeof value === 'number' ? value : undefined;
 }
 
 export type FakeServer = ReturnType<typeof fakeServer>;

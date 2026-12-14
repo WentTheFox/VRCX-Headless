@@ -779,6 +779,28 @@ describe('dispatchRpc config keys', () => {
         expect(stored.get('vrcx_forkupdaterepo')).toBe('x/y');
     });
 
+    it('answers config.init as a no-op without calling the server repository, and refuses arguments', async () => {
+        const { handle } = storeHandle();
+        const init = vi.fn(async () => {
+            throw new Error('config.init must not reach the repository');
+        });
+        handle.configRepository.init = init;
+        expect(await dispatchRpc(handle, { target: 'config', method: 'init' })).toEqual({ ok: true, result: null });
+        expect(await dispatchRpc(handle, { target: 'config', method: 'init', args: [] })).toEqual({
+            ok: true,
+            result: null
+        });
+        expect(await dispatchRpc(handle, { target: 'config', method: 'init', args: ['extra'] })).toEqual({
+            ok: false,
+            error: 'config.init takes no arguments'
+        });
+        expect(await dispatchRpc(handle, { target: 'config', method: 'init', args: 'extra' })).toEqual({
+            ok: false,
+            error: 'config.init takes no arguments'
+        });
+        expect(init).not.toHaveBeenCalled();
+    });
+
     it('reads, writes and removes an ordinary key', async () => {
         const { stored, handle } = storeHandle();
         expect(

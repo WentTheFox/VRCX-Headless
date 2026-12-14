@@ -588,6 +588,28 @@ describe("WebApiShim and the server's session when a client logs in", () => {
             expect(signedIn).not.toHaveBeenCalled();
             await runAsRpcClient('client-aaaa', () => authUser(shim, { Authorization: basic(PASSWORD) }));
             expect(signedIn).toHaveBeenCalledTimes(1);
+            // The jar was the owner's session, so this login switched accounts.
+            expect(signedIn).toHaveBeenCalledWith({ origin: apiOrigin, id: 'usr_fixture', switched: true });
+        } finally {
+            stop();
+        }
+    });
+
+    it('marks a login that changes the session cookie to another account as switched, but not an ordinary read', async () => {
+        const signedIn = vi.fn();
+        const stop = onClientSignedIn(signedIn);
+        try {
+            const shim = await serverSignedIn();
+            // A read with the session cookie intact is not an account switch.
+            await runAsRpcClient('client-aaaa', () => authUser(shim));
+            expect(signedIn).toHaveBeenLastCalledWith({ origin: apiOrigin, id: 'usr_owner' });
+            // A saved-account click drops the session cookie, gets a new one and answers with another account.
+            await runAsRpcClient('client-aaaa', () => authUser(shim, { Authorization: basic(PASSWORD_PLACEHOLDER) }));
+            expect(signedIn).toHaveBeenLastCalledWith({
+                origin: apiOrigin,
+                id: 'usr_fixture',
+                switched: true
+            });
         } finally {
             stop();
         }

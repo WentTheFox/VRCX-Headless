@@ -6,7 +6,6 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { IngestStopped } from '../../src/ingest/device-ingest.ts';
 import { stateEvent } from '../device/fixtures.ts';
 import { ingestWorld, line } from './fixtures.ts';
 
@@ -160,9 +159,10 @@ describe('ingest failures', () => {
         await world.send([line(T, 'event', 'stored')]);
         await world.handle.sql.ExecuteNonQuery('DROP TABLE gamelog_event');
         await world.handle.sql.ExecuteNonQuery('DROP TABLE device_dead_letter');
-        await expect(world.send([line(T1, 'event', 'lost'), line(T2, 'event', 'next')])).rejects.toBeInstanceOf(
-            IngestStopped
-        );
+        const failed = await world.send([line(T1, 'event', 'lost'), line(T2, 'event', 'next')]);
+        expect(failed.status).toBe(500);
+        expect(failed.body).toMatchObject({ ok: false, acked: 1 });
+        expect((failed.body as { error: string }).error).toMatch(/dead letter could not be stored/);
         const device = world.channel.registry.get(world.device.deviceId);
         expect(device.lastN).toBe(1);
         expect(device.cursorSecond).toBe(T);

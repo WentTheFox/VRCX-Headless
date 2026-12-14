@@ -352,8 +352,12 @@ scenario('S16', 'The fake adds a friend', async () => {
     await settle(2_000);
     expect(friendLogRows()).toBe(1);
     for (const client of clients) {
-        const table = (await client.getState('stores.friend.friendLogTable.data')) as { userId: string }[];
-        expect(table.filter((row) => row.userId === newFriend.id)).toHaveLength(1);
+        await client.waitForState(
+            'stores.friend.friendLogTable.data',
+            (table: any) =>
+                Array.isArray(table) && table.filter((row: any) => row.userId === newFriend.id).length === 1,
+            30_000
+        );
     }
 });
 

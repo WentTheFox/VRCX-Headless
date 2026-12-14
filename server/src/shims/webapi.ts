@@ -85,6 +85,8 @@ type SendOutcome = {
     stayedOnOrigin: boolean;
     /** Whether the request went without the jar's `auth` cookie and no response set a new one. */
     sessionNotSent: boolean;
+    /** Whether a hop changed the jar's `auth` cookie, as a login or logout does. */
+    sessionChanged: boolean;
 };
 
 /**
@@ -254,16 +256,24 @@ export function describeFetchError(err: any): string {
     return detail && !base.includes(detail) ? `${base} (${detail})` : base;
 }
 
-const clientSignInListeners: Set<() => void> = new Set();
+/**
+ * The account a session's `auth/user` named: the VRChat API origin and the
+ * user id. `switched` is set when a new login cookie changed the session to
+ * another account.
+ */
+export type SessionUser = { origin: string; id: string; switched?: true };
+
+const clientSignInListeners: Set<(user: SessionUser) => void> = new Set();
 
 /**
  * Called when a client's proxied `GET auth/user` succeeds: the jar now holds
  * a working session, which the server, if it is signed out, can restore at
- * once (`restoreNow` in session.ts) instead of on its next retry.
+ * once (`restoreNow` in session.ts) instead of on its next retry. A login as
+ * another account also closes the sync sessions so clients rebuild.
  *
  * @returns Removes the listener
  */
-export function onClientSignedIn(listener: () => void): () => void {
+export function onClientSignedIn(listener: (user: SessionUser) => void): () => void {
     clientSignInListeners.add(listener);
     return () => clientSignInListeners.delete(listener);
 }
@@ -276,6 +286,12 @@ export class WebApiShim {
      * answer that named one, or null once the session may have changed since.
      */
     #sessionUser: { origin: string; id: string } | null = null;
+    /**
+     * The last account any `auth/user` answer named, kept across a cookie
+     * reset so a later login that changes the auth cookie can tell whether it
+     * switched accounts.
+     */
+    #lastSignedInUser: { origin: string; id: string } | null = null;
     /** Identical `GET`s in flight, by {@link sharedRequestKey}; each leaves when it settles. */
     #inFlight: Map<string, SharedRequest> = new Map();
 
@@ -368,9 +384,13 @@ export class WebApiShim {
                     Item2: `${upload} is not supported by the headless server yet`
                 };
             }
-            const { result, finalUrl, stayedOnOrigin, sessionNotSent } = await this.#send(options, rpcPolicy, shared);
+            const { result, finalUrl, stayedOnOrigin, sessionNotSent, sessionChanged } = await this.#send(
+                options,
+                rpcPolicy,
+                shared
+            );
             if (!sessionNotSent) {
-                this.#noteSessionUser(options, result, finalUrl);
+                this.#noteSessionUser(options, result, finalUrl, sessionChanged);
             }
             const apiOrigin = vrchatApiOrigin();
             const trusted = stayedOnOrigin && apiOrigin !== null && URL.parse(finalUrl)?.origin === apiOrigin;
@@ -390,7 +410,7 @@ export class WebApiShim {
      * Remembers whose session the jar holds from a `GET auth/user` that
      * answered with a user id.
      */
-    #noteSessionUser(options: Record<string, any>, result: ExecuteResult, finalUrl: string) {
+    #noteSessionUser(options: Record<string, any>, result: ExecuteResult, finalUrl: string, sessionChanged: boolean) {
         const origin = URL.parse(finalUrl)?.origin;
         if (!origin || !isAuthUserGet({ ...options, url: finalUrl })) {
             return;
@@ -408,9 +428,14 @@ export class WebApiShim {
             const id = JSON.parse(result.Item2)?.id;
             if (typeof id === 'string' && id) {
                 this.#sessionUser = { origin, id };
+                const previous = this.#lastSignedInUser;
+                const switched =
+                    sessionChanged && previous !== null && (previous.origin !== origin || previous.id !== id);
+                this.#lastSignedInUser = { origin, id };
                 if (currentCaller() !== SERVER_CALLER) {
+                    const user: SessionUser = switched ? { origin, id, switched: true } : { origin, id };
                     for (const listener of clientSignInListeners) {
-                        listener();
+                        listener(user);
                     }
                 }
             }
@@ -481,7 +506,8 @@ export class WebApiShim {
             result,
             finalUrl: String(options.url),
             stayedOnOrigin: false,
-            sessionNotSent: true
+            sessionNotSent: true,
+            sessionChanged: false
         });
         const method = String(options.method ?? 'GET').toUpperCase();
         const headers = parseHeaders(options.headers);
@@ -552,6 +578,7 @@ export class WebApiShim {
             }
         }
         let sessionNotSent = omittedCookies.includes('auth');
+        let sessionChanged = false;
 
         const apiOrigin = vrchatApiOrigin();
         let stayedOnOrigin = true;
@@ -609,6 +636,7 @@ export class WebApiShim {
                 // A new session, perhaps waiting for a second factor: its user is known once `auth/user` names it.
                 this.#sessionUser = null;
                 sessionNotSent = false;
+                sessionChanged = true;
             }
 
             const location = response.headers.get('location');
@@ -620,7 +648,8 @@ export class WebApiShim {
             }
 
             // oxlint-disable-next-line eslint/no-await-in-loop -- redirects are followed one hop at a time
-            return { result: await this.#readBody(response, maxBytes), finalUrl: url, stayedOnOrigin, sessionNotSent };
+            const result = await this.#readBody(response, maxBytes);
+            return { result, finalUrl: url, stayedOnOrigin, sessionNotSent, sessionChanged };
         }
     }
 

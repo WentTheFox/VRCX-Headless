@@ -457,6 +457,81 @@ describe('the device sender', () => {
         expect(server.helloCount()).toBe(3);
         expect(sender.state().failures).toBe(0);
     });
+
+    // The server names a schema-invalid event; the sender drops it, starts a new stream, and goes on.
+    it('discards an event the server refuses as schema-invalid, and continues on a new stream', async () => {
+        const server = fakeServer(CURSOR);
+        const { sender, outbox } = await setup({ server });
+        sender.start();
+        await eventually(() => expect(server.received('stream-1')).toHaveLength(1));
+        await sender.append({ kind: 'log', replay: false, item: ['too', 'short'] } as never);
+        await eventually(() => expect(sender.state().stream).toBe('stream-2'));
+        await eventually(() => expect(summary(server.received('stream-2'))).toEqual(['1:state:initial']));
+        expect(server.all().some((event) => event.kind === 'log' && event.item.length < 3)).toBe(false);
+        expect(outbox.peek(10)).toEqual([]);
+        await sender.append(logLine(2));
+        await eventually(() => expect(summary(server.received('stream-2'))).toEqual(['1:state:initial', '2:location']));
+    });
+
+    // A batch whose numbers do not follow one another is refused by the server; a new stream clears the bad numbering.
+    it('starts a new stream when the server refuses a batch as misnumbered', async () => {
+        const files = memoryFiles();
+        const storage = memoryStorage();
+        storage.values.set('VRCX_DeviceStreams', JSON.stringify({ [KEY]: 'stream-a' }));
+        const before = await openOutbox(files);
+        await before.useStream('stream-a');
+        await before.append({ ...logLine(1), n: 1 });
+        await before.append({ ...logLine(2), n: 3 });
+        const server = fakeServer(CURSOR);
+        server.streams.set('stream-a', { lastN: 0, received: [] });
+        const { sender } = await setup({ files, storage, server });
+        sender.start();
+        await eventually(() => expect(summary(server.received('stream-1'))).toEqual(['1:state:initial']));
+        expect(server.received('stream-a')).toEqual([]);
+        expect(sender.state().stream).toBe('stream-1');
+    });
+
+    // A 413 with more than one event shrinks the batch and delivers every event; one event over the limit is dropped.
+    it('shrinks a batch the server answers 413 to, and drops a single event too large for it', async () => {
+        const server = fakeServer(CURSOR);
+        // Room for one modest event, not two together, and not a huge one.
+        const payload = 'x'.repeat(400);
+        server.maxBodyBytes = 450;
+        const { sender, outbox } = await setup({ server });
+        sender.start();
+        await eventually(() => expect(server.received('stream-1')).toHaveLength(1));
+        const modest = (second: number, size = 100) => ({
+            kind: 'log' as const,
+            replay: false,
+            item: [
+                'output_log.txt',
+                `2026-12-10T10:00:${String(second).padStart(2, '0')}.000Z`,
+                'player-joined',
+                'x'.repeat(size)
+            ]
+        });
+        // Queue both events while the server is unreachable, then let them go together so the first batch is too large.
+        server.down = true;
+        await sender.append(modest(1));
+        await sender.append(modest(2));
+        expect(outbox.peek(10)).toHaveLength(2);
+        server.down = false;
+        sender.reconnect();
+        await eventually(() => expect(outbox.peek(10)).toEqual([]));
+        expect(server.batches().some((batch) => batch.events.length > 1)).toBe(true);
+
+        const huge = {
+            kind: 'log' as const,
+            replay: false,
+            item: ['output_log.txt', `2026-12-10T10:00:09.000Z`, 'player-joined', payload]
+        };
+        await sender.append(huge);
+        await eventually(() => expect(sender.state().stream).toBe('stream-2'));
+        await eventually(() => expect(summary(server.received('stream-2'))).toEqual(['1:state:initial']));
+        await sender.append(modest(10, 20));
+        await eventually(() => expect(server.received('stream-2').some((event) => event.kind === 'log')).toBe(true));
+        expect(server.all().some((event) => event.kind === 'log' && event.item[3] === payload)).toBe(false);
+    });
 });
 
 // A durable write whose fsync failed is written again, marked as a copy, in the next segment: a reopen keeps the copy

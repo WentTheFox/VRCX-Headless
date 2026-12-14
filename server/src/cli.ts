@@ -884,6 +884,8 @@ async function main() {
 
         const serverVersion = parseMajorMinor(buildServerVersion(readForkVersion(), readVersion())) ?? '0.0';
         const syncHub = createSyncHub({ serverVersion });
+        /** The account the server's VRChat session (or a client's login) last named; used to rotate the sync epoch. */
+        let syncAccountId: string | null = null;
         // Lines from desktops, whose game-log rows the server stores; their sessions drive the game state.
         const deviceIngest = startDeviceIngest(() => handle.sql, {
             sessionMinor: serverVersion,
@@ -895,7 +897,21 @@ async function main() {
         installPipelineTap(syncHub, globalThis, (url) => isPipelineUrl(url, AppDebug.websocketDomain));
         void whenAccountInitialised();
         // A client that signs the server's cookie jar in is not left waiting for the restore loop's next try.
-        onClientSignedIn(() => {
+        onClientSignedIn((user) => {
+            // The stores may name an account restored after boot, before any client sign-in set `syncAccountId`.
+            // Only a login that changed the auth cookie to another account switches it; an ordinary `auth/user`
+            // read can name any user (a profile lookup) while the session stays this one.
+            const knownAccountId = syncAccountId ?? stores?.user.currentUser?.id ?? null;
+            if (user.switched === true && knownAccountId !== null && knownAccountId !== user.id) {
+                log.warn('VRChat account switched; rotating the sync epoch so clients rebuild', {
+                    from: knownAccountId,
+                    to: user.id
+                });
+                syncHub.rotateEpoch('Account changed');
+            }
+            if (syncAccountId === null || user.switched === true) {
+                syncAccountId = user.id;
+            }
             void restoreNow();
         });
 
@@ -1011,6 +1027,9 @@ async function main() {
             stopSupervisor = superviseSession(stores, handle);
 
             const user = await restoreSession(stores).catch(() => null);
+            if (user?.id) {
+                syncAccountId = user.id;
+            }
             // Device requests wait for it; it waits for the friends list when signed in.
             void deviceIngest.rebuildAfterSignIn(Boolean(user?.id));
             if (user?.id) {

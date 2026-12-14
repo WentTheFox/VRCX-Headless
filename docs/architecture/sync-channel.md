@@ -88,6 +88,8 @@ A connection with the same client id as an open one replaces it: the older is cl
 
 The hub picks a random `epoch` when the process starts and keeps replicated messages in a replay buffer (`server/src/sync/replay-buffer.ts`) for 60 seconds, up to 5,000 messages or 16 MiB, whichever is reached first. A client resumes only when its `epoch` matches and the buffer still holds the message after its `after`. Recovery is whole or refused: the hub never sends a partial replay.
 
+The epoch also changes when the server's VRChat account changes without a restart: a client's login that changes the session's `auth` cookie to another account (its `GET auth/user` answer naming another user than the server last saw) rotates the epoch (`rotateEpoch` in `server/src/sync/hub.ts`). The replay buffer is cleared, numbering starts at 1 again for the new account's messages, and every sync session is closed with 4006 so each client reconnects and resyncs in the new epoch; replaying the old account's messages to it would show the wrong account's data. A plain `auth/user` read that names another user without changing the session cookie is not an account switch.
+
 **Why 60 seconds.** A replayed frame goes through upstream's handlers, which raise alerts stamped with the time of the replay, and upstream drops alerts for events more than a minute old. A longer replay would announce old events as new. A client away longer resyncs, which is quiet ([decision 0002](../decisions/0002-catch-up-quietly.md)); the Feed and the Game Log still show what happened.
 
 **Resume against the slow-consumer rule.** A replay can be large and the slow-consumer rule closes a client past 8 MiB buffered, so a resume could close itself and loop. `server/src/sync/client-session.ts` prevents it three ways: a resume whose replay is over 4 MiB, half the limit, is answered `resumed: false` and counted in `resumesRefusedForSize`; the replay is written only while the socket buffers less than 1 MiB; and the rule counts only what is buffered beyond the replay. Live messages published during a replay queue behind it, in order.
@@ -143,13 +145,14 @@ The client's config shim takes the snapshot on its first read, which every read 
 
 Close codes are in `shared/protocol/version.ts`:
 
-| Code | Meaning                                                | The link                                                                      |
-| ---- | ------------------------------------------------------ | ----------------------------------------------------------------------------- |
-| 4001 | slow consumer                                          | reconnects with back-off                                                      |
-| 4002 | unsupported protocol                                   | stops; see below                                                              |
-| 4003 | server shutting down                                   | reconnects with back-off                                                      |
-| 4004 | replaced by a newer connection with the same client id | stops, and asks the user to reload                                            |
-| 4005 | the session was revoked or expired                     | stops; the browser reloads to its sign-in, the desktop logs out of the server |
+| Code | Meaning                                                  | The link                                                                      |
+| ---- | -------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| 4001 | slow consumer                                            | reconnects with back-off                                                      |
+| 4002 | unsupported protocol                                     | stops; see below                                                              |
+| 4003 | server shutting down                                     | reconnects with back-off                                                      |
+| 4004 | replaced by a newer connection with the same client id   | stops, and asks the user to reload                                            |
+| 4005 | the session was revoked or expired                       | stops; the browser reloads to its sign-in, the desktop logs out of the server |
+| 4006 | the server switched VRChat account and rotated its epoch | reconnects at once and resyncs in the new epoch                               |
 
 A refused upgrade reaches the link as an ordinary failed connection, retried with back-off. Revocation and expiry: each sync socket is tagged with its session's `jti` and expiry; a revocation closes its sockets with 4005, an expiry sweep does the same, and a session refresh moves the sockets to the new session instead of closing them (`server/src/http-server.ts`).
 

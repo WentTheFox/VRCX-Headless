@@ -28,7 +28,7 @@ const SEGMENT_MAX_BYTES = 4 * 1024 * 1024;
 const FLUSH_DELAY_MS = 500;
 /** The most bytes one record may take. */
 const APPEND_MAX_BYTES = 16 * 1024 * 1024;
-const RECORD_TYPES = new Set(['s', 'e', 'c', 'p', 'g']);
+const RECORD_TYPES = new Set(['s', 'e', 'c', 'p', 'g', 'd']);
 const SEGMENT_NAME = /^(\d{8})\.seg$/;
 const SERVER_KEY = /^[a-z0-9.-]{1,80}-[0-9a-f]{16}$/;
 const LINE = /^([0-9a-f]{8}) (.*)$/;

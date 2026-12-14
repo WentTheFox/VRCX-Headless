@@ -228,6 +228,14 @@ export async function dispatchRpc(
         }
         return settle(() => buildConfigSnapshot(handle), { waitForStatements: true });
     }
+    if (target === 'config' && method === 'init' && isMethodAllowed(target, method)) {
+        // The server's config table is created when its database opens; a client's `init` after every sign-in has
+        // nothing to create or check.
+        if (args !== undefined && (!Array.isArray(args) || args.length > 0)) {
+            return { ok: false, error: 'config.init takes no arguments' };
+        }
+        return { ok: true, result: null };
+    }
     const fn = targetObject[method];
     // The allow-list first: `typeof fn === 'function'` alone would let
     // `constructor` through (`typeof Object === 'function'`).

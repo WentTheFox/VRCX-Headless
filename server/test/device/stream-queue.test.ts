@@ -112,11 +112,19 @@ describe('a batch against the stream', () => {
         expect(seen).toEqual([]);
     });
 
-    it('refuses numbers that do not follow one another', async () => {
+    it('refuses numbers that do not follow one another, naming the event', async () => {
         const device = hello();
         await scratch.channel.hello(device);
         const reply = await scratch.channel.events(batch(device, 1, [logEvent(1), logEvent(3)]));
-        expect(reply.status).toBe(400);
+        expect(reply).toEqual({
+            status: 400,
+            body: {
+                ok: false,
+                error: 'Event 1 is numbered 3, not 2',
+                index: 1,
+                reason: 'misnumbered'
+            }
+        });
         expect(seen).toEqual([]);
     });
 
@@ -140,7 +148,7 @@ describe('a batch against the stream', () => {
         expect(seen).toEqual([1, 2]);
     });
 
-    it('keeps what was processed when a later event fails, and never gives out a number it was sent', async () => {
+    it('keeps what was processed when a later event fails, returns a structured 500, and never gives out a number it was sent', async () => {
         const device = hello();
         const failing = await scratchChannel({
             sink: () => ({
@@ -156,9 +164,10 @@ describe('a batch against the stream', () => {
         });
         try {
             await failing.channel.hello(device);
-            await expect(failing.channel.events(batch(device, 1, [logEvent(1), logEvent(2)]))).rejects.toThrow(
-                'line failed'
-            );
+            expect(await failing.channel.events(batch(device, 1, [logEvent(1), logEvent(2)]))).toEqual({
+                status: 500,
+                body: { ok: false, error: 'line failed', acked: 1 }
+            });
             expect((await failing.channel.hello(device)).body).toMatchObject({ lastN: 1, nextN: 3 });
         } finally {
             await failing.close();

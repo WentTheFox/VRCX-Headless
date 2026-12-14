@@ -314,6 +314,7 @@ scenario('S43', 'Saved logins whose password only the server holds', async () =>
 
     const scripted = await world.client(server);
     await waitForSignedIn(scripted);
+    const stream = await scripted.sync();
     const lastUserLoggedIn = (await scripted.rpc('config', 'getString', ['lastUserLoggedIn', ''])).value;
     expect(lastUserLoggedIn).toBe(fake.account.id);
     // The second account is saved with a typed password, as the login form saves it.
@@ -366,6 +367,8 @@ scenario('S43', 'Saved logins whose password only the server holds', async () =>
     const secondEntry = await client.callAction('auth', 'getSavedCredentials', [second.id]);
     expect(secondEntry.loginParams.password).toBe(PASSWORD_PLACEHOLDER);
     await client.callAction('auth', 'relogin', [secondEntry]).catch(() => {});
+    // Switching account rotates the sync epoch and closes existing sync sessions with 4006.
+    expect(await stream.closed).toBe(4006);
     await client.setState('stores.auth.loginForm.username', third.username);
     await client.setState('stores.auth.loginForm.password', third.password);
     await client.setState('stores.auth.loginForm.endpoint', fake.apiBase);

@@ -67,6 +67,14 @@ export class ReplayBuffer {
         this.trim();
     }
 
+    /** Forgets everything kept, as a new epoch starts no earlier sequence to replay. */
+    clear(): void {
+        this.#entries = [];
+        this.#head = 0;
+        this.#bytes = 0;
+        this.#lastSeq = 0;
+    }
+
     /** Drops what is past any limit. */
     trim(): void {
         const oldest = this.#now() - this.#limits.maxAgeMs;

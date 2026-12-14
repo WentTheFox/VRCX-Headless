@@ -102,6 +102,21 @@ describe('device routes and sessions', () => {
         const wrong = await server.post('/api/device/hello', { ...device, deviceId: 'not-a-uuid' });
         expect(wrong.status).toBe(400);
         expect((await wrong.json()).error).toContain('deviceId');
+        await server.post('/api/device/hello', device);
+        const badBatch = await server.post('/api/device/events', {
+            ...device,
+            first: 1,
+            events: [
+                { kind: 'log', n: 1, replay: false, item: ['output_log.txt', '2026-12-10T10:00:00.000Z', 'location'] },
+                { kind: 'log', n: 2, replay: false, item: ['too', 'short'] }
+            ]
+        });
+        expect(badBatch.status).toBe(400);
+        expect(await badBatch.json()).toMatchObject({
+            ok: false,
+            index: 1,
+            reason: 'invalid-event'
+        });
     });
 
     it('answers 404 for another route or method under /api/device/', async () => {

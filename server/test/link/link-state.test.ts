@@ -161,7 +161,7 @@ describe('link state', () => {
         expect(transport.opens).toHaveLength(2);
     });
 
-    it('reconnects after 4001 and 4003', async () => {
+    it('reconnects after 4001, 4003 and 4006', async () => {
         const { transport, link } = setUp();
         await link.start();
         for (const code of [4001, 4003]) {
@@ -169,7 +169,35 @@ describe('link state', () => {
             transport.closeFromServer(code);
             await vi.advanceTimersByTimeAsync(1_200);
         }
-        expect(transport.opens).toHaveLength(3);
+        transport.hello();
+        transport.closeFromServer(4006);
+        // The account switch reconnects at once, then rebuilds in the new epoch.
+        await vi.advanceTimersByTimeAsync(0);
+        expect(transport.opens).toHaveLength(4);
+        transport.hello({ epoch: 'epoch-2', seq: 0, resumed: false });
+        expect(link.epoch).toBe('epoch-2');
+        expect(link.state).toBe('connected');
+    });
+
+    it('rebuilds after an account-switch close (4006) in the new epoch', async () => {
+        const { transport, link, actions } = setUp();
+        await link.start();
+        transport.hello({ seq: 3 });
+        transport.send({ t: 'vrc', seq: 4, raw: 'old' });
+        transport.closeFromServer(4006, 'Account changed');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(transport.opens).toHaveLength(2);
+        expect(Object.fromEntries(transport.lastQuery)).toEqual({
+            protocol: String(PROTOCOL),
+            client: 'client-aaaa',
+            epoch: 'epoch-1',
+            after: '4'
+        });
+        transport.hello({ epoch: 'epoch-2', seq: 0, resumed: false });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(actions.rereadConfig).toHaveBeenCalledTimes(1);
+        expect(link.epoch).toBe('epoch-2');
+        expect(link.lastSeq).toBe(0);
     });
 
     it('stops, says so and refuses RPC when another connection takes its client id (4004)', async () => {

@@ -79,11 +79,28 @@ const COPIED_EVENTS_MAX = 1000;
 const eventKey = (at: string, text: string) => JSON.stringify([at, text]);
 const CURSORS_KEY = 'VRCX_DeviceReaderCursors';
 
-/** The newest second stored, and how many copies of each line in it. */
-type Mark = { at: number; keys: Map<string, number> };
+/**
+ * The newest second stored, how many copies of each line in it, and a bounded
+ * history of earlier seconds: enough to tell a live line that arrived out of
+ * time order (earlier than the newest stored line) from one already stored.
+ * Times before `floor` are taken as stored; at or after it and before `at`, a
+ * line absent from `below` has no copies stored yet.
+ */
+type Mark = {
+    at: number;
+    keys: Map<string, number>;
+    below: Map<number, Map<string, number>>;
+    belowKeys: number;
+    floor: number;
+};
 
 /** How far past this device's clock a line's time may be and still move the mark. */
 export const FUTURE_TOLERANCE_MS = 5 * 60_000;
+/** How far behind the newest stored line the mark remembers what was stored. */
+export const HISTORY_WINDOW_MS = 5 * 60_000;
+/** Upper bounds on the history kept, so a busy log cannot grow it without end. */
+const HISTORY_MAX_KEYS = 5000;
+const HISTORY_MAX_BUCKETS = 10_000;
 
 /** A line's time in ms; LogWatcher writes UTC with a `Z`, and a time without a zone is read as UTC too. */
 export function lineTime(value: string): number {
@@ -94,37 +111,101 @@ export function lineTime(value: string): number {
 const isItem = (item: unknown): item is string[] =>
     Array.isArray(item) && item.length >= 3 && item.every((part) => typeof part === 'string');
 
-/** How many copies of a line the mark holds: every one when it is older than the mark. */
+/** How many copies of a line the mark holds: every one when it is older than the remembered window. */
 function storedCopies(mark: Mark, time: number, key: string): number {
-    if (time < mark.at) {
+    if (time < mark.floor) {
         return Number.POSITIVE_INFINITY;
+    }
+    if (time < mark.at) {
+        return mark.below.get(time)?.get(key) ?? 0;
     }
     return time === mark.at ? (mark.keys.get(key) ?? 0) : 0;
 }
 
 /**
- * Whether the mark already covers a line: older than it, or, in its second,
- * the `nth` copy of a line it holds at least `nth` copies of.
+ * Whether the mark already covers a line: older than the remembered window, or,
+ * in its window, the `nth` copy of a line it holds at least `nth` copies of.
  */
 function covers(mark: Mark, time: number, key: string, nth = 1): boolean {
     return storedCopies(mark, time, key) >= nth;
 }
 
 /**
+ * Drops history older than the window (`at - HISTORY_WINDOW_MS`) or past the
+ * caps, raising `floor` over what was dropped. A legacy cursor starts with a
+ * `floor` at its `at`, which this never lowers.
+ */
+function pruneBelow(mark: Mark) {
+    const cutoff = Number.isFinite(mark.at) ? mark.at - HISTORY_WINDOW_MS : Number.NEGATIVE_INFINITY;
+    let floor = Math.max(mark.floor, cutoff);
+    for (const [time, bucket] of mark.below) {
+        if (time < floor) {
+            mark.below.delete(time);
+            mark.belowKeys -= bucket.size;
+        }
+    }
+    if (mark.belowKeys > HISTORY_MAX_KEYS || mark.below.size > HISTORY_MAX_BUCKETS) {
+        const times = [...mark.below.keys()].toSorted((a, b) => a - b);
+        let keys = mark.belowKeys;
+        for (const time of times) {
+            if (keys <= HISTORY_MAX_KEYS && mark.below.size <= HISTORY_MAX_BUCKETS) {
+                break;
+            }
+            const bucket = mark.below.get(time);
+            mark.below.delete(time);
+            keys -= bucket.size;
+            floor = Math.max(floor, time + 1);
+        }
+        mark.belowKeys = keys;
+    }
+    mark.floor = floor;
+}
+
+const emptyMark = (): Mark => ({
+    at: Number.NEGATIVE_INFINITY,
+    keys: new Map(),
+    below: new Map(),
+    belowKeys: 0,
+    floor: Number.NEGATIVE_INFINITY
+});
+
+/**
  * Moves the mark past one more copy of a line. Lines sharing a second are told
- * apart by their content, and copies of one line by their count. A line more
+ * apart by their content, and copies of one line by their count. A line earlier
+ * than the newest stored one, within the remembered window, is recorded in its
+ * own second so it is stored once and not again when read later. A line more
  * than {@link FUTURE_TOLERANCE_MS} past `limit`'s clock moves nothing.
  */
 function advance(mark: Mark, time: number, key: string, limit = Number.POSITIVE_INFINITY): boolean {
-    if (Number.isNaN(time) || time < mark.at || time > limit) {
+    if (Number.isNaN(time) || time < mark.floor || time > limit) {
         return false;
     }
     if (time > mark.at) {
+        if (Number.isFinite(mark.at) && mark.at >= mark.floor && mark.keys.size > 0) {
+            mark.below.set(mark.at, mark.keys);
+            mark.belowKeys += mark.keys.size;
+        }
         mark.at = time;
         mark.keys = new Map([[key, 1]]);
+        pruneBelow(mark);
         return true;
     }
-    mark.keys.set(key, (mark.keys.get(key) ?? 0) + 1);
+    if (time === mark.at) {
+        mark.keys.set(key, (mark.keys.get(key) ?? 0) + 1);
+        return true;
+    }
+    let bucket = mark.below.get(time);
+    if (bucket === undefined) {
+        bucket = new Map();
+        mark.below.set(time, bucket);
+    }
+    if (!bucket.has(key)) {
+        mark.belowKeys += 1;
+    }
+    bucket.set(key, (bucket.get(key) ?? 0) + 1);
+    if (mark.belowKeys > HISTORY_MAX_KEYS || mark.below.size > HISTORY_MAX_BUCKETS) {
+        pruneBelow(mark);
+    }
     return true;
 }
 
@@ -153,8 +234,6 @@ function keepFor<T>(buffer: T[], items: T[], max: number): T[] {
     return kept.length > max ? kept.slice(kept.length - max) : kept;
 }
 
-const emptyMark = (): Mark => ({ at: Number.NEGATIVE_INFINITY, keys: new Map() });
-
 /** Lines kept as stored too far ahead of the clock to move the mark: an hour of a busy log. */
 const AHEAD_MAX = 5000;
 
@@ -165,6 +244,74 @@ function countCopies(keys: string[]): Map<string, number> {
     }
     return counts;
 }
+/**
+ * Combines two marks' records of what was stored, keeping the larger copy
+ * count for each line: the cursor and the outbox mostly hold the same lines.
+ * `floor` is the higher of the two (either one having no history for times
+ * before its own). Returns whether the second mark added anything.
+ */
+function mergeMarks(base: Mark, extra: Mark): { mark: Mark; changed: boolean } {
+    const at = Math.max(base.at, extra.at);
+    const floor = Math.max(base.floor, extra.floor);
+    const keys = new Map<string, number>();
+    const below = new Map<number, Map<string, number>>();
+    let belowKeys = 0;
+    let changed = false;
+
+    function addCopies(bucket: Map<string, number>, time: number | null, isExtra: boolean) {
+        if (time === null) {
+            for (const [key, copies] of bucket) {
+                const current = keys.get(key) ?? 0;
+                if (copies > current) {
+                    keys.set(key, copies);
+                    if (isExtra) changed = true;
+                }
+            }
+            return;
+        }
+        if (time < floor) {
+            return;
+        }
+        let target = below.get(time);
+        if (target === undefined) {
+            target = new Map();
+            below.set(time, target);
+        }
+        for (const [key, copies] of bucket) {
+            const current = target.get(key) ?? 0;
+            if (copies > current) {
+                if (current === 0) {
+                    belowKeys += 1;
+                }
+                target.set(key, copies);
+                if (isExtra) changed = true;
+            }
+        }
+    }
+
+    for (const [source, isExtra] of [
+        [base, false],
+        [extra, true]
+    ] as const) {
+        if (Number.isFinite(source.at)) {
+            if (source.at === at) {
+                addCopies(source.keys, null, isExtra);
+            } else {
+                addCopies(source.keys, source.at, isExtra);
+            }
+        }
+        for (const [time, bucket] of source.below) {
+            addCopies(bucket, time === at ? null : time, isExtra);
+        }
+    }
+    if (extra.at > base.at) {
+        changed = true;
+    }
+    const merged: Mark = { at, keys, below, belowKeys, floor };
+    pruneBelow(merged);
+    return { mark: merged, changed };
+}
+
 const secondBefore = (time: number) => new Date(time - 1000).toISOString();
 
 export type ReaderOptions = {
@@ -237,6 +384,10 @@ export function createDeviceReader(options: ReaderOptions) {
         if (target.at > nowMs + FUTURE_TOLERANCE_MS) {
             target.at = nowMs;
             target.keys = new Map();
+            target.below.clear();
+            target.belowKeys = 0;
+            // Times before the new mark are covered, as before history was kept.
+            target.floor = nowMs;
             return true;
         }
         return false;
@@ -254,7 +405,7 @@ export function createDeviceReader(options: ReaderOptions) {
 
     /** Records one more stored copy of a line. */
     function markStored(time: number, key: string) {
-        if (Number.isNaN(time) || time < mark.at) {
+        if (Number.isNaN(time) || time < mark.floor) {
             return;
         }
         if (time > futureLimit()) {
@@ -618,7 +769,37 @@ export function createDeviceReader(options: ReaderOptions) {
             const at = typeof stored?.at === 'string' ? Date.parse(stored.at) : Number.NaN;
             if (!Number.isNaN(at) && Array.isArray(stored.keys)) {
                 // A line is listed once per copy.
-                mark = { at, keys: countCopies(stored.keys.filter((key: unknown) => typeof key === 'string')) };
+                const keys = countCopies(stored.keys.filter((key: unknown) => typeof key === 'string'));
+                const below = new Map<number, Map<string, number>>();
+                let belowKeys = 0;
+                if (Array.isArray(stored.below)) {
+                    for (const entry of stored.below) {
+                        if (!Array.isArray(entry) || !Number.isFinite(entry[0]) || !Array.isArray(entry[1])) {
+                            continue;
+                        }
+                        const time = entry[0];
+                        const counts = new Map<string, number>();
+                        for (const pair of entry[1]) {
+                            if (
+                                Array.isArray(pair) &&
+                                typeof pair[0] === 'string' &&
+                                Number.isInteger(pair[1]) &&
+                                pair[1] > 0
+                            ) {
+                                counts.set(pair[0], pair[1]);
+                            }
+                        }
+                        if (counts.size > 0 && time < at) {
+                            below.set(time, counts);
+                            belowKeys += counts.size;
+                        }
+                    }
+                }
+                // An older cursor has only `at` and `keys`: every time before `at` stays covered. A new one
+                // records its floor, even when its history holds nothing yet.
+                const storedFloor = typeof stored.floor === 'string' ? Date.parse(stored.floor) : Number.NaN;
+                const floor = !Number.isNaN(storedFloor) ? storedFloor : at;
+                mark = { at, keys, below, belowKeys, floor };
             }
             if (Array.isArray(stored?.ahead)) {
                 ahead = new Map(
@@ -663,15 +844,11 @@ export function createDeviceReader(options: ReaderOptions) {
                 markSaved = false;
             }
         }
-        if (fromOutbox.at > mark.at) {
-            mark = fromOutbox;
-            markSaved = false;
-        } else if (fromOutbox.at === mark.at) {
-            for (const [key, copies] of fromOutbox.keys) {
-                if (copies > (mark.keys.get(key) ?? 0)) {
-                    mark.keys.set(key, copies);
-                    markSaved = false;
-                }
+        if (Number.isFinite(fromOutbox.at)) {
+            const merged = mergeMarks(mark, fromOutbox);
+            mark = merged.mark;
+            if (merged.changed) {
+                markSaved = false;
             }
         }
     }
@@ -691,6 +868,12 @@ export function createDeviceReader(options: ReaderOptions) {
         all[outbox.key] = {
             at: Number.isFinite(mark.at) ? new Date(mark.at).toISOString() : null,
             keys: [...mark.keys].flatMap(([key, copies]) => Array.from({ length: copies }, () => key)),
+            ...(Number.isFinite(mark.floor) ? { floor: new Date(mark.floor).toISOString() } : {}),
+            ...(mark.below.size === 0
+                ? {}
+                : {
+                      below: [...mark.below].toSorted(([a], [b]) => a - b).map(([time, counts]) => [time, [...counts]])
+                  }),
             ...(ahead.size === 0 ? {} : { ahead: [...ahead].map(([key, entry]) => [key, entry.at, entry.copies]) }),
             ...(gapBound === null ? {} : { gapBound: new Date(gapBound).toISOString() })
         };

@@ -232,6 +232,11 @@ export function createLink({
                     )
                 );
                 return;
+            case CLOSE_CODES.accountSwitched:
+                // The server rotated its epoch; reconnecting with the old one is answered `resumed: false`.
+                log.warn('Sync channel closed: the server changed account; reconnecting to rebuild');
+                scheduleConnect(0);
+                return;
             default:
                 scheduleConnect(null);
         }

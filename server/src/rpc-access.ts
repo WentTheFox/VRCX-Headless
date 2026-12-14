@@ -302,8 +302,9 @@ const TEXT_SETTERS = new Set(['setString', 'setInt', 'setFloat']);
  * Why a client's config write may not store `value`, or null when it may: a
  * JSON value, as an object or as a string holding one, may not name
  * `__proto__`, `constructor` or `prototype` at any depth; a setter that stores
- * text may not be given an object, which it would store as "[object Object]";
- * and a settings key must store a value of its row's type.
+ * text may not be given an object or array, which it would store as
+ * "[object Object]" or "a,b"; and a settings key must store a value of its
+ * row's type.
  *
  * @param method A setter from {@link CONFIG_SETTERS}, or `remove`
  */
@@ -311,9 +312,9 @@ export function checkConfigValue(method: string, key: unknown, value: unknown): 
     if (method === 'remove') {
         return null;
     }
-    if (TEXT_SETTERS.has(method) && isObject(value)) {
+    if (TEXT_SETTERS.has(method) && typeof value === 'object' && value !== null) {
         // Upstream never means it; a client that misread a `{value, version}` reply sends one back.
-        return `Config value for ${String(key)} must not be an object: ${method} stores text`;
+        return `Config value for ${String(key)} must not be an object or array: ${method} stores text`;
     }
     const document = typeof value === 'string' ? parsedJson(value) : value;
     const found = prototypeKeyIn(document);

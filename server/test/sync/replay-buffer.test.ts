@@ -48,6 +48,19 @@ describe('ReplayBuffer', () => {
         expect(buffer.slice(2)).toEqual([]);
     });
 
+    it('clears entries, bytes and the last seq when a new epoch starts', () => {
+        const buffer = new ReplayBuffer({ now: () => 0 });
+        for (let seq = 1; seq <= 5; seq++) buffer.append(entry(seq));
+        buffer.clear();
+        expect(buffer.size).toBe(0);
+        expect(buffer.bytes).toBe(0);
+        expect(buffer.lastSeq).toBe(0);
+        expect(buffer.firstSeq).toBeNull();
+        expect(buffer.slice(0)).toEqual([]);
+        buffer.append(entry(1));
+        expect(buffer.slice(0).map((e) => e.seq)).toEqual([1]);
+    });
+
     it('keeps working past its compaction point', () => {
         const buffer = new ReplayBuffer({ now: () => 0, limits: { maxCount: 10 } });
         for (let seq = 1; seq <= 5000; seq++) buffer.append(entry(seq));

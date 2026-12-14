@@ -228,6 +228,28 @@ describe('the device reader', () => {
         expect(summary(server.all())).toHaveLength(6);
     });
 
+    // A live line can arrive with a time earlier than the newest line already stored (a line read out of order).
+    // It is stored once, and Get() reading it back later does not store it again.
+    it('stores a live line whose time is earlier than the newest stored line, and stores it once', async () => {
+        const { native, reader, server } = await setup({ cursor: at(0) });
+        await reader.started();
+        native.write([line(10)]);
+        native.pass();
+        await reader.tick();
+        await eventually(() => expect(logged(server)).toEqual(['p10']));
+
+        const earlier = line(5, 'player-joined', 'output_log_a.txt', 'earlier');
+        native.write([earlier]);
+        native.pass();
+        await reader.tick();
+        await eventually(() => expect(logged(server)).toEqual(['p10', 'earlier']));
+
+        // A renderer reload reads both lines again, in the order they were read.
+        expect(await reader.Get()).toEqual([line(10), earlier]);
+        await reader.tick();
+        expect(logged(server)).toEqual(['p10', 'earlier']);
+    });
+
     // An NTP correction can set the clock back below the newest line stored: the lines after it are still new.
     it('stores lines after the clock went back below the newest line stored', async () => {
         const { native, reader, server, setClock } = await setup({ cursor: at(0), now: BASE + 7_200_000 });

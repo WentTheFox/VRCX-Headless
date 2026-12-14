@@ -15,9 +15,9 @@
 @media (max-width: 768px) {
     :root {
         --vrcx-mobile-tab-bar-height: 56px;
-        /* Upstream's status bar, which stays above the tab bar (its h-[22px] and a 1px top border). */
-        --vrcx-mobile-status-bar-height: 23px;
-        /* What a toast at the bottom of the screen must stay above. */
+        /* Upstream's status bar, which stays above the tab bar (h-[22px], its 1px top border inside that). */
+        --vrcx-mobile-status-bar-height: 1.375rem;
+        /* What a toast at the bottom of the screen must stay above, including the home indicator's inset. */
         --vrcx-mobile-bottom-chrome: calc(
             var(--vrcx-mobile-tab-bar-height) + var(--vrcx-mobile-status-bar-height) + env(safe-area-inset-bottom)
         );
@@ -103,8 +103,9 @@
     }
 
     /* Keyboard shortcut hints (Ctrl K by the friends panel's search, Ctrl D in the menu, Alt arrows on Search):
-       a phone has no keyboard to press them with. */
-    kbd {
+       a phone has no keyboard to press them with. Scoped to a page wearing the phone shell, as dialogs are
+       teleported to the body. */
+    body:has(.vrcx-mobile-shell) kbd {
         display: none !important;
     }
 
@@ -320,8 +321,9 @@
     }
 
     /* The same for upstream's other toasts (Noty, at the bottom left: the sign-in greeting, and others), which
-       covered the status bar and the tab bar. Across the screen, as a phone's width allows one at a time. */
-    #noty_layout__bottomLeft {
+       covered the status bar and the tab bar. Across the screen, as a phone's width allows one at a time.
+       Noty appends its layout to the body, outside the shell, so this is scoped to pages wearing the shell. */
+    body:has(.vrcx-mobile-shell) #noty_layout__bottomLeft {
         bottom: calc(var(--vrcx-mobile-bottom-chrome) + 0.5rem) !important;
         left: calc(0.75rem + env(safe-area-inset-left)) !important;
         right: calc(0.75rem + env(safe-area-inset-right)) !important;

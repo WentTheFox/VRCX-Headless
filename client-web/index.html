@@ -3,8 +3,8 @@
     <head>
         <meta charset="utf-8" />
         <!-- Pinch zoom stays on (a phone user may need it). viewport-fit=cover lets the app reach under a notch
-             and home indicator, which the mobile stylesheet pads with the safe-area insets; resizes-content
-             shrinks the layout for the on-screen keyboard so it does not cover the focused field. -->
+             and home indicator, which the sign-in page and the mobile stylesheet pad with the safe-area insets;
+             resizes-content shrinks the layout for the on-screen keyboard so it does not cover the focused field. -->
         <meta
             name="viewport"
             content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
@@ -15,9 +15,9 @@
              (overlay/src/public/web-app/), copied to the build's root. There is no service worker on purpose: the
              server installs newer client bundles itself, and a worker's cache would serve a stale client against
              a newer server. Installing needs HTTPS or localhost; over plain HTTP the client stays a browser tab. -->
-        <link rel="manifest" href="/web-app/manifest.json" />
-        <link rel="icon" type="image/png" sizes="192x192" href="/web-app/icon-192.png" />
-        <link rel="apple-touch-icon" href="/web-app/apple-touch-icon.png" />
+        <link rel="manifest" href="./web-app/manifest.json" />
+        <link rel="icon" type="image/png" sizes="192x192" href="./web-app/icon-192.png" />
+        <link rel="apple-touch-icon" href="./web-app/apple-touch-icon.png" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-title" content="VRCX" />

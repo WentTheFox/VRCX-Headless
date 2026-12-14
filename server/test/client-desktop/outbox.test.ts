@@ -133,6 +133,24 @@ describe('the stored outbox', () => {
         ]);
     });
 
+    it('discards an event durably, and keeps it gone across a reopen', async () => {
+        const files = run();
+        const outbox = await openOutbox(files);
+        await outbox.useStream('stream-a');
+        await outbox.append(log(1));
+        await outbox.append(state(2));
+        await outbox.append(log(3));
+        await outbox.discard(2);
+        expect(numbers(outbox.peek(10))).toEqual([1, 3]);
+        // The kept event is gone too, so a new stream does not carry it back.
+        const again = await openOutbox(run());
+        expect(numbers(again.peek(10))).toEqual([1, 3]);
+        expect(again.nonReplayable()).toEqual([]);
+        // A discard of an unknown number writes nothing and removes nothing.
+        await again.discard(99);
+        expect(numbers(again.peek(10))).toEqual([1, 3]);
+    });
+
     it('forgets acknowledged events, deletes the segments that held only those, and keeps its highest number', async () => {
         const first = await openOutbox(run());
         await first.useStream('stream-a');

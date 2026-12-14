@@ -21,7 +21,9 @@ export const CLOSE_CODES = {
     /** The same client connected again, and the newer connection wins. */
     replaced: 4004,
     /** The client's session ended (signed out or revoked). */
-    sessionEnded: 4005
+    sessionEnded: 4005,
+    /** The server changed VRChat account and rotated its sync epoch; reconnect to rebuild in the new one. */
+    accountSwitched: 4006
 } as const;
 
 export type CloseCode = (typeof CLOSE_CODES)[keyof typeof CLOSE_CODES];

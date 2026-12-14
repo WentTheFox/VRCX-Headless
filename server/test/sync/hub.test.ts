@@ -146,6 +146,34 @@ describe('sync hub', () => {
         expect(h.stats().lastPipelineFrameAt).toBe(5000);
     });
 
+    it('rotates the epoch, clears the replay, resets numbering and closes sessions with 4006', () => {
+        let n = 0;
+        const h = hub({ randomEpoch: () => `epoch-${++n}` });
+        const socket = new FakeSocket();
+        h.connect(socket, { client: 'client-aaaa' }, { jti: 'j1' });
+        h.publish({ t: 'vrc', raw: 'old account' });
+        expect(h.epoch).toBe('epoch-1');
+        expect(h.stats()).toMatchObject({ epoch: 'epoch-1', seq: 1 });
+
+        const next = h.rotateEpoch();
+        expect(next).toBe('epoch-2');
+        expect(h.epoch).toBe('epoch-2');
+        expect(socket.closedWith).toEqual({ code: 4006, reason: 'Account changed' });
+        expect(h.stats()).toMatchObject({
+            epoch: 'epoch-2',
+            seq: 0,
+            sessions: 0,
+            buffer: { size: 0, bytes: 0, firstSeq: null }
+        });
+        expect(h.resumePlan('epoch-1', 1)).toEqual({ kind: 'resync' });
+        expect(h.resumePlan('epoch-2', 0)).toEqual({ kind: 'resume', entries: [] });
+        // New messages start at 1 again in the new epoch.
+        expect(h.publish({ t: 'vrc', raw: 'new account' })).toBe(1);
+        const fresh = new FakeSocket();
+        h.connect(fresh, { client: 'client-bbbb' });
+        expect(fresh.frames()[0]).toMatchObject({ epoch: 'epoch-2', seq: 1, resumed: false });
+    });
+
     it('closes every session with the given code and counts sessions per session id', () => {
         const h = hub();
         const a = new FakeSocket();

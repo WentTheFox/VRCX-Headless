@@ -54,6 +54,16 @@ function describeIssues(error: z.ZodError): string {
         .join('; ');
 }
 
+/** Index of the first event a batch schema failure names, if it names one. */
+function invalidEventIndex(error: z.ZodError): number | undefined {
+    for (const issue of error.issues) {
+        if (issue.path[0] === 'events' && typeof issue.path[1] === 'number') {
+            return issue.path[1];
+        }
+    }
+    return undefined;
+}
+
 /**
  * Answers a request under `/api/device/`.
  *
@@ -69,9 +79,8 @@ export async function handleDeviceRoute(
     url: URL,
     deps: DeviceRouteDeps
 ): Promise<RouteReply> {
-    const route = Object.hasOwn(ROUTES, url.pathname.slice(DEVICE_ROUTE_PREFIX.length))
-        ? ROUTES[url.pathname.slice(DEVICE_ROUTE_PREFIX.length)]
-        : undefined;
+    const routeName = url.pathname.slice(DEVICE_ROUTE_PREFIX.length);
+    const route = Object.hasOwn(ROUTES, routeName) ? ROUTES[routeName] : undefined;
     if (route === undefined || req.method !== 'POST') {
         return { status: 404, body: { ok: false, error: 'Not found' } };
     }
@@ -94,7 +103,18 @@ export async function handleDeviceRoute(
     }
     const parsed = route.schema.safeParse(raw);
     if (!parsed.success) {
-        return { status: 400, body: { ok: false, error: describeIssues(parsed.error) } };
+        const body: { ok: false; error: string; index?: number; reason?: string } = {
+            ok: false,
+            error: describeIssues(parsed.error)
+        };
+        if (routeName === 'events') {
+            const index = invalidEventIndex(parsed.error);
+            if (index !== undefined) {
+                body.index = index;
+                body.reason = 'invalid-event';
+            }
+        }
+        return { status: 400, body };
     }
     return route.run(deps.channel, parsed.data);
 }
