@@ -4,6 +4,7 @@
  * dispatch/auth logic in isolation, this is what actually wires them
  * together correctly over real HTTP.
  */
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -644,7 +645,8 @@ describe('/api/rpc — saved logins stay on the server', () => {
             headers: {
                 'Content-Type': 'application/json',
                 Authorization: `Bearer ${token}`,
-                'X-Vrcx-Client': clientId
+                'X-Vrcx-Client': clientId,
+                'X-Vrcx-Request': randomUUID()
             },
             body: JSON.stringify({ target: 'config', method, args })
         });
@@ -1121,5 +1123,56 @@ describe('sockets follow their session', () => {
             expiring.handle.close();
             rmSync(expiring.dir, { recursive: true, force: true });
         }
+    });
+});
+
+// An installed client older than the server must be able to reach a newer one: these are what it relies on.
+describe('clients older than the server', () => {
+    let ctx: Awaited<ReturnType<typeof startServer>>;
+    let token: string;
+
+    beforeAll(async () => {
+        ctx = await startServer('old-client');
+        token = (await post(ctx.origin, '/api/login', { code: generateTotpCode(ctx.secret) })).body.token;
+        await ctx.handle.configRepository.setBool('VRCX_old_client', true);
+    });
+
+    afterAll(async () => {
+        await new Promise((resolve) => ctx.server.close(resolve));
+        await ctx.handle.close();
+        rmSync(ctx.dir, { recursive: true, force: true });
+    });
+
+    async function read(headers: Record<string, string>) {
+        const call = { target: 'config', method: 'getBool', args: ['VRCX_old_client', null] };
+        return (await post(ctx.origin, '/api/rpc', call, { Authorization: `Bearer ${token}`, ...headers })).body;
+    }
+
+    it('answers /api/update-info without a session', async () => {
+        const response = await fetch(`${ctx.origin}/api/update-info`);
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({ serverVersion: expect.any(String), release: null });
+    });
+
+    it('gives a client that sends no request id the value alone', async () => {
+        expect(await read({ 'X-Vrcx-Client': 'old-client-0001' })).toEqual({ ok: true, result: true });
+    });
+
+    it('lets the old update button save an unchanged repository field, and nothing else there', async () => {
+        const save = async (value: string, headers: Record<string, string>) => {
+            const call = { target: 'config', method: 'setString', args: ['VRCX_forkUpdateRepo', value] };
+            const auth = { Authorization: `Bearer ${token}`, ...headers };
+            return (await post(ctx.origin, '/api/rpc', call, auth)).body.ok;
+        };
+        const old = { 'X-Vrcx-Client': 'old-client-0001' };
+        expect(await save('', old)).toBe(true);
+        expect(await save('someone/else', old)).toBe(false);
+        expect(await save('', { 'X-Vrcx-Client': 'new-client-0001', 'X-Vrcx-Request': randomUUID() })).toBe(false);
+        expect(await ctx.handle.configRepository.getString('VRCX_forkUpdateRepo', null)).toBeNull();
+    });
+
+    it('gives a client that sends a request id the value and its version', async () => {
+        const headers = { 'X-Vrcx-Client': 'new-client-0001', 'X-Vrcx-Request': randomUUID() };
+        expect(await read(headers)).toEqual({ ok: true, result: { value: true, version: expect.any(Number) } });
     });
 });

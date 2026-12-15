@@ -1,8 +1,9 @@
 /**
- * The pre-window fork updater must honour `--no-updater` and the `.no-updater`
- * file, even with a default server configured.
+ * The pre-window fork updater must honour `--no-updater`, and must still check
+ * in a packaged build, which always holds the `.no-updater` file that turns
+ * upstream's updater off.
  */
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -64,10 +65,10 @@ describe('fork updater opt-out', () => {
         expect(fetchJson).not.toHaveBeenCalled();
     });
 
-    it('skips with a .no-updater file', async () => {
-        writeFileSync(path.join(dir, '.no-updater'), '');
-        expect(await forkUpdater.checkAndInstallForkUpdate()).toBe(false);
-        expect(fetchJson).not.toHaveBeenCalled();
+    it('still checks beside the .no-updater file every build ships', async () => {
+        copyFileSync(new URL('../../overlay/.no-updater', import.meta.url), path.join(dir, '.no-updater'));
+        await forkUpdater.checkAndInstallForkUpdate();
+        expect(fetchJson).toHaveBeenCalled();
     });
 
     describe('with no server', () => {

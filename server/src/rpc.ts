@@ -50,6 +50,7 @@ import {
     buildExecutePolicy,
     checkConfigValue,
     checkConfigWrite,
+    normalizeConfigKey,
     CONFIG_GETTERS,
     configWriteRefusal,
     isLocalAuthRequest,
@@ -65,6 +66,7 @@ import { checkDbArguments, limitDbArguments, refuseDbMethod, resolveInitUserTabl
 import { isSavedCredentialsJson, mergeSavedCredentials } from './saved-credentials.ts';
 import { getUpdateInfo } from './update-release.ts';
 import { getStoredUser } from './user-cache.ts';
+import { REPO_CONFIG_KEY } from './update-release.ts';
 import {
     checkBase,
     isConfigWrite,
@@ -88,6 +90,11 @@ export type DispatchOptions = {
      * the reply it is about to get. Not called for any other call.
      */
     recordInTransaction?: (reply: { ok: true; result: any }) => Promise<void>;
+    /**
+     * The caller is a client up to 20261114.18: a config getter answers the value alone, and the write its update
+     * button makes first is accepted and dropped where it would be refused.
+     */
+    oldClient?: boolean;
 };
 
 const targets: Record<string, (handle: import('./db/database.ts').DatabaseHandle, options: DispatchOptions) => any> = {
@@ -196,6 +203,10 @@ function unversioned(configRepository: Record<string, any>): ConfigVersionReader
     };
 }
 
+function isUnchangedRepo(key: unknown, args: unknown): boolean {
+    return normalizeConfigKey(key) === normalizeConfigKey(REPO_CONFIG_KEY) && Array.isArray(args) && args[1] === '';
+}
+
 export async function dispatchRpc(
     handle: import('./db/database.ts').DatabaseHandle,
     request: { target?: unknown; method?: unknown; args?: unknown },
@@ -255,7 +266,12 @@ export async function dispatchRpc(
     const decodedArgs = Array.isArray(args) ? decodeRpcValue(args) : [];
     if (target === 'config') {
         const key = decodedArgs[0];
-        const decision = checkConfigWrite(method, key);
+        let decision = checkConfigWrite(method, key);
+        // An old client's "Check now" saves the repository field before it checks, and gives up if that is refused.
+        // Only the empty value, which means this build's own repository.
+        if (decision === 'refuse' && options.oldClient && method === 'setString' && isUnchangedRepo(key, args)) {
+            decision = 'ignore';
+        }
         if (decision === 'refuse') {
             return { ok: false, error: configWriteRefusal(key) };
         }
@@ -268,6 +284,11 @@ export async function dispatchRpc(
             // The version beside the value, so the client has a base for any write it bases on what it read.
             // The version is read first: a write landing between the two reads then pairs a newer value
             // with an older version, whose next whole-value write is refused, never one that overwrites.
+            if (options.oldClient) {
+                return settle(() => readConfigForClient(targetObject, method, key, decodedArgs[1]), {
+                    waitForStatements: true
+                });
+            }
             return settle(
                 async () => {
                     const version = await versions.getVersion(key);
