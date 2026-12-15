@@ -16,9 +16,9 @@
  * (a few seconds). pre-push repeats the quick ones, which also catches commits
  * made with `--no-verify`, and adds the test suites when the pushed files can
  * affect them. The two slowest (the integration suite and the browser
- * tests, several minutes together) are left to CI with
- * `VRCX_PUSH_SKIP_SLOW=1`, and the browser tests are skipped, with a note,
- * until Playwright's browsers are installed.
+ * tests, several minutes together) are opt-in with `VRCX_PUSH_SLOW=1`, and
+ * otherwise left to CI. The browser tests are skipped, with a note, until
+ * Playwright's browsers are installed.
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -130,9 +130,9 @@ const CHECKS: Check[] = [
     }
 ];
 
-/** The integration and browser suites take minutes; `VRCX_PUSH_SKIP_SLOW=1` leaves them to CI. */
+/** The integration and browser suites take minutes, so they run only with `VRCX_PUSH_SLOW=1`; CI runs them always. */
 function slowSkipped(): string | null {
-    return process.env.VRCX_PUSH_SKIP_SLOW === '1' ? 'VRCX_PUSH_SKIP_SLOW=1, CI runs it' : null;
+    return process.env.VRCX_PUSH_SLOW === '1' ? null : 'opt in with VRCX_PUSH_SLOW=1, CI runs it';
 }
 
 /** Whether Playwright's Chromium and Firefox are installed, which the browser tests launch. */
