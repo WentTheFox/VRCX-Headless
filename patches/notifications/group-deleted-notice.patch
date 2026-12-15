@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Log a deleted group as "Group deleted"
+
+Deleting a group removes its members first, so a member saw "Left group" for
+it: VRChat still answered for the group a second after `group-left`, and 404
+only later. A group that still answers is now asked about again before the
+entry is logged, which delays a real "Left group" by up to a minute. A group
+already gone when the removal is seen used to log nothing, because its stored
+copy still said the user was a member.
+
+The entry is written by `onGroupLeft` itself; the waiting lives in the overlay
+module groupLeaveMessage.js.
+
+Patch-Topic: notifications
+Patch-Name: group-deleted-notice
+---
+ src/coordinators/groupCoordinator.js | 8 ++++++--
+ 1 file changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/src/coordinators/groupCoordinator.js b/src/coordinators/groupCoordinator.js
+index 3c5f08792bd00717dbd66943a7e3193484b62d97..3ef3551e0a91ea628ae228411aafa40b74daaa3d 100644
+--- a/src/coordinators/groupCoordinator.js
++++ b/src/coordinators/groupCoordinator.js
+@@ -19,6 +19,7 @@ import { useNotificationStore } from '../stores/notification';
+ import { useUiStore } from '../stores/ui';
+ import { useUserStore } from '../stores/user';
+ import { useGroupStore } from '../stores/group';
++import { groupLeaveMessage, isGroupGone } from './groupLeaveMessage'; // fork
+ import { syncGroupSearchIndex, removeGroupSearchIndex, clearGroupSearchIndex } from './searchIndexCoordinator';
+ import { watchState } from '../services/watchState';
+ 
+@@ -736,7 +737,9 @@ export async function onGroupLeft(groupId) {
+     const groupStore = useGroupStore();
+     const args = await groupRequest.getGroup({ groupId });
+     const ref = applyGroup(args.json);
+-    if (ref.membershipStatus === 'member') {
++    // Fork (VRCX-Headless): a deleted group may come from its stored copy, still saying 'member'.
++    const gone = Boolean(ref.$unavailable) && (await isGroupGone(groupId));
++    if (!gone && ref.membershipStatus === 'member') {
+         // wtf, not trusting presence
+         console.error(`onGroupLeft: presence lied, still a member of ${groupId}`);
+         return;
+@@ -747,7 +750,8 @@ export async function onGroupLeft(groupId) {
+     if (groupStore.currentUserGroups.has(groupId)) {
+         groupStore.currentUserGroups.delete(groupId);
+         removeGroupSearchIndex(groupId);
+-        groupChange(ref, 'Left group');
++        // Fork (VRCX-Headless): not awaited, telling a deletion apart takes a while.
++        groupLeaveMessage(groupId, gone).then((message) => groupChange(ref, message));
+ 
+         // delay to wait for json to be assigned to ref
+         setTimeout(() => saveCurrentUserGroups(), 100);
