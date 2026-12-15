@@ -15,10 +15,9 @@
  * Pre-commit looks only at what is staged and runs just the matching checks
  * (a few seconds). pre-push repeats the quick ones, which also catches commits
  * made with `--no-verify`, and adds the test suites when the pushed files can
- * affect them. The two slowest (the integration suite and the browser
- * tests, several minutes together) are opt-in with `VRCX_PUSH_SLOW=1`, and
- * otherwise left to CI. The browser tests are skipped, with a note, until
- * Playwright's browsers are installed.
+ * affect them. The test suites take minutes, so they are opt-in with
+ * `VRCX_PUSH_TESTS=1` and otherwise left to CI. The browser tests are also
+ * skipped, with a note, until Playwright's browsers are installed.
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -130,9 +129,9 @@ const CHECKS: Check[] = [
     }
 ];
 
-/** The integration and browser suites take minutes, so they run only with `VRCX_PUSH_SLOW=1`; CI runs them always. */
+/** The test suites take minutes, so they run on push only with `VRCX_PUSH_TESTS=1`; CI always runs them. */
 function slowSkipped(): string | null {
-    return process.env.VRCX_PUSH_SLOW === '1' ? null : 'opt in with VRCX_PUSH_SLOW=1, CI runs it';
+    return process.env.VRCX_PUSH_TESTS === '1' ? null : 'opt in with VRCX_PUSH_TESTS=1, CI runs it';
 }
 
 /** Whether Playwright's Chromium and Firefox are installed, which the browser tests launch. */
@@ -158,6 +157,7 @@ const PUSH_ONLY: Check[] = [
         name: 'server tests',
         cmd: 'pnpm',
         args: ['run', 'test:server'],
+        skip: slowSkipped,
         // The server suite also tests the client shims, the root scripts and
         // the patched upstream modules.
         when: (files) =>
@@ -169,6 +169,7 @@ const PUSH_ONLY: Check[] = [
         name: 'app tests (~40s)',
         cmd: 'pnpm',
         args: ['test'],
+        skip: slowSkipped,
         when: (files) =>
             files.some((f) => /^(overlay|patches|shared|client-web|client-desktop)\//.test(f) || f === 'vrcx')
     },
