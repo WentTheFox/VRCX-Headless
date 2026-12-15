@@ -1168,9 +1168,12 @@ async function handleRequest(
         const body = await readJsonBody(req, MAX_RPC_BODY_BYTES);
         const clientId = normalizeClientId(req.headers['x-vrcx-client']);
         const reliability: RpcReliability = options.reliability ?? new RpcReliability(handle);
+        // Clients up to 20261114.18 name themselves but send no request id, and take a setting's reply for
+        // its value: given `{value, version}` their Settings, and the update button in it, will not open.
+        const oldClient = clientId !== null && req.headers['x-vrcx-request'] === undefined;
         // A config write is published once it commits (`db/config-versions.ts`), never by a repeat.
         const { httpStatus, body: reply } = await runAsRpcClient(clientId, () =>
-            reliability.handle(body, req.headers['x-vrcx-request'], options)
+            reliability.handle(body, req.headers['x-vrcx-request'], { ...options, oldClient })
         );
         sendJson(res, httpStatus, reply);
         return;

@@ -264,10 +264,11 @@ async function checkAndInstallForkUpdate() {
 
 async function checkAndInstallForkUpdateInner() {
     logFork('checkAndInstallForkUpdate starting');
-    // `--no-updater` and a `.no-updater` file next to the app opt out of updates (upstream's
-    // own updater honours them); this updater used to ignore both.
-    if (process.argv.includes('--no-updater') || fs.existsSync(path.join(host.rootDir, '.no-updater'))) {
-        logFork('Updates are disabled (--no-updater or .no-updater), skipping');
+    // Only the flag. Every build ships a `.no-updater` file to keep upstream's updater off, so
+    // honouring it here would leave no install able to update itself. This check runs before any
+    // window, and is what rescues a client too old for its server: keep it independent of both.
+    if (process.argv.includes('--no-updater')) {
+        logFork('Updates are disabled (--no-updater), skipping');
         return false;
     }
     host.serverConnection.loadServers();

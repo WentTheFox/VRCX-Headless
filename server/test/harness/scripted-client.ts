@@ -10,6 +10,7 @@
  * checks a foreign-origin or header-less request builds that request itself,
  * so a default here can never hide a refusal.
  */
+import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 
 import { WebSocket } from 'ws';
@@ -248,7 +249,8 @@ export async function connect(
             headers: {
                 ...sameOriginHeaders(origin, cookie),
                 'X-Vrcx-Client': clientId,
-                ...(requestId ? { 'X-Vrcx-Request': requestId } : {})
+                // Always one, as the link does: without it the server takes this for a client up to 20261114.18.
+                'X-Vrcx-Request': requestId ?? randomUUID()
             },
             body: JSON.stringify({ target, method, args, ...(base === undefined ? {} : { base }) }, rpcReplacer),
             dropReply
