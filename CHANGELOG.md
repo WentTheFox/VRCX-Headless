@@ -2,6 +2,15 @@
 
 Fork-only changes, newest first. Upstream VRCX changes are not listed here.
 
+## v20261114.21.0 (2026-12-15)
+
+The server container must be redeployed for this release.
+
+### Requires a server redeploy
+
+- Let clients too old for their server update themselves ([#76](https://github.com/WentTheFox/VRCX-Headless/pull/76)) by [@WentTheFox](https://github.com/WentTheFox)
+- Log a deleted group as "Group deleted" ([#75](https://github.com/WentTheFox/VRCX-Headless/pull/75)) by [@WentTheFox](https://github.com/WentTheFox)
+
 ## v20261114.20.0 (2026-12-14)
 
 The server container must be redeployed for this release.
