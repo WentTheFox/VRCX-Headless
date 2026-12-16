@@ -65,7 +65,8 @@
                     "unsupported": "Self-update isn't available: this isn't an installed build (on Linux, it only works when running from the AppImage)."
                 },
                 "application": {
-                    "startup_system": "Start at System Startup"
+                    "startup_system": "Start at System Startup",
+                    "startup_device_only": "Use a separate value on this device only"
                 }
             },
             "appearance": {

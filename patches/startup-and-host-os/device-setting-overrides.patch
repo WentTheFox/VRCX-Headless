@@ -1,0 +1,159 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Let a device override the synced "Start at startup" setting
+
+Start-at-startup is shared by every device on the account, so a laptop could
+not stay closed at login while a desktop launches the app. The setting now has
+a per-device override, kept machine-local in VRCXStorage and never sent to the
+server: Settings gets a "use a separate value on this device only" switch next
+to the toggle, and while it is on the toggle and the launch-time registration
+use the device's value instead of the synced one. A stale or retyped stored
+override falls back to the synced value (overlay/src/shared/utils/deviceSettings.js).
+
+The store and Settings page read the setting's value and write it, so this has
+to edit them; the mechanism itself lives in the overlay module.
+
+Patch-Topic: startup-and-host-os
+Patch-Name: device-setting-overrides
+---
+ src/stores/settings/general.js                | 28 ++++++++++++++++---
+ .../Settings/components/Tabs/SystemTab.vue    | 19 +++++++++++--
+ 2 files changed, 41 insertions(+), 6 deletions(-)
+
+diff --git a/src/stores/settings/general.js b/src/stores/settings/general.js
+index 7f99cca528ee7331b8e8b52589eaab338fa49c15..2bd15b2ce71652ddc6498f2e63acd5d03da1ef2c 100644
+--- a/src/stores/settings/general.js
++++ b/src/stores/settings/general.js
+@@ -8,6 +8,7 @@ import { useVRCXUpdaterStore } from '../vrcxUpdater';
+ import { useVrcxStore } from '../vrcx';
+ 
+ import configRepository from '../../services/config';
++import { createDeviceSetting } from '../../shared/utils/deviceSettings.js';
+ 
+ export const useGeneralSettingsStore = defineStore('GeneralSettings', () => {
+     const vrcxStore = useVrcxStore();
+@@ -18,6 +19,8 @@ export const useGeneralSettingsStore = defineStore('GeneralSettings', () => {
+     const { t } = useI18n();
+ 
+     const isStartAtWindowsStartup = ref(false);
++    // Fork addition: this device may override the synced value (VRCX_StartAtWindowsStartup).
++    const startupDevice = createDeviceSetting('VRCX_StartAtWindowsStartup', isStartAtWindowsStartup);
+     const isStartAsMinimizedState = ref(false);
+     const disableGpuAcceleration = ref(false);
+     const isCloseToTray = ref(false);
+@@ -104,6 +107,7 @@ export const useGeneralSettingsStore = defineStore('GeneralSettings', () => {
+         ]);
+ 
+         isStartAtWindowsStartup.value = isStartAtWindowsStartupConfig;
++        await startupDevice.load();
+         if (!WEB) {
+             // Reconcile the OS-level registration to the stored setting on every
+             // launch, not just on toggle. Without this, a setting saved as `true`
+@@ -111,7 +115,7 @@ export const useGeneralSettingsStore = defineStore('GeneralSettings', () => {
+             // any other run where the native write silently failed) never gets
+             // retried — the toggle shows "on" forever but the Run key is never
+             // written unless the user manually flips it off and back on.
+-            AppApi.SetStartup(isStartAtWindowsStartup.value);
++            AppApi.SetStartup(startupDevice.effective.value);
+         }
+         isStartAsMinimizedState.value = isStartAsMinimizedStateConfig === 'true';
+ 
+@@ -152,9 +156,22 @@ export const useGeneralSettingsStore = defineStore('GeneralSettings', () => {
+     initGeneralSettings();
+ 
+     function setIsStartAtWindowsStartup() {
+-        isStartAtWindowsStartup.value = !isStartAtWindowsStartup.value;
+-        configRepository.setBool('VRCX_StartAtWindowsStartup', isStartAtWindowsStartup.value);
+-        AppApi.SetStartup(isStartAtWindowsStartup.value);
++        const next = !startupDevice.effective.value;
++        if (startupDevice.isOverridden.value) {
++            startupDevice.setOverride(next);
++        } else {
++            isStartAtWindowsStartup.value = next;
++            configRepository.setBool('VRCX_StartAtWindowsStartup', next);
++        }
++        AppApi.SetStartup(next);
++    }
++    function setIsStartAtWindowsStartupDeviceOnly(enabled) {
++        if (enabled) {
++            startupDevice.setOverride(startupDevice.effective.value);
++        } else {
++            startupDevice.clearOverride();
++        }
++        AppApi.SetStartup(startupDevice.effective.value);
+     }
+     function setIsStartAsMinimizedState() {
+         isStartAsMinimizedState.value = !isStartAsMinimizedState.value;
+@@ -356,6 +373,9 @@ export const useGeneralSettingsStore = defineStore('GeneralSettings', () => {
+ 
+     return {
+         isStartAtWindowsStartup,
++        isStartAtWindowsStartupEffective: startupDevice.effective,
++        isStartAtWindowsStartupDeviceOnly: startupDevice.isOverridden,
++        setIsStartAtWindowsStartupDeviceOnly,
+         isStartAsMinimizedState,
+         isCloseToTray,
+         disableGpuAcceleration,
+diff --git a/src/views/Settings/components/Tabs/SystemTab.vue b/src/views/Settings/components/Tabs/SystemTab.vue
+index 0c051e19ff5aa2c15cb982ae4ec5b838a48f5438..0ab40f7e3498a29c4a48d3eb9733da8b6ca1b84d 100644
+--- a/src/views/Settings/components/Tabs/SystemTab.vue
++++ b/src/views/Settings/components/Tabs/SystemTab.vue
+@@ -136,11 +136,21 @@
+         <SettingsGroup :title="t('view.settings.general.application.header')">
+             <SettingsItem v-if="supportsStartup" :label="startupLabel" toggle>
+                 <Switch
+-                    :model-value="isStartAtWindowsStartup"
++                    :model-value="isStartAtWindowsStartupEffective"
+                     :ariaLabel="startupLabel"
+                     @update:modelValue="setIsStartAtWindowsStartup" />
+             </SettingsItem>
+ 
++            <SettingsItem
++                v-if="supportsStartup && serverAttached"
++                :label="t('view.settings.general.application.startup_device_only')"
++                toggle>
++                <Switch
++                    :model-value="isStartAtWindowsStartupDeviceOnly"
++                    :ariaLabel="t('view.settings.general.application.startup_device_only')"
++                    @update:modelValue="setIsStartAtWindowsStartupDeviceOnly" />
++            </SettingsItem>
++
+             <SettingsItem v-if="supportsStartup" :label="t('view.settings.general.application.minimized')" toggle>
+                 <Switch
+                     :model-value="isStartAsMinimizedState"
+@@ -230,6 +240,7 @@
+     import { links } from '@/shared/constants';
+     import { openExternalLink } from '@/shared/utils';
+     import { isHostLinux, isHostMacOS } from '@/shared/utils/hostOs.js';
++    import { isServerAttached } from '@/shared/utils/serverAttached.js';
+ 
+     import SettingsGroup from '../SettingsGroup.vue';
+     import SettingsItem from '../SettingsItem.vue';
+@@ -240,7 +251,8 @@
+     const vrcxUpdaterStore = useVRCXUpdaterStore();
+ 
+     const {
+-        isStartAtWindowsStartup,
++        isStartAtWindowsStartupEffective,
++        isStartAtWindowsStartupDeviceOnly,
+         isStartAsMinimizedState,
+         isCloseToTray,
+         disableGpuAcceleration,
+@@ -249,6 +261,7 @@
+ 
+     const {
+         setIsStartAtWindowsStartup,
++        setIsStartAtWindowsStartupDeviceOnly,
+         setIsStartAsMinimizedState,
+         setIsCloseToTray,
+         setDisableGpuAcceleration,
+@@ -294,6 +307,8 @@
+     // (XDG autostart); macOS has no implementation and a browser tab can't
+     // register anything. "Start minimized" only acts on a `--startup` launch,
+     // which only that registration produces, so it shares the gate.
++    // Fork addition: a per-device override only means something when the setting is shared with a server.
++    const serverAttached = isServerAttached();
+     const supportsStartup = computed(() => !isWeb.value && !isHostMacOS());
+     const startupLabel = computed(() =>
+         isHostLinux()
