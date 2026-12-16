@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using Newtonsoft.Json.Linq;
 using SkiaSharp;
 using VRCX.VrOverlay;
 using Xunit;
@@ -664,6 +665,115 @@ namespace VRCX.Tests
             Assert.Equal("World #123 friends+(Group)", VrParsedLocation.VrLocationText("wrld_1:123~hidden(usr_a)~region(eu)", "World", "Group"));
             Assert.True(VrParsedLocation.Parse("wrld_1:123~strict").Strict);
             Assert.False(VrParsedLocation.Parse("wrld_1:123").Strict);
+        }
+
+        [Fact]
+        public void Lucide_icons_cover_the_overlay_imports()
+        {
+            var names = new[]
+            {
+                "AlertTriangle", "ArrowRight", "Ban", "Check", "Circle", "Download", "Footprints", "GraduationCap",
+                "Heart", "HeartHandshake", "HeartPlus", "Info", "Loader2", "Megaphone", "MessageSquare", "Music",
+                "NotebookPen", "Pencil", "Play", "Send", "Tag", "ThumbsDown", "TvMinimalPlay", "VolumeX", "Volume2",
+                "X", "XCircle", "CalendarPlus", "CalendarCheck", "Clock"
+            };
+            using var bitmap = new SKBitmap(new SKImageInfo(40, 40, SKColorType.Rgba8888, SKAlphaType.Premul));
+            using var canvas = new SKCanvas(bitmap);
+            foreach (var name in names)
+            {
+                canvas.Clear(SKColors.Transparent);
+                Assert.True(VrLucideIcons.Draw(canvas, name, 5, 5, 20, SKColors.White), name);
+                Assert.NotEqual(0, BitmapChecksum(bitmap));
+            }
+            Assert.False(VrLucideIcons.Draw(canvas, "NotAnIcon", 5, 5, 20, SKColors.White));
+        }
+
+        [Fact]
+        public void Minimal_wrist_feed_uses_icons_and_type_specific_wording()
+        {
+            using var assets = new VrOverlayAssets(Array.Empty<string>(), Array.Empty<string>());
+            using var renderer = new VrOverlayRenderer(assets);
+            var invite = JObject.Parse(
+                @"{""type"":""invite"",""senderUsername"":""Alice"",""details"":{""worldId"":""wrld_1:123"",""worldName"":""World"",""inviteMessage"":""join""}}");
+
+            var minimal = new List<VrOverlayRenderer.Span>();
+            renderer.AppendWristFeedSpans(invite, true, minimal);
+            Assert.Equal("Send", minimal[0].Icon);
+            Assert.Equal("Alice", minimal[1].Text);
+            Assert.DoesNotContain(minimal, span => span.Text.Contains("invited you"));
+            Assert.Contains(minimal, span => span.Text.Contains("World"));
+
+            var full = new List<VrOverlayRenderer.Span>();
+            renderer.AppendWristFeedSpans(invite, false, full);
+            Assert.Null(full[0].Icon);
+            Assert.Equal("Alice", full[0].Text);
+            Assert.Contains(full, span => span.Text == " has invited you to ");
+
+            var joining = JObject.Parse(@"{""type"":""OnPlayerJoining"",""displayName"":""Bob""}");
+            var joiningSpans = new List<VrOverlayRenderer.Span>();
+            renderer.AppendWristFeedSpans(joining, true, joiningSpans);
+            Assert.Equal(new[] { "Play", "Loader2" }, joiningSpans.Where(s => s.Icon != null).Select(s => s.Icon));
+
+            var leaving = JObject.Parse(@"{""type"":""OnPlayerLeft"",""displayName"":""Bob""}");
+            var leavingSpans = new List<VrOverlayRenderer.Span>();
+            renderer.AppendWristFeedSpans(leaving, true, leavingSpans);
+            Assert.Equal(180f, leavingSpans[0].IconRotation);
+
+            var eventStarting = JObject.Parse(@"{""type"":""group.event.starting"",""message"":""Starts now""}");
+            var minimalEvent = new List<VrOverlayRenderer.Span>();
+            var fullEvent = new List<VrOverlayRenderer.Span>();
+            renderer.AppendWristFeedSpans(eventStarting, true, minimalEvent);
+            renderer.AppendWristFeedSpans(eventStarting, false, fullEvent);
+            Assert.Equal("CalendarCheck", minimalEvent[0].Icon);
+            Assert.Equal("Clock", fullEvent[0].Icon);
+
+            var avatar = JObject.Parse(@"{""type"":""AvatarChange"",""displayName"":""Bob"",""releaseStatus"":""private"",""name"":""Avi""}");
+            var avatarSpans = new List<VrOverlayRenderer.Span>();
+            renderer.AppendWristFeedSpans(avatar, true, avatarSpans);
+            Assert.Contains(avatarSpans, span => span.StatusDot == "ask me");
+            Assert.DoesNotContain(avatarSpans, span => span.Text.Contains("changed into avatar"));
+        }
+
+        [Fact]
+        public void Hud_spans_carry_status_dots_icons_and_margins()
+        {
+            using var assets = new VrOverlayAssets(Array.Empty<string>(), Array.Empty<string>());
+            using var renderer = new VrOverlayRenderer(assets);
+            var status = new VrHudFeedEntry
+            {
+                Combo = 2,
+                Data = JObject.Parse(
+                    @"{""type"":""ChangeStatus"",""displayName"":""Bob"",""previousStatus"":""active"",""status"":""busy"",""previousStatusDescription"":""Old"",""statusDescription"":""Busy now""}")
+            };
+            var spans = new List<VrOverlayRenderer.Span>();
+            renderer.AppendHudSpans(status, spans);
+            Assert.Contains(spans, span => span.Text == "Bob" && span.Style == VrOverlayRenderer.VrFontStyle.Bold);
+            Assert.Contains(spans, span => span.StatusDot == "active" && span.StatusDotPixels == 20f && span.MarginLeft == 10f);
+            Assert.Contains(spans, span => span.Icon == "ArrowRight" && span.IconPixels == 16f);
+            Assert.Contains(spans, span => span.StatusDot == "busy");
+            Assert.Contains(spans, span => span.Text == "Busy now" && span.MarginLeft == 10f);
+            Assert.Contains(spans, span => span.Text == "x2" && span.MarginLeft == 10f);
+
+            var avatar = new VrHudFeedEntry
+            {
+                Data = JObject.Parse(
+                    @"{""type"":""ChangeAvatar"",""displayName"":""Bob"",""inCache"":false,""avatar"":{""name"":""Avi"",""releaseStatus"":""public""}}")
+            };
+            spans.Clear();
+            renderer.AppendHudSpans(avatar, spans);
+            Assert.Contains(spans, span => span.Icon == "Loader2" && span.IconPixels == 16f);
+            Assert.Contains(spans, span => span.Text == "Avi");
+            Assert.Contains(spans, span => span.Text == "(Public)");
+
+            var joined = new VrHudFeedEntry
+            {
+                Data = JObject.Parse(
+                    @"{""type"":""OnPlayerJoined"",""displayName"":""Cara"",""platform"":""Quest"",""inCache"":false,""avatar"":{""name"":""Avi""}}")
+            };
+            spans.Clear();
+            renderer.AppendHudSpans(joined, spans);
+            Assert.Contains(spans, span => span.Text == "Android");
+            Assert.Contains(spans, span => span.Icon == "Download" && span.IconPixels == 16f);
         }
 
         private static long BitmapChecksum(SKBitmap bitmap)

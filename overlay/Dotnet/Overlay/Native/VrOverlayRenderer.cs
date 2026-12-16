@@ -24,7 +24,7 @@ namespace VRCX.VrOverlay
         public const int SharedWidth = 1024;
         public const int SharedHeight = 1536;
 
-        private enum VrFontStyle
+        internal enum VrFontStyle
         {
             Regular,
             Bold,
@@ -32,7 +32,7 @@ namespace VRCX.VrOverlay
             BoldItalic
         }
 
-        private sealed class Span
+        internal sealed class Span
         {
             public string Text;
             public SKColor Color;
@@ -40,8 +40,14 @@ namespace VRCX.VrOverlay
             public VrFontStyle Style;
             public string FlagRegion;
             public string StatusDot;
+            public string Icon;
+            public float IconRotation;
+            public float IconPixels;
+            public float StatusDotPixels;
             public bool LockIcon;
             public bool ArrowRight;
+            public float MarginLeft;
+            public float MarginRight;
 
             public Span(string text, SKColor color, float size = 18f, VrFontStyle style = VrFontStyle.Regular)
             {
@@ -106,6 +112,8 @@ namespace VRCX.VrOverlay
         private const float StatusDotWidth = 13f;
         private const float StatusDotMargin = 3f;
         private const float ArrowWidth = 16f;
+        private const float IconSize = 20f;
+        private const float IconMargin = 6f;
 
         private const string TimeoutPath1 =
             "M68.6,96.5L87,78.1c1.6-1.6,1.6-4.1,0-5.7s-4.1-1.6-5.7,0L62.9,90.9L44.5,72.5l18.4-18.4c1.6-1.6,1.6-4.1,0-5.7c-1.6-1.6-4.1-1.6-5.7,0L38.9,66.8l-6.4-6.4L21.2,71.8C11,82,9.7,97.9,17.4,109.5L0,126.9l8.5,8.5L25.9,118c11.6,7.7,27.5,6.4,37.8-3.8L75,102.9C75,102.9,68.6,96.5,68.6,96.5z";
@@ -304,8 +312,21 @@ namespace VRCX.VrOverlay
             canvas.Save();
             canvas.ClipRect(new SKRect(left, top, right, top + rowHeight + 1f));
             var x = left;
+            var lastWasIcon = false;
             foreach (var span in spans)
             {
+                x += span.MarginLeft;
+                if (!string.IsNullOrEmpty(span.Icon))
+                {
+                    if (lastWasIcon)
+                        x -= 2f;
+                    var iconSize = span.IconPixels > 0f ? span.IconPixels : IconSize;
+                    VrLucideIcons.Draw(canvas, span.Icon, x, top + (rowHeight - iconSize) / 2f, iconSize, span.Color, span.IconRotation);
+                    x += iconSize + span.MarginRight;
+                    lastWasIcon = true;
+                    continue;
+                }
+                lastWasIcon = false;
                 if (!string.IsNullOrEmpty(span.FlagRegion))
                 {
                     var dest = new SKRect(x, top + (rowHeight - FlagHeight) / 2f, x + FlagWidth, top + (rowHeight + FlagHeight) / 2f);
@@ -316,9 +337,10 @@ namespace VRCX.VrOverlay
                 if (!string.IsNullOrEmpty(span.StatusDot))
                 {
                     using var dotPaint = new SKPaint { Color = StatusDotColor(span.StatusDot), IsAntialias = true, Style = SKPaintStyle.Fill };
-                    var radius = StatusDotWidth / 2f;
+                    var dotSize = span.StatusDotPixels > 0f ? span.StatusDotPixels : StatusDotWidth;
+                    var radius = dotSize / 2f;
                     canvas.DrawCircle(x + radius, top + rowHeight / 2f, radius, dotPaint);
-                    x += StatusDotWidth + StatusDotMargin;
+                    x += dotSize + span.MarginRight;
                     continue;
                 }
                 if (span.ArrowRight)
@@ -336,23 +358,30 @@ namespace VRCX.VrOverlay
                 using var paint = Paint(span.Size, span.Color, span.Style);
                 var baseline = CenteredBaseline(paint, top, rowHeight);
                 DrawText(canvas, span.Text, x, baseline, paint, shadow);
-                x += paint.MeasureText(span.Text);
+                x += paint.MeasureText(span.Text) + span.MarginRight;
             }
             canvas.Restore();
         }
 
         private float MeasureSpan(Span span)
         {
-            if (!string.IsNullOrEmpty(span.FlagRegion))
-                return FlagWidth + FlagMargin;
-            if (!string.IsNullOrEmpty(span.StatusDot))
-                return StatusDotWidth + StatusDotMargin;
-            if (span.ArrowRight)
-                return ArrowWidth + 2f;
-            if (span.LockIcon)
-                return LockWidth + LockMargin;
-            using var paint = Paint(span.Size, span.Color, span.Style);
-            return paint.MeasureText(span.Text);
+            var width = 0f;
+            if (!string.IsNullOrEmpty(span.Icon))
+                width = (span.IconPixels > 0f ? span.IconPixels : IconSize) + span.MarginRight;
+            else if (!string.IsNullOrEmpty(span.FlagRegion))
+                width = FlagWidth + FlagMargin;
+            else if (!string.IsNullOrEmpty(span.StatusDot))
+                width = (span.StatusDotPixels > 0f ? span.StatusDotPixels : StatusDotWidth) + span.MarginRight;
+            else if (span.ArrowRight)
+                width = ArrowWidth + 2f;
+            else if (span.LockIcon)
+                width = LockWidth + LockMargin;
+            else
+            {
+                using var paint = Paint(span.Size, span.Color, span.Style);
+                width = paint.MeasureText(span.Text) + span.MarginRight;
+            }
+            return span.MarginLeft + width;
         }
 
         private static SKColor StatusDotColor(string status)
@@ -615,25 +644,7 @@ namespace VRCX.VrOverlay
 
         private void DrawHudLine(SKCanvas canvas, List<Span> spans, float top)
         {
-            if (spans.Count == 0)
-                return;
-            var total = 0f;
-            foreach (var span in spans)
-            {
-                using var paint = Paint(span.Size, span.Color, span.Style);
-                total += paint.MeasureText(span.Text);
-            }
-            canvas.Save();
-            canvas.ClipRect(new SKRect(0, top, HmdWidth, top + 38f));
-            var x = HmdWidth - total;
-            foreach (var span in spans)
-            {
-                using var paint = Paint(span.Size, span.Color, span.Style);
-                var baseline = CenteredBaseline(paint, top, 38f);
-                DrawText(canvas, span.Text, x, baseline, paint, true);
-                x += paint.MeasureText(span.Text);
-            }
-            canvas.Restore();
+            DrawSpans(canvas, spans, 0f, HmdWidth, top, 38f, true, true);
         }
 
         private void DrawTimeoutHud(VrOverlayState state, SKCanvas canvas)
@@ -762,24 +773,49 @@ namespace VRCX.VrOverlay
             }
         }
 
-        private void AppendWristFeedSpans(JObject feed, bool minimal, List<Span> spans)
+        internal void AppendWristFeedSpans(JObject feed, bool minimal, List<Span> spans)
         {
             var type = feed["type"].Str();
             var nameColor = FeedNameColor(feed);
             Span NameSpan(string text) => new Span(text, nameColor, 18f, VrFontStyle.Bold);
             Span Text(string text) => new Span(text, VrTextSecondary);
+            Span IconSpan(string icon, float rotation = 0f) =>
+                new Span(string.Empty, VrTextSecondary)
+                {
+                    Icon = icon,
+                    IconRotation = rotation,
+                    IconPixels = IconSize,
+                    MarginRight = IconMargin
+                };
+            Span DotSpan(string status) =>
+                new Span(string.Empty, VrTextSecondary)
+                {
+                    StatusDot = status,
+                    MarginRight = StatusDotMargin
+                };
 
             var displayName = feed["displayName"].Str();
             var senderUsername = feed["senderUsername"].Str();
+            var message = feed["message"].Str();
             var feedLocation = feed["location"].Str();
             var worldName = feed["worldName"].Str();
             var groupName = feed["groupName"].Str();
             var instanceDisplayName = feed["instanceDisplayName"].Str();
+            var details = feed["details"] as JObject;
             void Location() => AddLocationSpans(
                 spans,
                 feedLocation,
                 worldName,
                 groupName,
+                instanceDisplayName,
+                VrTextSecondary,
+                18f,
+                VrFontStyle.Regular);
+            void DetailsLocation() => AddLocationSpans(
+                spans,
+                details?["worldId"].Str(),
+                details?["worldName"].Str(),
+                string.Empty,
                 instanceDisplayName,
                 VrTextSecondary,
                 18f,
@@ -791,6 +827,8 @@ namespace VRCX.VrOverlay
                     spans.Add(NameSpan(displayName));
                     if (minimal)
                     {
+                        if (feed["isTraveling"].Bool())
+                            spans.Add(IconSpan("Loader2"));
                         spans.Add(Text(" "));
                         Location();
                     }
@@ -802,13 +840,16 @@ namespace VRCX.VrOverlay
                     break;
                 case "Offline":
                     spans.Add(NameSpan(displayName));
-                    if (!minimal)
+                    if (minimal)
+                        spans.Add(IconSpan("X"));
+                    else
                         spans.Add(Text(" has logged out"));
                     break;
                 case "Online":
                     spans.Add(NameSpan(displayName));
                     if (minimal)
                     {
+                        spans.Add(IconSpan("Check"));
                         if (!string.IsNullOrEmpty(worldName))
                         {
                             spans.Add(Text(" "));
@@ -826,164 +867,494 @@ namespace VRCX.VrOverlay
                     }
                     break;
                 case "Status":
-                    spans.Add(NameSpan(displayName));
-                    var desc = feed["statusDescription"].Str();
-                    var previousDesc = feed["previousStatusDescription"].Str();
-                    if (!minimal)
-                        spans.Add(Text(" "));
-                    if (desc == previousDesc)
                     {
-                        spans.Add(new Span(string.Empty, VrTextSecondary) { StatusDot = feed["previousStatus"].Str() });
-                        spans.Add(new Span(string.Empty, VrTextSecondary) { ArrowRight = true });
-                        spans.Add(new Span(string.Empty, VrTextSecondary) { StatusDot = feed["status"].Str() });
+                        spans.Add(NameSpan(displayName));
+                        var desc = feed["statusDescription"].Str();
+                        var previousDesc = feed["previousStatusDescription"].Str();
+                        if (!minimal)
+                            spans.Add(Text(" "));
+                        if (desc == previousDesc)
+                        {
+                            spans.Add(DotSpan(feed["previousStatus"].Str()));
+                            spans.Add(new Span(string.Empty, VrTextSecondary) { ArrowRight = true });
+                            spans.Add(DotSpan(feed["status"].Str()));
+                        }
+                        else
+                        {
+                            spans.Add(DotSpan(feed["status"].Str()));
+                            if (!string.IsNullOrEmpty(desc))
+                                spans.Add(Text(" " + desc));
+                        }
+                        break;
+                    }
+                case "OnPlayerJoined":
+                    if (minimal)
+                    {
+                        spans.Add(IconSpan("Play"));
+                        spans.Add(NameSpan(displayName));
                     }
                     else
                     {
-                        spans.Add(new Span(string.Empty, VrTextSecondary) { StatusDot = feed["status"].Str() });
-                        spans.Add(Text(" " + desc));
+                        spans.Add(NameSpan(displayName));
+                        spans.Add(Text(" has joined"));
                     }
                     break;
-                case "OnPlayerJoined":
-                    spans.Add(NameSpan(displayName));
-                    spans.Add(Text(minimal ? string.Empty : " has joined"));
-                    break;
                 case "OnPlayerLeft":
-                    spans.Add(NameSpan(displayName));
-                    spans.Add(Text(minimal ? string.Empty : " has left"));
+                    if (minimal)
+                    {
+                        spans.Add(IconSpan("Play", 180f));
+                        spans.Add(NameSpan(displayName));
+                    }
+                    else
+                    {
+                        spans.Add(NameSpan(displayName));
+                        spans.Add(Text(" has left"));
+                    }
                     break;
                 case "OnPlayerJoining":
-                    spans.Add(NameSpan(displayName));
-                    spans.Add(Text(minimal ? string.Empty : " is joining"));
+                    if (minimal)
+                    {
+                        spans.Add(IconSpan("Play"));
+                        spans.Add(IconSpan("Loader2"));
+                        spans.Add(NameSpan(displayName));
+                    }
+                    else
+                    {
+                        spans.Add(NameSpan(displayName));
+                        spans.Add(Text(" is joining"));
+                    }
                     break;
                 case "Location":
                     Location();
                     break;
                 case "VideoPlay":
-                    spans.Add(NameSpan(displayName));
-                    spans.Add(Text(" changed video to "));
-                    var video = feed["videoName"].Str();
-                    spans.Add(Text(string.IsNullOrEmpty(video) ? feed["videoUrl"].Str() : video));
-                    break;
-                case "invite":
-                    spans.Add(NameSpan(senderUsername));
-                    spans.Add(Text(" has invited you to "));
-                    var details = feed["details"] as JObject;
-                    AddLocationSpans(
-                        spans,
-                        details?["worldId"].Str(),
-                        details?["worldName"].Str(),
-                        string.Empty,
-                        instanceDisplayName,
-                        VrTextSecondary,
-                        18f,
-                        VrFontStyle.Regular);
-                    spans.Add(Text(feed["details"]?["inviteMessage"].Str()));
-                    break;
-                case "requestInvite":
-                    spans.Add(NameSpan(senderUsername)); spans.Add(Text(" has requested an invite ")); spans.Add(Text(feed["details"]?["requestMessage"].Str()));
-                    break;
-                case "inviteResponse":
-                    spans.Add(NameSpan(senderUsername)); spans.Add(Text(" has responded to your invite ")); spans.Add(Text(feed["details"]?["responseMessage"].Str()));
-                    break;
-                case "requestInviteResponse":
-                    spans.Add(NameSpan(senderUsername)); spans.Add(Text(" has responded to your invite request ")); spans.Add(Text(feed["details"]?["responseMessage"].Str()));
-                    break;
-                case "friendRequest":
-                    spans.Add(NameSpan(senderUsername)); spans.Add(Text(" has sent you a friend request"));
-                    break;
-                case "Friend":
-                    spans.Add(NameSpan(displayName)); spans.Add(Text(" is now your friend"));
-                    break;
-                case "Unfriend":
-                    spans.Add(NameSpan(displayName)); spans.Add(Text(" is no longer your friend"));
-                    break;
-                case "DisplayName":
-                    spans.Add(NameSpan(feed["previousDisplayName"].Str())); spans.Add(Text(" changed their name to ")); spans.Add(NameSpan(displayName));
-                    break;
-                case "Bio":
-                    spans.Add(NameSpan(displayName)); spans.Add(Text(" updated their bio"));
-                    break;
-                case "TrustLevel":
-                    spans.Add(NameSpan(displayName)); spans.Add(Text(" trust level is now ")); spans.Add(Text(feed["trustLevel"].Str()));
-                    break;
-                case "boop":
-                case "groupChange":
-                    spans.Add(NameSpan(senderUsername)); spans.Add(Text(feed["message"].Str()));
-                    break;
-                case "group.announcement":
-                case "group.event.created":
-                case "group.event.starting":
-                case "group.informative":
-                case "group.invite":
-                case "group.joinRequest":
-                case "group.transfer":
-                case "group.queueReady":
-                case "instance.closed":
-                    spans.Add(NameSpan(feed["message"].Str()));
-                    break;
-                case "PortalSpawn":
-                    if (!string.IsNullOrEmpty(feed["displayName"].Str()))
                     {
-                        spans.Add(NameSpan(displayName));
-                        spans.Add(Text(" has spawned a portal to "));
-                        AddLocationSpans(
-                            spans,
-                            feed["instanceId"].Str(),
-                            worldName,
-                            groupName,
-                            string.Empty,
-                            VrTextSecondary,
-                            18f,
-                            VrFontStyle.Regular);
+                        var video = feed["videoName"].Str();
+                        if (string.IsNullOrEmpty(video))
+                            video = feed["videoUrl"].Str();
+                        if (minimal)
+                        {
+                            spans.Add(IconSpan("TvMinimalPlay"));
+                            if (!string.IsNullOrEmpty(displayName))
+                            {
+                                spans.Add(NameSpan(displayName));
+                                spans.Add(Text(" "));
+                            }
+                            spans.Add(Text(video));
+                        }
+                        else
+                        {
+                            spans.Add(NameSpan(displayName));
+                            spans.Add(Text(" changed video to "));
+                            spans.Add(Text(video));
+                        }
+                        break;
+                    }
+                case "invite":
+                    if (minimal)
+                    {
+                        spans.Add(IconSpan("Send"));
+                        spans.Add(NameSpan(senderUsername));
+                        spans.Add(Text(" "));
+                        DetailsLocation();
+                        var inviteMessage = details?["inviteMessage"].Str();
+                        if (!string.IsNullOrEmpty(inviteMessage))
+                            spans.Add(Text(" " + inviteMessage));
                     }
                     else
                     {
-                        spans.Add(Text(" User has spawned a portal "));
+                        spans.Add(NameSpan(senderUsername));
+                        spans.Add(Text(" has invited you to "));
+                        DetailsLocation();
+                        spans.Add(Text(details?["inviteMessage"].Str()));
+                    }
+                    break;
+                case "requestInvite":
+                    if (minimal)
+                    {
+                        spans.Add(IconSpan("Send"));
+                        spans.Add(NameSpan(senderUsername));
+                        spans.Add(Text(" " + details?["requestMessage"].Str()));
+                    }
+                    else
+                    {
+                        spans.Add(NameSpan(senderUsername));
+                        spans.Add(Text(" has requested an invite "));
+                        spans.Add(Text(details?["requestMessage"].Str()));
+                    }
+                    break;
+                case "inviteResponse":
+                    if (minimal)
+                    {
+                        spans.Add(IconSpan("Send"));
+                        spans.Add(NameSpan(senderUsername));
+                        spans.Add(Text(" " + details?["responseMessage"].Str()));
+                    }
+                    else
+                    {
+                        spans.Add(NameSpan(senderUsername));
+                        spans.Add(Text(" has responded to your invite "));
+                        spans.Add(Text(details?["responseMessage"].Str()));
+                    }
+                    break;
+                case "requestInviteResponse":
+                    if (minimal)
+                    {
+                        spans.Add(IconSpan("Send"));
+                        spans.Add(NameSpan(senderUsername));
+                        spans.Add(Text(" " + details?["responseMessage"].Str()));
+                    }
+                    else
+                    {
+                        spans.Add(NameSpan(senderUsername));
+                        spans.Add(Text(" has responded to your invite request "));
+                        spans.Add(Text(details?["responseMessage"].Str()));
+                    }
+                    break;
+                case "friendRequest":
+                    if (minimal)
+                    {
+                        spans.Add(IconSpan("HeartPlus"));
+                        spans.Add(NameSpan(senderUsername));
+                    }
+                    else
+                    {
+                        spans.Add(NameSpan(senderUsername));
+                        spans.Add(Text(" has sent you a friend request"));
+                    }
+                    break;
+                case "Friend":
+                    if (minimal)
+                    {
+                        spans.Add(IconSpan("Heart"));
+                        spans.Add(NameSpan(displayName));
+                    }
+                    else
+                    {
+                        spans.Add(NameSpan(displayName));
+                        spans.Add(Text(" is now your friend"));
+                    }
+                    break;
+                case "Unfriend":
+                    if (minimal)
+                    {
+                        spans.Add(IconSpan("ThumbsDown"));
+                        spans.Add(NameSpan(displayName));
+                    }
+                    else
+                    {
+                        spans.Add(NameSpan(displayName));
+                        spans.Add(Text(" is no longer your friend"));
+                    }
+                    break;
+                case "DisplayName":
+                    if (minimal)
+                    {
+                        spans.Add(IconSpan("Pencil"));
+                        spans.Add(NameSpan(feed["previousDisplayName"].Str()));
+                        spans.Add(IconSpan("ArrowRight"));
+                        spans.Add(NameSpan(displayName));
+                    }
+                    else
+                    {
+                        spans.Add(NameSpan(feed["previousDisplayName"].Str()));
+                        spans.Add(Text(" changed their name to "));
+                        spans.Add(NameSpan(displayName));
+                    }
+                    break;
+                case "Bio":
+                    if (minimal)
+                    {
+                        spans.Add(IconSpan("NotebookPen"));
+                        spans.Add(NameSpan(displayName));
+                    }
+                    else
+                    {
+                        spans.Add(NameSpan(displayName));
+                        spans.Add(Text(" updated their bio"));
+                    }
+                    break;
+                case "TrustLevel":
+                    if (minimal)
+                    {
+                        spans.Add(IconSpan("GraduationCap"));
+                        spans.Add(NameSpan(displayName));
+                        spans.Add(Text(" " + feed["previousTrustLevel"].Str()));
+                        spans.Add(IconSpan("ArrowRight"));
+                        spans.Add(Text(" " + feed["trustLevel"].Str()));
+                    }
+                    else
+                    {
+                        spans.Add(NameSpan(displayName));
+                        spans.Add(Text(" trust level is now "));
+                        spans.Add(Text(feed["trustLevel"].Str()));
+                    }
+                    break;
+                case "boop":
+                    if (minimal)
+                        spans.Add(IconSpan("HeartHandshake"));
+                    spans.Add(NameSpan(senderUsername));
+                    spans.Add(Text(string.IsNullOrEmpty(message) ? message : " " + message));
+                    break;
+                case "groupChange":
+                    if (minimal)
+                        spans.Add(IconSpan("Tag"));
+                    spans.Add(NameSpan(senderUsername));
+                    spans.Add(Text(string.IsNullOrEmpty(message) ? message : " " + message));
+                    break;
+                case "group.announcement":
+                    if (minimal)
+                        spans.Add(IconSpan("Megaphone"));
+                    spans.Add(NameSpan(message));
+                    break;
+                case "group.event.created":
+                    spans.Add(IconSpan("CalendarPlus"));
+                    spans.Add(NameSpan(message));
+                    break;
+                case "group.event.starting":
+                    spans.Add(IconSpan(minimal ? "CalendarCheck" : "Clock"));
+                    spans.Add(NameSpan(message));
+                    break;
+                case "group.informative":
+                    if (minimal)
+                        spans.Add(IconSpan("Megaphone"));
+                    spans.Add(NameSpan(message));
+                    break;
+                case "group.invite":
+                case "group.joinRequest":
+                case "group.transfer":
+                    if (minimal)
+                        spans.Add(IconSpan("Tag"));
+                    spans.Add(NameSpan(message));
+                    break;
+                case "group.queueReady":
+                    if (minimal)
+                        spans.Add(IconSpan("Send"));
+                    spans.Add(NameSpan(message));
+                    break;
+                case "instance.closed":
+                    if (minimal)
+                        spans.Add(IconSpan("XCircle"));
+                    spans.Add(NameSpan(message));
+                    break;
+                case "PortalSpawn":
+                    if (!string.IsNullOrEmpty(displayName))
+                    {
+                        if (minimal)
+                        {
+                            spans.Add(IconSpan("Music"));
+                            spans.Add(NameSpan(displayName));
+                            spans.Add(Text(" "));
+                            AddLocationSpans(
+                                spans,
+                                feed["instanceId"].Str(),
+                                worldName,
+                                groupName,
+                                string.Empty,
+                                VrTextSecondary,
+                                18f,
+                                VrFontStyle.Regular);
+                        }
+                        else
+                        {
+                            spans.Add(NameSpan(displayName));
+                            spans.Add(Text(" has spawned a portal to "));
+                            AddLocationSpans(
+                                spans,
+                                feed["instanceId"].Str(),
+                                worldName,
+                                groupName,
+                                string.Empty,
+                                VrTextSecondary,
+                                18f,
+                                VrFontStyle.Regular);
+                        }
+                    }
+                    else
+                    {
+                        if (minimal)
+                        {
+                            spans.Add(IconSpan("Music"));
+                            spans.Add(Text(" User has spawned a portal"));
+                        }
+                        else
+                        {
+                            spans.Add(Text(" User has spawned a portal "));
+                        }
                     }
                     break;
                 case "AvatarChange":
-                    spans.Add(NameSpan(displayName));
-                    spans.Add(Text(" changed into avatar "));
-                    spans.Add(Text(feed["name"].Str()));
-                    var description = feed["description"].Str();
-                    if (!string.IsNullOrEmpty(description) && description != feed["name"].Str())
                     {
-                        spans.Add(Text(" - "));
-                        spans.Add(Text(description));
+                        var avatarName = feed["name"].Str();
+                        var releaseStatus = feed["releaseStatus"].Str();
+                        var description = feed["description"].Str();
+                        if (minimal)
+                        {
+                            spans.Add(IconSpan("Footprints"));
+                            spans.Add(NameSpan(displayName));
+                            if (releaseStatus == "public")
+                                spans.Add(DotSpan("active"));
+                            else if (releaseStatus == "private")
+                                spans.Add(DotSpan("ask me"));
+                            spans.Add(Text(" " + avatarName));
+                        }
+                        else
+                        {
+                            spans.Add(NameSpan(displayName));
+                            spans.Add(Text(" changed into avatar "));
+                            spans.Add(DotSpan(releaseStatus == "public" ? "active" : "ask me"));
+                            spans.Add(Text(" " + avatarName));
+                        }
+                        if (!string.IsNullOrEmpty(description) && description != avatarName)
+                        {
+                            spans.Add(Text(" - "));
+                            spans.Add(Text(description));
+                        }
+                        break;
+                    }
+                case "ChatBoxMessage":
+                    if (minimal)
+                    {
+                        spans.Add(IconSpan("MessageSquare"));
+                        spans.Add(NameSpan(displayName));
+                        spans.Add(Text(" " + feed["text"].Str()));
+                    }
+                    else
+                    {
+                        spans.Add(NameSpan(displayName));
+                        spans.Add(Text(" said "));
+                        spans.Add(Text(feed["text"].Str()));
                     }
                     break;
-                case "ChatBoxMessage":
-                    spans.Add(NameSpan(displayName)); spans.Add(Text(" said ")); spans.Add(Text(feed["text"].Str()));
-                    break;
                 case "Event":
-                    spans.Add(Text("Event: ")); spans.Add(NameSpan(feed["data"].Str()));
+                    if (minimal)
+                    {
+                        spans.Add(IconSpan("AlertTriangle"));
+                        spans.Add(NameSpan(feed["data"].Str()));
+                    }
+                    else
+                    {
+                        spans.Add(Text("Event: "));
+                        spans.Add(NameSpan(feed["data"].Str()));
+                    }
                     break;
                 case "External":
-                    spans.Add(Text("External: ")); spans.Add(NameSpan(displayName)); spans.Add(NameSpan(feed["message"].Str()));
+                    if (minimal)
+                    {
+                        spans.Add(IconSpan("Info"));
+                        spans.Add(NameSpan(displayName));
+                        spans.Add(NameSpan(message));
+                    }
+                    else
+                    {
+                        spans.Add(Text("External: "));
+                        spans.Add(NameSpan(displayName));
+                        spans.Add(NameSpan(message));
+                    }
                     break;
                 case "BlockedOnPlayerJoined":
-                    spans.Add(Text("Blocked user ")); spans.Add(NameSpan(displayName)); spans.Add(Text(" has joined"));
+                    if (minimal)
+                    {
+                        spans.Add(IconSpan("Play"));
+                        spans.Add(IconSpan("Ban"));
+                        spans.Add(NameSpan(displayName));
+                    }
+                    else
+                    {
+                        spans.Add(Text("Blocked user "));
+                        spans.Add(NameSpan(displayName));
+                        spans.Add(Text(" has joined"));
+                    }
                     break;
                 case "BlockedOnPlayerLeft":
-                    spans.Add(Text("Blocked user ")); spans.Add(NameSpan(displayName)); spans.Add(Text(" has left"));
+                    if (minimal)
+                    {
+                        spans.Add(IconSpan("Play", 180f));
+                        spans.Add(IconSpan("Ban"));
+                        spans.Add(NameSpan(displayName));
+                    }
+                    else
+                    {
+                        spans.Add(Text("Blocked user "));
+                        spans.Add(NameSpan(displayName));
+                        spans.Add(Text(" has left"));
+                    }
                     break;
                 case "MutedOnPlayerJoined":
-                    spans.Add(Text("Muted user ")); spans.Add(NameSpan(displayName)); spans.Add(Text(" has joined"));
+                    if (minimal)
+                    {
+                        spans.Add(IconSpan("Play"));
+                        spans.Add(IconSpan("VolumeX"));
+                        spans.Add(NameSpan(displayName));
+                    }
+                    else
+                    {
+                        spans.Add(Text("Muted user "));
+                        spans.Add(NameSpan(displayName));
+                        spans.Add(Text(" has joined"));
+                    }
                     break;
                 case "MutedOnPlayerLeft":
-                    spans.Add(Text("Muted user ")); spans.Add(NameSpan(displayName)); spans.Add(Text(" has left"));
+                    if (minimal)
+                    {
+                        spans.Add(IconSpan("Play", 180f));
+                        spans.Add(IconSpan("VolumeX"));
+                        spans.Add(NameSpan(displayName));
+                    }
+                    else
+                    {
+                        spans.Add(Text("Muted user "));
+                        spans.Add(NameSpan(displayName));
+                        spans.Add(Text(" has left"));
+                    }
                     break;
                 case "Blocked":
-                    spans.Add(NameSpan(displayName)); spans.Add(Text(" has blocked you"));
+                    if (minimal)
+                    {
+                        spans.Add(IconSpan("Ban"));
+                        spans.Add(NameSpan(displayName));
+                    }
+                    else
+                    {
+                        spans.Add(NameSpan(displayName));
+                        spans.Add(Text(" has blocked you"));
+                    }
                     break;
                 case "Unblocked":
-                    spans.Add(NameSpan(displayName)); spans.Add(Text(" has unblocked you"));
+                    if (minimal)
+                    {
+                        spans.Add(IconSpan("Circle"));
+                        spans.Add(NameSpan(displayName));
+                    }
+                    else
+                    {
+                        spans.Add(NameSpan(displayName));
+                        spans.Add(Text(" has unblocked you"));
+                    }
                     break;
                 case "Muted":
-                    spans.Add(NameSpan(displayName)); spans.Add(Text(" has muted you"));
+                    if (minimal)
+                    {
+                        spans.Add(IconSpan("VolumeX"));
+                        spans.Add(NameSpan(displayName));
+                    }
+                    else
+                    {
+                        spans.Add(NameSpan(displayName));
+                        spans.Add(Text(" has muted you"));
+                    }
                     break;
                 case "Unmuted":
-                    spans.Add(NameSpan(displayName)); spans.Add(Text(" has unmuted you"));
+                    if (minimal)
+                    {
+                        spans.Add(IconSpan("Volume2"));
+                        spans.Add(NameSpan(displayName));
+                    }
+                    else
+                    {
+                        spans.Add(NameSpan(displayName));
+                        spans.Add(Text(" has unmuted you"));
+                    }
                     break;
                 default:
                     if (!string.IsNullOrEmpty(displayName))
@@ -1021,84 +1392,129 @@ namespace VRCX.VrOverlay
                 spans.Add(new Span(string.Empty, color, size, style) { LockIcon = true });
         }
 
-        private void AppendHudSpans(VrHudFeedEntry entry, List<Span> list)
+        internal void AppendHudSpans(VrHudFeedEntry entry, List<Span> list)
         {
             var data = entry.Data;
             var type = data["type"].Str();
             var colour = TryParseColor(data["colour"]?.Str());
             var nameColor = colour ?? VrTextName;
-            void Add(string text, SKColor color, VrFontStyle style = VrFontStyle.Regular, float size = 32f)
+            void Add(string text, SKColor color, VrFontStyle style = VrFontStyle.Regular, float marginLeft = 0f)
             {
                 if (!string.IsNullOrEmpty(text))
-                    list.Add(new Span(text, color, size, style));
+                    list.Add(new Span(text, color, 32f, style) { MarginLeft = marginLeft });
+            }
+            void AddIcon(string icon, SKColor color, float pixels, float marginLeft)
+            {
+                list.Add(new Span(string.Empty, color, 32f)
+                {
+                    Icon = icon,
+                    IconPixels = pixels,
+                    MarginLeft = marginLeft
+                });
+            }
+            void AddDot(string status, float marginLeft)
+            {
+                list.Add(new Span(string.Empty, VrTextSecondary, 32f)
+                {
+                    StatusDot = status,
+                    StatusDotPixels = 20f,
+                    MarginLeft = marginLeft
+                });
             }
 
+            if (data["isMaster"].Bool())
+                Add("\U0001F451", SKColors.White);
+            if (data["isModerator"].Bool())
+                Add("\u2694\uFE0F", SKColors.White);
             Add(data["displayName"].Str(), nameColor, VrFontStyle.Bold);
             var secondary = VrTextSecondary;
             switch (type)
             {
                 case "ChangeAvatar":
                     {
-                        Add(" ChangeAvatar", secondary);
+                        Add("ChangeAvatar", secondary, marginLeft: 10f);
+                        if (!data["inCache"].Bool())
+                            AddIcon("Loader2", VrTextMuted, 16f, 10f);
                         var avatar = data["avatar"] as JObject;
                         if (avatar != null)
                         {
-                            if (avatar["releaseStatus"].Str() == "public")
-                                Add(" (Public)", StatusOnline);
-                            else if (avatar["releaseStatus"].Str() == "private")
-                                Add(" (Private)", StatusAskMe);
-                            Add(" " + avatar["name"].Str(), VrText);
+                            Add(avatar["name"].Str(), VrText, marginLeft: 10f);
+                            var releaseStatus = avatar["releaseStatus"].Str();
+                            if (releaseStatus == "public")
+                                Add("(Public)", StatusOnline, marginLeft: 10f);
+                            else if (releaseStatus == "private")
+                                Add("(Private)", StatusAskMe, marginLeft: 10f);
                         }
                         break;
                     }
                 case "ChangeStatus":
                     {
-                        Add(" ChangeStatus", secondary);
+                        Add("ChangeStatus", secondary, marginLeft: 10f);
+                        var previousStatus = data["previousStatus"].Str();
+                        var status = data["status"].Str();
+                        if (status != previousStatus)
+                        {
+                            AddDot(previousStatus, 10f);
+                            list.Add(new Span(string.Empty, VrTextSecondary, 32f)
+                            {
+                                Icon = "ArrowRight",
+                                IconPixels = 16f,
+                                MarginLeft = 4f,
+                                MarginRight = 4f
+                            });
+                            AddDot(status, 0f);
+                        }
                         var desc = data["statusDescription"].Str();
-                        if (!string.IsNullOrEmpty(desc))
-                            Add(" " + desc, VrText);
-                        else
-                            Add(" " + data["status"].Str(), VrText);
+                        if (desc != data["previousStatusDescription"].Str())
+                            Add(desc, VrText, marginLeft: 10f);
                         break;
                     }
                 case "ChangeGroup":
-                    Add(" ChangeGroup", secondary); Add(" " + data["groupName"].Str(), VrText);
+                    Add("ChangeGroup", secondary, marginLeft: 10f);
+                    Add(data["groupName"].Str(), VrText, marginLeft: 10f);
                     break;
                 case "ChatBoxMessage":
-                    Add(" ChatBox", secondary); Add(" " + data["text"].Str(), VrText);
+                    Add("ChatBox", secondary, marginLeft: 10f);
+                    Add(data["text"].Str(), VrText, marginLeft: 10f);
                     break;
                 case "PortalSpawn":
-                    Add(" PortalSpawn", secondary);
-                    Add(" " + VrParsedLocation.VrLocationText(data["location"].Str(), data["worldName"].Str(), data["groupName"].Str()), VrText);
+                    Add("PortalSpawn", secondary, marginLeft: 10f);
+                    Add(
+                        VrParsedLocation.VrLocationText(data["location"].Str(), data["worldName"].Str(), data["groupName"].Str()),
+                        VrText,
+                        marginLeft: 10f);
                     break;
                 case "OnPlayerJoined":
                     {
-                        Add(" has joined", secondary);
+                        Add("has joined", secondary, marginLeft: 10f);
                         var platform = data["platform"].Str();
                         if (platform == "Desktop" || platform == "VR")
-                            Add(" " + platform, StatusJoinMe);
+                            Add(platform, StatusJoinMe, marginLeft: 10f);
                         else if (platform == "Quest")
-                            Add(" Android", PlatformQuest);
+                            Add("Android", PlatformQuest, marginLeft: 10f);
                         else if (platform == "iOS")
-                            Add(" iOS", PlatformIos);
+                            Add("iOS", PlatformIos, marginLeft: 10f);
+                        if (!data["inCache"].Bool())
+                            AddIcon("Download", VrTextMuted, 16f, 10f);
                         var avatar = data["avatar"] as JObject;
                         if (avatar != null)
-                            Add(" " + avatar["name"].Str(), VrText);
+                            Add(avatar["name"].Str(), VrText, marginLeft: 10f);
                         break;
                     }
                 case "SpawnEmoji":
-                    Add(" SpawnEmoji", secondary); Add(" " + data["text"].Str(), VrText);
+                    Add("SpawnEmoji", secondary, marginLeft: 10f);
+                    Add(data["text"].Str(), VrText, marginLeft: 10f);
                     break;
                 default:
                     {
                         var text = data["text"].Str();
                         var textColor = data["color"].Str() == "yellow" ? SKColors.Yellow : secondary;
-                        Add(" " + text, textColor);
+                        Add(text, textColor, marginLeft: 10f);
                         break;
                     }
             }
             if (entry.Combo > 1)
-                Add($" x{entry.Combo}", VrTextMuted);
+                Add($"x{entry.Combo}", VrTextMuted, marginLeft: 10f);
         }
 
         private static SKColor FeedNameColor(JObject feed)
