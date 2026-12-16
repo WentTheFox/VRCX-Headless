@@ -575,14 +575,37 @@ namespace VRCX.VrOverlay
             {
                 culture = CultureInfo.InvariantCulture;
             }
-            var pattern = hour12 ? "M/d/yyyy h:mm:ss tt" : "M/d/yyyy H:mm:ss";
+            var date = now.ToString(NormalizeShortDatePattern(culture), culture);
+            var separator = culture.DateTimeFormat.TimeSeparator;
+            var timePattern = hour12
+                ? $"h'{separator.Replace("'", "''")}'mm'{separator.Replace("'", "''")}'ss tt"
+                : $"HH'{separator.Replace("'", "''")}'mm'{separator.Replace("'", "''")}'ss";
+            var time = now.ToString(timePattern, culture);
             // Match Vr.vue's toLocaleDateString(...).replace(' AM', ' am').replace(' PM', ' pm').replace(',', '')
-            var text = now.ToString(pattern, culture);
-            if (cultureName.StartsWith("en", StringComparison.OrdinalIgnoreCase))
+            if ((string.IsNullOrWhiteSpace(cultureName) ? "en-gb" : cultureName).StartsWith("en", StringComparison.OrdinalIgnoreCase))
+                time = time.Replace(" AM", " am").Replace(" PM", " pm");
+            return $"{date} {time}".Replace(",", string.Empty);
+        }
+
+        private static string NormalizeShortDatePattern(CultureInfo culture)
+        {
+            var pattern = culture.DateTimeFormat.ShortDatePattern;
+            var builder = new System.Text.StringBuilder(pattern.Length + 2);
+            for (var i = 0; i < pattern.Length; i++)
             {
-                text = text.Replace(" AM", " am").Replace(" PM", " pm");
+                var c = pattern[i];
+                if (c == 'y' || c == 'M' || c == 'd')
+                {
+                    while (i + 1 < pattern.Length && pattern[i + 1] == c)
+                        i++;
+                    builder.Append(c == 'y' ? "yyyy" : c == 'M' ? "MM" : "dd");
+                }
+                else
+                {
+                    builder.Append(c);
+                }
             }
-            return text.Replace(",", string.Empty);
+            return builder.ToString();
         }
 
         public void Tick(long nowMs)

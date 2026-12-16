@@ -1126,8 +1126,12 @@ namespace VRCX.VrOverlay
                 {
                     culture = CultureInfo.InvariantCulture;
                 }
-                var dt = DateTimeOffset.FromUnixTimeMilliseconds(epochMs).ToLocalTime().DateTime;
-                var text = dt.ToString(hour12 ? "hh:mm tt" : "HH:mm", culture);
+                var dt = DateTimeOffset.FromUnixTimeMilliseconds(epochMs).ToLocalTime();
+                var separator = culture.DateTimeFormat.TimeSeparator;
+                var timePattern = hour12
+                    ? $"hh'{separator.Replace("'", "''")}'mm tt"
+                    : $"HH'{separator.Replace("'", "''")}'mm";
+                var text = dt.ToString(timePattern, culture);
                 return text.Replace(" AM", string.Empty).Replace(" PM", string.Empty).Replace(" am", string.Empty).Replace(" pm", string.Empty);
             }
             catch (Exception)

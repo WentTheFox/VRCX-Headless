@@ -291,6 +291,14 @@ namespace VRCX.Tests
             state24.CurrentCulture = "en-US";
             state24.UpdateClock(new DateTimeOffset(2026, 12, 16, 15, 4, 5, TimeSpan.Zero));
             Assert.Equal("12/16/2026 15:04:05", state24.CurrentTime);
+
+            state24.CurrentCulture = "en-GB";
+            state24.UpdateClock(new DateTimeOffset(2026, 12, 16, 15, 4, 5, TimeSpan.Zero));
+            Assert.Equal("16/12/2026 15:04:05", state24.CurrentTime);
+
+            state24.CurrentCulture = "ja-JP";
+            state24.UpdateClock(new DateTimeOffset(2026, 12, 16, 15, 4, 5, TimeSpan.Zero));
+            Assert.Equal("2026/12/16 15:04:05", state24.CurrentTime);
         }
 
         [Fact]
