@@ -395,6 +395,102 @@ namespace VRCX.Tests
             Assert.NotEqual(beforeHud, BitmapChecksum(bitmap));
         }
 
+        [Fact]
+        public void Host_renders_the_shared_bgra_frame_when_dirty()
+        {
+            using var host = new VrOverlayHost();
+            Assert.True(host.ApplyEvent("configUpdate", ConfigJson(background: true, theme: "sunset", timeout: 5000), 1000));
+            Assert.True(host.IsDirty);
+            Assert.True(host.RenderIfDirty());
+            Assert.Equal(1, host.FrameVersion);
+            Assert.False(host.IsDirty);
+            Assert.False(host.RenderIfDirty());
+            Assert.Equal(1, host.FrameVersion);
+
+            // Combined frame is 1024 wide, 1536 rows; wrist panel top-left, HMD panel at row 512.
+            Assert.Equal(VrOverlayRenderer.SharedWidth * VrOverlayRenderer.SharedHeight * 4, host.FrameBytes.Length);
+            var wristOffset = (250 * VrOverlayRenderer.SharedWidth + 250) * 4;
+            Assert.Equal(0x1b, host.FrameBytes[wristOffset]); // B
+            Assert.Equal(0x18, host.FrameBytes[wristOffset + 1]); // G
+            Assert.Equal(0x18, host.FrameBytes[wristOffset + 2]); // R
+            Assert.Equal(255, host.FrameBytes[wristOffset + 3]); // A
+
+            Assert.True(host.ApplyEvent("playNoty", @"{""noty"":{""type"":""boop"",""message"":""hi""}}", 1000));
+            Assert.True(host.RenderIfDirty());
+            Assert.Equal(2, host.FrameVersion);
+            var notyOffset = ((512 + 20) * VrOverlayRenderer.SharedWidth + 180) * 4;
+            Assert.Equal(0x4c, host.FrameBytes[notyOffset]); // sunset #073b4c in BGRA
+            Assert.Equal(0x3b, host.FrameBytes[notyOffset + 1]);
+            Assert.Equal(0x07, host.FrameBytes[notyOffset + 2]);
+            Assert.Equal(255, host.FrameBytes[notyOffset + 3]);
+        }
+
+        [Fact]
+        public void Host_drains_the_overlay_function_queue_once()
+        {
+            using var host = new VrOverlayHost();
+            var queue = new System.Collections.Concurrent.ConcurrentQueue<KeyValuePair<string, string>>();
+            queue.Enqueue(new KeyValuePair<string, string>("updateOnlineFriendCount", "12"));
+            queue.Enqueue(new KeyValuePair<string, string>("wristFeedUpdate", FeedArray(4)));
+            queue.Enqueue(new KeyValuePair<string, string>("notAFunction", "{}"));
+
+            Assert.Equal(3, host.DrainQueue(queue, 1000));
+            Assert.Empty(queue);
+            Assert.Equal(12, host.State.OnlineFriendCount);
+            Assert.Equal(4, host.State.WristFeed.Count);
+            Assert.Equal(0, host.DrainQueue(queue, 1000));
+            Assert.True(host.RenderIfDirty());
+            Assert.Equal(1, host.FrameVersion);
+        }
+
+        [Fact]
+        public void Host_update_stats_marks_changes_dirty_and_keeps_steady_stats_clean()
+        {
+            using var host = new VrOverlayHost();
+            Assert.True(host.ApplyEvent("configUpdate", ConfigJson(cpu: true, uptime: true, hour12: true), 0));
+            host.State.CurrentCulture = "en-US";
+            var now = new DateTimeOffset(2026, 12, 16, 15, 4, 5, TimeSpan.Zero);
+            var devices = new[] { new[] { "headset", "connected", "", "85", "Running_OK" } };
+            host.UpdateStats(now, 1000, devices, 12.4f, 90000);
+            Assert.Equal("12", host.State.CpuUsage);
+            Assert.Equal("1m", host.State.PcUptime);
+            Assert.Single(host.State.Devices);
+            Assert.Equal("12/16/2026 3:04:05 pm", host.State.CurrentTime);
+            Assert.True(host.RenderIfDirty());
+            var version = host.FrameVersion;
+
+            host.UpdateStats(now, 1000, devices, 12.4f, 90000);
+            Assert.False(host.IsDirty);
+            Assert.False(host.RenderIfDirty());
+            Assert.Equal(version, host.FrameVersion);
+
+            host.UpdateStats(now.AddSeconds(1), 2000, devices, 12.4f, 91000);
+            Assert.True(host.IsDirty);
+            Assert.True(host.RenderIfDirty());
+            Assert.Equal(version + 1, host.FrameVersion);
+        }
+
+        [Fact]
+        public void Host_reset_clears_overlay_state_and_keeps_the_callbacks()
+        {
+            using var host = new VrOverlayHost();
+            var toggles = new List<bool>();
+            host.State.SystemMonitorToggleRequested = enabled => toggles.Add(enabled);
+            Assert.True(host.ApplyEvent("configUpdate", ConfigJson(cpu: true, timeout: 5000), 1000));
+            Assert.True(host.ApplyEvent("playNoty", @"{""noty"":{""type"":""boop"",""message"":""hi""}}", 1000));
+            Assert.Single(host.State.Notifications);
+            Assert.Equal(new[] { true }, toggles);
+
+            host.Reset();
+            Assert.Empty(host.State.Notifications);
+            Assert.False(host.State.Config.VrOverlayCpuUsage);
+            Assert.True(host.IsDirty);
+
+            Assert.True(host.ApplyEvent("configUpdate", ConfigJson(cpu: true), 2000));
+            Assert.Equal(new[] { true, true }, toggles);
+            Assert.True(host.RenderIfDirty());
+        }
+
         private static long BitmapChecksum(SKBitmap bitmap)
         {
             long sum = 0;
