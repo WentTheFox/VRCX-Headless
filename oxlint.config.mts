@@ -166,6 +166,16 @@ export default defineConfig({
             }
         },
         {
+            // The state host is the Node headless client process: it loads
+            // upstream's store graph through the server's resolve hook and
+            // bootstrap (`server/src/app.ts`), like the test harness does.
+            // It is never part of the browser or Electron bundles.
+            files: ['client-desktop/state-host/**'],
+            rules: {
+                'no-restricted-imports': ['error', { paths: [NODE_SQLITE] }]
+            }
+        },
+        {
             // Code both sides use depends on neither upstream nor the server.
             files: ['shared/**'],
             rules: {

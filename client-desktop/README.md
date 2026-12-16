@@ -26,14 +26,30 @@ pnpm run build-electron        # x64; or build-electron-arm64
 
 The `PLATFORM=linux`/`LINUX` naming is upstream's and means "Electron", not the host OS; see `AGENTS.md` §1 for what each OS supports.
 
-## Headless agent (Phase 1)
+## Lightweight agent (Phases 1–5)
 
 `pnpm run agent` starts the windowless Node agent: it loads the `.NET` backend from
-`vrcx/build/Electron/<rid>/VRCX-Headless.cjs` (build it with the command above), refreshes the
-stored default server's bearer session and runs the game-log device channel without Electron.
-The server must already be paired in `VRCX.json` (`VRCX_Servers`). The agent does not serve a UI
-yet — the loopback bridge is Phase 2; see [`docs/architecture/desktop-agent.md`](../docs/architecture/desktop-agent.md)
-for what runs and what remains.
+`vrcx/build/Electron/<rid>/VRCX-Headless.cjs` (or the bundled `dotnet-runtime`), refreshes the
+stored default server's bearer session, runs the game-log device channel, serves the desktop
+renderer and setup page through a loopback HTTP/WebSocket bridge (`127.0.0.1`, per-run token
+exchanged for an HttpOnly cookie, origin/Host checks, server token kept in the agent), and starts
+the no-tab state host child process that runs upstream's store graph for the VR overlay feed,
+Discord presence, automatic settings backup and native notifications. The page gets the same
+`window.interopApi`, `window.electron` and `window.vrcxDesktopAgent` surfaces as Electron's preload;
+without a paired server it serves the setup page. Populate `VRCX.json` (`VRCX_Servers`) or pair
+through the setup page first.
+
+- `pnpm run lightweight:package` stages `dist/lightweight/VRCX-Headless-Agent_<version>_<rid>/`
+  with the source, built renderer, `.NET` backend/runtime, production Node modules and install
+  files from `client-desktop/packaging/` (`install-linux.sh` for a systemd user unit, desktop/URI
+  handler and autostart; `install-windows.ps1` for Start Menu/Startup shortcuts, `vrcx://` protocol
+  and the Run key).
+- The lightweight build is headless-server-only (no local mode); local mode stays in Electron.
+- `pnpm run agent -- --no-open --port=0` runs without opening a browser; a second launch reuses the
+  running agent through `<VRCX data>/agent-control.json` and forwards `vrcx://` deep links.
+
+See [`docs/architecture/desktop-agent.md`](../docs/architecture/desktop-agent.md) for the bridge,
+state host, security model, packaging and tests.
 
 ## Local and headless mode
 
@@ -94,5 +110,5 @@ The certificate is at `~/.config/VRCX/custom-ca.pem`; the `.desktop` file is nor
 
 ## CI
 
-- `.github/workflows/client-desktop.yaml` (pushes and PRs touching client code): builds the .NET side, the Vue app and the x64 AppImage, boots it under `xvfb-run` to check it starts, uploads it as an artifact, and builds both client bundles on Windows too. No signing, no publishing.
+- `.github/workflows/client-desktop.yaml` (pushes and PRs touching client code): builds the .NET side, the Vue app and the x64 AppImage, boots it under `xvfb-run` to check it starts, packages and smoke-tests the lightweight agent, uploads artifacts, and builds both client bundles on Windows too. No signing, no publishing.
 - `.github/workflows/desktop-release.yaml`: the release build, on a release tag ([`docs/release.md`](../docs/release.md)).

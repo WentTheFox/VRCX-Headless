@@ -118,6 +118,7 @@ The first release in which the server writes the game log from desktops' lines, 
 `desktop-release.yaml` runs on the same tag:
 
 - Windows and Linux, x64 + arm64 (4 legs): `VRCX-Headless_<version>_<arch>.AppImage` and `VRCX_Headless_<version>_Setup_<arch> (win-<arch>).exe`.
+- The same legs attach the lightweight no-Electron agent (`scripts/lightweight-package.mts`): `VRCX-Headless-Agent_<version>_<rid>.tar.gz` on Linux and `.zip` on Windows, shipped alongside Electron until parity is verified.
 - `build-web` packs `VRCX-Headless-Web_<version>.tar.gz` for the server's web-bundle updater.
 - `publish-release` attaches all of them and **publishes immediately**. Releases are immutable once published, so every asset must be attached here (and adding `--draft` back is the way to get a manual check before publishing). A `release: published` event from `GITHUB_TOKEN` triggers no other workflow; a future release-triggered workflow would need a PAT or `workflow_run`.
 - Windows arm64 builds on a native `windows-11-arm` runner, because `node-api-dotnet`'s prebuilt binary must match the target arch and pnpm only picks it right on a matching host.

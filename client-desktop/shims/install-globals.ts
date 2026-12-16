@@ -58,15 +58,39 @@ export function installDesktopGlobals() {
         })
     }).start();
     // The game log goes to the server through the device reader; a preload without the device channel keeps the
-    // native LogWatcher.
-    const agent = window.vrcxDesktopAgent as Partial<DesktopDeviceAgent> | undefined;
-    if (typeof agent?.outboxRead === 'function' && window.LogWatcher) {
-        window.LogWatcher = installDeviceReader({
-            agent: agent as DesktopDeviceAgent,
-            native: window.LogWatcher,
-            game: window.AppApi,
-            storage: window.VRCXStorage
-        });
+    // native LogWatcher. When an external agent already runs the device channel (the loopback bridge), the page
+    // reads that channel's LogWatcher instead of starting a second reader over the same outbox.
+    const hosted: any = window.vrcxDesktopAgent;
+    if (hosted?.hostedDeviceChannel === true && window.LogWatcher) {
+        if (hosted.headlessStateHost === true) {
+            // The agent's state host consumes the device reader's lines for the local state; a page only mirrors
+            // server state and rows, so it must not steal the reader's live lines or reset its cursor.
+            window.LogWatcher = {
+                Get: () => Promise.resolve([]),
+                GetLogLines: () => Promise.resolve([]),
+                SetDateTill: () => Promise.resolve(),
+                Reset: () => Promise.resolve(),
+                GetNotificationLog: () => Promise.resolve([])
+            };
+        } else {
+            window.LogWatcher = {
+                Get: () => hosted.logWatcherGet(),
+                GetLogLines: () => hosted.logWatcherGetLogLines(),
+                SetDateTill: (date) => hosted.logWatcherSetDateTill(date),
+                Reset: () => hosted.logWatcherReset(),
+                GetNotificationLog: (since) => hosted.logWatcherGetNotificationLog(since)
+            };
+        }
+    } else {
+        const agent = window.vrcxDesktopAgent as Partial<DesktopDeviceAgent> | undefined;
+        if (typeof agent?.outboxRead === 'function' && window.LogWatcher) {
+            window.LogWatcher = installDeviceReader({
+                agent: agent as DesktopDeviceAgent,
+                native: window.LogWatcher,
+                game: window.AppApi,
+                storage: window.VRCXStorage
+            });
+        }
     }
     window.UserCache = userCacheTarget;
     window.EntityCache = entityCacheTarget;

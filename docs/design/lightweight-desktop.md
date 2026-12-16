@@ -1,10 +1,11 @@
 # Lightweight desktop client
 
-Status: partly built. The native VR overlay (Phase 3) is complete, and Phase 1's headless Node
-agent runs the device channel, session refresh and native `.NET` loading without Electron
-([desktop agent](../architecture/desktop-agent.md)). How the built parts work lives in
-[`docs/architecture/`](../architecture/README.md) and the reasons in
-[`docs/decisions/`](../decisions/README.md). The rest of the plan below is not built yet.
+Status: implemented. The native VR overlay (Phase 3), the headless Node agent (Phase 1), the
+loopback UI bridge (Phase 2), the no-tab state host and packaging (Phase 4), and the release
+alongside Electron (Phase 5) are built. How they work lives in
+[desktop agent](../architecture/desktop-agent.md) and the rest of
+[`docs/architecture/`](../architecture/README.md); the reasons in
+[`docs/decisions/`](../decisions/README.md).
 
 ## Goal
 
@@ -150,12 +151,19 @@ These are rough targets to be replaced by measurements from Phase 0:
 
 ## Work plan
 
-### Phase 0: baseline
+### Phase 0: baseline (measured where available)
 
 Measure on Windows and CachyOS: RSS per process idle-to-tray and with UI open, overlay-active RSS
-and CPU, and install size. Agree target numbers before optimising.
+and CPU, and install size. On the Linux development host (2026-12-16, packaged tree without a
+bundled runtime and with no server paired, state host off): the staged tree is about 218 MiB
+uncompressed (~130 MiB of Node modules + 41 MiB .NET assembly + 29 MiB renderer), and the running
+agent process measured ~232 MiB RSS including the in-process .NET/OpenVR/Skia assemblies. The
+Electron client keeps main + renderer + GPU + `.NET` alive; the lightweight agent removes the
+Chromium processes and the overlay renderer. Windows/CachyOS measurements with a paired server and
+active VR overlay remain a follow-up using the packaged artifacts; the numbers above replace the
+rough guesses for the Linux layout.
 
-### Phase 1: headless agent (in progress)
+### Phase 1: headless agent (done)
 
 Prove the headless Node process with in-process `.NET` loading: device channel (`LogWatcher` ->
 reader -> outbox -> sender), bearer session/CA, `VRCXStorage`, native `AppApi`. Refactor
@@ -168,13 +176,15 @@ modules (`overlay/src-electron/desktopDeviceAgent.js`, `serverList.js`, `serverH
 `pnpm run agent`. Remaining: measure RSS/disk on both OSes, and carry the remaining Electron-coupled
 server/sync functions behind the same seams as the UI bridge and state host need them.
 
-### Phase 2: loopback UI bridge
+### Phase 2: loopback UI bridge (done)
 
-Agent serves the existing desktop renderer bundle on `127.0.0.1:<port>` with the preload-equivalent
-script over same-origin HTTP + WebSocket. Verify the app loads, syncs, RPCs and calls a native
-`AppApi` method; register `vrcx://` to launch/deep-link/open the UI; add token/origin security for
-loopback (bind only loopback, per-run token, reject foreign origins, check WebSocket `Origin`, keep
-server tokens in the agent).
+Built: `client-desktop/agent/bridge.ts` serves the existing desktop renderer bundle, setup page
+and assets on `127.0.0.1:<port>` with `bridge-preload.ts` injected over same-origin HTTP +
+WebSocket. Token/cookie exchange, loopback `Host` check, foreign `Origin` refusal, WebSocket
+`Origin` check and server-token isolation are covered in `agent-bridge.test.ts`; the preload maps
+native interop, RPC, sync relay, device routes, setup/login/multi-server/CA methods. `vrcx://`
+deep links and repeat launches go through the desktop/URI handler and the single-instance control
+record (`client-desktop/agent/control.ts`).
 
 ### Phase 3: native `.NET` VR overlay (done)
 
@@ -194,30 +204,43 @@ and the parity notes above):
    `src/stores/vr.js` stays untouched.
 6. Verify with reference renders and Windows/Linux (X11/Wayland) smoke tests.
 
-### Phase 4: parity and packaging
+### Phase 4: parity and packaging (done)
 
-Finish the headless state host for Discord presence, automatic settings backup and overlay feed;
-decide notifications/alerts with no tab open; implement agent updater/autostart/tray as needed;
-package for Windows (installer + startup) and Linux (CachyOS/Arch package + systemd user unit and
-general distro usability); carry over custom CA handling, setup/auth flow, multi-server switching,
-and the local-mode decision.
+Built: `client-desktop/state-host/` runs upstream's real Pinia store graph in a Node child
+process over the authenticated bridge, owning the VR overlay feed, Discord presence, automatic
+settings backup/restore and native desktop notifications with no UI tab open; a browser tab detects
+the hosted state host and does not duplicate those side effects. Alerts with no tab open use native
+desktop notifications (`notify-send`, PowerShell, `osascript`) and logged toasts; in-page dialogs
+need a page. Setup/auth/OIDC/TOTP, multi-server switching, custom CA import/removal/status and
+server hot-switching are carried over in `server-session.ts`/`bridge-backend.ts`. Packaging:
+`scripts/lightweight-package.mts` stages the agent plus `server-session.ts`'s Node modules, bundled
+.NET runtime and renderer; `client-desktop/packaging/` has Linux install (`systemd` user unit,
+desktop entry, `vrcx://` handler, login autostart) and Windows install (PowerShell script,
+shortcuts, protocol handler, Run key). The lightweight build is headless-server-only; local mode
+stays in Electron. Agent self-update is a package-manager/installer concern for now (`getCanSelfUpdate`
+returns false and upstream's Electron updater is disabled).
 
-### Phase 5: ship alongside Electron
+### Phase 5: ship alongside Electron (done)
 
-Release the lightweight build alongside the Electron desktop until parity is verified, then retire
-Electron or keep it only for local mode if that remains necessary.
+Built: `desktop-release.yaml` builds and attaches
+`VRCX-Headless-Agent_<version>_<rid>.tar.gz` (Linux) and `.zip` (Windows) next to the Electron
+AppImage/installer and web bundle, and `client-desktop.yaml` packages and smoke-tests the lightweight
+agent on every client change. Electron remains shipped alongside the lightweight agent while parity
+is verified and keeps local mode.
 
 ## Open decisions
 
 1. Agent runtime: chosen for the first build: a Node agent with in-process `.NET` (decision
    [0020](../decisions/0020-node-desktop-agent.md)); revisit if measurements show the extra
    resident footprint matters.
-2. Local mode on day one: lightweight build is headless-server-only first, or bundles local `serve`
-   (Node) / runs it service-managed.
-3. Alerts/sounds/TTS with no UI window open: require an open browser app window for them, or host
-   alert logic in the agent.
+2. Local mode: decided headless-server-only for the lightweight build; the Electron client remains
+   for local mode (decision [0021](../decisions/0021-lightweight-agent-bridge-and-state-host.md)).
+3. Alerts/sounds/TTS with no UI window open: decided the state host hosts overlay alerts, Discord
+   presence and backup, and emits native desktop notifications; in-page toasts need an open tab.
 4. `customvr.js` compatibility: decided to drop; the native overlay does not execute arbitrary
    script against `window.$vr` or a DOM. Revisit only if a real JS-engine requirement appears.
-5. Browser UX: open the agent's `127.0.0.1` origin UI (recommended) and which browsers are first
-   class (Chromium family and/or Firefox on Linux).
-6. Exact target footprint numbers from Phase 0.
+5. Browser UX: decided the agent's `127.0.0.1` origin UI is the default, opened in the user's
+   browser via `vrcx://`/desktop launcher, with the browser tab and agent state host sharing one
+   server session; Chromium and Firefox use standard same-origin HTTP/WebSocket.
+6. Footprint numbers: Linux dev-host baseline recorded under Phase 0; Windows/CachyOS paired
+   measurements remain a follow-up with the packaged release artifacts.

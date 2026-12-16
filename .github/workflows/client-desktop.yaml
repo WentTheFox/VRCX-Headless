@@ -88,6 +88,38 @@ jobs:
       - name: Package the Electron app
         run: pnpm run build-electron
 
+      # Phase 4/5 of the lightweight desktop plan: the same .NET output,
+      # desktop renderer bundle and bundled .NET runtime, without Electron.
+      - name: Package the lightweight agent
+        run: pnpm run lightweight:package -- --rid=linux-x64
+
+      - name: Smoke-test the lightweight agent boots
+        run: |
+          set -euo pipefail
+          dir="$(find dist/lightweight -maxdepth 1 -type d -name 'VRCX-Headless-Agent_*' -print -quit)"
+          if [ -z "$dir" ]; then
+              echo "No staged lightweight agent found under dist/lightweight/" >&2
+              exit 1
+          fi
+          tmp="$(mktemp -d)"
+          XDG_CONFIG_HOME="$tmp" "$dir/bin/vrcx-agent" --no-open --no-state-host --port=0 > lightweight-boot.log 2>&1 &
+          agent_pid=$!
+          sleep 8
+          if ! kill -0 "$agent_pid" 2>/dev/null; then
+              echo "The lightweight agent exited before the smoke-test window elapsed:" >&2
+              cat lightweight-boot.log >&2
+              exit 1
+          fi
+          kill -TERM "$agent_pid" 2>/dev/null || true
+          wait "$agent_pid" 2>/dev/null || true
+          if ! grep -q '\[agent\] UI: http://127.0.0.1:' lightweight-boot.log; then
+              echo "The lightweight agent did not start its loopback bridge:" >&2
+              cat lightweight-boot.log >&2
+              exit 1
+          fi
+          echo "The lightweight agent started its loopback bridge and stayed up."
+          cat lightweight-boot.log
+
       - name: Locate the built AppImage
         id: appimage
         run: |

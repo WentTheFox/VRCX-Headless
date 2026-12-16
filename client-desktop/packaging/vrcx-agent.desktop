@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=VRCX Headless Agent
+Comment=Lightweight VRCX desktop agent (local device channel, VR overlay and UI bridge)
+Exec=@EXEC@ %u
+Icon=@ICON@
+Terminal=false
+Categories=Utility;Application;
+MimeType=x-scheme-handler/vrcx;
+StartupNotify=false
+X-GNOME-Autostart-enabled=true

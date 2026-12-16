@@ -1,0 +1,15 @@
+[Unit]
+Description=VRCX Headless Agent
+Documentation=https://github.com/WentTheFox/VRCX-Headless
+After=network-online.target graphical-session.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=@EXEC@ --no-open
+Restart=always
+RestartSec=3
+Environment=VRCX_AGENT_STATE_HOST=1
+
+[Install]
+WantedBy=default.target

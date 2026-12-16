@@ -59,6 +59,7 @@ Everything here is on top of upstream VRCX, which keeps working as before. This 
 
 ### Desktop client features
 
+- **Lightweight headless desktop agent**: a windowless Node process with the existing `.NET` backend and native SkiaSharp VR overlay, serving the desktop renderer through a loopback bridge (`127.0.0.1`, per-run cookie token) in the user's browser, with a no-tab state host for overlay, Discord presence, automatic backup and notifications, single-instance `vrcx://` handling, Linux systemd/desktop install and Windows startup/URI install scripts. Released alongside the Electron client while parity is verified and headless-server-only (Electron keeps local mode).
 - **Self-updater** for Windows (installer) and Linux (AppImage) with hash verification and a startup splash, driven by this fork's GitHub releases.
 - **Cross-platform release pipeline**: Windows (x64/arm64) and Linux (x64/arm64) builds, plus Docker images, tagged `<vrcx-date>.<minor>.<patch>`.
 - **Windows support in the Electron client**: game launch, native registry backup/restore, clipboard, "open folder", open-instance-in-running-VRChat, auto-launch of helper apps with VRChat, and a SteamVR VR overlay.

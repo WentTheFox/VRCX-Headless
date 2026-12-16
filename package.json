@@ -32,6 +32,7 @@
         "soak": "pnpm run vrcx:stale && node --disable-warning=ExperimentalWarning --import ./server/register-hooks.mts server/test/soak/soak.ts",
         "server": "node --disable-warning=ExperimentalWarning --import ./server/register-hooks.mts server/src/cli.ts",
         "agent": "node --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON client-desktop/agent/main.mts",
+        "lightweight:package": "node scripts/lightweight-package.mts",
         "openapi": "node --disable-warning=ExperimentalWarning --import ./server/register-hooks.mts server/scripts/generate-openapi.ts",
         "upstream-changelog": "node server/scripts/upstream-changelog.ts",
         "lint": "oxlint --disable-nested-config && pnpm --dir vrcx exec oxlint",

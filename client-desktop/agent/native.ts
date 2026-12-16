@@ -76,9 +76,10 @@ export type LoadNativeOptions = {
  */
 export function loadNativeRuntime(options: LoadNativeOptions = {}): NativeRuntime {
     const appPath = options.appPath ?? defaultAppPath();
-    if (options.dotnetRoot && fs.existsSync(options.dotnetRoot)) {
-        process.env.DOTNET_ROOT = options.dotnetRoot;
-        process.env.PATH = `${options.dotnetRoot}${path.delimiter}${process.env.PATH}`;
+    const dotnetRoot = options.dotnetRoot ?? path.join(appPath, 'vrcx', 'build', 'Electron', 'dotnet-runtime');
+    if (dotnetRoot && fs.existsSync(dotnetRoot)) {
+        process.env.DOTNET_ROOT = dotnetRoot;
+        process.env.PATH = `${dotnetRoot}${path.delimiter}${process.env.PATH}`;
     }
     const assemblyPath = options.assemblyPath ?? defaultAssemblyPath(appPath, options.rid);
     if (!fs.existsSync(assemblyPath)) {

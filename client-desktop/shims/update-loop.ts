@@ -72,6 +72,8 @@ export const useUpdateLoopStore = defineStore('UpdateLoop', () => {
     // here, so one more update runs to take the presence down.
     let discordWasActive = false;
     const playRecord = createGameRunningRecorder();
+    const agent: any = window.vrcxDesktopAgent;
+    const hostedStateHost = agent?.headlessStateHost === true;
 
     async function localMachineLoop() {
         try {
@@ -87,21 +89,26 @@ export const useUpdateLoopStore = defineStore('UpdateLoop', () => {
                     await Promise.all(logLines.map((logLine) => addGameLogEvent(logLine)));
                 }
                 await runUpdateIsGameRunningFlow(game.gameRunning, game.steamVRRunning);
-                vrStore.vrInit(); // TODO: make this event based
-                if (--nextDiscordUpdate <= 0) {
-                    nextDiscordUpdate = 3;
-                    const discordActive = Boolean(discordPresenceSettingsStore.discordActive);
-                    if (discordActive || discordWasActive) {
-                        discordPresenceSettingsStore.updateDiscord();
+                if (!hostedStateHost) {
+                    // Side effects (VR overlay feed, Discord presence, automatic backup) are owned by the
+                    // agent's headless state host when one is attached; the page's store graph only follows
+                    // game state for the UI.
+                    vrStore.vrInit(); // TODO: make this event based
+                    if (--nextDiscordUpdate <= 0) {
+                        nextDiscordUpdate = 3;
+                        const discordActive = Boolean(discordPresenceSettingsStore.discordActive);
+                        if (discordActive || discordWasActive) {
+                            discordPresenceSettingsStore.updateDiscord();
+                        }
+                        discordWasActive = discordActive;
                     }
-                    discordWasActive = discordActive;
-                }
-                if (--nextAutoBackup <= 0) {
-                    nextAutoBackup = 3600;
-                    // Not awaited, as upstream does not: reading the registry can be slow.
-                    maybeAutoBackup(vrcxStore, Date.now(), channel?.reader.holdsSeat() ?? false).catch((err) =>
-                        console.error(err)
-                    );
+                    if (--nextAutoBackup <= 0) {
+                        nextAutoBackup = 3600;
+                        // Not awaited, as upstream does not: reading the registry can be slow.
+                        maybeAutoBackup(vrcxStore, Date.now(), channel?.reader.holdsSeat() ?? false).catch((err) =>
+                            console.error(err)
+                        );
+                    }
                 }
             }
         } catch (err) {
