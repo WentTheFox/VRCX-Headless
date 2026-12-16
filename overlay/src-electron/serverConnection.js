@@ -9,10 +9,16 @@
 const { app, ipcMain, shell } = require('electron');
 const { WebSocket: WsClient } = require('ws');
 const { refreshWithRetry, isTransientStatus } = require('./sessionRetry');
-const fsPromises = require('node:fs/promises');
-const os = require('node:os');
-const path = require('node:path');
-const { createOutboxFiles, serverKey, vrcxDataPath } = require('./deviceOutbox');
+const { describeFetchError, fetchJson, classifyRpcFailure } = require('./serverHttp');
+const {
+    serverLabel,
+    readServers,
+    writeServers,
+    getDefaultServer: getDefaultServerFromList,
+    upsertServer: upsertServerInList,
+    setDefaultServer: setDefaultServerInList
+} = require('./serverList');
+const { createDesktopDeviceAgent } = require('./desktopDeviceAgent');
 
 /**
  * What `main.js` owns and this module uses, set by `install()` before any
@@ -111,82 +117,6 @@ let serverHealthCheckTimer = null;
  * @type {string | null}
  */
 let pendingSignInUrl = null;
-
-/**
- * Node's `fetch` (undici) collapses every network-level failure — refused
- * connection, DNS failure, timeout, a broken TLS handshake — into the same
- * unhelpful top-level `Error: fetch failed`, with the actual reason nested
- * one level down in `err.cause` (a plain error, or an `AggregateError` with
- * `.errors` when DNS resolves to multiple addresses and all of them fail).
- * Found live (2026-08-23): a user pointing the setup screen at a port
- * nothing was listening on saw only "fetch failed", with no way to tell a
- * refused connection from a typo'd hostname or a firewalled port. Every
- * `fetchJson` caller already surfaces `err.message` straight to the user
- * (the setup screen, the "Headless" status panel's add-server form, etc.),
- * so unwrapping the cause once here — rather than in each of the ~8 call
- * sites — is what actually reaches them instead of a dead end.
- *
- * @param {unknown} err
- * @returns {string}
- */
-function describeFetchError(err) {
-    if (!(err instanceof Error) || err.message !== 'fetch failed' || !err.cause) {
-        return err instanceof Error ? err.message : String(err);
-    }
-    const cause = err.cause;
-    const causes = Array.isArray(cause?.errors) ? cause.errors : [cause];
-    const codes = new Set(causes.map((c) => c?.code).filter(Boolean));
-    if (codes.has('ECONNREFUSED')) {
-        return 'Connection refused — is a VRCX server actually running at that address and port?';
-    }
-    if (codes.has('ENOTFOUND') || codes.has('EAI_AGAIN')) {
-        return 'Could not resolve that hostname — check the URL for typos.';
-    }
-    if (codes.has('ETIMEDOUT') || codes.has('UND_ERR_CONNECT_TIMEOUT')) {
-        return 'Connection timed out — the address may be unreachable (wrong network or VPN?).';
-    }
-    if (codes.has('ECONNRESET')) {
-        return 'Connection was reset by the server.';
-    }
-    if (
-        codes.has('DEPTH_ZERO_SELF_SIGNED_CERT') ||
-        codes.has('SELF_SIGNED_CERT_IN_CHAIN') ||
-        codes.has('UNABLE_TO_VERIFY_LEAF_SIGNATURE')
-    ) {
-        return "The server's certificate is self-signed and not yet trusted here — import its CA certificate below.";
-    }
-    if (codes.has('CERT_HAS_EXPIRED')) {
-        return "The server's TLS certificate has expired.";
-    }
-    const detail = causes
-        .map((c) => c?.message)
-        .filter(Boolean)
-        .join('; ');
-    return detail || err.message;
-}
-
-/**
- * @param {string} url
- * @param {import('node:https').RequestOptions & { body?: string }} options
- * @returns {Promise<{ status: number; body: any }>}
- */
-async function fetchJson(url, options) {
-    let response;
-    try {
-        response = await fetch(url, options);
-    } catch (err) {
-        throw new Error(describeFetchError(err), { cause: err });
-    }
-    let body = null;
-    try {
-        body = await response.json();
-    } catch {
-        // A non-JSON or empty response (e.g. a proxy's own error page)
-        // leaves body as null; callers treat that as "no usable body"
-        // rather than throwing.
-    }
-    return { status: response.status, body };
-}
 
 /**
  * Pushes `vrcx-server-status-changed` to the renderer only when
@@ -523,102 +453,33 @@ async function refreshServerSession() {
 }
 
 /**
- * @param {string} url
- * @returns {string}
- */
-function serverLabel(url) {
-    try {
-        return new URL(url).host;
-    } catch {
-        return url;
-    }
-}
-
-/**
- * Reads `VRCX_Servers` into `servers`. Migrates the old flat
- * `VRCX_ServerUrl`/`VRCX_ServerToken` keys into a single-entry array (marked
- * default) if `VRCX_Servers` doesn't exist yet — the legacy keys are left
- * alone afterward rather than deleted, since removing them buys nothing and
- * a read-only migration should stay exactly that.
+ * Reads `VRCX_Servers` into `servers` (migrating the old flat keys, see
+ * `serverList.js`).
  */
 function loadServers() {
-    const raw = host.getVRCXStorage().Get('VRCX_Servers');
-    if (raw) {
-        try {
-            const parsed = JSON.parse(raw);
-            if (Array.isArray(parsed)) {
-                servers = parsed;
-                return;
-            }
-        } catch {
-            // Corrupt value — fall through to the legacy-key migration
-            // below rather than crashing the whole app over a bad string.
-        }
-    }
-    const legacyUrl = host.getVRCXStorage().Get('VRCX_ServerUrl');
-    const legacyToken = host.getVRCXStorage().Get('VRCX_ServerToken');
-    if (legacyUrl && legacyToken) {
-        servers = [
-            {
-                url: legacyUrl,
-                token: legacyToken,
-                label: serverLabel(legacyUrl),
-                isDefault: true
-            }
-        ];
-        saveServers();
-        return;
-    }
-    servers = [];
+    servers = readServers(host.getVRCXStorage());
 }
 
 function saveServers() {
-    host.getVRCXStorage().Set('VRCX_Servers', JSON.stringify(servers));
-    host.getVRCXStorage().Save();
+    writeServers(host.getVRCXStorage(), servers);
 }
 
 /**
  * @returns {{ url: string; token: string; label: string; isDefault: boolean } | null}
  */
 function getDefaultServer() {
-    return servers.find((s) => s.isDefault) ?? servers[0] ?? null;
+    return getDefaultServerFromList(servers);
 }
 
 /**
  * Adds or updates a server entry and persists the whole list.
- * `completeSession()` calls this on every login/refresh, so `isDefault`
- * left `undefined` (not `false`) is what "don't touch the existing default
- * flag" means here — an ordinary token refresh must not silently un-default
- * whatever was already the default just because it happened to refresh
- * first. The very first server ever added still becomes default
- * automatically (`servers.length === 0` at insert time).
  *
  * @param {string} url
  * @param {string} token
  * @param {{ isDefault?: boolean }} [options]
  */
-function upsertServer(url, token, { isDefault } = {}) {
-    const existing = servers.find((s) => s.url === url);
-    if (existing) {
-        existing.token = token;
-        if (isDefault !== undefined) {
-            existing.isDefault = isDefault;
-        }
-    } else {
-        servers.push({
-            url,
-            token,
-            label: serverLabel(url),
-            isDefault: isDefault ?? servers.length === 0
-        });
-    }
-    if (isDefault) {
-        for (const s of servers) {
-            if (s.url !== url) {
-                s.isDefault = false;
-            }
-        }
-    }
+function upsertServer(url, token, options) {
+    upsertServerInList(servers, url, token, options);
     saveServers();
 }
 
@@ -733,11 +594,7 @@ function startSignIn(url) {
  * @returns {boolean} Whether a matching server was found
  */
 function setDefaultServer(url) {
-    let found = false;
-    for (const s of servers) {
-        s.isDefault = s.url === url;
-        found ||= s.isDefault;
-    }
+    const found = setDefaultServerInList(servers, url);
     if (found) {
         saveServers();
     }
@@ -1136,19 +993,6 @@ function forwardedRpcHeaders(headers) {
     return forwarded;
 }
 
-/** Network failures that mean the request never reached the server, so it was not run. */
-const REFUSED_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN']);
-
-/**
- * @param {unknown} err A `fetch` failure
- * @returns {'refused' | 'unknown'}
- */
-function classifyRpcFailure(err) {
-    const cause = err instanceof Error ? err.cause : null;
-    const causes = Array.isArray(cause?.errors) ? cause.errors : [cause];
-    return causes.some((c) => REFUSED_CODES.has(c?.code)) ? 'refused' : 'unknown';
-}
-
 /**
  * The renderer link's RPC (`shared/link/transport-electron.ts`): posts the
  * body it encoded to `/api/rpc` with the bearer token and the headers it
@@ -1205,106 +1049,18 @@ ipcMain.handle('vrcx-rpc', async (_event, body, headers, options) => {
 
 // #region | Device channel: the desktop's game-log events and game state, and the outbox behind them
 
-/** A batch of 500 events may wait on the server's storage retries, so allow it time. */
-const DEVICE_TIMEOUT_MS = 60_000;
-
-/** @type {ReturnType<typeof createOutboxFiles> | null} */
-let outboxFiles = null;
-
-/** The outbox files live under VRCX's data folder, never the Electron profile, which Linux keeps in a cache folder. */
-function getOutboxFiles() {
-    outboxFiles ??= createOutboxFiles({ root: path.join(vrcxDataPath(), 'device-outbox'), fs: fsPromises });
-    return outboxFiles;
-}
-
-/**
- * The active server's outbox key; the renderer may write only there, so a
- * page left over from before a server switch cannot touch the new one's.
- *
- * @param {unknown} key
- * @returns {string}
- */
-function activeOutboxKey(key) {
-    if (!serverUrl || key !== serverKey(serverUrl)) {
-        throw new Error("Not the active server's outbox");
-    }
-    return key;
-}
-
-ipcMain.handle('vrcx-outbox-read', async () => {
-    if (!serverUrl) {
-        throw new Error('Not connected to a server');
-    }
-    const key = serverKey(serverUrl);
-    return { key, ...(await getOutboxFiles().read(key)) };
+const deviceAgent = createDesktopDeviceAgent({
+    getServer: () => ({ url: serverUrl, token: serverToken }),
+    setReachable: setServerReachable
 });
-ipcMain.handle('vrcx-outbox-append', (_event, key, record, durable) =>
-    getOutboxFiles().append(activeOutboxKey(key), record, durable === true)
-);
-ipcMain.handle('vrcx-outbox-trim', (_event, key, seqs) => getOutboxFiles().trim(activeOutboxKey(key), seqs));
 
-/** @returns {'windows' | 'linux' | 'macos'} */
-function devicePlatform() {
-    if (process.platform === 'win32') {
-        return 'windows';
-    }
-    return process.platform === 'darwin' ? 'macos' : 'linux';
-}
-
-/**
- * Posts to one of the server's `/api/device/*` routes with the bearer
- * token, which those routes require: they refuse a cookie session, and this
- * process never sends one. Answers `{ httpStatus, body, retryAfter }`, or
- * `{ transportError, error }` when no reply came.
- *
- * @param {string} route
- * @param {unknown} body
- */
-async function postDevice(route, body) {
-    if (!serverUrl || !serverToken) {
-        return { transportError: 'refused', error: 'Not connected to a server' };
-    }
-    if (typeof body !== 'object' || body === null || Array.isArray(body)) {
-        return { transportError: 'refused', error: 'A device request body must be an object' };
-    }
-    try {
-        const response = await fetch(`${serverUrl}/api/device/${route}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${serverToken}` },
-            body: JSON.stringify(body),
-            signal: AbortSignal.timeout(DEVICE_TIMEOUT_MS)
-        });
-        setServerReachable(true);
-        let reply = null;
-        try {
-            reply = await response.json();
-        } catch {
-            // Not JSON: the status says enough.
-        }
-        const retryAfter = Number(response.headers.get('retry-after'));
-        return {
-            httpStatus: response.status,
-            body: reply,
-            retryAfter: Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : null
-        };
-    } catch (err) {
-        setServerReachable(false);
-        return { transportError: classifyRpcFailure(err), error: describeFetchError(err) };
-    }
-}
-
-// The main process names the device: the renderer cannot read the host name.
-ipcMain.handle('vrcx-device-hello', (_event, body) =>
-    postDevice(
-        'hello',
-        typeof body === 'object' && body !== null
-            ? { ...body, name: os.hostname().slice(0, 64), platform: devicePlatform() }
-            : body
-    )
-);
-ipcMain.handle('vrcx-device-events', (_event, body) => postDevice('events', body));
-ipcMain.handle('vrcx-device-release-seat', (_event, body) => postDevice('release-seat', body));
-ipcMain.handle('vrcx-device-forget', (_event, body) => postDevice('forget', body));
+ipcMain.handle('vrcx-outbox-read', () => deviceAgent.outboxRead());
+ipcMain.handle('vrcx-outbox-append', (_event, key, record, durable) => deviceAgent.outboxAppend(key, record, durable));
+ipcMain.handle('vrcx-outbox-trim', (_event, key, seqs) => deviceAgent.outboxTrim(key, seqs));
+ipcMain.handle('vrcx-device-hello', (_event, body) => deviceAgent.deviceHello(body));
+ipcMain.handle('vrcx-device-events', (_event, body) => deviceAgent.deviceEvents(body));
+ipcMain.handle('vrcx-device-release-seat', (_event, body) => deviceAgent.releaseSeat(body));
+ipcMain.handle('vrcx-device-forget', (_event, body) => deviceAgent.forgetDevice(body));
 
 /** The server's `/api/health`, for the seat line in the status bar; null when it cannot be read. */
 ipcMain.handle('vrcx-server-health', async () => {

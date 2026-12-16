@@ -26,6 +26,15 @@ pnpm run build-electron        # x64; or build-electron-arm64
 
 The `PLATFORM=linux`/`LINUX` naming is upstream's and means "Electron", not the host OS; see `AGENTS.md` §1 for what each OS supports.
 
+## Headless agent (Phase 1)
+
+`pnpm run agent` starts the windowless Node agent: it loads the `.NET` backend from
+`vrcx/build/Electron/<rid>/VRCX-Headless.cjs` (build it with the command above), refreshes the
+stored default server's bearer session and runs the game-log device channel without Electron.
+The server must already be paired in `VRCX.json` (`VRCX_Servers`). The agent does not serve a UI
+yet — the loopback bridge is Phase 2; see [`docs/architecture/desktop-agent.md`](../docs/architecture/desktop-agent.md)
+for what runs and what remains.
+
 ## Local and headless mode
 
 The desktop client has two modes, kept in `VRCX.json` as `VRCX_DesktopMode`:

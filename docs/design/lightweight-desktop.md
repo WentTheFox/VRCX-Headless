@@ -1,8 +1,10 @@
 # Lightweight desktop client
 
-Status: draft (plan). This is the design and work plan for a lighter desktop client and a native
-VR overlay. It is not a description of what is built yet; once parts ship, how they work belongs in
-[`docs/architecture/`](../architecture/README.md) and the reasons in [`docs/decisions/`](../decisions/README.md).
+Status: partly built. The native VR overlay (Phase 3) is complete, and Phase 1's headless Node
+agent runs the device channel, session refresh and native `.NET` loading without Electron
+([desktop agent](../architecture/desktop-agent.md)). How the built parts work lives in
+[`docs/architecture/`](../architecture/README.md) and the reasons in
+[`docs/decisions/`](../decisions/README.md). The rest of the plan below is not built yet.
 
 ## Goal
 
@@ -153,12 +155,18 @@ These are rough targets to be replaced by measurements from Phase 0:
 Measure on Windows and CachyOS: RSS per process idle-to-tray and with UI open, overlay-active RSS
 and CPU, and install size. Agree target numbers before optimising.
 
-### Phase 1: headless agent
+### Phase 1: headless agent (in progress)
 
 Prove the headless Node process with in-process `.NET` loading: device channel (`LogWatcher` ->
 reader -> outbox -> sender), bearer session/CA, `VRCXStorage`, native `AppApi`. Refactor
 Electron-coupled parts of `overlay/src-electron/*` and `client-desktop/device/*` behind transport
 seams. Measure RSS and disk.
+
+Built so far: `client-desktop/agent/` loads the `.NET` backend, refreshes the default server
+session, honours the imported custom CA and runs the real device channel over shared transport
+modules (`overlay/src-electron/desktopDeviceAgent.js`, `serverList.js`, `serverHttp.js`), with
+`pnpm run agent`. Remaining: measure RSS/disk on both OSes, and carry the remaining Electron-coupled
+server/sync functions behind the same seams as the UI bridge and state host need them.
 
 ### Phase 2: loopback UI bridge
 
@@ -168,9 +176,11 @@ script over same-origin HTTP + WebSocket. Verify the app loads, syncs, RPCs and 
 loopback (bind only loopback, per-run token, reject foreign origins, check WebSocket `Origin`, keep
 server tokens in the agent).
 
-### Phase 3: native `.NET` VR overlay
+### Phase 3: native `.NET` VR overlay (done)
 
-Can run in parallel with Phases 1-2 and ship into Electron first:
+Can run in parallel with Phases 1-2 and ship into Electron first; the native renderer is now the
+only overlay path in both Electron and the agent (see [desktop agent](../architecture/desktop-agent.md)
+and the parity notes above):
 
 1. C# overlay state machine consuming the `ExecuteVrOverlayFunction` queue; render placeholder/test
    frames directly into the texture upload path, bypassing shared memory/mailbox.
@@ -199,8 +209,9 @@ Electron or keep it only for local mode if that remains necessary.
 
 ## Open decisions
 
-1. Agent runtime: Node agent with headless store graph (recommended for reuse) vs pure `.NET` agent
-   (smaller footprint, more porting).
+1. Agent runtime: chosen for the first build: a Node agent with in-process `.NET` (decision
+   [0020](../decisions/0020-node-desktop-agent.md)); revisit if measurements show the extra
+   resident footprint matters.
 2. Local mode on day one: lightweight build is headless-server-only first, or bundles local `serve`
    (Node) / runs it service-managed.
 3. Alerts/sounds/TTS with no UI window open: require an open browser app window for them, or host

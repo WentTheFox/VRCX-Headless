@@ -1053,13 +1053,17 @@ export async function startDeviceChannel({
     native,
     game,
     storage,
-    log = (message, detail) => console.warn(message, detail ?? '')
+    log = (message, detail) => console.warn(message, detail ?? ''),
+    now,
+    sleep
 }: {
     agent: DesktopDeviceAgent;
     native: NativeLogWatcher;
     game: GameStateSource;
     storage: IdentityStorage;
     log?: (message: string, detail?: unknown) => void;
+    now?: () => Date;
+    sleep?: (ms: number) => Promise<void>;
 }): Promise<DeviceChannel> {
     const outbox = await openOutbox({
         read: () => agent.outboxRead(),
@@ -1067,7 +1071,7 @@ export async function startDeviceChannel({
         trim: (key, seqs) => agent.outboxTrim(key, seqs)
     });
     const identity = await loadIdentity(storage, outbox.key);
-    const reader = createDeviceReader({ native, game, outbox, storage, log });
+    const reader = createDeviceReader({ native, game, outbox, storage, log, now, sleep });
     const sender = createDeviceSender({
         transport: { hello: (body) => agent.deviceHello(body), events: (body) => agent.deviceEvents(body) },
         outbox,

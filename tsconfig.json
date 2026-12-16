@@ -24,6 +24,7 @@
         "shared/**/*.ts",
         "client-web/**/*.ts",
         "client-desktop/**/*.ts",
+        "client-desktop/**/*.mts",
         "scripts/**/*.ts",
         "scripts/**/*.mts"
     ],

@@ -28,3 +28,4 @@ One record per architectural decision, in the short form of [MADR 4](https://adr
 | [0017](0017-settings-key-table.md)                       | Settings are applied from committed config writes                                  | proposed              |
 | [0018](0018-temporary-auto-accept-list-on-the-server.md) | The server keeps the temporary auto-accept list for a configurable number of hours | accepted              |
 | [0019](0019-document-the-implementation-not-the-spec.md) | How the app works is documented as built; the sync spec and plans are removed      | accepted              |
+| [0020](0020-node-desktop-agent.md)                       | Start the lightweight desktop agent as Node with in-process `.NET`                 | accepted              |
