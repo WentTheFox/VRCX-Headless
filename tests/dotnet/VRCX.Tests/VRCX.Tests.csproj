@@ -26,6 +26,8 @@
     <Compile Include="..\..\..\vrcx\Dotnet\Overlay\OpenVR\openvr_api.cs" Link="Linked\openvr_api.cs" />
     <Compile Include="..\..\..\vrcx\Dotnet\LogWatcher.cs" Link="Linked\LogWatcher.cs" />
     <Compile Include="..\..\..\vrcx\Dotnet\LogLineReader.cs" Link="Linked\LogLineReader.cs" />
+    <Compile Include="..\..\..\vrcx\Dotnet\Overlay\Native\VrOverlayState.cs" Link="Linked\VrOverlayState.cs" />
+    <Compile Include="..\..\..\vrcx\Dotnet\Overlay\Native\VrOverlayRenderer.cs" Link="Linked\VrOverlayRenderer.cs" />
     <Compile Include="..\Shared\ProgramStub.cs" Link="Shared\ProgramStub.cs" />
   </ItemGroup>
 
@@ -40,5 +42,7 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
     <PackageReference Include="NLog" Version="6.2.2" />
+    <PackageReference Include="SkiaSharp" Version="4.159.0" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.159.0" />
   </ItemGroup>
 </Project>

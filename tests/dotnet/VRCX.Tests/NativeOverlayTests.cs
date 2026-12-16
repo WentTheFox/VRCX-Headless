@@ -1,0 +1,407 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using SkiaSharp;
+using VRCX.VrOverlay;
+using Xunit;
+
+namespace VRCX.Tests
+{
+    public class NativeOverlayTests
+    {
+        private static string ConfigJson(
+            bool minimalFeed = false,
+            bool background = false,
+            bool cpu = false,
+            bool uptime = false,
+            bool hideDevices = false,
+            int timeout = 0,
+            int photonTimeout = 0,
+            string theme = "relax",
+            string position = "topCenter",
+            int opacity = 100,
+            string language = "en",
+            bool hour12 = false,
+            bool wristDisabled = false)
+        {
+            return $@"{{
+                ""overlayNotifications"": true,
+                ""hideDevicesFromFeed"": {(hideDevices ? "true" : "false")},
+                ""vrOverlayCpuUsage"": {(cpu ? "true" : "false")},
+                ""minimalFeed"": {(minimalFeed ? "true" : "false")},
+                ""notificationPosition"": ""{position}"",
+                ""notificationTimeout"": {timeout},
+                ""photonOverlayMessageTimeout"": {photonTimeout},
+                ""notificationTheme"": ""{theme}"",
+                ""backgroundEnabled"": {(background ? "true" : "false")},
+                ""dtHour12"": {(hour12 ? "true" : "false")},
+                ""pcUptimeOnFeed"": {(uptime ? "true" : "false")},
+                ""appLanguage"": ""{language}"",
+                ""notificationOpacity"": {opacity},
+                ""isWristDisabled"": {(wristDisabled ? "true" : "false")}
+            }}";
+        }
+
+        private static string FeedArray(int count)
+        {
+            var items = Enumerable.Range(0, count).Select(i =>
+                $@"{{""type"":""Offline"",""displayName"":""User {i}"",""created_at"": {1700000000000 + i * 1000}}}");
+            return "[" + string.Join(",", items) + "]";
+        }
+
+        private static VrOverlayState NewState(string configJson = null, long now = 0)
+        {
+            var state = new VrOverlayState();
+            Assert.True(state.Apply("configUpdate", configJson ?? ConfigJson(), now));
+            return state;
+        }
+
+        [Fact]
+        public void ConfigUpdate_parses_fields_and_toggles_the_system_monitor_only_on_change()
+        {
+            var state = new VrOverlayState();
+            var toggles = new List<bool>();
+            state.SystemMonitorToggleRequested = enabled => toggles.Add(enabled);
+
+            Assert.True(state.Apply("configUpdate", ConfigJson(cpu: true, background: true, minimalFeed: true, opacity: 80)));
+            Assert.True(state.Config.VrOverlayCpuUsage);
+            Assert.True(state.Config.BackgroundEnabled);
+            Assert.True(state.Config.MinimalFeed);
+            Assert.Equal(80, state.NotificationOpacity);
+            Assert.Equal(new[] { true }, toggles);
+
+            Assert.True(state.Apply("configUpdate", ConfigJson(cpu: true, background: true, minimalFeed: true, opacity: 80)));
+            Assert.Equal(new[] { true }, toggles);
+
+            Assert.True(state.Apply("configUpdate", ConfigJson(cpu: false, background: true, minimalFeed: true, opacity: 80)));
+            Assert.Equal(new[] { true, false }, toggles);
+        }
+
+        [Fact]
+        public void ConfigUpdate_resets_hud_feed_and_reports_language()
+        {
+            var state = NewState(ConfigJson(photonTimeout: 5000), 1000);
+            var languages = new List<string>();
+            state.LanguageChanged = language => languages.Add(language);
+            Assert.True(state.Apply("addEntryHudFeed", @"{""displayName"":""A"",""text"":""hello""}", 1000));
+            Assert.True(state.Apply("updateHudTimeout", @"[{""displayName"":""A"",""time"":2}]", 1000));
+            Assert.Single(state.HudFeed);
+            Assert.Single(state.HudTimeout);
+
+            Assert.True(state.Apply("configUpdate", ConfigJson(language: "ja"), 2000));
+            Assert.Empty(state.HudFeed);
+            Assert.Empty(state.HudTimeout);
+            Assert.Equal(new[] { "ja" }, languages);
+        }
+
+        [Fact]
+        public void WristFeed_is_trimmed_to_the_visible_length()
+        {
+            var state = NewState();
+            Assert.True(state.Apply("wristFeedUpdate", FeedArray(25)));
+            Assert.Equal(17, state.WristFeed.Count); // 19 - 2 (devices not hidden)
+
+            Assert.True(state.Apply("nowPlayingUpdate", @"{""name"":""Video"",""playing"":true,""percentage"":25}"));
+            Assert.Equal(16, state.WristFeed.Count);
+
+            var devices = Enumerable.Range(0, 9)
+                .Select(i => new[] { "tracker", "connected", "", "50", "Running_OK" })
+                .ToArray();
+            state.UpdateDevices(devices);
+            Assert.Equal(15, state.WristFeed.Count);
+            Assert.Equal(9, state.DeviceCount);
+
+            Assert.True(state.Apply("nowPlayingUpdate", @"{""name"":"""",""playing"":false}"));
+            var hidden = NewState(ConfigJson(hideDevices: true));
+            Assert.True(hidden.Apply("wristFeedUpdate", FeedArray(25)));
+            Assert.Equal(19, hidden.WristFeed.Count);
+        }
+
+        [Fact]
+        public void Devices_count_base_stations_once_and_sort_connected_first()
+        {
+            var state = NewState();
+            state.UpdateDevices(new[]
+            {
+                new[] { "tracker", "disconnected", "", "50", "Running_OK" },
+                new[] { "base", "connected", "", "", "" },
+                new[] { "leftController", "connected", "", "85", "Running_OK" },
+                new[] { "base", "connected", "", "", "" },
+                new[] { "headset", "connected", "charging", "77", "Running_OK" }
+            });
+
+            Assert.Equal(4, state.DeviceCount);
+            Assert.Equal("headset", state.Devices[0][0]);
+            Assert.Equal("leftController", state.Devices[1][0]);
+            Assert.Equal("tracker", state.Devices[2][0]);
+            Assert.Equal("base", state.Devices[3][0]);
+            Assert.Equal("2", state.Devices[3][3]);
+        }
+
+        [Fact]
+        public void Devices_are_cleared_while_hidden()
+        {
+            var state = NewState();
+            state.UpdateDevices(new[] { new[] { "headset", "connected", "", "100", "Running_OK" } });
+            Assert.Single(state.Devices);
+
+            Assert.True(state.Apply("configUpdate", ConfigJson(hideDevices: true)));
+            state.UpdateDevices(new[] { new[] { "headset", "connected", "", "100", "Running_OK" } });
+            Assert.Empty(state.Devices);
+        }
+
+        [Fact]
+        public void Hud_feed_combines_duplicates_updates_tags_and_expires()
+        {
+            var state = NewState(ConfigJson(photonTimeout: 5000), 1000);
+            Assert.True(state.Apply("addEntryHudFeed", @"{""displayName"":""Alice"",""text"":""spawned"",""userId"":""usr_1""}", 1000));
+            Assert.True(state.Apply("addEntryHudFeed", @"{""displayName"":""Alice"",""text"":""spawned"",""userId"":""usr_1""}", 1100));
+            Assert.Single(state.HudFeed);
+            Assert.Equal(2, state.HudFeed[0].Combo);
+            Assert.Equal(1100, state.HudFeed[0].Time);
+
+            Assert.True(state.Apply("updateHudFeedTag", @"{""userId"":""usr_1"",""colour"":""#ff0000""}", 1200));
+            Assert.Equal("#ff0000", state.HudFeed[0].Data["colour"].ToString());
+
+            for (var i = 0; i < 15; i++)
+                Assert.True(state.Apply("addEntryHudFeed", $@"{{""displayName"":""User {i}"",""text"":""event""}}", 1200 + i));
+            Assert.Equal(10, state.HudFeed.Count);
+
+            state.Tick(1214 + 5001);
+            Assert.Empty(state.HudFeed);
+        }
+
+        [Fact]
+        public void Hud_add_entry_combines_with_a_still_present_duplicate_and_cleans_after_insert()
+        {
+            var state = NewState(ConfigJson(photonTimeout: 1000), 0);
+            Assert.True(state.Apply("addEntryHudFeed", @"{""displayName"":""A"",""text"":""x""}", 100));
+            Assert.True(state.Apply("addEntryHudFeed", @"{""displayName"":""A"",""text"":""x""}", 5000));
+            Assert.Single(state.HudFeed);
+            Assert.Equal(2, state.HudFeed[0].Combo);
+
+            Assert.True(state.Apply("addEntryHudFeed", @"{""displayName"":""B"",""text"":""y""}", 7000));
+            Assert.True(state.Apply("addEntryHudFeed", @"{""displayName"":""A"",""text"":""x""}", 7001));
+            Assert.Equal(2, state.HudFeed.Count);
+            Assert.Equal(1, state.HudFeed.Single(entry => entry.Data["displayName"].ToString() == "A").Combo);
+        }
+
+        [Fact]
+        public void Hud_timeout_replaces_the_previous_list()
+        {
+            var state = NewState();
+            Assert.True(state.Apply("updateHudTimeout", @"[{""displayName"":""A"",""time"":2}]"));
+            Assert.Single(state.HudTimeout);
+            Assert.True(state.Apply("updateHudTimeout", "[]"));
+            Assert.Empty(state.HudTimeout);
+        }
+
+        [Fact]
+        public void Notifications_create_spans_and_expire_after_the_configured_timeout()
+        {
+            var state = NewState(ConfigJson(timeout: 5000, theme: "sunset", position: "topLeft"), 1000);
+            Assert.True(state.Apply(
+                "playNoty",
+                @"{""noty"":{""type"":""OnPlayerJoined"",""displayName"":""Alice""},""message"":"""",""image"":""""}",
+                1000));
+            Assert.Single(state.Notifications);
+            var notification = state.Notifications[0];
+            Assert.Equal("sunset", notification.Theme);
+            Assert.Equal("topLeft", notification.Position);
+            Assert.Equal(5000, notification.TimeoutMs);
+            Assert.Equal("Alice has joined", string.Concat(notification.Spans.Select(s => s.Text)));
+            Assert.True(notification.Spans[0].Bold);
+
+            state.Tick(5999);
+            Assert.Single(state.Notifications);
+            state.Tick(6000);
+            Assert.Empty(state.Notifications);
+        }
+
+        [Fact]
+        public void Notification_text_covers_the_rich_play_noty_cases()
+        {
+            var state = new VrOverlayState();
+            var spans = state.FormatNotificationSpans(
+                Newtonsoft.Json.Linq.JObject.Parse(@"{""type"":""Status"",""displayName"":""Bob"",""status"":""busy"",""statusDescription"":""Do Not Disturb""}"),
+                string.Empty);
+            Assert.Equal("Bob status is now busy Do Not Disturb", string.Concat(spans.Select(s => s.Text)));
+            Assert.Contains(spans, span => span.Italic && span.Text == "busy");
+
+            spans = state.FormatNotificationSpans(
+                Newtonsoft.Json.Linq.JObject.Parse(@"{""type"":""GPS"",""displayName"":""Cara"",""location"":""wrld_1:123~hidden(usr_a)~region(eu)"",""worldName"":""World""}"),
+                string.Empty);
+            Assert.Equal("Cara is in World friends+", string.Concat(spans.Select(s => s.Text)));
+
+            spans = state.FormatNotificationSpans(
+                Newtonsoft.Json.Linq.JObject.Parse(@"{""type"":""DisplayName"",""displayName"":""New"",""previousDisplayName"":""Old""}"),
+                string.Empty);
+            Assert.Equal("Old changed their name to New", string.Concat(spans.Select(s => s.Text)));
+
+            Assert.Empty(state.FormatNotificationSpans(Newtonsoft.Json.Linq.JObject.Parse(@"{""type"":""Unknown""}"), string.Empty));
+            Assert.True(state.Apply("playNoty", @"{""noty"":{""type"":""Unknown""},""message"":""""}", 10));
+            Assert.Empty(state.Notifications);
+        }
+
+        [Fact]
+        public void NotyClear_removes_notifications_and_unknown_functions_are_ignored()
+        {
+            var state = NewState(ConfigJson(timeout: 0), 10);
+            Assert.True(state.Apply("playNoty", @"{""noty"":{""type"":""boop"",""message"":""boop!""}}", 10));
+            Assert.Single(state.Notifications);
+            Assert.True(state.Apply("notyClear", ""));
+            Assert.Empty(state.Notifications);
+            Assert.False(state.Apply("notAFunction", "{}", 10));
+            Assert.False(state.Apply("configUpdate", "not json", 10));
+        }
+
+        [Fact]
+        public void Update_online_friend_count_accepts_plain_number_and_json_literal()
+        {
+            var state = NewState();
+            Assert.True(state.Apply("updateOnlineFriendCount", "42"));
+            Assert.Equal(42, state.OnlineFriendCount);
+            Assert.True(state.Apply("updateOnlineFriendCount", "\"7\""));
+            Assert.Equal(7, state.OnlineFriendCount);
+            Assert.True(state.Apply("updateOnlineFriendCount", "not a number"));
+            Assert.Equal(0, state.OnlineFriendCount);
+        }
+
+        [Fact]
+        public void Stats_format_timers_cpu_uptime_and_clock()
+        {
+            var state = NewState(ConfigJson(cpu: true, uptime: true, hour12: true), 0);
+            state.CurrentCulture = "en-US";
+            Assert.True(state.Apply("lastLocationUpdate", @"{""date"": 1000000, ""location"": """", ""name"": """", ""onlineFor"": 500000}"));
+            state.Tick(1000000 + 60000);
+            Assert.Equal("1m", state.LastLocationTimer);
+            state.Tick(500000 + 3600000);
+            Assert.Equal("1h", state.OnlineForTimer);
+
+            state.SetCpuUsage(37.6f);
+            Assert.Equal("38", state.CpuUsage);
+            state.SetPcUptime(90000);
+            Assert.Equal("1m", state.PcUptime);
+
+            state.UpdateClock(new DateTimeOffset(2026, 12, 16, 15, 4, 5, TimeSpan.Zero));
+            Assert.Equal("12/16/2026 3:04:05 pm", state.CurrentTime);
+
+            var state24 = NewState(ConfigJson(cpu: false, uptime: false, hour12: false));
+            state24.CurrentCulture = "en-US";
+            state24.UpdateClock(new DateTimeOffset(2026, 12, 16, 15, 4, 5, TimeSpan.Zero));
+            Assert.Equal("12/16/2026 15:04:05", state24.CurrentTime);
+        }
+
+        [Fact]
+        public void TimeToText_matches_the_shared_format_helper()
+        {
+            var state = new VrOverlayState();
+            Assert.Equal("0s", state.TimeToText(1000));
+            Assert.Equal("1m", state.TimeToText(60000));
+            Assert.Equal("1h", state.TimeToText(3600000));
+            Assert.Equal("1d 1h 1m", state.TimeToText(90061000));
+            Assert.Equal("0s", state.TimeToText(0));
+            Assert.Equal("0s", state.TimeToText(-1000));
+        }
+
+        [Fact]
+        public void Location_helpers_match_the_overlay_location_text()
+        {
+            var parsed = VrParsedLocation.Parse("wrld_1:123~hidden(usr_a)~region(eu)");
+            Assert.Equal("wrld_1", parsed.WorldId);
+            Assert.Equal("123", parsed.InstanceName);
+            Assert.Equal("friends+", parsed.AccessTypeName);
+            Assert.Equal("eu", parsed.Region);
+            Assert.True(VrParsedLocation.Parse("private:private").IsPrivate);
+            Assert.Equal("Offline", VrParsedLocation.VrLocationText("offline:offline", "ignored", ""));
+            Assert.Equal("World #123 friends+", VrParsedLocation.VrLocationText("wrld_1:123~hidden(usr_a)~region(eu)", "World", ""));
+            Assert.Equal("World", VrParsedLocation.VrLocationText("wrld_1", "World", ""));
+            Assert.Equal("World public(Group)", VrParsedLocation.DisplayLocation("wrld_1:123", "World", "Group"));
+        }
+
+        [Fact]
+        public void Renderer_draws_the_wrist_background_border_and_feed()
+        {
+            using var renderer = new VrOverlayRenderer();
+            using var bitmap = new SKBitmap(new SKImageInfo(
+                VrOverlayRenderer.WristWidth,
+                VrOverlayRenderer.WristHeight,
+                SKColorType.Rgba8888,
+                SKAlphaType.Premul));
+            using var canvas = new SKCanvas(bitmap);
+
+            var transparent = NewState(ConfigJson(background: false));
+            canvas.Clear(SKColors.Transparent);
+            renderer.RenderWrist(transparent, canvas);
+            var corner = bitmap.GetPixel(0, 0);
+            Assert.Equal(0, corner.Alpha); // rounded corner stays transparent
+            var center = bitmap.GetPixel(250, 250);
+            Assert.Equal(0, center.Alpha);
+
+            var withBackground = NewState(ConfigJson(background: true));
+            canvas.Clear(SKColors.Transparent);
+            renderer.RenderWrist(withBackground, canvas);
+            var background = bitmap.GetPixel(250, 250);
+            Assert.Equal(new SKColor(0x18, 0x18, 0x1b).Red, background.Red);
+            Assert.Equal(255, background.Alpha);
+            var border = bitmap.GetPixel(256, 0);
+            Assert.True(border.Alpha > 0);
+
+            var beforeText = BitmapChecksum(bitmap);
+            Assert.True(withBackground.Apply("wristFeedUpdate", FeedArray(3)));
+            Assert.True(withBackground.Apply("lastLocationUpdate", @"{""playerList"": [{}], ""friendList"": [{}]}"));
+            withBackground.Tick(2000);
+            canvas.Clear(SKColors.Transparent);
+            renderer.RenderWrist(withBackground, canvas);
+            Assert.NotEqual(beforeText, BitmapChecksum(bitmap));
+        }
+
+        [Fact]
+        public void Renderer_draws_hmd_notifications_progress_pie_and_hud()
+        {
+            using var renderer = new VrOverlayRenderer();
+            using var bitmap = new SKBitmap(new SKImageInfo(
+                VrOverlayRenderer.HmdWidth,
+                VrOverlayRenderer.HmdHeight,
+                SKColorType.Rgba8888,
+                SKAlphaType.Premul));
+            using var canvas = new SKCanvas(bitmap);
+
+            var state = NewState(ConfigJson(timeout: 5000, theme: "sunset", position: "topCenter"), 1000);
+            canvas.Clear(SKColors.Transparent);
+            renderer.RenderHmd(state, canvas);
+            Assert.Equal(0, bitmap.GetPixel(500, 50).Alpha);
+
+            Assert.True(state.Apply("playNoty", @"{""noty"":{""type"":""boop"",""message"":""hello""}}", 1000));
+            canvas.Clear(SKColors.Transparent);
+            renderer.RenderHmd(state, canvas);
+            var notification = bitmap.GetPixel(180, 20);
+            Assert.Equal(0xff, notification.Alpha);
+            Assert.Equal(new SKColor(0x07, 0x3b, 0x4c).Red, notification.Red);
+            Assert.Equal(0x3b, notification.Green);
+
+            Assert.True(state.Apply("lastLocationUpdate", @"{""progressPie"": true}"));
+            Assert.True(state.Apply("nowPlayingUpdate", @"{""percentage"": 50, ""playing"": true, ""name"": ""Video"", ""remainingText"": ""1:00""}"));
+            canvas.Clear(SKColors.Transparent);
+            renderer.RenderHmd(state, canvas);
+            Assert.True(bitmap.GetPixel(90, 60).Alpha > 0); // right half of the pie is drawn
+            Assert.Equal(0, bitmap.GetPixel(30, 60).Alpha); // left half is not
+
+            Assert.True(state.Apply("addEntryHudFeed", @"{""displayName"":""Alice"",""text"":""said hi""}", 1100));
+            Assert.True(state.Apply("updateHudTimeout", @"[{""displayName"":""Alice"",""time"":2}]", 1100));
+            var beforeHud = BitmapChecksum(bitmap);
+            canvas.Clear(SKColors.Transparent);
+            renderer.RenderHmd(state, canvas);
+            Assert.NotEqual(beforeHud, BitmapChecksum(bitmap));
+        }
+
+        private static long BitmapChecksum(SKBitmap bitmap)
+        {
+            long sum = 0;
+            var bytes = bitmap.Bytes;
+            for (var i = 0; i < bytes.Length; i++)
+                sum = unchecked(sum * 31 + bytes[i]);
+            return sum;
+        }
+    }
+}

@@ -1,0 +1,1008 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using Newtonsoft.Json.Linq;
+using SkiaSharp;
+
+namespace VRCX.VrOverlay
+{
+    /// <summary>
+    /// Draws the wrist and HMD VR overlays with SkiaSharp from a <see cref="VrOverlayState"/>. This replaces the
+    /// offscreen Electron page (src/vr/Vr.vue). The layout constants and colours mirror src/vr/vr.css; the first pass
+    /// covers the feed text, devices, now playing, stats, HUD feed, timeout HUD and notifications, with the richer
+    /// assets/icons/images to follow.
+    /// </summary>
+    public sealed class VrOverlayRenderer : IDisposable
+    {
+        public const int WristWidth = 512;
+        public const int WristHeight = 512;
+        public const int WristPanelHeight = 510;
+        public const int HmdWidth = 1024;
+        public const int HmdHeight = 1024;
+        public const int SharedWidth = 1024;
+        public const int SharedHeight = 1536;
+
+        private enum VrFontStyle
+        {
+            Regular,
+            Bold,
+            Italic,
+            BoldItalic
+        }
+
+        private sealed class Span
+        {
+            public string Text;
+            public SKColor Color;
+            public float Size;
+            public VrFontStyle Style;
+
+            public Span(string text, SKColor color, float size = 18f, VrFontStyle style = VrFontStyle.Regular)
+            {
+                Text = text;
+                Color = color;
+                Size = size;
+                Style = style;
+            }
+        }
+
+        private sealed class TextRun : IDisposable
+        {
+            public readonly SKFont Font;
+            public readonly SKPaint Paint;
+            public readonly SKTextAlign Align;
+
+            public TextRun(SKTypeface typeface, float size, SKColor color, SKTextAlign align)
+            {
+                Font = new SKFont(typeface, size);
+                Paint = new SKPaint { Color = color, IsAntialias = true };
+                Align = align;
+            }
+
+            public float MeasureText(string text)
+            {
+                return string.IsNullOrEmpty(text) ? 0f : Font.MeasureText(text, Paint);
+            }
+
+            public void Dispose()
+            {
+                Font.Dispose();
+                Paint.Dispose();
+            }
+        }
+
+        private static readonly SKColor StatusOnline = new SKColor(0x67, 0xc2, 0x3a);
+        private static readonly SKColor StatusJoinMe = new SKColor(0x00, 0xb8, 0xff);
+        private static readonly SKColor StatusAskMe = new SKColor(0xff, 0x95, 0x00);
+        private static readonly SKColor StatusBusy = new SKColor(0xff, 0x2c, 0x2c);
+        private static readonly SKColor StatusActive = new SKColor(0xf4, 0xe0, 0x5e);
+        private static readonly SKColor VrBg = new SKColor(0x18, 0x18, 0x1b);
+        private static readonly SKColor VrText = new SKColor(0xe4, 0xe4, 0xe7);
+        private static readonly SKColor VrTextSecondary = new SKColor(0xa1, 0xa1, 0xaa);
+        private static readonly SKColor VrTextMuted = new SKColor(0x71, 0x71, 0x7a);
+        private static readonly SKColor VrTextName = new SKColor(0xd4, 0xd4, 0xd8);
+        private static readonly SKColor VrTextFriend = new SKColor(0xfa, 0xfa, 0xfa);
+        private static readonly SKColor VrTextFavorite = new SKColor(0xfb, 0xbf, 0x24);
+        private static readonly SKColor VrBorder = new SKColor(255, 255, 255, 15);
+        private static readonly SKColor VrBorderStrong = new SKColor(255, 255, 255, 31);
+        private static readonly SKColor PlatformQuest = new SKColor(0x3d, 0xdc, 0x84);
+        private static readonly SKColor PlatformIos = new SKColor(0x8e, 0x8e, 0x93);
+        private static readonly SKColor TimeoutRed = new SKColor(0xed, 0x1b, 0x24);
+        private static readonly SKColor TrackerWarning = new SKColor(0xfc, 0xfb, 0x00);
+        private static readonly SKColor TrackerError = new SKColor(0xfd, 0x44, 0x44);
+
+        private const string TimeoutPath1 =
+            "M68.6,96.5L87,78.1c1.6-1.6,1.6-4.1,0-5.7s-4.1-1.6-5.7,0L62.9,90.9L44.5,72.5l18.4-18.4c1.6-1.6,1.6-4.1,0-5.7c-1.6-1.6-4.1-1.6-5.7,0L38.9,66.8l-6.4-6.4L21.2,71.8C11,82,9.7,97.9,17.4,109.5L0,126.9l8.5,8.5L25.9,118c11.6,7.7,27.5,6.4,37.8-3.8L75,102.9C75,102.9,68.6,96.5,68.6,96.5z";
+
+        private const string TimeoutPath2 =
+            "M102.9,75l11.3-11.3c10.3-10.3,11.5-26.1,3.8-37.8l17.4-17.4L126.9,0l-17.4,17.4C97.9,9.7,82,11,71.8,21.2L60.5,32.5C102,74,60.8,32.9,102.9,75z";
+
+        private static readonly SKColor RelaxAlertBackground = new SKColor(0xff, 0xff, 0xff);
+        private static readonly SKColor RelaxAlertText = new SKColor(0x44, 0x44, 0x44);
+        private static readonly SKColor RelaxAlertBorder = new SKColor(0xde, 0xde, 0xde);
+        private static readonly SKColor SunsetAlertBackground = new SKColor(0x07, 0x3b, 0x4c);
+        private static readonly SKColor SunsetAlertText = new SKColor(0xff, 0xff, 0xff);
+
+        private readonly SKTypeface _regular;
+        private readonly SKTypeface _bold;
+        private readonly SKTypeface _italic;
+        private readonly SKTypeface _boldItalic;
+        private readonly SKPath _timeoutPath1;
+        private readonly SKPath _timeoutPath2;
+
+        public VrOverlayRenderer()
+        {
+            _regular = CreateTypeface(new SKFontStyle(SKFontStyleWeight.Normal, SKFontStyleWidth.Normal, SKFontStyleSlant.Upright));
+            _bold = CreateTypeface(new SKFontStyle(SKFontStyleWeight.Bold, SKFontStyleWidth.Normal, SKFontStyleSlant.Upright));
+            _italic = CreateTypeface(new SKFontStyle(SKFontStyleWeight.Normal, SKFontStyleWidth.Normal, SKFontStyleSlant.Italic));
+            _boldItalic = CreateTypeface(new SKFontStyle(SKFontStyleWeight.Bold, SKFontStyleWidth.Normal, SKFontStyleSlant.Italic));
+            _timeoutPath1 = SKPath.ParseSvgPathData(TimeoutPath1);
+            _timeoutPath2 = SKPath.ParseSvgPathData(TimeoutPath2);
+        }
+
+        private static SKTypeface CreateTypeface(SKFontStyle style)
+        {
+            return SKTypeface.FromFamilyName(null, style) ?? SKTypeface.Default;
+        }
+
+        public void Dispose()
+        {
+            _regular?.Dispose();
+            _bold?.Dispose();
+            _italic?.Dispose();
+            _boldItalic?.Dispose();
+            _timeoutPath1?.Dispose();
+            _timeoutPath2?.Dispose();
+        }
+
+        /// <summary>Draws the wrist panel into a 512x512 surface at its top-left corner (512x510 panel).</summary>
+        public void RenderWrist(VrOverlayState state, SKCanvas canvas)
+        {
+            var panel = new SKRect(0, 0, WristWidth, WristPanelHeight);
+            var shadow = !state.Config.BackgroundEnabled;
+            using (var path = new SKPath())
+            {
+                path.AddRoundRect(panel, 8f, 8f, SKPathDirection.Clockwise);
+                canvas.Save();
+                canvas.ClipPath(path, SKClipOperation.Intersect, true);
+
+                if (state.Config.BackgroundEnabled)
+                {
+                    using var background = new SKPaint { Color = VrBg, Style = SKPaintStyle.Fill };
+                    canvas.DrawRect(panel, background);
+                }
+
+                var devicesRows = state.Devices.Count == 0 ? 0 : (state.Devices.Count + 9) / 10;
+                var devicesHeight = devicesRows == 0 ? 0f : 3f + devicesRows * 36f + 2f;
+                var nowHeight = state.NowPlaying.Playing ? 21f + 5f : 0f;
+                var statsHeight = 5f + nowHeight + 19f + 19f;
+                var contentTop = 6f;
+                var contentBottom = panel.Height - 2f;
+
+                DrawWristFeed(state, canvas, contentTop, contentBottom - devicesHeight - statsHeight, shadow);
+                var y = contentBottom - devicesHeight - statsHeight;
+                if (devicesRows > 0)
+                    DrawWristDevices(state, canvas, y, shadow);
+                y += devicesHeight;
+                DrawWristBottom(state, canvas, y, contentBottom, shadow);
+                canvas.Restore();
+            }
+
+            using var border = new SKPaint
+            {
+                Color = VrBorderStrong,
+                Style = SKPaintStyle.Stroke,
+                StrokeWidth = 1f,
+                IsAntialias = true
+            };
+            canvas.DrawRoundRect(new SKRect(0.5f, 0.5f, WristWidth - 0.5f, WristPanelHeight - 0.5f), 8f, 8f, border);
+        }
+
+        /// <summary>Draws the HMD panel into a 1024x1024 surface at its top-left corner.</summary>
+        public void RenderHmd(VrOverlayState state, SKCanvas canvas)
+        {
+            DrawProgressPie(state, canvas);
+            DrawHudFeed(state, canvas);
+            DrawTimeoutHud(state, canvas);
+            DrawNotifications(state, canvas);
+        }
+
+        /// <summary>Draws the 1024x1536 combined texture layout the Linux overlay path uploads.</summary>
+        public void RenderShared(VrOverlayState state, SKCanvas canvas)
+        {
+            canvas.Clear(SKColors.Transparent);
+            canvas.Save();
+            canvas.Translate(0, 0);
+            RenderWrist(state, canvas);
+            canvas.Restore();
+            canvas.Save();
+            canvas.Translate(0, 512);
+            RenderHmd(state, canvas);
+            canvas.Restore();
+        }
+
+        private void DrawWristFeed(VrOverlayState state, SKCanvas canvas, float top, float bottom, bool shadow)
+        {
+            if (bottom <= top || state.WristFeed.Count == 0)
+                return;
+            const float left = 10f;
+            const float right = WristWidth - 10f;
+            var rowHeight = 18f * 1.25f;
+            var rowCount = (int)Math.Floor((bottom - top) / rowHeight);
+
+            canvas.Save();
+            canvas.ClipRect(new SKRect(0, top, WristWidth, bottom));
+            for (var i = 0; i < state.WristFeed.Count && i < rowCount; i++)
+            {
+                var rowTop = top + i * rowHeight;
+                if (i % 2 == 1)
+                {
+                    using var alt = new SKPaint { Color = new SKColor(255, 255, 255, 4), Style = SKPaintStyle.Fill };
+                    canvas.DrawRect(new SKRect(0, rowTop, WristWidth, rowTop + rowHeight), alt);
+                }
+                DrawFeedRow(state, state.WristFeed[i], canvas, left, right, rowTop, rowHeight, shadow);
+            }
+            canvas.Restore();
+        }
+
+        private void DrawFeedRow(
+            VrOverlayState state,
+            JObject feed,
+            SKCanvas canvas,
+            float left,
+            float right,
+            float top,
+            float rowHeight,
+            bool shadow)
+        {
+            var createdAt = feed["created_at"].Long();
+            if (createdAt != 0)
+            {
+                using var timePaint = Paint(14f, VrTextMuted, VrFontStyle.Bold);
+                var time = FormatTime(createdAt, state.CurrentCulture, state.Config.DtHour12);
+                var timeWidth = timePaint.MeasureText(time);
+                if (timeWidth + 6f < right - left)
+                {
+                    var baseline = CenteredBaseline(timePaint, top, rowHeight);
+                    DrawText(canvas, time, left, baseline, timePaint, shadow);
+                    left += timeWidth + 6f;
+                }
+            }
+
+            var spans = new List<Span>();
+            AppendWristFeedSpans(feed, state.Config.MinimalFeed, spans);
+            DrawSpans(canvas, spans, left, right, top, rowHeight, shadow, false);
+        }
+
+        private void DrawSpans(
+            SKCanvas canvas,
+            List<Span> spans,
+            float left,
+            float right,
+            float top,
+            float rowHeight,
+            bool shadow,
+            bool alignRight)
+        {
+            if (spans.Count == 0)
+                return;
+            var total = 0f;
+            foreach (var span in spans)
+            {
+                using var paint = Paint(span.Size, span.Color, span.Style);
+                total += paint.MeasureText(span.Text);
+            }
+            if (alignRight)
+                left = Math.Max(left, right - total);
+
+            canvas.Save();
+            canvas.ClipRect(new SKRect(left, top, right, top + rowHeight + 1f));
+            var x = left;
+            foreach (var span in spans)
+            {
+                using var paint = Paint(span.Size, span.Color, span.Style);
+                var baseline = CenteredBaseline(paint, top, rowHeight);
+                DrawText(canvas, span.Text, x, baseline, paint, shadow);
+                x += paint.MeasureText(span.Text);
+            }
+            canvas.Restore();
+        }
+
+        private void DrawWristDevices(VrOverlayState state, SKCanvas canvas, float top, bool shadow)
+        {
+            canvas.Save();
+            canvas.ClipRect(new SKRect(0, top, WristWidth, top + 40f * ((state.Devices.Count + 9) / 10)));
+            for (var i = 0; i < state.Devices.Count; i++)
+            {
+                var device = state.Devices[i];
+                var kind = device.Length > 0 ? device[0] : string.Empty;
+                var status = device.Length > 1 ? device[1] : string.Empty;
+                var value = device.Length > 3 ? device[3] : string.Empty;
+                var trackClass = TrackingClass(device.Length > 4 ? device[4] : string.Empty);
+                var color = trackClass == "tracker-error"
+                    ? TrackerError
+                    : trackClass == "tracker-warning"
+                        ? TrackerWarning
+                        : VrTextSecondary;
+                var label = DeviceLabel(kind);
+                var display = kind == "base" ? $"{value}x" : kind == "headset" || kind == "leftController" || kind == "rightController" ||
+                                                  kind == "controller" || kind == "tracker"
+                    ? $"{value}%"
+                    : value;
+                if (kind != "base" && status != "connected" && status.Length > 0)
+                    display = "--";
+                var cellX = 10f + (i % 10) * 48f;
+                var cellTop = top + 3f + (i / 10) * 36f;
+                using var labelPaint = Paint(10f, VrTextMuted, VrFontStyle.Bold, SKTextAlign.Center);
+                using var valuePaint = Paint(13f, color, VrFontStyle.Bold, SKTextAlign.Center);
+                DrawText(canvas, label, cellX + 24f, cellTop + 11f, labelPaint, shadow);
+                DrawText(canvas, display, cellX + 24f, cellTop + 27f, valuePaint, shadow);
+            }
+            canvas.Restore();
+        }
+
+        private static string DeviceLabel(string kind)
+        {
+            switch (kind)
+            {
+                case "headset":
+                    return "HMD";
+                case "leftController":
+                    return "L";
+                case "rightController":
+                    return "R";
+                case "controller":
+                    return "CTRL";
+                case "tracker":
+                    return "TRK";
+                case "base":
+                    return "BS";
+                default:
+                    return kind ?? string.Empty;
+            }
+        }
+
+        private static string TrackingClass(string status)
+        {
+            switch (status)
+            {
+                case "Uninitialized":
+                case "Calibrating_OutOfRange":
+                case "Fallback_RotationOnly":
+                    return "tracker-error";
+                case "Calibrating_InProgress":
+                case "Running_OutOfRange":
+                    return "tracker-warning";
+                default:
+                    return string.Empty;
+            }
+        }
+
+        private void DrawWristBottom(VrOverlayState state, SKCanvas canvas, float top, float bottom, bool shadow)
+        {
+            const float left = 10f;
+            const float right = WristWidth - 10f;
+            var innerWidth = right - left;
+            var y = top + 3f;
+
+            if (state.NowPlaying.Playing)
+            {
+                using var namePaint = Paint(18f, VrText, VrFontStyle.Regular);
+                using var remainingPaint = Paint(18f, VrTextSecondary, VrFontStyle.Regular, SKTextAlign.Right);
+                var remaining = state.NowPlaying.RemainingText ?? string.Empty;
+                var remainingWidth = remainingPaint.MeasureText(remaining);
+                DrawText(canvas, remaining, right, y + 18f, remainingPaint, shadow);
+                canvas.Save();
+                canvas.ClipRect(new SKRect(left, y, Math.Max(left, right - remainingWidth - 10f), y + 21f));
+                DrawText(canvas, state.NowPlaying.Name ?? string.Empty, left, y + 18f, namePaint, shadow);
+                canvas.Restore();
+
+                var pct = Math.Max(0d, Math.Min(100d, state.NowPlaying.Percentage));
+                if (pct > 0)
+                {
+                    var barWidth = (float)(innerWidth * pct / 100d);
+                    using var bar = new SKPaint
+                    {
+                        Color = new SKColor(255, 255, 255, (byte)(230 * 255 / 255)),
+                        IsAntialias = true
+                    };
+                    canvas.DrawRoundRect(new SKRect(left + 5f, y + 21f, left + 5f + barWidth, y + 24f), 2f, 2f, bar);
+                }
+                y += 26f;
+            }
+
+            using var statsPaint = Paint(16f, VrTextSecondary, VrFontStyle.Regular);
+            var line1 = y + 19f;
+            if (!state.Config.MinimalFeed && state.LastLocation.PlayerList.Count > 0)
+            {
+                var players = $"{T(state, "vr.status.players", "Players:")} {state.LastLocation.PlayerList.Count}";
+                var x = DrawText(canvas, players, left, line1 - 4f, statsPaint, shadow);
+                if (state.LastLocation.FriendList.Count > 0)
+                {
+                    using var friendsPaint = Paint(14f, VrTextSecondary, VrFontStyle.Bold);
+                    DrawText(canvas, $"({state.LastLocation.FriendList.Count})", x + 5f, line1 - 4f, friendsPaint, shadow);
+                }
+            }
+
+            var timers = new List<string>();
+            if (!state.Config.MinimalFeed)
+                timers.Add($"{T(state, "vr.status.timer", "Timer:")} {state.LastLocationTimer}".Trim());
+            else if (!string.IsNullOrEmpty(state.LastLocationTimer))
+                timers.Add(state.LastLocationTimer);
+            if (!string.IsNullOrEmpty(state.OnlineForTimer))
+                timers.Add(state.OnlineForTimer);
+            if (!string.IsNullOrEmpty(state.PcUptime))
+                timers.Add(state.PcUptime);
+            var timerText = string.Join(" | ", timers.Where(t => !string.IsNullOrWhiteSpace(t)));
+            using var rightPaint = Paint(16f, VrTextSecondary, VrFontStyle.Regular, SKTextAlign.Right);
+            DrawText(canvas, timerText, right, line1 - 4f, rightPaint, shadow);
+
+            var line2 = y + 38f;
+            using var smallPaint = Paint(16f, VrTextSecondary, VrFontStyle.Regular);
+            var leftX = left;
+            if (state.Config.VrOverlayCpuUsage)
+            {
+                leftX += DrawText(canvas, $"{T(state, "vr.status.cpu", "CPU:")} {state.CpuUsage}%", leftX, line2 - 4f, smallPaint, shadow);
+                leftX += 5f;
+            }
+            leftX += DrawText(canvas, $"{T(state, "vr.status.online", "Online:")} {state.OnlineFriendCount}", leftX, line2 - 4f, smallPaint, shadow);
+            if (!string.IsNullOrEmpty(state.CustomInfo))
+            {
+                leftX += 5f;
+                DrawText(canvas, state.CustomInfo, leftX, line2 - 4f, smallPaint, shadow);
+            }
+            using var clockPaint = Paint(14f, VrTextSecondary, VrFontStyle.Regular, SKTextAlign.Right);
+            DrawText(canvas, state.CurrentTime, right, line2 - 4f, clockPaint, shadow);
+        }
+
+        private void DrawProgressPie(VrOverlayState state, SKCanvas canvas)
+        {
+            if (!state.LastLocation.ProgressPie || state.NowPlaying.Percentage == 0)
+                return;
+            var pct = Math.Max(15.0, Math.Min(100.0, state.NowPlaying.Percentage));
+            using var pie = new SKPaint
+            {
+                Color = new SKColor(255, 255, 255, 128),
+                IsAntialias = true,
+                Style = SKPaintStyle.Fill
+            };
+            canvas.DrawArc(new SKRect(0, 0, 120, 120), -90f, (float)(360d * pct / 100d), true, pie);
+        }
+
+        private void DrawHudFeed(VrOverlayState state, SKCanvas canvas)
+        {
+            if (state.HudFeed.Count == 0)
+                return;
+            var y = 0f;
+            foreach (var entry in state.HudFeed)
+            {
+                var spans = new List<Span>();
+                AppendHudSpans(entry, spans);
+                DrawHudLine(canvas, spans, y);
+                y += 38f;
+            }
+        }
+
+        private void DrawHudLine(SKCanvas canvas, List<Span> spans, float top)
+        {
+            if (spans.Count == 0)
+                return;
+            var total = 0f;
+            foreach (var span in spans)
+            {
+                using var paint = Paint(span.Size, span.Color, span.Style);
+                total += paint.MeasureText(span.Text);
+            }
+            canvas.Save();
+            canvas.ClipRect(new SKRect(0, top, HmdWidth, top + 38f));
+            var x = HmdWidth - total;
+            foreach (var span in spans)
+            {
+                using var paint = Paint(span.Size, span.Color, span.Style);
+                var baseline = CenteredBaseline(paint, top, 38f);
+                DrawText(canvas, span.Text, x, baseline, paint, true);
+                x += paint.MeasureText(span.Text);
+            }
+            canvas.Restore();
+        }
+
+        private void DrawTimeoutHud(VrOverlayState state, SKCanvas canvas)
+        {
+            if (state.HudTimeout.Count == 0)
+                return;
+            using var itemPaint = Paint(40f, TimeoutRed, VrFontStyle.Regular, SKTextAlign.Right);
+            const float bottomSpace = 150f;
+            var itemHeight = 48f;
+            var top = HmdHeight - bottomSpace - state.HudTimeout.Count * itemHeight;
+            foreach (var item in state.HudTimeout)
+            {
+                var text = string.Format(CultureInfo.InvariantCulture, "({0}s) {1}", item["time"], item["displayName"].Str());
+                DrawText(canvas, text, HmdWidth, top + itemHeight - 8f, itemPaint, true);
+                top += itemHeight;
+            }
+
+            using var iconPaint = new SKPaint { Color = TimeoutRed, IsAntialias = true, Style = SKPaintStyle.Fill };
+            canvas.Save();
+            // The template's SVG is 300x150, positioned right:-160 bottom:0 inside the 1024x1024 HMD panel.
+            canvas.Translate(HmdWidth - 300 + 160, HmdHeight - 150);
+            canvas.DrawPath(_timeoutPath1, iconPaint);
+            canvas.DrawPath(_timeoutPath2, iconPaint);
+            canvas.Restore();
+        }
+
+        private void DrawNotifications(VrOverlayState state, SKCanvas canvas)
+        {
+            if (state.Notifications.Count == 0)
+                return;
+            const float boxWidth = HmdWidth * 0.75f;
+            var position = state.Notifications[0].Position ?? string.Empty;
+            float x;
+            if (position.EndsWith("Left", StringComparison.OrdinalIgnoreCase))
+                x = 0;
+            else if (position.EndsWith("Right", StringComparison.OrdinalIgnoreCase))
+                x = HmdWidth - boxWidth;
+            else
+                x = (HmdWidth - boxWidth) / 2f;
+
+            var opacity = (byte)Math.Max(0, Math.Min(255, (int)Math.Round(state.NotificationOpacity * 2.55)));
+            var y = 8f;
+            foreach (var notification in state.Notifications)
+            {
+                var isSunset = string.Equals(notification.Theme, "sunset", StringComparison.OrdinalIgnoreCase);
+                var background = WithAlpha(isSunset ? SunsetAlertBackground : RelaxAlertBackground, opacity);
+                var textColor = WithAlpha(isSunset ? SunsetAlertText : RelaxAlertText, opacity);
+                var box = new SKRect(x, y, x + boxWidth, y + 84f);
+
+                using (var fill = new SKPaint { Color = background, Style = SKPaintStyle.Fill, IsAntialias = true })
+                    canvas.DrawRoundRect(box, 8f, 8f, fill);
+                if (!isSunset)
+                {
+                    using var border = new SKPaint
+                    {
+                        Color = WithAlpha(RelaxAlertBorder, opacity),
+                        Style = SKPaintStyle.Stroke,
+                        StrokeWidth = 2f,
+                        IsAntialias = true
+                    };
+                    canvas.DrawRoundRect(box, 8f, 8f, border);
+                }
+
+                var textLeft = x + 22f;
+                var imageWidth = DrawNotificationImage(notification, canvas, x, y);
+                if (imageWidth > 0)
+                    textLeft = x + imageWidth + 12f;
+
+                var textRight = x + boxWidth - 16f;
+                canvas.Save();
+                canvas.ClipRect(new SKRect(textLeft, y, textRight, y + 84f));
+                var baseline = y + 16f + 24f;
+                var cursor = textLeft;
+                foreach (var span in notification.Spans)
+                {
+                    var style = span.Bold && span.Italic
+                        ? VrFontStyle.BoldItalic
+                        : span.Bold
+                            ? VrFontStyle.Bold
+                            : span.Italic
+                                ? VrFontStyle.Italic
+                                : VrFontStyle.Regular;
+                    using var paint = Paint(30f, textColor, style);
+                    DrawText(canvas, span.Text, cursor, baseline, paint, false);
+                    cursor += paint.MeasureText(span.Text);
+                }
+                canvas.Restore();
+                y += 84f + 16f;
+            }
+        }
+
+        private float DrawNotificationImage(VrNotification notification, SKCanvas canvas, float boxLeft, float boxTop)
+        {
+            if (string.IsNullOrEmpty(notification.Image))
+                return 0f;
+            try
+            {
+                var path = notification.Image;
+                if (path.StartsWith("file:///", StringComparison.OrdinalIgnoreCase))
+                    path = path.Substring("file:///".Length);
+                if (!File.Exists(path))
+                    return 0f;
+                using var bitmap = SKBitmap.Decode(path);
+                if (bitmap == null)
+                    return 0f;
+                var width = 84f * bitmap.Width / Math.Max(1, bitmap.Height);
+                var rect = new SKRect(boxLeft, boxTop, boxLeft + width, boxTop + 84f);
+                using var image = SKImage.FromBitmap(bitmap);
+                using var paint = new SKPaint { IsAntialias = true };
+                canvas.DrawImage(image, rect, new SKSamplingOptions(SKFilterMode.Linear), paint);
+                return width;
+            }
+            catch (Exception)
+            {
+                return 0f;
+            }
+        }
+
+        private void AppendWristFeedSpans(JObject feed, bool minimal, List<Span> spans)
+        {
+            var type = feed["type"].Str();
+            var nameColor = FeedNameColor(feed);
+            Span NameSpan(string text) => new Span(text, nameColor, 18f, VrFontStyle.Bold);
+            Span Text(string text) => new Span(text, VrTextSecondary);
+
+            var displayName = feed["displayName"].Str();
+            var senderUsername = feed["senderUsername"].Str();
+            var location = VrParsedLocation.VrLocationText(
+                feed["location"].Str(),
+                feed["worldName"].Str(),
+                feed["groupName"].Str(),
+                feed["instanceDisplayName"].Str());
+
+            switch (type)
+            {
+                case "GPS":
+                    spans.Add(NameSpan(displayName));
+                    if (minimal)
+                    {
+                        spans.Add(Text(" "));
+                        spans.Add(Text(location));
+                    }
+                    else
+                    {
+                        spans.Add(Text(feed["isTraveling"].Bool() ? " is traveling to " : " is in "));
+                        spans.Add(Text(location));
+                    }
+                    break;
+                case "Offline":
+                    spans.Add(NameSpan(displayName));
+                    if (!minimal)
+                        spans.Add(Text(" has logged out"));
+                    break;
+                case "Online":
+                    spans.Add(NameSpan(displayName));
+                    if (minimal)
+                    {
+                        if (!string.IsNullOrEmpty(feed["worldName"].Str()))
+                        {
+                            spans.Add(Text(" "));
+                            spans.Add(Text(location));
+                        }
+                    }
+                    else
+                    {
+                        spans.Add(Text(" has logged in"));
+                        if (!string.IsNullOrEmpty(feed["worldName"].Str()))
+                        {
+                            spans.Add(Text(" to "));
+                            spans.Add(Text(location));
+                        }
+                    }
+                    break;
+                case "Status":
+                    spans.Add(NameSpan(displayName));
+                    if (!minimal)
+                    {
+                        spans.Add(Text(" "));
+                        var desc = feed["statusDescription"].Str();
+                        if (!string.IsNullOrEmpty(desc))
+                            spans.Add(Text(desc));
+                        else
+                        {
+                            spans.Add(Text(feed["previousStatus"].Str()));
+                            spans.Add(Text(" -> "));
+                            spans.Add(Text(feed["status"].Str()));
+                        }
+                    }
+                    break;
+                case "OnPlayerJoined":
+                    spans.Add(NameSpan(displayName));
+                    spans.Add(Text(minimal ? string.Empty : " has joined"));
+                    break;
+                case "OnPlayerLeft":
+                    spans.Add(NameSpan(displayName));
+                    spans.Add(Text(minimal ? string.Empty : " has left"));
+                    break;
+                case "OnPlayerJoining":
+                    spans.Add(NameSpan(displayName));
+                    spans.Add(Text(minimal ? string.Empty : " is joining"));
+                    break;
+                case "Location":
+                    spans.Add(Text(location));
+                    break;
+                case "VideoPlay":
+                    spans.Add(NameSpan(displayName));
+                    spans.Add(Text(" changed video to "));
+                    var video = feed["videoName"].Str();
+                    spans.Add(Text(string.IsNullOrEmpty(video) ? feed["videoUrl"].Str() : video));
+                    break;
+                case "invite":
+                    spans.Add(NameSpan(senderUsername));
+                    spans.Add(Text(" has invited you to "));
+                    var details = feed["details"] as JObject;
+                    spans.Add(Text(VrParsedLocation.VrLocationText(
+                        details?["worldId"].Str(),
+                        details?["worldName"].Str(),
+                        string.Empty,
+                        feed["instanceDisplayName"].Str())));
+                    spans.Add(Text(feed["details"]?["inviteMessage"].Str()));
+                    break;
+                case "requestInvite":
+                    spans.Add(NameSpan(senderUsername)); spans.Add(Text(" has requested an invite ")); spans.Add(Text(feed["details"]?["requestMessage"].Str()));
+                    break;
+                case "inviteResponse":
+                    spans.Add(NameSpan(senderUsername)); spans.Add(Text(" has responded to your invite ")); spans.Add(Text(feed["details"]?["responseMessage"].Str()));
+                    break;
+                case "requestInviteResponse":
+                    spans.Add(NameSpan(senderUsername)); spans.Add(Text(" has responded to your invite request ")); spans.Add(Text(feed["details"]?["responseMessage"].Str()));
+                    break;
+                case "friendRequest":
+                    spans.Add(NameSpan(senderUsername)); spans.Add(Text(" has sent you a friend request"));
+                    break;
+                case "Friend":
+                    spans.Add(NameSpan(displayName)); spans.Add(Text(" is now your friend"));
+                    break;
+                case "Unfriend":
+                    spans.Add(NameSpan(displayName)); spans.Add(Text(" is no longer your friend"));
+                    break;
+                case "DisplayName":
+                    spans.Add(NameSpan(feed["previousDisplayName"].Str())); spans.Add(Text(" changed their name to ")); spans.Add(NameSpan(displayName));
+                    break;
+                case "Bio":
+                    spans.Add(NameSpan(displayName)); spans.Add(Text(" updated their bio"));
+                    break;
+                case "TrustLevel":
+                    spans.Add(NameSpan(displayName)); spans.Add(Text(" trust level is now ")); spans.Add(Text(feed["trustLevel"].Str()));
+                    break;
+                case "boop":
+                case "groupChange":
+                    spans.Add(NameSpan(senderUsername)); spans.Add(Text(feed["message"].Str()));
+                    break;
+                case "group.announcement":
+                case "group.event.created":
+                case "group.event.starting":
+                case "group.informative":
+                case "group.invite":
+                case "group.joinRequest":
+                case "group.transfer":
+                case "group.queueReady":
+                case "instance.closed":
+                    spans.Add(NameSpan(feed["message"].Str()));
+                    break;
+                case "PortalSpawn":
+                    if (!string.IsNullOrEmpty(feed["displayName"].Str()))
+                    {
+                        spans.Add(NameSpan(displayName));
+                        spans.Add(Text(" has spawned a portal to "));
+                        spans.Add(Text(VrParsedLocation.VrLocationText(feed["instanceId"].Str(), feed["worldName"].Str(), feed["groupName"].Str())));
+                    }
+                    else
+                    {
+                        spans.Add(Text(" User has spawned a portal "));
+                    }
+                    break;
+                case "AvatarChange":
+                    spans.Add(NameSpan(displayName));
+                    spans.Add(Text(" changed into avatar "));
+                    spans.Add(Text(feed["name"].Str()));
+                    var description = feed["description"].Str();
+                    if (!string.IsNullOrEmpty(description) && description != feed["name"].Str())
+                    {
+                        spans.Add(Text(" - "));
+                        spans.Add(Text(description));
+                    }
+                    break;
+                case "ChatBoxMessage":
+                    spans.Add(NameSpan(displayName)); spans.Add(Text(" said ")); spans.Add(Text(feed["text"].Str()));
+                    break;
+                case "Event":
+                    spans.Add(Text("Event: ")); spans.Add(NameSpan(feed["data"].Str()));
+                    break;
+                case "External":
+                    spans.Add(Text("External: ")); spans.Add(NameSpan(displayName)); spans.Add(NameSpan(feed["message"].Str()));
+                    break;
+                case "BlockedOnPlayerJoined":
+                    spans.Add(Text("Blocked user ")); spans.Add(NameSpan(displayName)); spans.Add(Text(" has joined"));
+                    break;
+                case "BlockedOnPlayerLeft":
+                    spans.Add(Text("Blocked user ")); spans.Add(NameSpan(displayName)); spans.Add(Text(" has left"));
+                    break;
+                case "MutedOnPlayerJoined":
+                    spans.Add(Text("Muted user ")); spans.Add(NameSpan(displayName)); spans.Add(Text(" has joined"));
+                    break;
+                case "MutedOnPlayerLeft":
+                    spans.Add(Text("Muted user ")); spans.Add(NameSpan(displayName)); spans.Add(Text(" has left"));
+                    break;
+                case "Blocked":
+                    spans.Add(NameSpan(displayName)); spans.Add(Text(" has blocked you"));
+                    break;
+                case "Unblocked":
+                    spans.Add(NameSpan(displayName)); spans.Add(Text(" has unblocked you"));
+                    break;
+                case "Muted":
+                    spans.Add(NameSpan(displayName)); spans.Add(Text(" has muted you"));
+                    break;
+                case "Unmuted":
+                    spans.Add(NameSpan(displayName)); spans.Add(Text(" has unmuted you"));
+                    break;
+                default:
+                    if (!string.IsNullOrEmpty(displayName))
+                        spans.Add(NameSpan(displayName));
+                    var fallback = feed["text"].Str();
+                    if (!string.IsNullOrEmpty(fallback))
+                        spans.Add(Text(fallback));
+                    break;
+            }
+        }
+
+        private void AppendHudSpans(VrHudFeedEntry entry, List<Span> list)
+        {
+            var data = entry.Data;
+            var type = data["type"].Str();
+            var colour = TryParseColor(data["colour"]?.Str());
+            var nameColor = colour ?? VrTextName;
+            void Add(string text, SKColor color, VrFontStyle style = VrFontStyle.Regular, float size = 32f)
+            {
+                if (!string.IsNullOrEmpty(text))
+                    list.Add(new Span(text, color, size, style));
+            }
+
+            Add(data["displayName"].Str(), nameColor, VrFontStyle.Bold);
+            var secondary = VrTextSecondary;
+            switch (type)
+            {
+                case "ChangeAvatar":
+                    {
+                        Add(" ChangeAvatar", secondary);
+                        var avatar = data["avatar"] as JObject;
+                        if (avatar != null)
+                        {
+                            if (avatar["releaseStatus"].Str() == "public")
+                                Add(" (Public)", StatusOnline);
+                            else if (avatar["releaseStatus"].Str() == "private")
+                                Add(" (Private)", StatusAskMe);
+                            Add(" " + avatar["name"].Str(), VrText);
+                        }
+                        break;
+                    }
+                case "ChangeStatus":
+                    {
+                        Add(" ChangeStatus", secondary);
+                        var desc = data["statusDescription"].Str();
+                        if (!string.IsNullOrEmpty(desc))
+                            Add(" " + desc, VrText);
+                        else
+                            Add(" " + data["status"].Str(), VrText);
+                        break;
+                    }
+                case "ChangeGroup":
+                    Add(" ChangeGroup", secondary); Add(" " + data["groupName"].Str(), VrText);
+                    break;
+                case "ChatBoxMessage":
+                    Add(" ChatBox", secondary); Add(" " + data["text"].Str(), VrText);
+                    break;
+                case "PortalSpawn":
+                    Add(" PortalSpawn", secondary);
+                    Add(" " + VrParsedLocation.VrLocationText(data["location"].Str(), data["worldName"].Str(), data["groupName"].Str()), VrText);
+                    break;
+                case "OnPlayerJoined":
+                    {
+                        Add(" has joined", secondary);
+                        var platform = data["platform"].Str();
+                        if (platform == "Desktop" || platform == "VR")
+                            Add(" " + platform, StatusJoinMe);
+                        else if (platform == "Quest")
+                            Add(" Android", PlatformQuest);
+                        else if (platform == "iOS")
+                            Add(" iOS", PlatformIos);
+                        var avatar = data["avatar"] as JObject;
+                        if (avatar != null)
+                            Add(" " + avatar["name"].Str(), VrText);
+                        break;
+                    }
+                case "SpawnEmoji":
+                    Add(" SpawnEmoji", secondary); Add(" " + data["text"].Str(), VrText);
+                    break;
+                default:
+                    {
+                        var text = data["text"].Str();
+                        var textColor = data["color"].Str() == "yellow" ? SKColors.Yellow : secondary;
+                        Add(" " + text, textColor);
+                        break;
+                    }
+            }
+            if (entry.Combo > 1)
+                Add($" x{entry.Combo}", VrTextMuted);
+        }
+
+        private static SKColor FeedNameColor(JObject feed)
+        {
+            var tagColour = TryParseColor(feed["tagColour"]?.Str());
+            if (tagColour.HasValue)
+                return tagColour.Value;
+            if (feed["isFavorite"].Bool())
+                return VrTextFavorite;
+            if (feed["isFriend"].Bool())
+                return VrTextFriend;
+            return VrTextName;
+        }
+
+        private static string FormatTime(long epochMs, string cultureName, bool hour12)
+        {
+            try
+            {
+                CultureInfo culture;
+                try
+                {
+                    culture = CultureInfo.GetCultureInfo(string.IsNullOrWhiteSpace(cultureName) ? "en-gb" : cultureName);
+                }
+                catch (CultureNotFoundException)
+                {
+                    culture = CultureInfo.InvariantCulture;
+                }
+                var dt = DateTimeOffset.FromUnixTimeMilliseconds(epochMs).ToLocalTime().DateTime;
+                var text = dt.ToString(hour12 ? "hh:mm tt" : "HH:mm", culture);
+                return text.Replace(" AM", string.Empty).Replace(" PM", string.Empty).Replace(" am", string.Empty).Replace(" pm", string.Empty);
+            }
+            catch (Exception)
+            {
+                return string.Empty;
+            }
+        }
+
+        private static SKColor? TryParseColor(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+                return null;
+            value = value.Trim();
+            if (value.Equals("yellow", StringComparison.OrdinalIgnoreCase))
+                return SKColors.Yellow;
+            if (value.StartsWith("#", StringComparison.Ordinal))
+            {
+                var hex = value.Substring(1);
+                if (hex.Length == 3)
+                    hex = string.Concat(hex.Select(c => $"{c}{c}"));
+                if (hex.Length == 6 && byte.TryParse(hex.Substring(0, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var r) &&
+                    byte.TryParse(hex.Substring(2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var g) &&
+                    byte.TryParse(hex.Substring(4, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var b))
+                    return new SKColor(r, g, b);
+            }
+            if (value.StartsWith("rgb(", StringComparison.OrdinalIgnoreCase) && value.EndsWith(")", StringComparison.Ordinal))
+            {
+                var parts = value.Substring(4, value.Length - 5).Split(',');
+                if (parts.Length >= 3 &&
+                    byte.TryParse(parts[0].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var r) &&
+                    byte.TryParse(parts[1].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var g) &&
+                    byte.TryParse(parts[2].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var b))
+                    return new SKColor(r, g, b);
+            }
+            return null;
+        }
+
+        private static SKColor WithAlpha(SKColor color, byte alpha) => new SKColor(color.Red, color.Green, color.Blue, alpha);
+
+        private static string T(VrOverlayState state, string key, string fallback)
+        {
+            var translated = state.Translate?.Invoke(key);
+            return string.IsNullOrEmpty(translated) ? fallback : translated;
+        }
+
+        private TextRun Paint(float size, SKColor color, VrFontStyle style, SKTextAlign align = SKTextAlign.Left)
+        {
+            var typeface = style switch
+            {
+                VrFontStyle.Bold => _bold,
+                VrFontStyle.Italic => _italic,
+                VrFontStyle.BoldItalic => _boldItalic,
+                _ => _regular
+            };
+            return new TextRun(typeface, size, color, align);
+        }
+
+        private static float CenteredBaseline(TextRun run, float top, float height)
+        {
+            var metrics = run.Font.Metrics;
+            var textHeight = metrics.Descent - metrics.Ascent;
+            return top + (height - textHeight) / 2f - metrics.Ascent;
+        }
+
+        private static float DrawText(SKCanvas canvas, string text, float x, float baseline, TextRun run, bool shadow)
+        {
+            if (string.IsNullOrEmpty(text))
+                return 0f;
+            var width = run.MeasureText(text);
+            if (shadow)
+            {
+                var original = run.Paint.Color;
+                run.Paint.Color = new SKColor(0, 0, 0, 180);
+                canvas.DrawText(text, x + 0.6f, baseline + 0.6f, run.Align, run.Font, run.Paint);
+                canvas.DrawText(text, x - 0.6f, baseline - 0.6f, run.Align, run.Font, run.Paint);
+                canvas.DrawText(text, x + 0.6f, baseline - 0.6f, run.Align, run.Font, run.Paint);
+                canvas.DrawText(text, x - 0.6f, baseline + 0.6f, run.Align, run.Font, run.Paint);
+                run.Paint.Color = original;
+            }
+            canvas.DrawText(text, x, baseline, run.Align, run.Font, run.Paint);
+            return width;
+        }
+    }
+}
