@@ -38,6 +38,10 @@ namespace VRCX.VrOverlay
             public SKColor Color;
             public float Size;
             public VrFontStyle Style;
+            public string FlagRegion;
+            public string StatusDot;
+            public bool LockIcon;
+            public bool ArrowRight;
 
             public Span(string text, SKColor color, float size = 18f, VrFontStyle style = VrFontStyle.Regular)
             {
@@ -93,6 +97,16 @@ namespace VRCX.VrOverlay
         private static readonly SKColor TrackerWarning = new SKColor(0xfc, 0xfb, 0x00);
         private static readonly SKColor TrackerError = new SKColor(0xfd, 0x44, 0x44);
 
+        private const float DeviceRowHeight = 39f;
+        private const float FlagWidth = 20f;
+        private const float FlagHeight = 20f * 52f / 72f;
+        private const float FlagMargin = 5f;
+        private const float LockWidth = 16f;
+        private const float LockMargin = 5f;
+        private const float StatusDotWidth = 13f;
+        private const float StatusDotMargin = 3f;
+        private const float ArrowWidth = 16f;
+
         private const string TimeoutPath1 =
             "M68.6,96.5L87,78.1c1.6-1.6,1.6-4.1,0-5.7s-4.1-1.6-5.7,0L62.9,90.9L44.5,72.5l18.4-18.4c1.6-1.6,1.6-4.1,0-5.7c-1.6-1.6-4.1-1.6-5.7,0L38.9,66.8l-6.4-6.4L21.2,71.8C11,82,9.7,97.9,17.4,109.5L0,126.9l8.5,8.5L25.9,118c11.6,7.7,27.5,6.4,37.8-3.8L75,102.9C75,102.9,68.6,96.5,68.6,96.5z";
 
@@ -111,15 +125,24 @@ namespace VRCX.VrOverlay
         private readonly SKTypeface _boldItalic;
         private readonly SKPath _timeoutPath1;
         private readonly SKPath _timeoutPath2;
+        private readonly VrOverlayAssets _assets;
+        private readonly bool _ownsAssets;
+        private readonly SKColorFilter _trackerWarningFilter;
+        private readonly SKColorFilter _trackerErrorFilter;
 
-        public VrOverlayRenderer()
+        public VrOverlayRenderer(VrOverlayAssets assets = null)
         {
+            _assets = assets ?? new VrOverlayAssets();
+            _ownsAssets = assets == null;
             _regular = CreateTypeface(new SKFontStyle(SKFontStyleWeight.Normal, SKFontStyleWidth.Normal, SKFontStyleSlant.Upright));
             _bold = CreateTypeface(new SKFontStyle(SKFontStyleWeight.Bold, SKFontStyleWidth.Normal, SKFontStyleSlant.Upright));
             _italic = CreateTypeface(new SKFontStyle(SKFontStyleWeight.Normal, SKFontStyleWidth.Normal, SKFontStyleSlant.Italic));
             _boldItalic = CreateTypeface(new SKFontStyle(SKFontStyleWeight.Bold, SKFontStyleWidth.Normal, SKFontStyleSlant.Italic));
             _timeoutPath1 = SKPath.ParseSvgPathData(TimeoutPath1);
             _timeoutPath2 = SKPath.ParseSvgPathData(TimeoutPath2);
+            // Mirrors vr.css's .tracker-warning img / .tracker-error img filters.
+            _trackerWarningFilter = SKColorFilter.CreateColorMatrix(BuildTrackerFilterMatrix(2.5f, 1.51f, 221f));
+            _trackerErrorFilter = SKColorFilter.CreateColorMatrix(BuildTrackerFilterMatrix(1.6f, 0.88f, 161f));
         }
 
         private static SKTypeface CreateTypeface(SKFontStyle style)
@@ -129,6 +152,10 @@ namespace VRCX.VrOverlay
 
         public void Dispose()
         {
+            if (_ownsAssets)
+                _assets.Dispose();
+            _trackerWarningFilter?.Dispose();
+            _trackerErrorFilter?.Dispose();
             _regular?.Dispose();
             _bold?.Dispose();
             _italic?.Dispose();
@@ -155,7 +182,7 @@ namespace VRCX.VrOverlay
                 }
 
                 var devicesRows = state.Devices.Count == 0 ? 0 : (state.Devices.Count + 9) / 10;
-                var devicesHeight = devicesRows == 0 ? 0f : 3f + devicesRows * 36f + 2f;
+                var devicesHeight = devicesRows == 0 ? 0f : 3f + devicesRows * DeviceRowHeight + 2f;
                 var nowHeight = state.NowPlaying.Playing ? 21f + 5f : 0f;
                 var statsHeight = 5f + nowHeight + 19f + 19f;
                 var contentTop = 6f;
@@ -270,10 +297,7 @@ namespace VRCX.VrOverlay
                 return;
             var total = 0f;
             foreach (var span in spans)
-            {
-                using var paint = Paint(span.Size, span.Color, span.Style);
-                total += paint.MeasureText(span.Text);
-            }
+                total += MeasureSpan(span);
             if (alignRight)
                 left = Math.Max(left, right - total);
 
@@ -282,6 +306,33 @@ namespace VRCX.VrOverlay
             var x = left;
             foreach (var span in spans)
             {
+                if (!string.IsNullOrEmpty(span.FlagRegion))
+                {
+                    var dest = new SKRect(x, top + (rowHeight - FlagHeight) / 2f, x + FlagWidth, top + (rowHeight + FlagHeight) / 2f);
+                    _assets.TryDrawRegionFlag(canvas, span.FlagRegion, dest);
+                    x += FlagWidth + FlagMargin;
+                    continue;
+                }
+                if (!string.IsNullOrEmpty(span.StatusDot))
+                {
+                    using var dotPaint = new SKPaint { Color = StatusDotColor(span.StatusDot), IsAntialias = true, Style = SKPaintStyle.Fill };
+                    var radius = StatusDotWidth / 2f;
+                    canvas.DrawCircle(x + radius, top + rowHeight / 2f, radius, dotPaint);
+                    x += StatusDotWidth + StatusDotMargin;
+                    continue;
+                }
+                if (span.ArrowRight)
+                {
+                    DrawArrowRight(canvas, x + 2f, top + (rowHeight - ArrowWidth) / 2f, span.Color, shadow);
+                    x += ArrowWidth + 2f;
+                    continue;
+                }
+                if (span.LockIcon)
+                {
+                    DrawLockIcon(canvas, x + LockMargin, top + (rowHeight - LockWidth) / 2f, span.Color, shadow);
+                    x += LockWidth + LockMargin;
+                    continue;
+                }
                 using var paint = Paint(span.Size, span.Color, span.Style);
                 var baseline = CenteredBaseline(paint, top, rowHeight);
                 DrawText(canvas, span.Text, x, baseline, paint, shadow);
@@ -290,15 +341,84 @@ namespace VRCX.VrOverlay
             canvas.Restore();
         }
 
+        private float MeasureSpan(Span span)
+        {
+            if (!string.IsNullOrEmpty(span.FlagRegion))
+                return FlagWidth + FlagMargin;
+            if (!string.IsNullOrEmpty(span.StatusDot))
+                return StatusDotWidth + StatusDotMargin;
+            if (span.ArrowRight)
+                return ArrowWidth + 2f;
+            if (span.LockIcon)
+                return LockWidth + LockMargin;
+            using var paint = Paint(span.Size, span.Color, span.Style);
+            return paint.MeasureText(span.Text);
+        }
+
+        private static SKColor StatusDotColor(string status)
+        {
+            switch (status)
+            {
+                case "active":
+                    return StatusOnline;
+                case "join me":
+                    return StatusJoinMe;
+                case "ask me":
+                    return StatusAskMe;
+                case "busy":
+                    return StatusBusy;
+                default:
+                    return new SKColor(0x80, 0x80, 0x80);
+            }
+        }
+
+        private static void DrawArrowRight(SKCanvas canvas, float x, float y, SKColor color, bool shadow)
+        {
+            using var paint = new SKPaint
+            {
+                Color = color,
+                IsAntialias = true,
+                Style = SKPaintStyle.Stroke,
+                StrokeWidth = 1.8f,
+                StrokeCap = SKStrokeCap.Round,
+                StrokeJoin = SKStrokeJoin.Round
+            };
+            canvas.DrawLine(x + 1f, y + 8f, x + 14f, y + 8f, paint);
+            canvas.DrawLine(x + 9f, y + 3f, x + 14f, y + 8f, paint);
+            canvas.DrawLine(x + 9f, y + 13f, x + 14f, y + 8f, paint);
+        }
+
+        private static void DrawLockIcon(SKCanvas canvas, float x, float y, SKColor color, bool shadow)
+        {
+            using var body = new SKPaint { Color = color, IsAntialias = true, Style = SKPaintStyle.Fill };
+            canvas.DrawRoundRect(new SKRect(x, y + 7f, x + 14f, y + 16f), 2f, 2f, body);
+            using var shackle = new SKPaint
+            {
+                Color = color,
+                IsAntialias = true,
+                Style = SKPaintStyle.Stroke,
+                StrokeWidth = 2f,
+                StrokeCap = SKStrokeCap.Round
+            };
+            using var path = new SKPath();
+            path.MoveTo(x + 3f, y + 8f);
+            path.LineTo(x + 3f, y + 5.5f);
+            path.ArcTo(new SKRect(x + 3f, y + 1.5f, x + 11f, y + 8f), 180f, 180f, false);
+            path.LineTo(x + 11f, y + 8f);
+            canvas.DrawPath(path, shackle);
+        }
+
         private void DrawWristDevices(VrOverlayState state, SKCanvas canvas, float top, bool shadow)
         {
+            var rows = (state.Devices.Count + 9) / 10;
             canvas.Save();
-            canvas.ClipRect(new SKRect(0, top, WristWidth, top + 40f * ((state.Devices.Count + 9) / 10)));
+            canvas.ClipRect(new SKRect(0, top, WristWidth, top + 3f + rows * DeviceRowHeight + 2f));
             for (var i = 0; i < state.Devices.Count; i++)
             {
                 var device = state.Devices[i];
                 var kind = device.Length > 0 ? device[0] : string.Empty;
                 var status = device.Length > 1 ? device[1] : string.Empty;
+                var chargeState = device.Length > 2 ? device[2] : string.Empty;
                 var value = device.Length > 3 ? device[3] : string.Empty;
                 var trackClass = TrackingClass(device.Length > 4 ? device[4] : string.Empty);
                 var color = trackClass == "tracker-error"
@@ -306,19 +426,47 @@ namespace VRCX.VrOverlay
                     : trackClass == "tracker-warning"
                         ? TrackerWarning
                         : VrTextSecondary;
-                var label = DeviceLabel(kind);
-                var display = kind == "base" ? $"{value}x" : kind == "headset" || kind == "leftController" || kind == "rightController" ||
-                                                  kind == "controller" || kind == "tracker"
-                    ? $"{value}%"
-                    : value;
-                if (kind != "base" && status != "connected" && status.Length > 0)
-                    display = "--";
+                var display = kind == "base"
+                    ? (value == "100" ? string.Empty : $"{value}x")
+                    : $"{value}%";
                 var cellX = 10f + (i % 10) * 48f;
-                var cellTop = top + 3f + (i / 10) * 36f;
-                using var labelPaint = Paint(10f, VrTextMuted, VrFontStyle.Bold, SKTextAlign.Center);
-                using var valuePaint = Paint(13f, color, VrFontStyle.Bold, SKTextAlign.Center);
-                DrawText(canvas, label, cellX + 24f, cellTop + 11f, labelPaint, shadow);
-                DrawText(canvas, display, cellX + 24f, cellTop + 27f, valuePaint, shadow);
+                var cellTop = top + 3f + (i / 10) * DeviceRowHeight;
+                var icon = _assets.GetImage(VrOverlayAssets.GetDeviceIconPath(kind, status, chargeState, value));
+                if (icon != null)
+                {
+                    var width = 20f * icon.Width / Math.Max(1, icon.Height);
+                    var left = cellX + (48f - width) / 2f;
+                    var filter = trackClass == "tracker-error"
+                        ? _trackerErrorFilter
+                        : trackClass == "tracker-warning"
+                            ? _trackerWarningFilter
+                            : null;
+                    using var iconPaint = new SKPaint
+                    {
+                        Color = new SKColor(255, 255, 255, 230),
+                        ColorFilter = filter,
+                        IsAntialias = true
+                    };
+                    canvas.DrawBitmap(
+                        icon,
+                        new SKRect(left, cellTop, left + width, cellTop + 20f),
+                        new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None),
+                        iconPaint);
+                    if (!string.IsNullOrEmpty(display))
+                    {
+                        using var valuePaint = Paint(14f, color, VrFontStyle.Bold, SKTextAlign.Center);
+                        var baseline = CenteredBaseline(valuePaint, cellTop + 21f, 16f);
+                        DrawText(canvas, display, cellX + 24f, baseline, valuePaint, shadow);
+                    }
+                }
+                else
+                {
+                    var label = DeviceLabel(kind);
+                    using var labelPaint = Paint(10f, VrTextMuted, VrFontStyle.Bold, SKTextAlign.Center);
+                    using var valuePaint = Paint(13f, color, VrFontStyle.Bold, SKTextAlign.Center);
+                    DrawText(canvas, label, cellX + 24f, cellTop + 11f, labelPaint, shadow);
+                    DrawText(canvas, display, cellX + 24f, cellTop + 27f, valuePaint, shadow);
+                }
             }
             canvas.Restore();
         }
@@ -517,23 +665,33 @@ namespace VRCX.VrOverlay
             if (state.Notifications.Count == 0)
                 return;
             const float boxWidth = HmdWidth * 0.75f;
+            const float boxHeight = 84f;
+            const float gap = 8f;
             var position = state.Notifications[0].Position ?? string.Empty;
             float x;
             if (position.EndsWith("Left", StringComparison.OrdinalIgnoreCase))
-                x = 0;
+                x = 20f;
             else if (position.EndsWith("Right", StringComparison.OrdinalIgnoreCase))
-                x = HmdWidth - boxWidth;
+                x = HmdWidth - boxWidth - 20f;
             else
                 x = (HmdWidth - boxWidth) / 2f;
 
+            var totalHeight = state.Notifications.Count * boxHeight + (state.Notifications.Count - 1) * gap;
+            float y;
+            if (position.StartsWith("bottom", StringComparison.OrdinalIgnoreCase))
+                y = HmdHeight - gap - totalHeight;
+            else if (position.StartsWith("center", StringComparison.OrdinalIgnoreCase))
+                y = (HmdHeight - totalHeight) / 2f;
+            else
+                y = gap;
+
             var opacity = (byte)Math.Max(0, Math.Min(255, (int)Math.Round(state.NotificationOpacity * 2.55)));
-            var y = 8f;
             foreach (var notification in state.Notifications)
             {
                 var isSunset = string.Equals(notification.Theme, "sunset", StringComparison.OrdinalIgnoreCase);
                 var background = WithAlpha(isSunset ? SunsetAlertBackground : RelaxAlertBackground, opacity);
                 var textColor = WithAlpha(isSunset ? SunsetAlertText : RelaxAlertText, opacity);
-                var box = new SKRect(x, y, x + boxWidth, y + 84f);
+                var box = new SKRect(x, y, x + boxWidth, y + boxHeight);
 
                 using (var fill = new SKPaint { Color = background, Style = SKPaintStyle.Fill, IsAntialias = true })
                     canvas.DrawRoundRect(box, 8f, 8f, fill);
@@ -556,7 +714,7 @@ namespace VRCX.VrOverlay
 
                 var textRight = x + boxWidth - 16f;
                 canvas.Save();
-                canvas.ClipRect(new SKRect(textLeft, y, textRight, y + 84f));
+                canvas.ClipRect(new SKRect(textLeft, y, textRight, y + boxHeight));
                 var baseline = y + 16f + 24f;
                 var cursor = textLeft;
                 foreach (var span in notification.Spans)
@@ -573,7 +731,7 @@ namespace VRCX.VrOverlay
                     cursor += paint.MeasureText(span.Text);
                 }
                 canvas.Restore();
-                y += 84f + 16f;
+                y += boxHeight + gap;
             }
         }
 
@@ -613,11 +771,19 @@ namespace VRCX.VrOverlay
 
             var displayName = feed["displayName"].Str();
             var senderUsername = feed["senderUsername"].Str();
-            var location = VrParsedLocation.VrLocationText(
-                feed["location"].Str(),
-                feed["worldName"].Str(),
-                feed["groupName"].Str(),
-                feed["instanceDisplayName"].Str());
+            var feedLocation = feed["location"].Str();
+            var worldName = feed["worldName"].Str();
+            var groupName = feed["groupName"].Str();
+            var instanceDisplayName = feed["instanceDisplayName"].Str();
+            void Location() => AddLocationSpans(
+                spans,
+                feedLocation,
+                worldName,
+                groupName,
+                instanceDisplayName,
+                VrTextSecondary,
+                18f,
+                VrFontStyle.Regular);
 
             switch (type)
             {
@@ -626,12 +792,12 @@ namespace VRCX.VrOverlay
                     if (minimal)
                     {
                         spans.Add(Text(" "));
-                        spans.Add(Text(location));
+                        Location();
                     }
                     else
                     {
                         spans.Add(Text(feed["isTraveling"].Bool() ? " is traveling to " : " is in "));
-                        spans.Add(Text(location));
+                        Location();
                     }
                     break;
                 case "Offline":
@@ -643,36 +809,38 @@ namespace VRCX.VrOverlay
                     spans.Add(NameSpan(displayName));
                     if (minimal)
                     {
-                        if (!string.IsNullOrEmpty(feed["worldName"].Str()))
+                        if (!string.IsNullOrEmpty(worldName))
                         {
                             spans.Add(Text(" "));
-                            spans.Add(Text(location));
+                            Location();
                         }
                     }
                     else
                     {
                         spans.Add(Text(" has logged in"));
-                        if (!string.IsNullOrEmpty(feed["worldName"].Str()))
+                        if (!string.IsNullOrEmpty(worldName))
                         {
                             spans.Add(Text(" to "));
-                            spans.Add(Text(location));
+                            Location();
                         }
                     }
                     break;
                 case "Status":
                     spans.Add(NameSpan(displayName));
+                    var desc = feed["statusDescription"].Str();
+                    var previousDesc = feed["previousStatusDescription"].Str();
                     if (!minimal)
-                    {
                         spans.Add(Text(" "));
-                        var desc = feed["statusDescription"].Str();
-                        if (!string.IsNullOrEmpty(desc))
-                            spans.Add(Text(desc));
-                        else
-                        {
-                            spans.Add(Text(feed["previousStatus"].Str()));
-                            spans.Add(Text(" -> "));
-                            spans.Add(Text(feed["status"].Str()));
-                        }
+                    if (desc == previousDesc)
+                    {
+                        spans.Add(new Span(string.Empty, VrTextSecondary) { StatusDot = feed["previousStatus"].Str() });
+                        spans.Add(new Span(string.Empty, VrTextSecondary) { ArrowRight = true });
+                        spans.Add(new Span(string.Empty, VrTextSecondary) { StatusDot = feed["status"].Str() });
+                    }
+                    else
+                    {
+                        spans.Add(new Span(string.Empty, VrTextSecondary) { StatusDot = feed["status"].Str() });
+                        spans.Add(Text(" " + desc));
                     }
                     break;
                 case "OnPlayerJoined":
@@ -688,7 +856,7 @@ namespace VRCX.VrOverlay
                     spans.Add(Text(minimal ? string.Empty : " is joining"));
                     break;
                 case "Location":
-                    spans.Add(Text(location));
+                    Location();
                     break;
                 case "VideoPlay":
                     spans.Add(NameSpan(displayName));
@@ -700,11 +868,15 @@ namespace VRCX.VrOverlay
                     spans.Add(NameSpan(senderUsername));
                     spans.Add(Text(" has invited you to "));
                     var details = feed["details"] as JObject;
-                    spans.Add(Text(VrParsedLocation.VrLocationText(
+                    AddLocationSpans(
+                        spans,
                         details?["worldId"].Str(),
                         details?["worldName"].Str(),
                         string.Empty,
-                        feed["instanceDisplayName"].Str())));
+                        instanceDisplayName,
+                        VrTextSecondary,
+                        18f,
+                        VrFontStyle.Regular);
                     spans.Add(Text(feed["details"]?["inviteMessage"].Str()));
                     break;
                 case "requestInvite":
@@ -754,7 +926,15 @@ namespace VRCX.VrOverlay
                     {
                         spans.Add(NameSpan(displayName));
                         spans.Add(Text(" has spawned a portal to "));
-                        spans.Add(Text(VrParsedLocation.VrLocationText(feed["instanceId"].Str(), feed["worldName"].Str(), feed["groupName"].Str())));
+                        AddLocationSpans(
+                            spans,
+                            feed["instanceId"].Str(),
+                            worldName,
+                            groupName,
+                            string.Empty,
+                            VrTextSecondary,
+                            18f,
+                            VrFontStyle.Regular);
                     }
                     else
                     {
@@ -813,6 +993,32 @@ namespace VRCX.VrOverlay
                         spans.Add(Text(fallback));
                     break;
             }
+        }
+
+        private void AddLocationSpans(
+            List<Span> spans,
+            string location,
+            string hint,
+            string groupName,
+            string instanceDisplayName,
+            SKColor color,
+            float size,
+            VrFontStyle style)
+        {
+            location = location ?? string.Empty;
+            var parsed = VrParsedLocation.Parse(location);
+            if (location.Length > 0 &&
+                parsed.InstanceId.Length > 0 &&
+                !parsed.IsOffline &&
+                !parsed.IsPrivate)
+            {
+                var region = string.IsNullOrEmpty(parsed.Region) ? "us" : parsed.Region;
+                if (_assets.HasRegionFlag(region))
+                    spans.Add(new Span(string.Empty, color, size, style) { FlagRegion = region });
+            }
+            spans.Add(new Span(VrParsedLocation.VrLocationText(location, hint, groupName, instanceDisplayName), color, size, style));
+            if (parsed.Strict)
+                spans.Add(new Span(string.Empty, color, size, style) { LockIcon = true });
         }
 
         private void AppendHudSpans(VrHudFeedEntry entry, List<Span> list)
@@ -928,6 +1134,66 @@ namespace VRCX.VrOverlay
             {
                 return string.Empty;
             }
+        }
+
+        /// <summary>
+        /// Approximates the CSS filter chain on the device icons (<c>saturate() brightness() hue-rotate()</c>) as one
+        /// Skia colour matrix.
+        /// </summary>
+        private static float[] BuildTrackerFilterMatrix(float saturation, float brightness, float hueDegrees)
+        {
+            var s = saturation;
+            var lr = 0.213f;
+            var lg = 0.715f;
+            var lb = 0.072f;
+            var sat = new[]
+            {
+                lr * (1f - s) + s, lg * (1f - s), lb * (1f - s), 0f,
+                lr * (1f - s), lg * (1f - s) + s, lb * (1f - s), 0f,
+                lr * (1f - s), lg * (1f - s), lb * (1f - s) + s, 0f,
+                0f, 0f, 0f, 1f
+            };
+            var bright = new[]
+            {
+                brightness, 0f, 0f, 0f,
+                0f, brightness, 0f, 0f,
+                0f, 0f, brightness, 0f,
+                0f, 0f, 0f, 1f
+            };
+            var radians = hueDegrees * (float)Math.PI / 180f;
+            var c = (float)Math.Cos(radians);
+            var h = (float)Math.Sin(radians);
+            var hue = new[]
+            {
+                lr + c * (1f - lr) - h * lr, lg - c * lg - h * lg, lb - c * lb + h * (1f - lb), 0f,
+                lr - c * lr + h * 0.143f, lg + c * (1f - lg) + h * 0.140f, lb - c * lb - h * 0.283f, 0f,
+                lr - c * lr - h * (1f - lr), lg - c * lg + h * lg, lb + c * (1f - lb) + h * lb, 0f,
+                0f, 0f, 0f, 1f
+            };
+            var combined = Multiply4x4(hue, Multiply4x4(bright, sat));
+            var matrix = new float[20];
+            for (var row = 0; row < 4; row++)
+            {
+                for (var col = 0; col < 4; col++)
+                    matrix[row * 5 + col] = combined[row * 4 + col];
+            }
+            return matrix;
+        }
+
+        private static float[] Multiply4x4(float[] a, float[] b)
+        {
+            var result = new float[16];
+            for (var row = 0; row < 4; row++)
+            {
+                for (var col = 0; col < 4; col++)
+                {
+                    var sum = 0f;
+                    for (var k = 0; k < 4; k++)
+                        sum += a[row * 4 + k] * b[k * 4 + col];
+                    result[row * 4 + col] = sum;
+                }
+            }
+            return result;
         }
 
         private static SKColor? TryParseColor(string value)

@@ -300,6 +300,8 @@ namespace VRCX.VrOverlay
                 else
                     text = location;
             }
+            if (!string.IsNullOrEmpty(groupName))
+                text += $"({groupName})";
             return text;
         }
     }

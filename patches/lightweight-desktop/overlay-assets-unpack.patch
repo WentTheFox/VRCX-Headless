@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Unpack overlay images and translations for the native VR overlay
+
+The native .NET overlay resolves device icons, flags.png and localization JSON from build/html/images and build/html/assets/i18n. Inside the packaged app those files sit in app.asar, which .NET's file APIs cannot read, so VrOverlayAssets would fall back to text without flags. Unpack only those two asset directories so the native overlay finds them at resources/app.asar.unpacked/build/html while the Electron renderer keeps loading the rest from the archive. Patch because build/html and these bundled assets are configured by electron-builder.config.js, an upstream file; VrOverlayAssets already searches the unpacked path.
+
+Patch-Topic: lightweight-desktop
+Patch-Name: overlay-assets-unpack
+---
+ electron-builder.config.js | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/electron-builder.config.js b/electron-builder.config.js
+index 2404d282e2a480408fa23dc5a3ca8dc0ba1d5e45..58f8a0c215e34acf8ac52274497f17b0f1b77e98 100644
+--- a/electron-builder.config.js
++++ b/electron-builder.config.js
+@@ -43,6 +43,9 @@ module.exports = {
+         'build/Electron/*',
+         'build/Electron/**',
+         'build/Electron/dotnet-runtime/**/*',
++        // Native VR overlay reads these from disk (VrOverlayAssets); .NET file APIs cannot open files inside app.asar.
++        'build/html/images/**/*',
++        'build/html/assets/i18n/**/*',
+         'src-electron/libs/linux/libopenvr_api.so'
+     ],
+     extraResources: [

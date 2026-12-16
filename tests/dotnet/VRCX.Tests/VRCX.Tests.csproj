@@ -28,6 +28,7 @@
     <Compile Include="..\..\..\vrcx\Dotnet\LogLineReader.cs" Link="Linked\LogLineReader.cs" />
     <Compile Include="..\..\..\vrcx\Dotnet\Overlay\Native\VrOverlayState.cs" Link="Linked\VrOverlayState.cs" />
     <Compile Include="..\..\..\vrcx\Dotnet\Overlay\Native\VrOverlayRenderer.cs" Link="Linked\VrOverlayRenderer.cs" />
+    <Compile Include="..\..\..\vrcx\Dotnet\Overlay\Native\VrOverlayAssets.cs" Link="Linked\VrOverlayAssets.cs" />
     <Compile Include="..\..\..\vrcx\Dotnet\Overlay\Native\VrOverlayHost.cs" Link="Linked\VrOverlayHost.cs" />
     <Compile Include="..\Shared\ProgramStub.cs" Link="Shared\ProgramStub.cs" />
   </ItemGroup>

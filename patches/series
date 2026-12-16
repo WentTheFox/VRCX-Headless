@@ -82,3 +82,4 @@ fork-hooks/old-print-cleanup-on-server.patch
 split-seams/request-merge-by-auth.patch
 notifications/group-deleted-notice.patch
 lightweight-desktop/native-vr-overlay.patch
+lightweight-desktop/overlay-assets-unpack.patch

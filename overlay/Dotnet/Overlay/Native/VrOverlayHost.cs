@@ -17,7 +17,8 @@ namespace VRCX.VrOverlay
     public sealed class VrOverlayHost : IDisposable
     {
         private VrOverlayState _state = new VrOverlayState();
-        private readonly VrOverlayRenderer _renderer = new VrOverlayRenderer();
+        private readonly VrOverlayAssets _assets;
+        private readonly VrOverlayRenderer _renderer;
         private readonly SKBitmap _bitmap;
         private readonly SKCanvas _canvas;
         private readonly byte[] _frameBytes =
@@ -31,8 +32,15 @@ namespace VRCX.VrOverlay
         private string _lastCpuUsage = "0";
         private string _lastPcUptime = string.Empty;
 
-        public VrOverlayHost()
+        public VrOverlayHost(VrOverlayAssets assets = null)
         {
+            _assets = assets ?? new VrOverlayAssets();
+            _renderer = new VrOverlayRenderer(_assets);
+            _state.Translate = key => _assets.Translate(_state.Config.AppLanguage, key);
+            _state.LanguageChanged = language =>
+            {
+                _state.Translate = key => _assets.Translate(language, key);
+            };
             _bitmap = new SKBitmap(new SKImageInfo(
                 VrOverlayRenderer.SharedWidth,
                 VrOverlayRenderer.SharedHeight,
@@ -47,6 +55,8 @@ namespace VRCX.VrOverlay
         }
 
         public VrOverlayState State => _state;
+
+        public VrOverlayAssets Assets => _assets;
 
         /// <summary>The top-down BGRA frame at the shared 1024x1536 layout, valid once <see cref="FrameVersion"/> is above 0.</summary>
         public byte[] FrameBytes => _frameBytes;
@@ -201,6 +211,7 @@ namespace VRCX.VrOverlay
             _canvas.Dispose();
             _bitmap.Dispose();
             _renderer.Dispose();
+            _assets.Dispose();
         }
 
         private static string DevicesSignature(IEnumerable<string[]> devices)

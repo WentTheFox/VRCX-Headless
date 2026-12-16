@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using SkiaSharp;
 using VRCX.VrOverlay;
@@ -489,6 +490,172 @@ namespace VRCX.Tests
             Assert.True(host.ApplyEvent("configUpdate", ConfigJson(cpu: true), 2000));
             Assert.Equal(new[] { true, true }, toggles);
             Assert.True(host.RenderIfDirty());
+        }
+
+        [Fact]
+        public void Device_icon_paths_follow_the_overlay_template()
+        {
+            Assert.Equal("vr/headset_quest_status_off.png", VrOverlayAssets.GetDeviceIconPath("headset", "disconnected", "", "85"));
+            Assert.Equal("vr/headset_quest_status_ready_charging.png", VrOverlayAssets.GetDeviceIconPath("headset", "connected", "charging", "85"));
+            Assert.Equal("vr/headset_quest_status_ready_low.png", VrOverlayAssets.GetDeviceIconPath("headset", "connected", "", "19"));
+            Assert.Equal("vr/headset_quest_status_ready.png", VrOverlayAssets.GetDeviceIconPath("headset", "connected", "", "20"));
+            Assert.Equal("vr/left_controller_status_off.png", VrOverlayAssets.GetDeviceIconPath("leftController", "disconnected", "", "70"));
+            Assert.Equal("vr/right_controller_status_ready_low.png", VrOverlayAssets.GetDeviceIconPath("rightController", "connected", "", "10"));
+            Assert.Equal("vr/controller_status_ready.png", VrOverlayAssets.GetDeviceIconPath("controller", "connected", "", "80"));
+            Assert.Equal("vr/tracker_status_ready_charging.png", VrOverlayAssets.GetDeviceIconPath("tracker", "connected", "charging", "80"));
+            Assert.Equal("vr/base_status_off.png", VrOverlayAssets.GetDeviceIconPath("base", "disconnected", "", "100"));
+            Assert.Equal("vr/base_status_ready.png", VrOverlayAssets.GetDeviceIconPath("base", "connected", "", "100"));
+            Assert.Null(VrOverlayAssets.GetDeviceIconPath("unknown", "connected", "", "50"));
+        }
+
+        [Fact]
+        public void Assets_draw_region_flags_and_read_translations_with_english_fallback()
+        {
+            var root = Path.Combine(Path.GetTempPath(), "vrcx-overlay-assets-" + Guid.NewGuid().ToString("N"));
+            var imageRoot = Path.Combine(root, "images");
+            var i18nRoot = Path.Combine(root, "i18n");
+            Directory.CreateDirectory(imageRoot);
+            Directory.CreateDirectory(i18nRoot);
+            try
+            {
+                using (var sprite = new SKBitmap(432, 520))
+                using (var spriteCanvas = new SKCanvas(sprite))
+                {
+                    spriteCanvas.Clear(SKColors.Transparent);
+                    using var paint = new SKPaint { Color = new SKColor(0xff, 0x00, 0x00) };
+                    spriteCanvas.DrawRect(new SKRect(72, 52, 144, 104), paint); // jp = col 1, row 1
+                    using var data = sprite.Encode(SKEncodedImageFormat.Png, 100);
+                    File.WriteAllBytes(Path.Combine(imageRoot, "flags.png"), data.ToArray());
+                }
+                File.WriteAllText(
+                    Path.Combine(i18nRoot, "ja.json"),
+                    @"{""vr"":{""status"":{""cpu"":""CPU-ja"",""timer"":""Timer-ja""}},""common"":{""time_units"":{""m"":""分""}}}");
+                File.WriteAllText(
+                    Path.Combine(i18nRoot, "en.json"),
+                    @"{""vr"":{""status"":{""cpu"":""CPU-en""}},""common"":{""time_units"":{""m"":""m""}}}");
+
+                using var assets = new VrOverlayAssets(new[] { imageRoot }, new[] { i18nRoot });
+                Assert.Equal(new[] { imageRoot }, assets.ImageRoots);
+                Assert.True(assets.HasRegionFlag("jp"));
+                Assert.Equal("CPU-ja", assets.Translate("ja", "vr.status.cpu"));
+                Assert.Equal("分", assets.Translate("ja", "common.time_units.m"));
+                Assert.Equal("CPU-en", assets.Translate("fr", "vr.status.cpu"));
+                Assert.Null(assets.Translate("ja", "missing.key"));
+
+                using var bitmap = new SKBitmap(new SKImageInfo(40, 30, SKColorType.Rgba8888, SKAlphaType.Premul));
+                using var canvas = new SKCanvas(bitmap);
+                canvas.Clear(SKColors.Transparent);
+                Assert.True(assets.TryDrawRegionFlag(canvas, "jp", new SKRect(0, 0, 40, 30)));
+                var pixel = bitmap.GetPixel(20, 15);
+                Assert.True(pixel.Red > 240);
+                Assert.Equal(0, pixel.Green);
+                Assert.Equal(0, pixel.Blue);
+
+                using var none = new VrOverlayAssets(Array.Empty<string>(), Array.Empty<string>());
+                Assert.False(none.HasRegionFlag("jp"));
+                Assert.False(none.TryDrawRegionFlag(canvas, "jp", new SKRect(0, 0, 10, 10)));
+            }
+            finally
+            {
+                Directory.Delete(root, true);
+            }
+        }
+
+        [Fact]
+        public void Renderer_draws_device_icons_from_assets_with_text_fallback()
+        {
+            var imageRoot = Path.Combine(Path.GetTempPath(), "vrcx-overlay-icons-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(Path.Combine(imageRoot, "vr"));
+            try
+            {
+                using (var icon = new SKBitmap(50, 32))
+                using (var iconCanvas = new SKCanvas(icon))
+                {
+                    iconCanvas.Clear(new SKColor(0x00, 0xff, 0x00));
+                    using var data = icon.Encode(SKEncodedImageFormat.Png, 100);
+                    File.WriteAllBytes(Path.Combine(imageRoot, "vr", "headset_quest_status_ready.png"), data.ToArray());
+                }
+
+                using var assets = new VrOverlayAssets(new[] { imageRoot }, Array.Empty<string>());
+                using var renderer = new VrOverlayRenderer(assets);
+                using var bitmap = new SKBitmap(new SKImageInfo(512, 512, SKColorType.Rgba8888, SKAlphaType.Premul));
+                using var canvas = new SKCanvas(bitmap);
+                var state = NewState(ConfigJson(background: true));
+                state.UpdateDevices(new[] { new[] { "headset", "connected", "", "85", "Running_OK" } });
+
+                canvas.Clear(SKColors.Transparent);
+                renderer.RenderWrist(state, canvas);
+                var iconPixel = bitmap.GetPixel(30, 430);
+                Assert.True(iconPixel.Alpha > 0);
+                Assert.True(iconPixel.Green > 200);
+                Assert.True(iconPixel.Red < 20); // blended over the dark wrist background at the template's 0.9 opacity
+                var iconChecksum = BitmapChecksum(bitmap);
+
+                using var emptyAssets = new VrOverlayAssets(Array.Empty<string>(), Array.Empty<string>());
+                using var fallback = new VrOverlayRenderer(emptyAssets);
+                canvas.Clear(SKColors.Transparent);
+                fallback.RenderWrist(state, canvas);
+                Assert.NotEqual(iconChecksum, BitmapChecksum(bitmap));
+                var anyText = false;
+                for (var y = 421; y < 460 && !anyText; y++)
+                {
+                    for (var x = 10; x < 58; x++)
+                    {
+                        if (bitmap.GetPixel(x, y).Alpha > 0)
+                        {
+                            anyText = true;
+                            break;
+                        }
+                    }
+                }
+                Assert.True(anyText);
+            }
+            finally
+            {
+                Directory.Delete(imageRoot, true);
+            }
+        }
+
+        [Fact]
+        public void Host_uses_the_selected_language_for_translations_and_reset_keeps_them()
+        {
+            var i18nRoot = Path.Combine(Path.GetTempPath(), "vrcx-overlay-i18n-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(i18nRoot);
+            try
+            {
+                File.WriteAllText(
+                    Path.Combine(i18nRoot, "ja.json"),
+                    @"{""vr"":{""status"":{""cpu"":""CPU-ja"",""timer"":""Timer-ja"",""players"":""P-ja"",""online"":""O-ja""}},""common"":{""time_units"":{""m"":""分""}}}");
+                using var assets = new VrOverlayAssets(Array.Empty<string>(), new[] { i18nRoot });
+                using var host = new VrOverlayHost(assets);
+                Assert.True(host.ApplyEvent("configUpdate", ConfigJson(language: "ja"), 0));
+                Assert.Equal("CPU-ja", host.State.Translate("vr.status.cpu"));
+                host.State.CurrentCulture = "en-US";
+                Assert.True(host.ApplyEvent("lastLocationUpdate", @"{""date"": 1000000}", 0));
+                host.State.Tick(1060000);
+                Assert.Equal("1分", host.State.LastLocationTimer);
+
+                host.Reset();
+                Assert.Equal("CPU-ja", host.State.Translate("vr.status.cpu"));
+                Assert.True(host.ApplyEvent("lastLocationUpdate", @"{""date"": 1000000}", 0));
+                host.State.Tick(1060000);
+                Assert.Equal("1分", host.State.LastLocationTimer);
+
+                Assert.True(host.ApplyEvent("configUpdate", ConfigJson(language: "en"), 0));
+                Assert.Null(host.State.Translate("vr.status.cpu")); // no en.json in this fixture
+            }
+            finally
+            {
+                Directory.Delete(i18nRoot, true);
+            }
+        }
+
+        [Fact]
+        public void Location_text_appends_group_hint_and_reports_strict_instances()
+        {
+            Assert.Equal("World #123 friends+(Group)", VrParsedLocation.VrLocationText("wrld_1:123~hidden(usr_a)~region(eu)", "World", "Group"));
+            Assert.True(VrParsedLocation.Parse("wrld_1:123~strict").Strict);
+            Assert.False(VrParsedLocation.Parse("wrld_1:123").Strict);
         }
 
         private static long BitmapChecksum(SKBitmap bitmap)
