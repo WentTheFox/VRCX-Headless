@@ -214,9 +214,17 @@ namespace VRCX.Tests
             Assert.Equal("Alice has joined", string.Concat(notification.Spans.Select(s => s.Text)));
             Assert.True(notification.Spans[0].Bold);
 
-            state.Tick(5999);
+            // Noty: fadeIn 1s, openFlow waits 100ms more, then the timeout runs, then zoomOut lasts 1s.
+            Assert.Equal(1000, notification.ShownAtMs);
+            Assert.Equal(-1, notification.ClosingAtMs);
+            state.Tick(2099);
+            Assert.False(notification.IsClosing);
+            state.Tick(7100);
+            Assert.True(notification.IsClosing);
+            Assert.Equal(7100, notification.ClosingAtMs);
+            state.Tick(8099);
             Assert.Single(state.Notifications);
-            state.Tick(6000);
+            state.Tick(8100);
             Assert.Empty(state.Notifications);
         }
 
@@ -252,6 +260,8 @@ namespace VRCX.Tests
             Assert.True(state.Apply("playNoty", @"{""noty"":{""type"":""boop"",""message"":""boop!""}}", 10));
             Assert.Single(state.Notifications);
             Assert.True(state.Apply("notyClear", ""));
+            Assert.True(state.Notifications[0].IsClosing);
+            state.Tick(1010);
             Assert.Empty(state.Notifications);
             Assert.False(state.Apply("notAFunction", "{}", 10));
             Assert.False(state.Apply("configUpdate", "not json", 10));
@@ -383,22 +393,24 @@ namespace VRCX.Tests
             Assert.Equal(0, bitmap.GetPixel(500, 50).Alpha);
 
             Assert.True(state.Apply("playNoty", @"{""noty"":{""type"":""boop"",""message"":""hello""}}", 1000));
+            // Let the 1s fadeIn animation finish: fadeIn keeps opacity at 0 at ShownAt.
+            state.Advance(2000);
             canvas.Clear(SKColors.Transparent);
             renderer.RenderHmd(state, canvas);
-            var notification = bitmap.GetPixel(180, 20);
+            var notification = bitmap.GetPixel(180, 105); // topCenter box starts at HMD y=84.8
             Assert.Equal(0xff, notification.Alpha);
             Assert.Equal(new SKColor(0x07, 0x3b, 0x4c).Red, notification.Red);
             Assert.Equal(0x3b, notification.Green);
 
-            Assert.True(state.Apply("lastLocationUpdate", @"{""progressPie"": true}"));
-            Assert.True(state.Apply("nowPlayingUpdate", @"{""percentage"": 50, ""playing"": true, ""name"": ""Video"", ""remainingText"": ""1:00""}"));
+            Assert.True(state.Apply("lastLocationUpdate", @"{""progressPie"": true}", 2000));
+            Assert.True(state.Apply("nowPlayingUpdate", @"{""percentage"": 50, ""playing"": true, ""name"": ""Video"", ""remainingText"": ""1:00""}", 2000));
             canvas.Clear(SKColors.Transparent);
             renderer.RenderHmd(state, canvas);
-            Assert.True(bitmap.GetPixel(90, 60).Alpha > 0); // right half of the pie is drawn
-            Assert.Equal(0, bitmap.GetPixel(30, 60).Alpha); // left half is not
+            Assert.True(bitmap.GetPixel(90, 964).Alpha > 0); // right half of the bottom-left pie is drawn
+            Assert.Equal(0, bitmap.GetPixel(30, 964).Alpha); // left half is not
 
-            Assert.True(state.Apply("addEntryHudFeed", @"{""displayName"":""Alice"",""text"":""said hi""}", 1100));
-            Assert.True(state.Apply("updateHudTimeout", @"[{""displayName"":""Alice"",""time"":2}]", 1100));
+            Assert.True(state.Apply("addEntryHudFeed", @"{""displayName"":""Alice"",""text"":""said hi""}", 2100));
+            Assert.True(state.Apply("updateHudTimeout", @"[{""displayName"":""Alice"",""time"":2}]", 2100));
             var beforeHud = BitmapChecksum(bitmap);
             canvas.Clear(SKColors.Transparent);
             renderer.RenderHmd(state, canvas);
@@ -426,9 +438,9 @@ namespace VRCX.Tests
             Assert.Equal(255, host.FrameBytes[wristOffset + 3]); // A
 
             Assert.True(host.ApplyEvent("playNoty", @"{""noty"":{""type"":""boop"",""message"":""hi""}}", 1000));
-            Assert.True(host.RenderIfDirty());
+            Assert.True(host.RenderIfDirty(2000)); // fadeIn finished
             Assert.Equal(2, host.FrameVersion);
-            var notyOffset = ((512 + 20) * VrOverlayRenderer.SharedWidth + 180) * 4;
+            var notyOffset = ((512 + 105) * VrOverlayRenderer.SharedWidth + 180) * 4; // topCenter box at HMD y=84.8
             Assert.Equal(0x4c, host.FrameBytes[notyOffset]); // sunset #073b4c in BGRA
             Assert.Equal(0x3b, host.FrameBytes[notyOffset + 1]);
             Assert.Equal(0x07, host.FrameBytes[notyOffset + 2]);
@@ -594,7 +606,8 @@ namespace VRCX.Tests
 
                 canvas.Clear(SKColors.Transparent);
                 renderer.RenderWrist(state, canvas);
-                var iconPixel = bitmap.GetPixel(30, 430);
+                // One device fills the 490px flex row; the 50x32 icon is scaled to 20px high and centered.
+                var iconPixel = bitmap.GetPixel(256, 424);
                 Assert.True(iconPixel.Alpha > 0);
                 Assert.True(iconPixel.Green > 200);
                 Assert.True(iconPixel.Red < 20); // blended over the dark wrist background at the template's 0.9 opacity
@@ -606,9 +619,9 @@ namespace VRCX.Tests
                 fallback.RenderWrist(state, canvas);
                 Assert.NotEqual(iconChecksum, BitmapChecksum(bitmap));
                 var anyText = false;
-                for (var y = 421; y < 460 && !anyText; y++)
+                for (var y = 410; y < 450 && !anyText; y++)
                 {
-                    for (var x = 10; x < 58; x++)
+                    for (var x = 230; x < 285; x++)
                     {
                         if (bitmap.GetPixel(x, y).Alpha > 0)
                         {
@@ -713,6 +726,7 @@ namespace VRCX.Tests
             var joiningSpans = new List<VrOverlayRenderer.Span>();
             renderer.AppendWristFeedSpans(joining, true, joiningSpans);
             Assert.Equal(new[] { "Play", "Loader2" }, joiningSpans.Where(s => s.Icon != null).Select(s => s.Icon));
+            Assert.True(joiningSpans.Single(s => s.Icon == "Loader2").IconSpin);
 
             var leaving = JObject.Parse(@"{""type"":""OnPlayerLeft"",""displayName"":""Bob""}");
             var leavingSpans = new List<VrOverlayRenderer.Span>();
@@ -748,11 +762,33 @@ namespace VRCX.Tests
             var spans = new List<VrOverlayRenderer.Span>();
             renderer.AppendHudSpans(status, spans);
             Assert.Contains(spans, span => span.Text == "Bob" && span.Style == VrOverlayRenderer.VrFontStyle.Bold);
-            Assert.Contains(spans, span => span.StatusDot == "active" && span.StatusDotPixels == 20f && span.MarginLeft == 10f);
+            Assert.Contains(spans, span => span.StatusDot == "active" && span.StatusDotPixels == 20f && span.MarginLeft == 10f && span.MarginRight == 3f);
             Assert.Contains(spans, span => span.Icon == "ArrowRight" && span.IconPixels == 16f);
             Assert.Contains(spans, span => span.StatusDot == "busy");
             Assert.Contains(spans, span => span.Text == "Busy now" && span.MarginLeft == 10f);
             Assert.Contains(spans, span => span.Text == "x2" && span.MarginLeft == 10f);
+
+            var favorite = new VrHudFeedEntry
+            {
+                Data = JObject.Parse(@"{""type"":""ChatBoxMessage"",""displayName"":""Fav"",""text"":""hi"",""isFavorite"":true}")
+            };
+            spans.Clear();
+            renderer.AppendHudSpans(favorite, spans);
+            Assert.Equal(new SKColor(0xfb, 0xbf, 0x24), spans[0].Color); // favorite colour when colour is absent
+            var friend = new VrHudFeedEntry
+            {
+                Data = JObject.Parse(@"{""type"":""ChatBoxMessage"",""displayName"":""Friend"",""text"":""hi"",""isFriend"":true}")
+            };
+            spans.Clear();
+            renderer.AppendHudSpans(friend, spans);
+            Assert.Equal(new SKColor(0xfa, 0xfa, 0xfa), spans[0].Color);
+            var coloured = new VrHudFeedEntry
+            {
+                Data = JObject.Parse(@"{""type"":""ChatBoxMessage"",""displayName"":""Colour"",""text"":""hi"",""isFavorite"":true,""colour"":""#123456""}")
+            };
+            spans.Clear();
+            renderer.AppendHudSpans(coloured, spans);
+            Assert.Equal(new SKColor(0x12, 0x34, 0x56), spans[0].Color);
 
             var avatar = new VrHudFeedEntry
             {
@@ -761,7 +797,7 @@ namespace VRCX.Tests
             };
             spans.Clear();
             renderer.AppendHudSpans(avatar, spans);
-            Assert.Contains(spans, span => span.Icon == "Loader2" && span.IconPixels == 16f);
+            Assert.Contains(spans, span => span.Icon == "Loader2" && span.IconPixels == 16f && span.IconSpin);
             Assert.Contains(spans, span => span.Text == "Avi");
             Assert.Contains(spans, span => span.Text == "(Public)");
 
@@ -774,6 +810,379 @@ namespace VRCX.Tests
             renderer.AppendHudSpans(joined, spans);
             Assert.Contains(spans, span => span.Text == "Android");
             Assert.Contains(spans, span => span.Icon == "Download" && span.IconPixels == 16f);
+        }
+
+        [Fact]
+        public void Notification_queue_shows_five_and_promotes_after_close_animation()
+        {
+            var state = NewState(ConfigJson(timeout: 5000), 0);
+            for (var i = 0; i < 6; i++)
+                Assert.True(state.Apply("playNoty", $@"{{""noty"":{{""type"":""boop"",""message"":""m{i}""}}}}", 0));
+            Assert.Equal(6, state.Notifications.Count);
+            Assert.Equal(5, state.Notifications.Count(n => !n.IsQueued));
+            Assert.True(state.Notifications[5].IsQueued);
+            Assert.All(state.Notifications.Take(5), n => Assert.Equal(0, n.ShownAtMs));
+
+            Assert.False(state.Advance(6099));
+            Assert.All(state.Notifications, n => Assert.False(n.IsClosing));
+            Assert.True(state.Advance(6100));
+            Assert.All(state.Notifications.Take(5), n => Assert.Equal(6100, n.ClosingAtMs));
+            Assert.True(state.Notifications[5].IsQueued);
+            Assert.False(state.Advance(7099));
+            Assert.Equal(6, state.Notifications.Count);
+            Assert.True(state.Advance(7100));
+            Assert.Single(state.Notifications);
+            Assert.Equal("m5", string.Concat(state.Notifications[0].Spans.Select(s => s.Text)));
+            Assert.Equal(7100, state.Notifications[0].ShownAtMs);
+            Assert.True(state.HasContinuousAnimation(7101));
+            Assert.True(state.Advance(13200));
+            Assert.True(state.Notifications[0].IsClosing);
+            Assert.True(state.Advance(14200));
+            Assert.Empty(state.Notifications);
+        }
+
+        [Fact]
+        public void NotyClear_closes_visible_bars_and_leaves_queued_bars_for_promotion()
+        {
+            var state = NewState(ConfigJson(timeout: 0), 0);
+            for (var i = 0; i < 6; i++)
+                Assert.True(state.Apply("playNoty", $@"{{""noty"":{{""type"":""boop"",""message"":""m{i}""}}}}", 0));
+            Assert.True(state.Apply("notyClear", "", 100));
+            Assert.All(state.Notifications.Take(5), n => Assert.True(n.IsClosing));
+            Assert.True(state.Notifications[5].IsQueued);
+            Assert.True(state.Advance(1100));
+            Assert.Single(state.Notifications);
+            Assert.Equal("m5", string.Concat(state.Notifications[0].Spans.Select(s => s.Text)));
+            Assert.Equal(1100, state.Notifications[0].ShownAtMs);
+        }
+
+        [Fact]
+        public void Notification_renderer_animates_fade_progress_zoom_and_positions()
+        {
+            using var renderer = new VrOverlayRenderer();
+            using var bitmap = new SKBitmap(new SKImageInfo(
+                VrOverlayRenderer.HmdWidth,
+                VrOverlayRenderer.HmdHeight,
+                SKColorType.Rgba8888,
+                SKAlphaType.Premul));
+            using var canvas = new SKCanvas(bitmap);
+
+            var state = NewState(ConfigJson(timeout: 5000, theme: "sunset", position: "topCenter"), 0);
+            Assert.True(state.Apply("playNoty", @"{""noty"":{""type"":""boop"",""message"":""hello""}}", 0));
+            canvas.Clear(SKColors.Transparent);
+            renderer.RenderHmd(state, canvas);
+            Assert.Equal(0, bitmap.GetPixel(180, 105).Alpha); // fadeIn starts transparent
+
+            state.Advance(500);
+            canvas.Clear(SKColors.Transparent);
+            renderer.RenderHmd(state, canvas);
+            var half = bitmap.GetPixel(180, 105);
+            Assert.InRange((int)half.Alpha, 1, 254);
+
+            state.Advance(1000);
+            canvas.Clear(SKColors.Transparent);
+            renderer.RenderHmd(state, canvas);
+            Assert.Equal(255, bitmap.GetPixel(180, 105).Alpha);
+
+            // Progress bar (sunset: white at 0.2 opacity over #073b4c) fills the bar at openFlow+0 ...
+            var barLeft = bitmap.GetPixel(200, 165);
+            var barRight = bitmap.GetPixel(700, 165);
+            Assert.True(barLeft.Red > 40);
+            Assert.True(barRight.Red > 40);
+            Assert.True(barLeft.Red < 100);
+
+            // ... and is half width halfway through the timeout.
+            state.Advance(1100 + 2500);
+            canvas.Clear(SKColors.Transparent);
+            renderer.RenderHmd(state, canvas);
+            Assert.True(bitmap.GetPixel(200, 165).Red > 40);
+            Assert.True(bitmap.GetPixel(700, 165).Red < 20);
+
+            // zoomOut: starts opaque, fades/scales out, and Advance removes it at +1s.
+            state.Advance(6100);
+            canvas.Clear(SKColors.Transparent);
+            renderer.RenderHmd(state, canvas);
+            Assert.True(bitmap.GetPixel(500, 125).Alpha > 200);
+            state.Advance(6600);
+            canvas.Clear(SKColors.Transparent);
+            renderer.RenderHmd(state, canvas);
+            Assert.Equal(0, bitmap.GetPixel(500, 125).Alpha); // opacity reaches 0 at the 50% keyframe
+            Assert.True(state.Advance(7100));
+            Assert.Empty(state.Notifications);
+        }
+
+        [Fact]
+        public void Notification_positions_match_noty_layouts_with_hmd_offset()
+        {
+            using var renderer = new VrOverlayRenderer();
+            using var bitmap = new SKBitmap(new SKImageInfo(
+                VrOverlayRenderer.HmdWidth, VrOverlayRenderer.HmdHeight, SKColorType.Rgba8888, SKAlphaType.Premul));
+            using var canvas = new SKCanvas(bitmap);
+            var cases = new[]
+            {
+                ("topCenter", 127.5f, 84.8f),
+                ("topLeft", 20f, 28f),
+                ("top", 51.2f, 8f),
+                ("center", 127.5f, 469.5f),
+                ("bottomCenter", 127.5f, 855.2f),
+                ("bottom", 51.2f, 932f)
+            };
+            foreach (var (position, x, y) in cases)
+            {
+                var state = NewState(ConfigJson(timeout: 0, theme: "relax", position: position), 0);
+                Assert.True(state.Apply("playNoty", @"{""noty"":{""type"":""boop"",""message"":""hi""}}", 0));
+                state.Advance(2000);
+                canvas.Clear(SKColors.Transparent);
+                renderer.RenderHmd(state, canvas);
+                Assert.True(bitmap.GetPixel((int)(x + 10), (int)(y + 10)).Alpha > 200, position);
+                Assert.True(bitmap.GetPixel((int)(x + 768 - 10), (int)(y + 10)).Alpha > 200, position);
+                Assert.Equal(0, bitmap.GetPixel((int)Math.Max(0, x - 4), (int)(y + 10)).Alpha);
+                Assert.True(bitmap.GetPixel((int)(x + 10), (int)(y + 84 - 10)).Alpha > 200, position);
+                Assert.Equal(0, bitmap.GetPixel((int)(x + 10), (int)Math.Min(1023, y + 90)).Alpha);
+            }
+        }
+
+        [Fact]
+        public void Notification_draws_floating_image_clipped_with_rounded_corners()
+        {
+            var root = Path.Combine(Path.GetTempPath(), "vrcx-noty-img-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                var imagePath = Path.Combine(root, "red.png");
+                using (var img = new SKBitmap(10, 20))
+                using (var imgCanvas = new SKCanvas(img))
+                using (var red = new SKPaint { Color = SKColors.Red })
+                {
+                    imgCanvas.Clear(SKColors.Transparent);
+                    imgCanvas.DrawRect(0, 0, 10, 20, red);
+                    using var data = img.Encode(SKEncodedImageFormat.Png, 100);
+                    File.WriteAllBytes(imagePath, data.ToArray());
+                }
+                using var renderer = new VrOverlayRenderer();
+                using var bitmap = new SKBitmap(new SKImageInfo(
+                    VrOverlayRenderer.HmdWidth, VrOverlayRenderer.HmdHeight, SKColorType.Rgba8888, SKAlphaType.Premul));
+                using var canvas = new SKCanvas(bitmap);
+                var state = NewState(ConfigJson(timeout: 0, theme: "relax", position: "topCenter"), 0);
+                var json = Newtonsoft.Json.JsonConvert.SerializeObject(new
+                {
+                    noty = new { type = "boop", message = "hello" },
+                    message = "",
+                    image = imagePath
+                });
+                Assert.True(state.Apply("playNoty", json, 0));
+                state.Advance(2000);
+                canvas.Clear(SKColors.Transparent);
+                renderer.RenderHmd(state, canvas);
+                // 10x20 image scales to 42x84 at the relax content box (box at 127.5,84.8 + 2px border).
+                var imagePixel = bitmap.GetPixel(140, 110);
+                Assert.Equal(255, imagePixel.Red);
+                Assert.Equal(0, imagePixel.Green);
+                Assert.Equal(255, imagePixel.Alpha);
+                // Outside the image, inside the white box.
+                var boxPixel = bitmap.GetPixel(250, 110);
+                Assert.Equal(255, boxPixel.Red);
+                Assert.Equal(255, boxPixel.Green);
+            }
+            finally
+            {
+                Directory.Delete(root, true);
+            }
+        }
+
+        [Fact]
+        public void Progress_circle_uses_exact_percentage_at_the_bottom_left()
+        {
+            using var renderer = new VrOverlayRenderer();
+            using var bitmap = new SKBitmap(new SKImageInfo(
+                VrOverlayRenderer.HmdWidth, VrOverlayRenderer.HmdHeight, SKColorType.Rgba8888, SKAlphaType.Premul));
+            using var canvas = new SKCanvas(bitmap);
+            var state = NewState();
+            Assert.True(state.Apply("lastLocationUpdate", @"{""progressPie"": true}"));
+            Assert.True(state.Apply("nowPlayingUpdate", @"{""percentage"": 10, ""playing"": true, ""name"": ""Video""}"));
+            canvas.Clear(SKColors.Transparent);
+            renderer.RenderHmd(state, canvas);
+            var inside10 = bitmap.GetPixel(80, 929); // 30 degrees clockwise from 12 o'clock
+            var outside10 = bitmap.GetPixel(91, 938); // 50 degrees clockwise
+            Assert.InRange((int)inside10.Alpha, 100, 160);
+            Assert.Equal(0, outside10.Alpha);
+
+            Assert.True(state.Apply("nowPlayingUpdate", @"{""percentage"": 20, ""playing"": true, ""name"": ""Video""}"));
+            canvas.Clear(SKColors.Transparent);
+            renderer.RenderHmd(state, canvas);
+            Assert.True(bitmap.GetPixel(91, 938).Alpha > 100);
+
+            Assert.True(state.Apply("nowPlayingUpdate", @"{""percentage"": 0, ""playing"": true, ""name"": ""Video""}"));
+            canvas.Clear(SKColors.Transparent);
+            renderer.RenderHmd(state, canvas);
+            Assert.Equal(0, bitmap.GetPixel(80, 929).Alpha);
+        }
+
+        [Fact]
+        public void Status_dots_apply_the_joinme_askme_and_busy_svg_masks()
+        {
+            using var bitmap = new SKBitmap(new SKImageInfo(40, 40, SKColorType.Rgba8888, SKAlphaType.Premul));
+            using var canvas = new SKCanvas(bitmap);
+            int Opaque(SKBitmap b)
+            {
+                var n = 0;
+                for (var y = 0; y < b.Height; y++)
+                    for (var x = 0; x < b.Width; x++)
+                        if (b.GetPixel(x, y).Alpha > 128)
+                            n++;
+                return n;
+            }
+
+            canvas.Clear(SKColors.Transparent);
+            VrOverlayRenderer.DrawStatusDot(canvas, "active", 5, 20, 20);
+            var fullCircle = Opaque(bitmap);
+            Assert.True(bitmap.GetPixel(15, 20).Alpha > 0);
+
+            canvas.Clear(SKColors.Transparent);
+            VrOverlayRenderer.DrawStatusDot(canvas, "join me", 5, 20, 20);
+            Assert.Equal(0, bitmap.GetPixel(15, 20).Alpha); // triangular cutout at the centre
+            Assert.True(bitmap.GetPixel(15, 12).Alpha > 0);
+            var joinMeCount = Opaque(bitmap);
+            Assert.InRange(joinMeCount, 1, fullCircle - 10);
+            Assert.True(bitmap.GetPixel(8, 26).Alpha > 0);
+
+            canvas.Clear(SKColors.Transparent);
+            VrOverlayRenderer.DrawStatusDot(canvas, "ask me", 5, 20, 20);
+            Assert.True(bitmap.GetPixel(20, 14).Alpha > 0); // top-right region
+            Assert.Equal(0, bitmap.GetPixel(8, 26).Alpha); // bottom-left quadrant is masked out
+
+            canvas.Clear(SKColors.Transparent);
+            VrOverlayRenderer.DrawStatusDot(canvas, "busy", 5, 20, 20);
+            Assert.Equal(0, bitmap.GetPixel(15, 20).Alpha); // horizontal bar cutout
+            Assert.True(bitmap.GetPixel(15, 11).Alpha > 0);
+            Assert.True(Opaque(bitmap) < fullCircle);
+        }
+
+        [Fact]
+        public void Device_battery_parse_and_flex_cell_layout_match_vr_vue()
+        {
+            Assert.Equal("84", VrOverlayState.ParseIntString("84.5"));
+            Assert.Equal("12", VrOverlayState.ParseIntString(" 12px"));
+            Assert.Equal("-3", VrOverlayState.ParseIntString("-3.9"));
+            Assert.Equal("NaN", VrOverlayState.ParseIntString("abc"));
+            Assert.Equal("NaN", VrOverlayState.ParseIntString(""));
+
+            var state = NewState();
+            state.UpdateDevices(new[] { new[] { "headset", "connected", "", "84.5", "Running_OK" } });
+            Assert.Equal("84", state.Devices[0][3]);
+
+            var imageRoot = Path.Combine(Path.GetTempPath(), "vrcx-overlay-flex-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(Path.Combine(imageRoot, "vr"));
+            try
+            {
+                void WriteIcon(string name, SKColor color)
+                {
+                    using var icon = new SKBitmap(40, 20);
+                    using var ic = new SKCanvas(icon);
+                    using var p = new SKPaint { Color = color };
+                    ic.Clear(SKColors.Transparent);
+                    ic.DrawRect(0, 0, 40, 20, p);
+                    using var data = icon.Encode(SKEncodedImageFormat.Png, 100);
+                    File.WriteAllBytes(Path.Combine(imageRoot, "vr", name), data.ToArray());
+                }
+                WriteIcon("headset_quest_status_ready.png", new SKColor(0x00, 0xff, 0x00));
+                WriteIcon("left_controller_status_ready.png", new SKColor(0xff, 0x00, 0x00));
+
+                using var assets = new VrOverlayAssets(new[] { imageRoot }, Array.Empty<string>());
+                using var renderer = new VrOverlayRenderer(assets);
+                using var bitmap = new SKBitmap(new SKImageInfo(512, 512, SKColorType.Rgba8888, SKAlphaType.Premul));
+                using var canvas = new SKCanvas(bitmap);
+                var devicesState = NewState(ConfigJson(background: true));
+                devicesState.UpdateDevices(new[]
+                {
+                    new[] { "headset", "connected", "", "85", "Running_OK" },
+                    new[] { "leftController", "connected", "", "50", "Running_OK" }
+                });
+                canvas.Clear(SKColors.Transparent);
+                renderer.RenderWrist(devicesState, canvas);
+                // Two 245px cells centered at x=133.5 and x=378.5; each 40x20 icon sits at y=414..434.
+                var first = bitmap.GetPixel(133, 424);
+                var second = bitmap.GetPixel(378, 424);
+                Assert.True(first.Green > 200 && first.Red < 20);
+                Assert.True(second.Red > 200 && second.Green < 20);
+            }
+            finally
+            {
+                Directory.Delete(imageRoot, true);
+            }
+        }
+
+        [Fact]
+        public void Wrist_animations_redraw_for_marquee_and_spinners()
+        {
+            using var renderer = new VrOverlayRenderer();
+            using var bitmap = new SKBitmap(new SKImageInfo(512, 512, SKColorType.Rgba8888, SKAlphaType.Premul));
+            using var canvas = new SKCanvas(bitmap);
+            var state = NewState(ConfigJson(background: true, minimalFeed: true, hideDevices: true), 0);
+            Assert.True(state.Apply("nowPlayingUpdate",
+                @"{""name"":""A very long song title that scrolls across the wrist"",""playing"":true,""percentage"":25,""remainingText"":""1:00""}", 0));
+            Assert.True(state.HasContinuousAnimation(0));
+            state.Advance(2000);
+            canvas.Clear(SKColors.Transparent);
+            renderer.RenderWrist(state, canvas);
+            var before = BitmapChecksum(bitmap);
+            state.Advance(5000);
+            canvas.Clear(SKColors.Transparent);
+            renderer.RenderWrist(state, canvas);
+            Assert.NotEqual(before, BitmapChecksum(bitmap));
+
+            var spinner = NewState(ConfigJson(background: true, minimalFeed: true, hideDevices: true), 0);
+            Assert.True(spinner.Apply("wristFeedUpdate",
+                @"[{""type"":""OnPlayerJoining"",""displayName"":""Bob"",""created_at"":1700000000000}]", 0));
+            Assert.True(spinner.HasContinuousAnimation(0));
+            canvas.Clear(SKColors.Transparent);
+            renderer.RenderWrist(spinner, canvas);
+            var atStart = BitmapChecksum(bitmap);
+            spinner.Advance(300);
+            canvas.Clear(SKColors.Transparent);
+            renderer.RenderWrist(spinner, canvas);
+            Assert.NotEqual(atStart, BitmapChecksum(bitmap));
+        }
+
+        [Fact]
+        public void Wrist_minimal_mode_still_shows_player_and_friend_counts()
+        {
+            using var renderer = new VrOverlayRenderer();
+            using var bitmap = new SKBitmap(new SKImageInfo(512, 512, SKColorType.Rgba8888, SKAlphaType.Premul));
+            using var canvas = new SKCanvas(bitmap);
+            var empty = NewState(ConfigJson(background: true, minimalFeed: true, hideDevices: true));
+            canvas.Clear(SKColors.Transparent);
+            renderer.RenderWrist(empty, canvas);
+            var emptyChecksum = BitmapChecksum(bitmap);
+
+            var players = NewState(ConfigJson(background: true, minimalFeed: true, hideDevices: true));
+            Assert.True(players.Apply("lastLocationUpdate", @"{""playerList"": [{}, {}, {}]}"));
+            canvas.Clear(SKColors.Transparent);
+            renderer.RenderWrist(players, canvas);
+            var playersChecksum = BitmapChecksum(bitmap);
+            Assert.NotEqual(emptyChecksum, playersChecksum);
+
+            var withFriend = NewState(ConfigJson(background: true, minimalFeed: true, hideDevices: true));
+            Assert.True(withFriend.Apply("lastLocationUpdate", @"{""playerList"": [{}, {}, {}], ""friendList"": [{}]}"));
+            canvas.Clear(SKColors.Transparent);
+            renderer.RenderWrist(withFriend, canvas);
+            Assert.NotEqual(playersChecksum, BitmapChecksum(bitmap));
+        }
+
+        [Fact]
+        public void Host_throttles_animation_frames_and_advances_notification_timeline()
+        {
+            using var host = new VrOverlayHost();
+            Assert.True(host.ApplyEvent("configUpdate", ConfigJson(timeout: 5000), 0));
+            Assert.True(host.ApplyEvent("playNoty", @"{""noty"":{""type"":""boop"",""message"":""hi""}}", 0));
+            Assert.True(host.RenderIfDirty(1000));
+            Assert.False(host.RenderIfDirty(1010)); // animation frame throttle (33 ms)
+            Assert.True(host.RenderIfDirty(1040));
+            Assert.True(host.RenderIfDirty(6100));
+            Assert.True(host.State.Notifications[0].IsClosing);
+            Assert.True(host.RenderIfDirty(7100));
+            Assert.Empty(host.State.Notifications);
+            Assert.False(host.RenderIfDirty(7133)); // nothing animating and not dirty
         }
 
         private static long BitmapChecksum(SKBitmap bitmap)

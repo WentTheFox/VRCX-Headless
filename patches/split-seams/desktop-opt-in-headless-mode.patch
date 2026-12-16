@@ -29,10 +29,10 @@ Patch-Name: desktop-opt-in-headless-mode
  2 files changed, 29 insertions(+), 2 deletions(-)
 
 diff --git a/src-electron/main.js b/src-electron/main.js
-index 28f84df9f573d786f5d71a1e0e98f8d9e28025fc..eb81d9305ba24559ae6ecfa5e87e859f44052e92 100644
+index c1ec09c3dbd049234de57243efd64bd659d8783b..77f32a58b2dc370d0960f863924d4636439d5700 100644
 --- a/src-electron/main.js
 +++ b/src-electron/main.js
-@@ -211,6 +211,8 @@ interopApi.getDotNetObject('ProgramElectron').Init();
+@@ -202,6 +202,8 @@ interopApi.getDotNetObject('ProgramElectron').Init();
  // talking to api.vrchat.cloud directly, entirely — both are server-owned
  // now, exactly like the web client. VRCXStorage (above) is unaffected: it
  // manages VRCX.json, genuinely machine-local config, a separate concern.
@@ -41,7 +41,7 @@ index 28f84df9f573d786f5d71a1e0e98f8d9e28025fc..eb81d9305ba24559ae6ecfa5e87e859f
  interopApi.getDotNetObject('AppApiElectron').Init();
  interopApi.getDotNetObject('Discord').Init();
  interopApi.getDotNetObject('LogWatcher').Init();
-@@ -272,6 +274,19 @@ const serverConnection = require('./serverConnection').install({
+@@ -263,6 +265,19 @@ const serverConnection = require('./serverConnection').install({
      loadRealApp,
      restartApp
  });
@@ -61,7 +61,7 @@ index 28f84df9f573d786f5d71a1e0e98f8d9e28025fc..eb81d9305ba24559ae6ecfa5e87e859f
  
  /** @type {Electron.CrossProcessExports.BrowserWindow} */
  let mainWindow = undefined;
-@@ -613,7 +628,8 @@ function createWindow() {
+@@ -604,7 +619,8 @@ function createWindow() {
          title: 'VRCX Headless Desktop',
          webPreferences: {
              backgroundThrottling: false,
@@ -71,7 +71,7 @@ index 28f84df9f573d786f5d71a1e0e98f8d9e28025fc..eb81d9305ba24559ae6ecfa5e87e859f
          }
      });
      // The real app's own build/html/index.html (upstream, untouched) still
-@@ -643,7 +659,7 @@ function createWindow() {
+@@ -634,7 +650,7 @@ function createWindow() {
      // single-server key — loadServers() also handles migrating an older
      // install's VRCX_ServerUrl/VRCX_ServerToken into that list the first
      // time it runs.

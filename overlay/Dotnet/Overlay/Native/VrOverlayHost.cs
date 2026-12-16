@@ -25,6 +25,9 @@ namespace VRCX.VrOverlay
             new byte[VrOverlayRenderer.SharedWidth * VrOverlayRenderer.SharedHeight * 4];
         private bool _dirty = true;
         private int _frameVersion;
+        private long _lastRenderNowMs = long.MinValue;
+        // Cap continuous animation redraws to ~30 fps even though the VR thread loops every millisecond.
+        private const long AnimationFrameMs = 33;
         private string _lastDevicesSignature;
         private string _lastClock = string.Empty;
         private string _lastLocationTimer = string.Empty;
@@ -171,17 +174,36 @@ namespace VRCX.VrOverlay
             }
         }
 
-        /// <summary>Renders the combined frame when anything changed since the last render.</summary>
+        /// <summary>Renders when state changed, or at the animation frame tick while something is animating.</summary>
         public bool RenderIfDirty()
         {
+            return RenderIfDirty(_state.NowMs);
+        }
+
+        /// <summary>
+        /// Advances the notification/marquee/spinner clock to <paramref name="nowMs"/> and renders the combined
+        /// frame when state changed or when a continuous animation needs a new frame. Animation redraws are capped
+        /// at roughly 30 fps; event-driven changes always render immediately.
+        /// </summary>
+        public bool RenderIfDirty(long nowMs)
+        {
+            if (_state.Advance(nowMs))
+                _dirty = true;
+            var animating = _state.HasContinuousAnimation(nowMs);
             if (!_dirty)
-                return false;
+            {
+                if (!animating)
+                    return false;
+                if (_lastRenderNowMs != long.MinValue && nowMs - _lastRenderNowMs < AnimationFrameMs)
+                    return false;
+            }
             _canvas.Clear(SKColors.Transparent);
             _renderer.RenderShared(_state, _canvas);
             _canvas.Flush();
             Marshal.Copy(_bitmap.GetPixels(), _frameBytes, 0, _frameBytes.Length);
             _frameVersion++;
             _dirty = false;
+            _lastRenderNowMs = nowMs;
             return true;
         }
 
@@ -203,6 +225,7 @@ namespace VRCX.VrOverlay
             _lastOnlineForTimer = next.OnlineForTimer;
             _lastCpuUsage = next.CpuUsage;
             _lastPcUptime = next.PcUptime;
+            _lastRenderNowMs = long.MinValue;
             _dirty = true;
         }
 

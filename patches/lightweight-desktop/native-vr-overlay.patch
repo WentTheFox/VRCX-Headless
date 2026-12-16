@@ -1,30 +1,43 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
 Date: Wed, 9 Dec 2026 00:00:00 +0000
-Subject: Render the VR overlay natively with SkiaSharp behind an opt-in switch
+Subject: Render the VR overlay natively with SkiaSharp
 
-Today's Electron client paints vr.html in an offscreen BrowserWindow, hands each 6 MB frame to the overlay thread through /dev/shm on Linux or the in-process mailbox on Windows, and pays for Electron's renderer process. The native overlay host already mirrors vr.html's state on the overlay thread and renders the same 1024x1536 BGRA frame with SkiaSharp, so wire it behind VRCX_NATIVE_VR_OVERLAY=1 and skip creating the offscreen overlay window when it is set. The switch stays opt-in until the native renderer reaches visual parity with vr.html. Patch because the VR overlay thread lives in upstream's VRCXVRElectron.cs and the offscreen window is created in upstream's src-electron/main.js; neither can be replaced by an overlay/ module.
+Today's Electron client paints vr.html in an offscreen BrowserWindow at 48
+fps, hands each 6 MB frame to the overlay thread through /dev/shm on Linux or
+the in-process mailbox on Windows, and pays for a Chromium renderer while the
+overlay is active. The native overlay host mirrors vr.html's state on the
+overlay thread and renders the same 1024x1536 BGRA frame with SkiaSharp, so
+draw the overlays in process, remove the offscreen window, its shared-memory
+and mailbox frame transport and the vr.html loading, and keep
+window.electron.updateVr a no-op so upstream's vr.js stays untouched. The
+native renderer covers vr.html's layout, notifications, animations and
+localization; customvr.js is a deliberately dropped scripting parity cut.
+Patch because the VR overlay thread lives in upstream's VRCXVRElectron.cs and
+the offscreen window is created in upstream's src-electron/main.js; neither
+can be replaced by an overlay/ module.
 
 Patch-Topic: lightweight-desktop
 Patch-Name: native-vr-overlay
 ---
- Dotnet/Overlay/Electron/VRCXVRElectron.cs | 120 ++++++++++++++++++++--
- src-electron/main.js                      |   5 +
- 2 files changed, 117 insertions(+), 8 deletions(-)
+ Dotnet/Overlay/Electron/VRCXVRElectron.cs | 127 ++++++++++++++--------
+ src-electron/main.js                      | 126 +--------------------
+ 2 files changed, 85 insertions(+), 168 deletions(-)
 
 diff --git a/Dotnet/Overlay/Electron/VRCXVRElectron.cs b/Dotnet/Overlay/Electron/VRCXVRElectron.cs
-index f052a2fe5231535c96f6b5d70c1552cafc606cea..eada5f2881f0b4418334db19eaa0435b3150988a 100644
+index 02d3fc58a2b47dc6ca1e8669b11c3926f80cc86c..3673424d75e6fb5b0c49e5c7e3fb6772902954db 100644
 --- a/Dotnet/Overlay/Electron/VRCXVRElectron.cs
 +++ b/Dotnet/Overlay/Electron/VRCXVRElectron.cs
-@@ -1,6 +1,7 @@
+@@ -1,14 +1,15 @@
  using System;
  using System.Collections.Concurrent;
  using System.Collections.Generic;
 +using System.Globalization;
  using System.IO;
- using System.IO.MemoryMappedFiles;
+-using System.IO.MemoryMappedFiles;
  using System.Numerics;
-@@ -9,6 +10,7 @@ using System.Text;
+ using System.Runtime.InteropServices;
+ using System.Text;
  using System.Threading;
  using NLog;
  using Valve.VR;
@@ -32,66 +45,66 @@ index f052a2fe5231535c96f6b5d70c1552cafc606cea..eada5f2881f0b4418334db19eaa0435b
  
  namespace VRCX
  {
-@@ -70,6 +72,15 @@ namespace VRCX
-         private MemoryMappedViewAccessor _overlayAccessor;
+@@ -49,7 +50,6 @@ namespace VRCX
+         private bool _wristOverlayActive;
+         private bool _wristOverlayWasActive;
+ 
+-        private const string OVERLAY_SHM_PATH = "/dev/shm/vrcx_overlay";
+         private const int WRIST_FRAME_WIDTH = 512;
+         private const int WRIST_FRAME_HEIGHT = 512;
+         private const int WRIST_FRAME_SIZE = WRIST_FRAME_WIDTH * WRIST_FRAME_HEIGHT * 4; // RGBA
+@@ -60,12 +60,18 @@ namespace VRCX
+         private const int SHARED_FRAME_SIZE = SHARED_FRAME_WIDTH * SHARED_FRAME_HEIGHT * 4;
+         private const int SHARED_FRAME_WIDTH = 1024;
+         private const int SHARED_FRAME_HEIGHT = WRIST_FRAME_HEIGHT + HMD_FRAME_HEIGHT;
+-        private byte[] frameBuffer = new byte[SHARED_FRAME_SIZE];
+ 
+-        private MemoryMappedFile _overlayMMF;
+-        private MemoryMappedViewAccessor _overlayAccessor;
          private readonly ConcurrentQueue<KeyValuePair<string, string>> _overlayFunctionQueue = new ConcurrentQueue<KeyValuePair<string, string>>();
  
-+        // Native overlay (VrOverlayHost): the same ExecuteVrOverlayFunction events rendered with SkiaSharp in-process
-+        // instead of Electron's offscreen vr.html window and its shared-memory/mailbox frame transport.
-+        private static readonly bool UseNativeOverlay = Environment.GetEnvironmentVariable("VRCX_NATIVE_VR_OVERLAY") == "1";
++        // The native overlay renders the 1024x1536 shared texture in-process with SkiaSharp; no offscreen
++        // Electron page or /dev/shm frame file is involved.
 +        private VrOverlayHost _nativeOverlay;
 +        private long _nextNativeStatsMs;
 +        private int _windowsUploadedFrameVersion;
 +        private int _wristUploadedFrameVersion;
 +        private int _hmdUploadedFrameVersion;
++        private byte[] _nativeFlipBuffer = new byte[SHARED_FRAME_SIZE];
 +
          static VRCXVRElectron()
          {
              Instance = new VRCXVRElectron();
-@@ -89,6 +100,12 @@ namespace VRCX
+@@ -85,6 +91,9 @@ namespace VRCX
          // 메모리 릭 때문에 미리 생성해놓고 계속 사용함
          public override void Init()
          {
-+            if (UseNativeOverlay)
-+            {
-+                _nativeOverlay = new VrOverlayHost();
-+                _nativeOverlay.State.CurrentCulture = CultureInfo.CurrentCulture.ToString();
-+                _nativeOverlay.State.SystemMonitorToggleRequested = enabled => SystemMonitorElectron.Instance.Start(enabled);
-+            }
++            _nativeOverlay = new VrOverlayHost();
++            _nativeOverlay.State.CurrentCulture = CultureInfo.CurrentCulture.ToString();
++            _nativeOverlay.State.SystemMonitorToggleRequested = enabled => SystemMonitorElectron.Instance.Start(enabled);
              _thread.Start();
          }
  
-@@ -99,6 +116,9 @@ namespace VRCX
+@@ -95,10 +104,8 @@ namespace VRCX
              thread?.Interrupt();
              thread?.Join();
  
+-            _overlayAccessor?.Dispose();
+-            _overlayAccessor = null;
+-            _overlayMMF?.Dispose();
+-            _overlayMMF = null;
 +            _nativeOverlay?.Dispose();
 +            _nativeOverlay = null;
-+
-             _overlayAccessor?.Dispose();
-             _overlayAccessor = null;
-             _overlayMMF?.Dispose();
-@@ -185,7 +205,7 @@ namespace VRCX
-         /// </summary>
-         private void OpenOverlayFrameFile()
-         {
--            if (OperatingSystem.IsWindows())
-+            if (OperatingSystem.IsWindows() || _nativeOverlay != null)
+ 
+             if (OperatingSystem.IsWindows())
              {
-                 return;
-             }
-@@ -194,6 +214,75 @@ namespace VRCX
-             _overlayAccessor = _overlayMMF.CreateViewAccessor();
+@@ -176,16 +183,69 @@ namespace VRCX
+ 
          }
  
 +        /// <summary>Returns the native overlay's newest frame for one overlay; each overlay consumes each version once.</summary>
 +        private byte[] GetLatestOverlayFrameFor(bool wrist)
 +        {
-+            if (_nativeOverlay == null)
-+            {
-+                return GetLatestOverlayFrame();
-+            }
-+
 +            var version = _nativeOverlay.FrameVersion;
 +            var consumed = wrist ? _wristUploadedFrameVersion : _hmdUploadedFrameVersion;
 +            if (version == 0 || version == consumed)
@@ -114,11 +127,6 @@ index f052a2fe5231535c96f6b5d70c1552cafc606cea..eada5f2881f0b4418334db19eaa0435b
 +        /// <summary>Drains the overlay function queue, runs the 500 ms stats loop and renders the native frame.</summary>
 +        private void UpdateNativeOverlay()
 +        {
-+            if (_nativeOverlay == null)
-+            {
-+                return;
-+            }
-+
 +            var now = DateTimeOffset.Now;
 +            var nowMs = now.ToUnixTimeMilliseconds();
 +            _nativeOverlay.DrainQueue(_overlayFunctionQueue, nowMs);
@@ -131,57 +139,61 @@ index f052a2fe5231535c96f6b5d70c1552cafc606cea..eada5f2881f0b4418334db19eaa0435b
 +                var uptime = state.Config.PcUptimeOnFeed ? SystemMonitorElectron.Instance.UpTime : 0d;
 +                _nativeOverlay.UpdateStats(now, nowMs, devices, cpuUsage, uptime);
 +            }
-+            _nativeOverlay.RenderIfDirty();
++            _nativeOverlay.RenderIfDirty(nowMs);
 +        }
 +
-+        private byte[] _nativeFlipBuffer = new byte[SHARED_FRAME_SIZE];
-+
 +        /// <summary>
-+        /// Flips a frame for OpenGL upload. The native overlay's frame buffer is owned by <see cref="VrOverlayHost"/> and
-+        /// shared by both overlays, so copy it into a scratch buffer before flipping instead of mutating it.
++        /// Flips a native frame into a scratch buffer for OpenGL upload. The host's frame buffer is shared by both
++        /// overlays, so it must not be mutated in place.
 +        /// </summary>
 +        private byte[] FlipOverlayFrameForUpload(byte[] imageData)
 +        {
-+            if (_nativeOverlay == null)
-+            {
-+                FlipImageVertically(ref imageData, SHARED_FRAME_WIDTH, SHARED_FRAME_HEIGHT);
-+                return imageData;
-+            }
-+
 +            Buffer.BlockCopy(imageData, 0, _nativeFlipBuffer, 0, SHARED_FRAME_SIZE);
 +            FlipImageVertically(ref _nativeFlipBuffer, SHARED_FRAME_WIDTH, SHARED_FRAME_HEIGHT);
 +            return _nativeFlipBuffer;
 +        }
 +
          /// <summary>
-         /// Windows: takes the newest frame (if any), splits it into the wrist panel (top-left 512x512) and the HMD area
-         /// (the 1024x1024 below it) and uploads each to its own texture. Both overlays are then marked dirty, so a frame
-@@ -201,9 +290,21 @@ namespace VRCX
+-        /// Windows: takes the newest frame (if any), splits it into the wrist panel (top-left 512x512) and the HMD area
+-        /// (the 1024x1024 below it) and uploads each to its own texture. Both overlays are then marked dirty, so a frame
+-        /// taken while processing one overlay still reaches the other.
++        /// Windows: takes the newest native frame (if any), splits it into the wrist panel (top-left 512x512) and the
++        /// HMD area (the 1024x1024 below it) and uploads each to its own texture. Both overlays are then marked dirty,
++        /// so a frame taken while processing one overlay still reaches the other.
          /// </summary>
          private void UploadWindowsFrame()
          {
 -            var frame = GetLatestOverlayFrame();
 -            if (frame == null)
--                return;
-+            byte[] frame;
-+            if (_nativeOverlay != null)
-+            {
-+                var version = _nativeOverlay.FrameVersion;
-+                if (version == 0 || version == _windowsUploadedFrameVersion)
-+                    return;
-+                _windowsUploadedFrameVersion = version;
-+                frame = _nativeOverlay.FrameBytes;
-+            }
-+            else
-+            {
-+                frame = GetLatestOverlayFrame();
-+                if (frame == null)
-+                    return;
-+            }
++            var version = _nativeOverlay.FrameVersion;
++            if (version == 0 || version == _windowsUploadedFrameVersion)
+                 return;
++            _windowsUploadedFrameVersion = version;
++            var frame = _nativeOverlay.FrameBytes;
  
              FrameCrop.Copy(frame, SHARED_FRAME_WIDTH, 0, 0, WRIST_FRAME_WIDTH, WRIST_FRAME_HEIGHT, _wristCrop);
              FlipImageVertically(ref _wristCrop, WRIST_FRAME_WIDTH, WRIST_FRAME_HEIGHT);
-@@ -310,6 +411,7 @@ namespace VRCX
+@@ -229,19 +289,6 @@ namespace VRCX
+             return EVROverlayError.None;
+         }
+ 
+-        public byte[] GetLatestOverlayFrame()
+-        {
+-            if (_overlayAccessor == null) return null;
+-            byte ready = _overlayAccessor.ReadByte(0);
+-            if (ready == 1)
+-            {
+-                _overlayAccessor.ReadArray(1, frameBuffer, 0, SHARED_FRAME_SIZE);
+-                _overlayAccessor.Write(0, (byte)0); // reset flag
+-                return frameBuffer;
+-            }
+-            return null;
+-        }
+-
+         private static void FlipImageVertically(ref byte[] imageData, int width, int height)
+         {
+             int stride = width * 4; // 4 bytes per pixel (RGBA)
+@@ -289,6 +336,7 @@ namespace VRCX
                  {
                  if (_active)
                  {
@@ -189,7 +201,7 @@ index f052a2fe5231535c96f6b5d70c1552cafc606cea..eada5f2881f0b4418334db19eaa0435b
                      var system = OpenVR.System;
                      if (system == null)
                      {
-@@ -345,6 +447,7 @@ namespace VRCX
+@@ -324,6 +372,7 @@ namespace VRCX
  
                              _wristOverlayHandle = 0;
                              _hmdOverlayHandle = 0;
@@ -197,7 +209,7 @@ index f052a2fe5231535c96f6b5d70c1552cafc606cea..eada5f2881f0b4418334db19eaa0435b
                              break;
                          }
                      }
-@@ -410,6 +513,7 @@ namespace VRCX
+@@ -389,6 +438,7 @@ namespace VRCX
                      _isOverlayStarted = false;
                      IsHmdAfk = false;
                      OpenVR.Shutdown();
@@ -205,7 +217,40 @@ index f052a2fe5231535c96f6b5d70c1552cafc606cea..eada5f2881f0b4418334db19eaa0435b
                      _deviceListLock.EnterWriteLock();
                      try
                      {
-@@ -805,10 +909,10 @@ namespace VRCX
+@@ -408,11 +458,6 @@ namespace VRCX
+                 }
+             }
+ 
+-            _overlayAccessor?.Dispose();
+-            _overlayAccessor = null;
+-            _overlayMMF?.Dispose();
+-            _overlayMMF = null;
+-
+             GLContextX11.Cleanup();
+             GLContextWayland.Cleanup();
+             GLContextWindows.Cleanup(); // WGL objects are thread-affine, so released here on the overlay thread
+@@ -442,10 +487,6 @@ namespace VRCX
+ 
+             if (!_active || (!_hmdOverlayActive && !_wristOverlayActive))
+             {
+-                _overlayAccessor?.Dispose();
+-                _overlayAccessor = null;
+-                _overlayMMF?.Dispose();
+-                _overlayMMF = null;
+                 GLContextX11.Cleanup();
+                 GLContextWayland.Cleanup();
+             }
+@@ -735,9 +776,6 @@ namespace VRCX
+                     {
+                         return err;
+                     }
+-
+-                    _overlayMMF = MemoryMappedFile.CreateFromFile(OVERLAY_SHM_PATH, FileMode.Open, null, SHARED_FRAME_SIZE + 1);
+-                    _overlayAccessor = _overlayMMF.CreateViewAccessor();
+                 }
+             }
+ 
+@@ -785,10 +823,10 @@ namespace VRCX
                  }
                  else if (_overlayTextureWriter != null)
                  {
@@ -218,7 +263,17 @@ index f052a2fe5231535c96f6b5d70c1552cafc606cea..eada5f2881f0b4418334db19eaa0435b
                          _overlayTextureWriter.WriteImageToBuffer(imageData);
                          _overlayTextureWriter.UpdateTexture();
  
-@@ -932,10 +1036,10 @@ namespace VRCX
+@@ -895,9 +933,6 @@ namespace VRCX
+                     {
+                         return err;
+                     }
+-
+-                    _overlayMMF = MemoryMappedFile.CreateFromFile(OVERLAY_SHM_PATH, FileMode.Open, null, SHARED_FRAME_SIZE + 1);
+-                    _overlayAccessor = _overlayMMF.CreateViewAccessor();
+                 }
+             }
+ 
+@@ -913,10 +948,10 @@ namespace VRCX
                  }
                  else if (_overlayTextureWriter != null)
                  {
@@ -232,25 +287,183 @@ index f052a2fe5231535c96f6b5d70c1552cafc606cea..eada5f2881f0b4418334db19eaa0435b
                          _overlayTextureWriter.UpdateTexture();
  
 diff --git a/src-electron/main.js b/src-electron/main.js
-index c0c042d8e4c7a11d1db746e981468e0e19f5dfde..691de63dd1dd04cd184c769181b0538ca539609e 100644
+index 9d17f8e4452f9d88d86b6eaec11d0c067d68b955..ca14609859c2c8b3d199fe855be4d7236389569a 100644
 --- a/src-electron/main.js
 +++ b/src-electron/main.js
-@@ -194,6 +194,8 @@ const OVERLAY_SHARED_HEIGHT = OVERLAY_WRIST_FRAME_HEIGHT + OVERLAY_HMD_FRAME_HEI
- const OVERLAY_SHARED_WIDTH = Math.max(OVERLAY_WRIST_FRAME_WIDTH, OVERLAY_HMD_FRAME_WIDTH);
- const OVERLAY_FRAME_SIZE = OVERLAY_SHARED_WIDTH * OVERLAY_SHARED_HEIGHT * 4;
- // Fork-only: /dev/shm file on Linux, handed to .NET in-process on Windows (see overlayShm.js)
-+// With VRCX_NATIVE_VR_OVERLAY=1 the native .NET overlay (VrOverlayHost) owns the overlay and no offscreen page is created.
-+const USE_NATIVE_VR_OVERLAY = process.env.VRCX_NATIVE_VR_OVERLAY === '1';
- const OVERLAY_FRAME_TRANSPORT = getOverlayFrameTransport(process.platform);
- const OVERLAY_SHM_PATH = getOverlayShmPath(process.platform);
- const overlayFrameBuffer = Buffer.alloc(OVERLAY_FRAME_SIZE + 1);
-@@ -438,6 +440,9 @@ ipcMain.handle('app:getOverlayWindow', () => {
+@@ -63,7 +63,6 @@ function dotnetSetup() {
+ dotnetSetup();
+ 
+ const VRCX_URI_PREFIX = 'vrcx';
+-let isOverlayActive = false;
+ let appIsQuitting = false;
+ const rootDir = app.getAppPath();
+ 
+@@ -179,21 +178,8 @@ try {
+ const InteropApi = require('./InteropApi');
+ const interopApi = new InteropApi();
+ 
+-const OVERLAY_WRIST_FRAME_WIDTH = 512;
+-const OVERLAY_WRIST_FRAME_HEIGHT = 512;
+-const OVERLAY_HMD_FRAME_WIDTH = 1024;
+-const OVERLAY_HMD_FRAME_HEIGHT = 1024;
+-const OVERLAY_SHARED_HEIGHT = OVERLAY_WRIST_FRAME_HEIGHT + OVERLAY_HMD_FRAME_HEIGHT;
+-const OVERLAY_SHARED_WIDTH = Math.max(OVERLAY_WRIST_FRAME_WIDTH, OVERLAY_HMD_FRAME_WIDTH);
+-const OVERLAY_FRAME_SIZE = OVERLAY_SHARED_WIDTH * OVERLAY_SHARED_HEIGHT * 4;
+-const OVERLAY_SHM_PATH = '/dev/shm/vrcx_overlay';
+-const overlayFrameBuffer = Buffer.alloc(OVERLAY_FRAME_SIZE + 1);
+ let activeNotification = null;
+ 
+-function createOverlayWindowShm() {
+-    fs.writeFileSync(OVERLAY_SHM_PATH, Buffer.alloc(OVERLAY_FRAME_SIZE + 1));
+-}
+-
+ interopApi.getDotNetObject('ProgramElectron').PreInit(version, args);
+ interopApi.getDotNetObject('VRCXStorage').Load();
+ interopApi.getDotNetObject('ProgramElectron').Init();
+@@ -421,26 +407,11 @@ ipcMain.handle('app:restart', (_event, options) => {
+     restartApp();
  });
  
- ipcMain.handle('app:updateVr', (_event, active, hmdOverlay, wristOverlay, _menuButton, _overlayHand) => {
-+    if (USE_NATIVE_VR_OVERLAY) {
-+        return;
-+    }
-     if (!active || (!hmdOverlay && !wristOverlay)) {
-         disposeOverlay();
-         return;
+-ipcMain.handle('app:getOverlayWindow', () => {
+-    if (overlayWindow && overlayWindow.webContents) {
+-        return !overlayWindow.webContents.isLoading() && overlayWindow.webContents.isPainting();
+-    }
+-    return false;
+-});
++ipcMain.handle('app:getOverlayWindow', () => false);
+ 
+-ipcMain.handle('app:updateVr', (_event, active, hmdOverlay, wristOverlay, _menuButton, _overlayHand) => {
+-    if (!active || (!hmdOverlay && !wristOverlay)) {
+-        disposeOverlay();
+-        return;
+-    }
+-    if (active && !overlayWindow) {
+-        try {
+-            createOverlayWindowOffscreen();
+-        } catch (err) {
+-            console.error('Error creating overlay windows:', err);
+-        }
+-    }
+-});
++// The native .NET overlay (VrOverlayHost) owns rendering; this stays a no-op so upstream's
++// src/stores/vr.js keeps its window.electron.updateVr call unchanged.
++ipcMain.handle('app:updateVr', () => {});
+ 
+ // Fork-only: the temporary auto-accept friend list survives an app restart but
+ // not a system restart (see tempAutoAcceptStore.js)
+@@ -747,73 +718,6 @@ function createWindow() {
+     });
+ }
+ 
+-let overlayWindow = undefined;
+-
+-function createOverlayWindowOffscreen() {
+-    if (process.platform !== 'linux') {
+-        console.error('Offscreen overlay is only supported on Linux.');
+-        return;
+-    }
+-    isOverlayActive = true;
+-    if (!fs.existsSync(OVERLAY_SHM_PATH)) {
+-        createOverlayWindowShm();
+-    }
+-
+-    const x = parseInt(VRCXStorage.Get('VRCX_LocationX')) || 0;
+-    const y = parseInt(VRCXStorage.Get('VRCX_LocationY')) || 0;
+-    const width = OVERLAY_SHARED_WIDTH;
+-    const height = OVERLAY_SHARED_HEIGHT;
+-
+-    overlayWindow = new BrowserWindow({
+-        x,
+-        y,
+-        width,
+-        height,
+-        icon: path.join(rootDir, 'images/VRCX.png'),
+-        autoHideMenuBar: true,
+-        transparent: true,
+-        frame: false,
+-        show: false,
+-        webPreferences: {
+-            partition: 'vrcx-vr-overlay',
+-            offscreen: true,
+-            backgroundThrottling: false,
+-            preload: path.join(__dirname, 'preload.js')
+-        }
+-    });
+-    overlayWindow.webContents.setFrameRate(48);
+-
+-    let fileUrl = `file://${path.join(rootDir, 'build/html/vr.html')}`;
+-    if (debug) {
+-        fileUrl = 'http://localhost:9000/vr.html';
+-    }
+-    overlayWindow.loadURL(fileUrl, { userAgent: version });
+-    // Use paint event for offscreen rendering
+-    overlayWindow.webContents.on('paint', (_event, _dirty, image) => {
+-        const buffer = image.toBitmap();
+-        //console.log('Captured frame via paint event, size:', buffer.length);
+-        writeOverlayFrame(buffer);
+-    });
+-}
+-
+-function writeOverlayFrame(imageBuffer) {
+-    let fd;
+-    try {
+-        fd = fs.openSync(OVERLAY_SHM_PATH, 'r+');
+-        overlayFrameBuffer[0] = 0; // not ready
+-        imageBuffer.copy(overlayFrameBuffer, 1, 0, OVERLAY_FRAME_SIZE);
+-        overlayFrameBuffer[0] = 1; // ready
+-        fs.writeSync(fd, overlayFrameBuffer);
+-        //console.log('Wrote frame to shared memory');
+-    } catch (err) {
+-        console.error('Error writing frame to shared memory:', err);
+-    } finally {
+-        if (typeof fd === 'number') {
+-            fs.closeSync(fd);
+-        }
+-    }
+-}
+-
+ function destroyTray() {
+     if (tray) {
+         tray.destroy();
+@@ -1273,32 +1177,12 @@ app.whenReady().then(async () => {
+     });
+ });
+ 
+-function disposeOverlay() {
+-    if (!isOverlayActive) {
+-        return;
+-    }
+-    if (overlayWindow && !overlayWindow.isDestroyed()) {
+-        const { webContents } = overlayWindow;
+-        if (webContents && !webContents.isDestroyed()) {
+-            webContents.removeAllListeners('paint');
+-            webContents.stopPainting();
+-        }
+-        overlayWindow.close();
+-    }
+-    overlayWindow = undefined;
+-    isOverlayActive = false;
+-    if (fs.existsSync(OVERLAY_SHM_PATH)) {
+-        fs.unlinkSync(OVERLAY_SHM_PATH);
+-    }
+-}
+-
+ app.on('before-quit', function () {
+     //console.log('before-quit');
+ 
+     // Mark it as a quitting state to make macOS Dock's "Quit" action take effect.
+     appIsQuitting = true;
+     scheduleForceExitFallback();
+-    disposeOverlay();
+     destroyTray();
+ 
+     app.exit(0);
+@@ -1306,8 +1190,6 @@ app.on('before-quit', function () {
+ 
+ app.on('window-all-closed', function () {
+     //console.log('window-all-closed');
+-    disposeOverlay();
+-
+     if (process.platform !== 'darwin') {
+         app.quit();
+     }

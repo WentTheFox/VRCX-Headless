@@ -66,10 +66,10 @@ index 5bb8fe4cfdda6759e2f016a93636983743e49419..f64075d1fdf4d9d3870b783e86b457a6
              const int chunkSize = 8192;
  
 diff --git a/src-electron/main.js b/src-electron/main.js
-index 2ad4f909b1cc0a08afdadd757b26287e63b8688d..5d617738092451a70e197294d923d055c600f733 100644
+index e75a1205306d15ba8ee33c2b714480ddeb3cf110..9732623890aa73be49d75dacafb812c9702249d4 100644
 --- a/src-electron/main.js
 +++ b/src-electron/main.js
-@@ -347,6 +347,20 @@ ipcMain.handle('app:getNoUpdater', () => {
+@@ -338,6 +338,20 @@ ipcMain.handle('app:getNoUpdater', () => {
      return noUpdater;
  });
  

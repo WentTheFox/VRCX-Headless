@@ -132,9 +132,16 @@ namespace VRCX.VrOverlay
         public string Image = string.Empty;
         public long CreatedAtMs;
         public long TimeoutMs;
+        /// <summary>When the notification entered Noty's visible layout, or -1 while it waits in the queue.</summary>
+        public long ShownAtMs = -1;
+        /// <summary>When the close animation started, or -1 while the notification is open or queued.</summary>
+        public long ClosingAtMs = -1;
         public string Theme = "relax";
         public string Position = string.Empty;
         public List<VrTextSpan> Spans = new List<VrTextSpan>();
+
+        public bool IsQueued => ShownAtMs < 0;
+        public bool IsClosing => ClosingAtMs >= 0;
     }
 
     /// <summary>
@@ -323,6 +330,9 @@ namespace VRCX.VrOverlay
         public string CustomInfo { get; set; } = string.Empty;
         public int OnlineFriendCount { get; private set; }
         public VrNowPlaying NowPlaying { get; private set; } = new VrNowPlaying();
+        public long NowPlayingStartedMs { get; private set; }
+        /// <summary>The clock the renderer animates with, advanced by events and <see cref="Advance"/>.</summary>
+        public long NowMs { get; private set; }
         public VrLastLocation LastLocation { get; private set; } = new VrLastLocation();
         public string LastLocationTimer { get; private set; } = string.Empty;
         public string OnlineForTimer { get; private set; } = string.Empty;
@@ -335,6 +345,14 @@ namespace VRCX.VrOverlay
         public bool IsHmdDisabled { get; private set; }
         public bool IsWristDisabled { get; private set; }
         public List<VrNotification> Notifications { get; } = new List<VrNotification>();
+
+        // Noty defaults used by src/plugins/noty.js + noty/lib/noty.js: fadeIn 1s, then openFlow runs
+        // 100 ms later (starting the timeout/progress), close is zoomOut 1s, and 5 bars show at once.
+        public const int MaxVisibleNotifications = 5;
+        public const long NotificationOpenMs = 1000;
+        public const long NotificationOpenFlowDelayMs = 100;
+        public const long NotificationTimeoutStartMs = NotificationOpenMs + NotificationOpenFlowDelayMs;
+        public const long NotificationCloseMs = 1000;
 
         /// <summary>Raised when the CPU/uptime settings ask the host to start or stop the system monitor.</summary>
         public Action<bool> SystemMonitorToggleRequested { get; set; }
@@ -353,6 +371,7 @@ namespace VRCX.VrOverlay
         /// </summary>
         public bool Apply(string function, string json, long nowMs = 0)
         {
+            NowMs = Math.Max(NowMs, nowMs);
             try
             {
                 switch (function)
@@ -364,7 +383,7 @@ namespace VRCX.VrOverlay
                         OnlineFriendCount = ParseIntValue(json);
                         return true;
                     case "nowPlayingUpdate":
-                        NowPlayingUpdate(json);
+                        NowPlayingUpdate(json, nowMs);
                         return true;
                     case "lastLocationUpdate":
                         LastLocationUpdate(json);
@@ -376,7 +395,7 @@ namespace VRCX.VrOverlay
                         PlayNoty(json, nowMs);
                         return true;
                     case "notyClear":
-                        Notifications.Clear();
+                        ClearNotifications(nowMs);
                         return true;
                     case "addEntryHudFeed":
                         AddEntryHudFeed(json, nowMs);
@@ -429,9 +448,14 @@ namespace VRCX.VrOverlay
             LanguageChanged?.Invoke(Config.AppLanguage);
         }
 
-        private void NowPlayingUpdate(string json)
+        private void NowPlayingUpdate(string json, long nowMs)
         {
+            var wasPlaying = NowPlaying.Playing;
             NowPlaying = VrNowPlaying.FromJson(ParseObject(json));
+            if (NowPlaying.Playing && !wasPlaying)
+                NowPlayingStartedMs = Math.Max(NowMs, nowMs);
+            else if (!NowPlaying.Playing)
+                NowPlayingStartedMs = 0;
             UpdateFeedLength();
         }
 
@@ -489,11 +513,144 @@ namespace VRCX.VrOverlay
                 Message = message,
                 Image = image,
                 CreatedAtMs = nowMs,
-                TimeoutMs = Config.NotificationTimeout,
+                TimeoutMs = Math.Max(0L, (long)Config.NotificationTimeout),
                 Theme = Config.NotificationTheme,
                 Position = Config.NotificationPosition,
                 Spans = spans
             });
+            ShowPendingNotifications(nowMs);
+        }
+
+        private void ClearNotifications(long nowMs)
+        {
+            // Noty.closeAll() closes only the bars currently in its Store: queued bars are not there yet, so they
+            // stay queued and show once a closing bar finishes its zoomOut animation.
+            foreach (var notification in Notifications)
+            {
+                if (!notification.IsQueued && !notification.IsClosing)
+                    notification.ClosingAtMs = nowMs;
+            }
+        }
+
+        private int VisibleNotificationCount()
+        {
+            var count = 0;
+            foreach (var notification in Notifications)
+            {
+                if (!notification.IsQueued)
+                    count++;
+            }
+            return count;
+        }
+
+        private void ShowPendingNotifications(long nowMs)
+        {
+            foreach (var notification in Notifications)
+            {
+                if (VisibleNotificationCount() >= MaxVisibleNotifications)
+                    break;
+                if (notification.IsQueued)
+                    notification.ShownAtMs = nowMs;
+            }
+        }
+
+        /// <summary>
+        /// Runs Noty's show/queue/close timeline up to <paramref name="nowMs"/>: queued bars take a free slot,
+        /// timed bars start closing after fade-in + 100 ms + the timeout, and closed bars hand their slot to the next
+        /// queued bar after their 1 s zoomOut animation. Returns whether any timeline state changed.
+        /// </summary>
+        public bool Advance(long nowMs)
+        {
+            NowMs = Math.Max(NowMs, nowMs);
+            var changed = false;
+            while (true)
+            {
+                var next = long.MaxValue;
+                VrNotification closing = null;
+                VrNotification finishing = null;
+                foreach (var notification in Notifications)
+                {
+                    if (notification.IsQueued)
+                        continue;
+                    if (notification.IsClosing)
+                    {
+                        var finishAt = notification.ClosingAtMs + NotificationCloseMs;
+                        if (finishAt < next)
+                        {
+                            next = finishAt;
+                            finishing = notification;
+                            closing = null;
+                        }
+                    }
+                    else if (notification.TimeoutMs > 0)
+                    {
+                        var closeAt = notification.ShownAtMs + NotificationTimeoutStartMs + notification.TimeoutMs;
+                        if (closeAt < next)
+                        {
+                            next = closeAt;
+                            closing = notification;
+                            finishing = null;
+                        }
+                    }
+                }
+
+                if (next > nowMs)
+                    break;
+                if (closing != null)
+                {
+                    closing.ClosingAtMs = next;
+                    changed = true;
+                }
+                else if (finishing != null)
+                {
+                    Notifications.Remove(finishing);
+                    ShowPendingNotifications(next);
+                    changed = true;
+                }
+                else
+                {
+                    break;
+                }
+            }
+            return changed;
+        }
+
+        /// <summary>Whether the renderer has a continuous CSS-like animation to draw at <paramref name="nowMs"/>.</summary>
+        public bool HasContinuousAnimation(long nowMs)
+        {
+            if (NowPlaying.Playing && !string.IsNullOrEmpty(NowPlaying.Name))
+                return true;
+            foreach (var notification in Notifications)
+            {
+                if (notification.IsQueued)
+                    continue;
+                if (notification.IsClosing)
+                {
+                    if (nowMs < notification.ClosingAtMs + NotificationCloseMs)
+                        return true;
+                    continue;
+                }
+                if (nowMs < notification.ShownAtMs + NotificationOpenMs)
+                    return true;
+                if (notification.TimeoutMs > 0 &&
+                    nowMs < notification.ShownAtMs + NotificationTimeoutStartMs + notification.TimeoutMs + NotificationCloseMs)
+                    return true;
+            }
+            if (Config.MinimalFeed)
+            {
+                foreach (var feed in WristFeed)
+                {
+                    var type = feed["type"].Str();
+                    if (type == "OnPlayerJoining" || (type == "GPS" && feed["isTraveling"].Bool()))
+                        return true;
+                }
+            }
+            foreach (var entry in HudFeed)
+            {
+                if (entry.Data?["type"].Str() == "ChangeAvatar" && !entry.Data["inCache"].Bool())
+                    return true;
+            }
+            return false;
         }
 
         private void AddEntryHudFeed(string json, long nowMs)
@@ -610,12 +767,13 @@ namespace VRCX.VrOverlay
 
         public void Tick(long nowMs)
         {
+            Advance(nowMs);
             if (LastLocation.Date != 0)
-                LastLocationTimer = TimeToText(nowMs - LastLocation.Date);
+                LastLocationTimer = TimeToText(NowMs - LastLocation.Date);
             else
                 LastLocationTimer = string.Empty;
             if (LastLocation.OnlineFor != 0)
-                OnlineForTimer = TimeToText(nowMs - LastLocation.OnlineFor);
+                OnlineForTimer = TimeToText(NowMs - LastLocation.OnlineFor);
             else
                 OnlineForTimer = string.Empty;
 
@@ -624,8 +782,7 @@ namespace VRCX.VrOverlay
             if (PcUptimeEnabled == false)
                 PcUptime = string.Empty;
 
-            Notifications.RemoveAll(n => n.TimeoutMs > 0 && nowMs >= n.CreatedAtMs + n.TimeoutMs);
-            CleanHudFeed(nowMs);
+            CleanHudFeed(NowMs);
         }
 
         public void SetCpuUsage(float percent)
@@ -682,13 +839,8 @@ namespace VRCX.VrOverlay
                     }
                 }
             }
-            deviceList.Sort((a, b) =>
-            {
-                var av = DeviceValue(a[0]);
-                var bv = DeviceValue(b[0]);
-                return av.CompareTo(bv);
-            });
             deviceList = deviceList
+                .OrderBy(d => DeviceValue(d[0]))
                 .OrderBy(d => StatusRank(d.Length > 1 ? d[1] : string.Empty))
                 .ToList();
             DeviceCount = deviceList.Count;
@@ -725,11 +877,33 @@ namespace VRCX.VrOverlay
             return 0;
         }
 
-        private static string ParseIntString(string value)
+        /// <summary>Mirrors JavaScript's <c>parseInt(value, 10).toString()</c> from Vr.vue's stats loop.</summary>
+        internal static string ParseIntString(string value)
         {
-            if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
-                return parsed.ToString(CultureInfo.InvariantCulture);
-            return "0";
+            if (string.IsNullOrEmpty(value))
+                return double.NaN.ToString(CultureInfo.InvariantCulture);
+            var i = 0;
+            while (i < value.Length && char.IsWhiteSpace(value[i]))
+                i++;
+            var negative = false;
+            if (i < value.Length && (value[i] == '+' || value[i] == '-'))
+            {
+                negative = value[i] == '-';
+                i++;
+            }
+            var start = i;
+            while (i < value.Length && value[i] >= '0' && value[i] <= '9')
+                i++;
+            if (i == start)
+                return double.NaN.ToString(CultureInfo.InvariantCulture);
+            double parsed = 0;
+            for (var j = start; j < i; j++)
+                parsed = parsed * 10 + (value[j] - '0');
+            if (negative)
+                parsed = -parsed;
+            if (double.IsInfinity(parsed))
+                parsed = negative ? double.MinValue : double.MaxValue;
+            return ((long)parsed).ToString(CultureInfo.InvariantCulture);
         }
 
         /// <summary>Ported from <c>timeToText</c> in <c>src/shared/utils/base/format.js</c>.</summary>

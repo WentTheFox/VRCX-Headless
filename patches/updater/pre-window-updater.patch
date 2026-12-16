@@ -17,10 +17,10 @@ Patch-Name: pre-window-updater
  1 file changed, 39 insertions(+), 4 deletions(-)
 
 diff --git a/src-electron/main.js b/src-electron/main.js
-index 5d617738092451a70e197294d923d055c600f733..3417d778b32ccfd488b42017b7d90d01f585d5d0 100644
+index 9732623890aa73be49d75dacafb812c9702249d4..966a4c3e49526cc32ff3a739a80a7809e7ad36d9 100644
 --- a/src-electron/main.js
 +++ b/src-electron/main.js
-@@ -100,6 +100,15 @@ const noDesktop = args.includes('--no-desktop');
+@@ -93,6 +93,15 @@ const noDesktop = args.includes('--no-desktop');
  const startup = args.includes('--startup');
  const debug = args.includes('--hot-reload');
  const noUpdater = args.includes('--no-updater') || fs.existsSync(path.join(rootDir, '.no-updater'));
@@ -36,7 +36,7 @@ index 5d617738092451a70e197294d923d055c600f733..3417d778b32ccfd488b42017b7d90d01
  if (app.isPackaged && process.defaultApp && process.platform !== 'win32') {
      if (process.argv.length >= 2) {
          app.setAsDefaultProtocolClient(VRCX_URI_PREFIX, process.execPath, [path.resolve(process.argv[1])]);
-@@ -393,6 +402,16 @@ function tryRelaunchWithArgs(args) {
+@@ -384,6 +393,16 @@ function tryRelaunchWithArgs(args) {
      app.exit(0);
  }
  
@@ -53,7 +53,7 @@ index 5d617738092451a70e197294d923d055c600f733..3417d778b32ccfd488b42017b7d90d01
  });
  
  /**
-@@ -844,9 +863,15 @@ async function installVRCX() {
+@@ -784,9 +803,15 @@ async function installVRCX() {
          }
      }
  
@@ -72,7 +72,7 @@ index 5d617738092451a70e197294d923d055c600f733..3417d778b32ccfd488b42017b7d90d01
          const result = dialog.showMessageBoxSync(mainWindow, {
              type: 'question',
              title: 'VRCX Headless Desktop',
-@@ -1146,7 +1171,17 @@ function applyWindowState() {
+@@ -1086,7 +1111,17 @@ function applyWindowState() {
      }
  }
  

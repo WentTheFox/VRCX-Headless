@@ -17,10 +17,10 @@ Patch-Name: desktop-server-logout-wiring
  1 file changed, 1 insertion(+)
 
 diff --git a/src-electron/main.js b/src-electron/main.js
-index eb81d9305ba24559ae6ecfa5e87e859f44052e92..c0c042d8e4c7a11d1db746e981468e0e19f5dfde 100644
+index 77f32a58b2dc370d0960f863924d4636439d5700..9d17f8e4452f9d88d86b6eaec11d0c067d68b955 100644
 --- a/src-electron/main.js
 +++ b/src-electron/main.js
-@@ -272,6 +272,7 @@ const serverConnection = require('./serverConnection').install({
+@@ -263,6 +263,7 @@ const serverConnection = require('./serverConnection').install({
      getMainWindow: () => mainWindow,
      getVRCXStorage: () => VRCXStorage,
      loadRealApp,

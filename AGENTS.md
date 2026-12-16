@@ -57,7 +57,7 @@ Native capabilities by OS (Electron client):
 | `GetClipboard`/`CopyImageToClipboard` | tested (`xclip`) | implemented, untested: PowerShell STA, `WindowsNative.cs` |
 | `TryOpenInstanceInVrc` | tested (`nsenter`+`wine`) | tested (`VRCIPC`) |
 | Auto-launch apps with VRChat (`ProcessMonitor`, `AutoAppLaunchManager`) | not available (WinApi) | tested |
-| VR overlay (`VRCXVRElectron.cs`) | tested (OpenGL, frames in `/dev/shm`) | tested in SteamVR: frames handed to .NET in-process (`GLContextWindows.cs`, `WindowsOverlay.cs`, `src-electron/overlayShm.js`), one texture per overlay. Not `SetOverlayRaw`: it exhausts SteamVR's shared memory at overlay frame rates. The hidden overlay window is resized to 1024x1536 after its first paint, because Windows clamps it to the work area of the main window's monitor |
+| VR overlay (`VRCXVRElectron.cs`) | tested in SteamVR: the native SkiaSharp renderer (`VrOverlayHost`, `VrOverlayRenderer`) draws the wrist and HMD frames in-process and uploads the shared texture through OpenGL | tested in SteamVR: the same native frames upload through the Windows GL context (`GLContextWindows.cs`, `WindowsOverlay.cs`), one texture per overlay. Not `SetOverlayRaw`: it exhausts SteamVR's shared memory at overlay frame rates. The old offscreen Electron window and its frame transport are gone |
 | System monitor (`SystemMonitorElectron.cs`) | tested (`/proc`) | implemented, untested: `GetSystemTimes` |
 | Discord RPC, LogWatcher, screenshots | tested | untested |
 

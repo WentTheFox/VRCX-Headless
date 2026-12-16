@@ -20,7 +20,7 @@ Patch-Name: persistent-invite-notifications
  6 files changed, 63 insertions(+), 11 deletions(-)
 
 diff --git a/src-electron/main.js b/src-electron/main.js
-index c1d1fb70c4bd3bd7c28b5622029608f227c0e81b..6b99dad63954213a35ce676126e6342e8adbdb09 100644
+index bdbb02aea812e6dab04d25e28b3dfc19b1eab069..2c087b18986f36177c13017b3d7584f295cd7b84 100644
 --- a/src-electron/main.js
 +++ b/src-electron/main.js
 @@ -19,6 +19,7 @@ const { applyApiKeysFrameOverride } = require('./apiKeysFrame');
@@ -28,10 +28,10 @@ index c1d1fb70c4bd3bd7c28b5622029608f227c0e81b..6b99dad63954213a35ce676126e6342e
  const { assertUpdateDownloadAllowed } = require('./updateDownloadGuard');
  const { scheduleForceExitFallback } = require('./forceExitFallback');
 +const { showPersistentNotification } = require('./persistentNotification');
- const {
-     getOverlayFrameTransport,
-     getOverlayShmPath,
-@@ -328,7 +329,11 @@ ipcMain.handle('dialog:openDirectory', async () => {
+ 
+ //app.disableHardwareAcceleration();
+ 
+@@ -319,7 +320,11 @@ ipcMain.handle('dialog:openDirectory', async () => {
      return null;
  });
  

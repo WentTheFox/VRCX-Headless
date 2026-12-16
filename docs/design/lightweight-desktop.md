@@ -82,10 +82,10 @@ agent-served local origin is the default.
 
 ### Native .NET VR overlay
 
-The Electron-specific part of the VR overlay is only its **frame producer**: an offscreen
-`BrowserWindow` loading `vr.html` at 48 fps, painting into shared memory/mailboxes
-(`overlayShm.js`, `OverlayFrameSinkElectron.cs`), which `.NET` crops, flips and uploads to SteamVR
-through the existing `VRCXVRElectron.cs`, `GLContext*` and OpenVR code.
+The Electron client's old VR overlay was an offscreen `BrowserWindow` loading `vr.html` at 48 fps and
+handing 6 MB frames to `.NET` through shared memory or a mailbox. That path has been removed; both
+Electron and the lightweight agent use the native SkiaSharp renderer below, and `.NET`'s existing
+SteamVR/OpenVR upload code (`VRCXVRElectron.cs`, `GLContext*`, OpenVR) is reused directly.
 
 The native overlay keeps the existing SteamVR/OpenVR side and replaces the HTML renderer with a
 SkiaSharp renderer inside `.NET`:
@@ -115,9 +115,12 @@ SkiaSharp renderer inside `.NET`:
   `AppApi.ExecuteVrOverlayFunction` caller, and requires porting changed layouts, styles, feed
   types, notification cases, payload fields, assets, locale strings and new overlay functions into
   the native state/renderer and their tests.
-- **Known parity cut.** `customvr.js` is arbitrary JS injected into the overlay HTML page against
-  `window.$vr`/the DOM. Native rendering cannot execute it faithfully; it needs a decision (drop, or
-  support a declared subset such as custom info/theming).
+- **Resolved parity cut: `customvr.js` is not executed.** The upstream overlay injected
+  `customvr.js` into the `vr.html` DOM against `window.$vr`; the native renderer has no DOM or JS
+  engine, so arbitrary user scripts are deliberately unsupported. The built-in feed, device,
+  notification, HUD, theme and localization settings give the equivalent customization surface;
+  the `customInfo` slot stays available internally for future native providers but no
+  `customvr.js` parser is attempted (a declared subset of arbitrary JS would still need an engine).
 - **Where it lands first.** The native overlay can be wired into today's Electron client before the
   lightweight shell exists: the offscreen window, frame shared memory/mailbox and `vr.html` loading
   are removed from the Electron path, and both builds use the same native renderer. This removes one
@@ -202,7 +205,8 @@ Electron or keep it only for local mode if that remains necessary.
    (Node) / runs it service-managed.
 3. Alerts/sounds/TTS with no UI window open: require an open browser app window for them, or host
    alert logic in the agent.
-4. `customvr.js` compatibility: drop, or support a declared subset.
+4. `customvr.js` compatibility: decided to drop; the native overlay does not execute arbitrary
+   script against `window.$vr` or a DOM. Revisit only if a real JS-engine requirement appears.
 5. Browser UX: open the agent's `127.0.0.1` origin UI (recommended) and which browsers are first
    class (Chromium family and/or Firefox on Linux).
 6. Exact target footprint numbers from Phase 0.

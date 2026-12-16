@@ -18,7 +18,7 @@ Patch-Name: relaunch-after-update
  3 files changed, 41 insertions(+), 3 deletions(-)
 
 diff --git a/src-electron/main.js b/src-electron/main.js
-index 693dde03852b5c327a736fa88d095dbf482dfd3f..c1d1fb70c4bd3bd7c28b5622029608f227c0e81b 100644
+index a88667c626fef711b627a38206515044550cdfd4..bdbb02aea812e6dab04d25e28b3dfc19b1eab069 100644
 --- a/src-electron/main.js
 +++ b/src-electron/main.js
 @@ -18,6 +18,7 @@ const os = require('os');
@@ -26,10 +26,10 @@ index 693dde03852b5c327a736fa88d095dbf482dfd3f..c1d1fb70c4bd3bd7c28b5622029608f2
  const { verifyWithCustomCa } = require('./customCaTrust');
  const { assertUpdateDownloadAllowed } = require('./updateDownloadGuard');
 +const { scheduleForceExitFallback } = require('./forceExitFallback');
- const {
-     getOverlayFrameTransport,
-     getOverlayShmPath,
-@@ -347,8 +348,25 @@ ipcMain.handle('notification:showNotification', (_event, title, body, icon) => {
+ 
+ //app.disableHardwareAcceleration();
+ 
+@@ -338,8 +339,25 @@ ipcMain.handle('notification:showNotification', (_event, title, body, icon) => {
      notification.show();
  });
  
@@ -56,7 +56,7 @@ index 693dde03852b5c327a736fa88d095dbf482dfd3f..c1d1fb70c4bd3bd7c28b5622029608f2
          const options = {
              execPath: process.execPath,
              args: process.argv.slice(1)
-@@ -363,6 +381,25 @@ ipcMain.handle('app:restart', () => {
+@@ -354,6 +372,25 @@ ipcMain.handle('app:restart', () => {
          app.relaunch();
          app.quit();
      }
@@ -82,7 +82,7 @@ index 693dde03852b5c327a736fa88d095dbf482dfd3f..c1d1fb70c4bd3bd7c28b5622029608f2
  });
  
  ipcMain.handle('app:getOverlayWindow', () => {
-@@ -1264,6 +1301,7 @@ app.on('before-quit', function () {
+@@ -1204,6 +1241,7 @@ app.on('before-quit', function () {
  
      // Mark it as a quitting state to make macOS Dock's "Quit" action take effect.
      appIsQuitting = true;
