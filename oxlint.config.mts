@@ -35,7 +35,7 @@ export default defineConfig({
     // vrcx/ (upstream, the patches and the overlay copies) is linted with its
     // own config: `pnpm --dir vrcx exec oxlint`.
     // The scan fixtures are deliberately odd code for the contract scanners to read.
-    ignorePatterns: ['build/**', 'vrcx/**', 'overlay/**', 'server/test/contract/fixtures/**'],
+    ignorePatterns: ['build/**', 'dist/**', 'vrcx/**', 'overlay/**', 'server/test/contract/fixtures/**'],
     env: {
         // specified in overrides
     },
