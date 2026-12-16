@@ -71,6 +71,8 @@ const suites = [
             'scripts/coverage.mts',
             'scripts/dotnet-format.mts',
             'scripts/git-hooks.mts',
+            // Packages a release tree as its own process; CI's client-desktop job smoke-tests the staged agent.
+            'scripts/lightweight-package.mts',
             'scripts/vrcx-patches.mts',
             'server/scripts/check-update-tests.ts',
             'server/scripts/generate-openapi.ts'

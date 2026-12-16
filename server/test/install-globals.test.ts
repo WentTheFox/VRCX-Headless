@@ -136,6 +136,49 @@ describe('installDesktopGlobals', () => {
         await vi.waitFor(() => expect(mocks.reconnect).toHaveBeenCalledOnce());
     });
 
+    it("proxies LogWatcher to the agent's hosted device channel when a page is attached", async () => {
+        window.LogWatcher = { native: 'LogWatcher' };
+        const hosted = {
+            hostedDeviceChannel: true,
+            headlessStateHost: false,
+            logWatcherGet: vi.fn(async () => [['log', 'date', 'location', 'wrld']]),
+            logWatcherGetLogLines: vi.fn(async () => ['line']),
+            logWatcherSetDateTill: vi.fn(async () => undefined),
+            logWatcherReset: vi.fn(async () => undefined),
+            logWatcherGetNotificationLog: vi.fn(async () => ['notification'])
+        };
+        window.vrcxDesktopAgent = hosted;
+        try {
+            installDesktopGlobals();
+            expect(mocks.installDeviceReader).not.toHaveBeenCalled();
+            expect(await window.LogWatcher.Get()).toEqual([['log', 'date', 'location', 'wrld']]);
+            expect(await window.LogWatcher.GetLogLines()).toEqual(['line']);
+            await window.LogWatcher.SetDateTill('2026-01-01');
+            await window.LogWatcher.Reset();
+            expect(await window.LogWatcher.GetNotificationLog('2026-01-01')).toEqual(['notification']);
+            expect(hosted.logWatcherSetDateTill).toHaveBeenCalledWith('2026-01-01');
+            expect(hosted.logWatcherReset).toHaveBeenCalled();
+        } finally {
+            delete window.vrcxDesktopAgent;
+        }
+    });
+
+    it('gives a page with the headless state host attached an empty LogWatcher so it does not steal lines', async () => {
+        window.LogWatcher = { native: 'LogWatcher' };
+        window.vrcxDesktopAgent = { hostedDeviceChannel: true, headlessStateHost: true };
+        try {
+            installDesktopGlobals();
+            expect(mocks.installDeviceReader).not.toHaveBeenCalled();
+            expect(await window.LogWatcher.Get()).toEqual([]);
+            expect(await window.LogWatcher.GetLogLines()).toEqual([]);
+            expect(await window.LogWatcher.SetDateTill('2026-01-01')).toBeUndefined();
+            expect(await window.LogWatcher.Reset()).toBeUndefined();
+            expect(await window.LogWatcher.GetNotificationLog('since')).toEqual([]);
+        } finally {
+            delete window.vrcxDesktopAgent;
+        }
+    });
+
     it('leaves the native SQLite and WebApi alone in local mode, and checks for updates through the main process', async () => {
         const nativeWebApi = { native: 'WebApi' };
         const nativeSqlite = { native: 'SQLite' };

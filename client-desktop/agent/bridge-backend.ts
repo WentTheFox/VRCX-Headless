@@ -64,7 +64,7 @@ function jsonSafe(value: unknown, depth = 0): unknown {
     }
     try {
         const asJson = JSON.parse(JSON.stringify(value));
-        if (asJson !== null && typeof asJson === 'object') {
+        if (asJson !== null && asJson !== undefined) {
             return asJson;
         }
     } catch {
