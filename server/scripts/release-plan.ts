@@ -74,6 +74,7 @@ const IGNORED_PATTERNS = [
     /^docs\//,
     /^\.github\//,
     /^build-scripts\//, // builds images and installers; takes effect on the next release anyway
+    /^packaging\//, // the Arch package: repackages a finished release, built by WentTheFox/pacman-repo
     /^server\/scripts\//, // this planner and check-deps.ts: tooling, never imported by the server
     /^server\/VERSION$/, // release bookkeeping
     /^\.(?:gitignore|gitattributes|editorconfig|vscode|idea)\b/,

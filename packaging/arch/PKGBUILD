@@ -1,0 +1,63 @@
+# Maintainer: WentTheFox
+# The desktop client, repackaged from the release AppImages (a source build needs .NET, pnpm, the patched upstream submodule and a cross-build).
+# Published at https://pacman.went.tf by github.com/WentTheFox/pacman-repo, which sets pkgver and pkgrel itself.
+pkgname=vrcx-headless
+pkgver=20261114.21.0
+pkgrel=1
+pkgdesc='VRCX-Headless desktop client for VRChat'
+arch=(x86_64 aarch64)
+url='https://github.com/WentTheFox/VRCX-Headless'
+license=(MIT)
+depends=(alsa-lib at-spi2-core cairo dbus dotnet-runtime-10.0 expat gcc-libs glib2 glibc gtk3 libcups libx11 libxcb libxcomposite
+    libxdamage libxext libxfixes libxkbcommon libxrandr mesa nspr nss pango systemd-libs)
+makedepends=(squashfs-tools)
+options=(!strip !debug)
+source=("LICENSE-$pkgver::https://raw.githubusercontent.com/WentTheFox/VRCX-Headless/v$pkgver/LICENSE")
+source_x86_64=("$url/releases/download/v$pkgver/VRCX-Headless_${pkgver}_x64.AppImage")
+source_aarch64=("$url/releases/download/v$pkgver/VRCX-Headless_${pkgver}_arm64.AppImage")
+# pkgver follows the newest release without anyone editing this file, so there is no fixed checksum to give; the files come over HTTPS from the releases
+sha256sums=(SKIP)
+sha256sums_x86_64=(SKIP)
+sha256sums_aarch64=(SKIP)
+noextract=("VRCX-Headless_${pkgver}_x64.AppImage" "VRCX-Headless_${pkgver}_arm64.AppImage")
+
+package() {
+    local node=x64
+    [[ $CARCH == aarch64 ]] && node=arm64
+    local image=$srcdir/VRCX-Headless_${pkgver}_$node.AppImage app=$pkgdir/opt/$pkgname
+
+    # unpacked without running it (the target may be another architecture): the filesystem starts where the ELF runtime ends
+    local offset=$(($(od -An -t u8 -j 40 -N 8 "$image") + $(od -An -t u2 -j 58 -N 2 "$image") * $(od -An -t u2 -j 60 -N 2 "$image")))
+    install -d "$pkgdir/opt"
+    unsquashfs -q -n -no-xattrs -o "$offset" -d "$app" "$image"
+
+    # the system .NET runtime is used instead, and only this platform's Node bindings
+    rm -r "$app/resources/dotnet-runtime"
+    find "$app/resources/app.asar.unpacked/node_modules/node-api-dotnet" -mindepth 1 -maxdepth 1 -type d \
+        \( -name 'linux-*' -o -name 'osx-*' -o -name 'win-*' \) ! -name "linux-$node" -exec rm -r {} +
+
+    install -Dm644 "$app/usr/share/icons/hicolor/512x512/apps/"*.png "$pkgdir/usr/share/icons/hicolor/512x512/apps/$pkgname.png"
+    # AppImage-only files
+    rm -rf "$app/AppRun" "$app/usr" "$app/.DirIcon" "$app/"*.desktop "$app/"*.png
+    chmod -R u=rwX,go=rX "$app"
+
+    # --no-updater: pacman updates this install, not the app
+    install -Dm755 /dev/stdin "$pkgdir/usr/bin/$pkgname" <<'SH'
+#!/bin/sh
+export DOTNET_ROOT=/usr/share/dotnet
+exec /opt/vrcx-headless/VRCX --no-updater --no-install "$@"
+SH
+    install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/$pkgname.desktop" <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=VRCX-Headless
+Comment=Friendship management tool for VRChat
+Exec=vrcx-headless %U
+Icon=vrcx-headless
+Terminal=false
+Categories=Network;
+MimeType=x-scheme-handler/vrcx;
+StartupWMClass=VRCX-Headless
+DESKTOP
+    install -Dm644 "$srcdir/LICENSE-$pkgver" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
