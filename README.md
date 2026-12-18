@@ -61,6 +61,7 @@ Everything here is on top of upstream VRCX, which keeps working as before. This 
 
 - **Self-updater** for Windows (installer) and Linux (AppImage) with hash verification and a startup splash, driven by this fork's GitHub releases.
 - **Cross-platform release pipeline**: Windows (x64/arm64) and Linux (x64/arm64) builds, plus Docker images, tagged `<vrcx-date>.<minor>.<patch>`.
+- **Arch Linux package** of the desktop client, `vrcx-headless`, for x86_64 and aarch64, from the [pacman.went.tf](https://github.com/WentTheFox/pacman-repo#use-it) repository. It uses the system .NET runtime, and pacman updates it instead of the built-in updater.
 - **Windows support in the Electron client**: game launch, native registry backup/restore, clipboard, "open folder", open-instance-in-running-VRChat, auto-launch of helper apps with VRChat, and a SteamVR VR overlay.
 - **Linux support**: autostart `.desktop` entry, open instances in a running VRChat under Wine/Proton, VR overlay via OpenGL, Steam path autodetection.
 - **Start with SteamVR** option.

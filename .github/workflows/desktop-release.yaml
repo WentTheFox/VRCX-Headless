@@ -397,3 +397,21 @@ jobs:
               --title "$tag" \
               --notes-file release-notes.md \
               dist/*
+
+  # Ask pacman.went.tf to publish the new release now (packaging/arch). PACMAN_REPO_TOKEN: a fine-grained token limited to
+  # WentTheFox/pacman-repo with "Actions: read and write". Without it the hourly run over there still picks the release up.
+  publish-package:
+    name: Publish the Arch package
+    needs: publish-release
+    if: ${{ !cancelled() && needs.publish-release.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.PACMAN_REPO_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+              echo "::notice::PACMAN_REPO_TOKEN is not set: pacman.went.tf picks the release up within the hour"
+          else
+              gh workflow run build.yml -R WentTheFox/pacman-repo
+          fi
