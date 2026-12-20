@@ -185,6 +185,22 @@ jobs:
           fi
           echo "path=$path" >> "$GITHUB_OUTPUT"
 
+      - name: Verify Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          INSTALLER: ${{ steps.artifact.outputs.path }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REF_NAME -match '^v(\d{8}\.\d+\.\d+)$') {
+            $version = $Matches[1]
+          } else {
+            $vrcx = (Get-Content vrcx/Version -Raw).Trim() -replace '\.', ''
+            $fork = (Get-Content server/VERSION -Raw).Trim()
+            $version = "$vrcx.$fork"
+          }
+          .\packaging\windows\verify-installer.ps1 -Installer $env:INSTALLER -Version $version
+
       - name: Upload artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
