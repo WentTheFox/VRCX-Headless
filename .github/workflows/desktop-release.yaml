@@ -415,3 +415,37 @@ jobs:
           else
               gh workflow run build.yml -R WentTheFox/pacman-repo
           fi
+
+  # Update the winget manifest in microsoft/winget-pkgs (WentTheFox.VRCX-Headless) from the published release assets.
+  # WINGET_TOKEN: a classic PAT with the "public_repo" scope (wingetcreate does not support fine-grained tokens).
+  # Without it the release is still published and this step only logs a notice.
+  publish-winget:
+    name: Update the winget package
+    needs: publish-release
+    if: ${{ !cancelled() && needs.publish-release.result == 'success' }}
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions: {}
+    steps:
+      - name: Update the winget manifest
+        shell: pwsh
+        env:
+          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if (-not $env:WINGET_CREATE_GITHUB_TOKEN) {
+              Write-Output "::notice::WINGET_TOKEN is not set: skipping the winget update"
+              exit 0
+          }
+          $version = $env:TAG -replace '^v', ''
+          $base = "https://github.com/${{ github.repository }}/releases/download/$env:TAG"
+          $urls = @(
+              "$base/VRCX_Headless_${version}_Setup_x64.win-x64.exe|x64",
+              "$base/VRCX_Headless_${version}_Setup_arm64.win-arm64.exe|arm64"
+          )
+          curl.exe -fsSLJO https://aka.ms/wingetcreate/latest
+          .\wingetcreate.exe update WentTheFox.VRCX-Headless `
+              --version $version `
+              --release-notes-url "https://github.com/${{ github.repository }}/releases/tag/$env:TAG" `
+              --urls $urls `
+              --submit
