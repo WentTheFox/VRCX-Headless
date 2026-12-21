@@ -36,6 +36,7 @@ const PATCH_WRITES: Record<string, string> = {
     "friends-and-users/status-instead-of-private.patch#'VRCX_showStatusInsteadOfPrivate'": UPSTREAM_TOGGLE,
     "notifications/persistent-invite-notifications.patch#'VRCX_persistentInviteToast'": UPSTREAM_TOGGLE,
     "startup-and-host-os/start-with-steamvr.patch#'VRCX_startWithSteamVR'": UPSTREAM_TOGGLE,
+    "startup-and-host-os/device-setting-overrides.patch#'VRCX_StartAtWindowsStartup'": UPSTREAM_TOGGLE,
     "other-features/automatic-vrchat-settings-backup.patch#'VRCX_VRChatRegistryBackups'": NOT_AN_EDIT,
     "other-features/automatic-vrchat-settings-backup.patch#'VRCX_VRChatRegistryLastRestoreCheck'": NOT_AN_EDIT,
     "other-features/automatic-vrchat-settings-backup.patch#'VRCX_VRChatRegistryLastBackupDate'": NOT_AN_EDIT,
