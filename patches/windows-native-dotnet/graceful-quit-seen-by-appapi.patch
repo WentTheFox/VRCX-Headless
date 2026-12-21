@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: A clean quit from VRChat is no longer relaunched as a crash
+
+With "Relaunch VRChat after crash" on, quitting VRChat from its own menu
+relaunched it about 20 seconds later, with a "VRChat crashed, attempting to
+rejoin last instance" entry in the game log. That happened on every quit
+from a real instance while SteamVR was still running.
+
+The crash check asks AppApi.VrcClosedGracefully(), which reads the flag from
+LogWatcher.Instance. The Electron client never starts that instance: its
+interop layer creates a LogWatcher of its own and starts that one, so the
+watcher that reads VRChat's quit line is not the one AppApi asks, and the
+answer was always "not closed gracefully".
+
+The flag is now one value shared by every LogWatcher, so the watcher the
+client started answers for Instance too. LogWatcher and AppApi are upstream's
+classes and the field is read and written inside them, so there is no seam
+for an alias or an overlay file.
+
+Patch-Topic: windows-native-dotnet
+Patch-Name: graceful-quit-seen-by-appapi
+---
+ Dotnet/LogWatcher.cs | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/Dotnet/LogWatcher.cs b/Dotnet/LogWatcher.cs
+index 329cddac1f608076a30bc7b0a177515042b7cb3a..b905a5eb7c9dd95bdf5164f395366e039c43dd97 100644
+--- a/Dotnet/LogWatcher.cs
++++ b/Dotnet/LogWatcher.cs
+@@ -32,7 +32,15 @@ namespace VRCX
+         private bool threadActive;
+         private Thread? m_Thread;
+         private DateTime tillDate;
+-        public bool VrcClosedGracefully;
++        // Shared by every instance: AppApi reads it from Instance, but the Electron client starts a watcher of its own.
++        private static volatile bool s_VrcClosedGracefully;
++
++        public bool VrcClosedGracefully
++        {
++            get => s_VrcClosedGracefully;
++            set => s_VrcClosedGracefully = value;
++        }
++
+         private readonly ConcurrentQueue<string> m_LogQueue = new ConcurrentQueue<string>(); // for electron
+         private static readonly Regex CleanId = new("[^a-zA-Z0-9_\\-~:()]", RegexOptions.Compiled);
+         private static readonly Regex CleanLocation = new("[/]", RegexOptions.Compiled);
