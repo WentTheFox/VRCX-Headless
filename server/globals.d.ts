@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 /**
- * Ambient declarations for the compile-time and native globals that `vrcx/src/**`
+ * Ambient declarations for the compile-time and native globals that `vrcx-patched/src/**`
  * is written against (Vite `define`s, the desktop shell's `AppApi` and friends).
  * Their real types live in upstream's untyped JS, so the fork code sees them as `any`.
  */

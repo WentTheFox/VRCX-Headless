@@ -234,7 +234,7 @@ describe('the pipeline socket runs its message handler in the interactive lane',
         // The lane is applied through the onmessage setter only. If upstream
         // stops assigning `socket.onmessage`, frames silently lose the lane.
         const source = readFileSync(
-            path.join(import.meta.dirname, '..', '..', 'vrcx', 'src', 'services', 'websocket.js'),
+            path.join(import.meta.dirname, '..', '..', 'vrcx-patched', 'src', 'services', 'websocket.js'),
             'utf8'
         );
         expect(source).toMatch(/\bsocket\.onmessage\s*=/);

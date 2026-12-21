@@ -1,12 +1,12 @@
-# Build context for server/Dockerfile is the repo root, with vrcx/ prepared
+# Build context for server/Dockerfile is the repo root, with vrcx-patched/ prepared
 # (`pnpm run vrcx:apply`: upstream plus the fork's patches and overlay). The
-# final image only needs server/**, vrcx/src/** and vrcx/Version, but the
+# final image only needs server/**, vrcx-patched/src/** and vrcx-patched/Version, but the
 # web-client build stage (see the Dockerfile) also needs client-web/**,
-# client-desktop/**, vrcx/build-scripts/ (the license manifest),
-# vrcx/images/ (a few onboarding components import the VRCX logo from
+# client-desktop/**, vrcx-patched/build-scripts/ (the license manifest),
+# vrcx-patched/images/ (a few onboarding components import the VRCX logo from
 # there), and the root package.json/pnpm-lock.yaml/pnpm-workspace.yaml plus
-# vrcx/package.json — everything below this comment is either desktop-only
-# (src-electron, Installer, Dotnet), already applied into vrcx/ (patches,
+# vrcx-patched/package.json — everything below this comment is either desktop-only
+# (src-electron, Installer, Dotnet), already applied into vrcx-patched/ (patches,
 # overlay) or build tooling neither stage needs, that would otherwise be
 # uploaded to the daemon on every build.
 .git
@@ -18,13 +18,15 @@
 build
 coverage
 
-vrcx/.git
-vrcx/Dotnet
-vrcx/src-electron
-vrcx/Installer
-vrcx/README
-vrcx/build
-vrcx/dist
+# The pristine submodule; the image is built from vrcx-patched/.
+vrcx
+vrcx-patched/.git
+vrcx-patched/Dotnet
+vrcx-patched/src-electron
+vrcx-patched/Installer
+vrcx-patched/README
+vrcx-patched/build
+vrcx-patched/dist
 patches
 overlay
 tests
@@ -39,7 +41,7 @@ tests
 .idea
 *.log
 
-# NOTE: `vrcx/src/**` is deliberately kept whole. It is tempting to drop
+# NOTE: `vrcx-patched/src/**` is deliberately kept whole. It is tempting to drop
 # src/components and src/views since the server renders nothing, but
 # src/stores/gameLog/index.js imports a pure helper from
 # src/views/GameLog/sessions/buildGameLogSessions.js, and future upstream

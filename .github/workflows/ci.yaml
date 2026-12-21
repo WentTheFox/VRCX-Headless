@@ -1,6 +1,6 @@
 name: CI
-# Started from upstream's ci.yaml (which runs in vrcx/'s own repository, not
-# here) and now the fork's: every job runs against vrcx/ as prepared by
+# Started from upstream's ci.yaml (which runs in vrcx-patched/'s own repository, not
+# here) and now the fork's: every job runs against vrcx-patched/ as prepared by
 # .github/actions/prepare-vrcx (upstream at the pin, plus patches/ and overlay/).
 on:
   pull_request:
@@ -65,7 +65,7 @@ jobs:
       - run: pnpm run typecheck:upstream
 
   test_js:
-    # The main ruleset requires this name; the suite now runs in vrcx/.
+    # The main ruleset requires this name; the suite now runs in vrcx-patched/.
     name: Root tests (Vitest)
     runs-on: ubuntu-latest
     steps:
@@ -115,11 +115,11 @@ jobs:
       - name: Run Dotnet format
         # Whitespace only on the fork's C# files and the upstream files a
         # patch modifies; upstream ships its own files unformatted
-        # (scripts/dotnet-format.mts). The CefSharp project in vrcx/ is
+        # (scripts/dotnet-format.mts). The CefSharp project in vrcx-patched/ is
         # upstream's and unused, so style is checked on the Electron one.
         run: |
           node scripts/dotnet-format.mts --check --touched
-          dotnet format style vrcx/Dotnet/VRCX-Electron.csproj --verify-no-changes
+          dotnet format style vrcx-patched/Dotnet/VRCX-Electron.csproj --verify-no-changes
 
   # Compiles the shipped .NET side (the Electron sidecar) on every PR and push,
   # so a C# error surfaces here instead of when a release tag is built by
@@ -149,7 +149,7 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Build the Electron .NET project
         timeout-minutes: 10
-        run: dotnet build vrcx/Dotnet/VRCX-Electron.csproj -p:Configuration=Release -p:WarningLevel=0 -p:Platform=x64 -p:PlatformTarget=x64 -p:RestorePackagesConfig=true -t:"Restore;Clean;Build" -m -r ${{ matrix.rid }}
+        run: dotnet build vrcx-patched/Dotnet/VRCX-Electron.csproj -p:Configuration=Release -p:WarningLevel=0 -p:Platform=x64 -p:PlatformTarget=x64 -p:RestorePackagesConfig=true -t:"Restore;Clean;Build" -m -r ${{ matrix.rid }}
       # Fork-only: tests/dotnet covers the Windows registry/explorer/clipboard code, the Windows overlay
       # frame conversion and the system monitor counters. The Windows leg runs the registry tests against a
       # scratch key; the Linux leg skips those and runs the portable ones.

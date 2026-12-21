@@ -9,7 +9,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { Config } from '../../shared/protocol/messages.ts';
-import { ConfigRepository } from '../../vrcx/src/services/config.js';
+import { ConfigRepository } from '../../vrcx-patched/src/services/config.js';
 import { configMessage, PUBLISH_ALLOW_LIST, type CommittedConfigWrite } from '../src/config-sync.ts';
 import { openDatabase } from '../src/db/database.ts';
 import { setServerTotp } from '../src/http-auth.ts';

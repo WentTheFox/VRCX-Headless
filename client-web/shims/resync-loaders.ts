@@ -64,7 +64,7 @@ export const LOGIN_LOADERS: LoginLoader[] = [
         reason: 'avatar history rows were written during the gap; own avatars change only by upload, and reload when opened',
         forms: BOTH,
         run: async () => {
-            const { getAvatarHistory } = await import('../../vrcx/src/coordinators/avatarCoordinator.js');
+            const { getAvatarHistory } = await import('../../vrcx-patched/src/coordinators/avatarCoordinator.js');
             await getAvatarHistory();
         }
     },
@@ -83,7 +83,7 @@ export const LOGIN_LOADERS: LoginLoader[] = [
         reason: 'favourites changed elsewhere during the gap are seen only this way',
         forms: BOTH,
         run: async () => {
-            const { initFavorites } = await import('../../vrcx/src/coordinators/favoriteCoordinator.js');
+            const { initFavorites } = await import('../../vrcx-patched/src/coordinators/favoriteCoordinator.js');
             await initFavorites();
         }
     },
@@ -122,7 +122,7 @@ export const LOGIN_LOADERS: LoginLoader[] = [
         reason: 'the online-friend counter; the full form runs the watcher itself',
         forms: DESKTOP,
         run: async () => {
-            const { useFriendStore } = await import('../../vrcx/src/stores/friend.js');
+            const { useFriendStore } = await import('../../vrcx-patched/src/stores/friend.js');
             useFriendStore().updateOnlineFriendCounter();
         }
     },
@@ -162,7 +162,7 @@ export const LOGIN_LOADERS: LoginLoader[] = [
         reason: 'groups joined or left during the gap',
         forms: BOTH,
         run: async () => {
-            const { initUserGroups } = await import('../../vrcx/src/coordinators/groupCoordinator.js');
+            const { initUserGroups } = await import('../../vrcx-patched/src/coordinators/groupCoordinator.js');
             await initUserGroups();
         }
     },
@@ -174,7 +174,7 @@ export const LOGIN_LOADERS: LoginLoader[] = [
         reason: 'join rows were written during the gap',
         forms: BOTH,
         run: async () => {
-            const { useInstanceStore } = await import('../../vrcx/src/stores/instance.js');
+            const { useInstanceStore } = await import('../../vrcx-patched/src/stores/instance.js');
             await useInstanceStore().getInstanceJoinHistory();
         }
     },
@@ -201,7 +201,7 @@ export const LOGIN_LOADERS: LoginLoader[] = [
         forms: BOTH,
         run: async () => {
             const { runRefreshPlayerModerationsFlow } =
-                await import('../../vrcx/src/coordinators/moderationCoordinator.js');
+                await import('../../vrcx-patched/src/coordinators/moderationCoordinator.js');
             await runRefreshPlayerModerationsFlow();
         }
     },
@@ -241,7 +241,7 @@ export const LOGIN_LOADERS: LoginLoader[] = [
         reason: 'the overlay feed; the full form runs the watcher itself',
         forms: DESKTOP,
         run: async () => {
-            const { useSharedFeedStore } = await import('../../vrcx/src/stores/sharedFeed.js');
+            const { useSharedFeedStore } = await import('../../vrcx-patched/src/stores/sharedFeed.js');
             await useSharedFeedStore().loadSharedFeed();
         }
     },
@@ -268,8 +268,8 @@ export const LOGIN_LOADERS: LoginLoader[] = [
         forms: DESKTOP,
         run: async () => {
             const [{ getAllUserMemos }, { useUserStore }] = await Promise.all([
-                import('../../vrcx/src/coordinators/memoCoordinator.js'),
-                import('../../vrcx/src/stores/user.js')
+                import('../../vrcx-patched/src/coordinators/memoCoordinator.js'),
+                import('../../vrcx-patched/src/stores/user.js')
             ]);
             await Promise.all([getAllUserMemos(), useUserStore().initUserNotes()]);
         }

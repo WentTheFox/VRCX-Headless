@@ -10,16 +10,16 @@ import { describe, expect, it } from 'vitest';
 import { headlessAliasPlugin } from '../vite-alias-plugin.ts';
 
 const repoRoot = path.resolve(import.meta.dirname, '..', '..');
-const real = path.join(repoRoot, 'vrcx', 'src', 'services', 'config.js');
+const real = path.join(repoRoot, 'vrcx-patched', 'src', 'services', 'config.js');
 const replacement = path.join(repoRoot, 'client-desktop', 'shims', 'config.ts');
 
-const plugin = headlessAliasPlugin({ 'vrcx/src/services/config.js': 'client-desktop/shims/config.ts' }, {});
+const plugin = headlessAliasPlugin({ 'vrcx-patched/src/services/config.js': 'client-desktop/shims/config.ts' }, {});
 const resolveId: (source: string, importer?: string) => unknown = (source, importer) =>
     (plugin as any).resolveId(source, importer);
 
 describe('headlessAliasPlugin', () => {
     it('replaces the module for any importer, however the import is spelled', () => {
-        const importer = path.join(repoRoot, 'vrcx', 'src', 'stores', 'settings', 'general.js');
+        const importer = path.join(repoRoot, 'vrcx-patched', 'src', 'stores', 'settings', 'general.js');
         expect(resolveId('../../services/config', importer)).toBe(replacement);
         expect(resolveId(real, importer)).toBe(replacement);
     });

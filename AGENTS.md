@@ -42,7 +42,7 @@ How the server, the browser client and the desktop client work together as built
 
 ### Desktop client OS support
 
-`PLATFORM=windows` names upstream's **CefSharp** client. The fork ships only Electron: the CefSharp code (`Dotnet/Cef/**`, `Dotnet/AppApi/Cef/**`, `Dotnet/Overlay/Cef/**`, `VRCX-Cef.csproj`) stays in `vrcx/` unbuilt, and the `WINDOWS` branches in `src/**` stay, since removing them would only add patches. `PLATFORM=linux` builds the **Electron** client (`Dotnet/AppApi/Electron/**`, `Dotnet/VRCX-Electron.csproj`), which runs on Linux and Windows.
+`PLATFORM=windows` names upstream's **CefSharp** client. The fork ships only Electron: the CefSharp code (`Dotnet/Cef/**`, `Dotnet/AppApi/Cef/**`, `Dotnet/Overlay/Cef/**`, `VRCX-Cef.csproj`) stays in `vrcx-patched/` unbuilt, and the `WINDOWS` branches in `src/**` stay, since removing them would only add patches. `PLATFORM=linux` builds the **Electron** client (`Dotnet/AppApi/Electron/**`, `Dotnet/VRCX-Electron.csproj`), which runs on Linux and Windows.
 
 Native capabilities by OS (Electron client):
 
@@ -95,14 +95,15 @@ This is headless mode. The Electron client also has a **local mode** (`VRCX_Desk
 
 | Path | Origin | Rule |
 |---|---|---|
-| `vrcx/` | upstream, submodule | **Upstream at the pinned commit, never committed to.** `pnpm run vrcx:apply` builds the app there: branch `fork/patched` = the pin + `patches/`, with `overlay/` copied in. Upstream paths in this guide (`src/**`, `src-electron/**`, `Dotnet/**`) are inside it. Run `vrcx:apply` after every pull; the dev, build and test scripts refuse a stale `vrcx/`. |
+| `vrcx/` | upstream, submodule | **Upstream at the pinned commit, never edited or committed to.** `vrcx:apply` leaves it checked out at the pin. |
+| `vrcx-patched/` | generated, git-ignored | The built app: a git worktree of the submodule that `pnpm run vrcx:apply` fills, on branch `fork/patched` = the pin + `patches/`, with `overlay/` copied in. Upstream paths in this guide (`src/**`, `src-electron/**`, `Dotnet/**`) are inside it. Git hooks rebuild it after a pull, merge, rebase or branch switch; run `pnpm run vrcx:apply` yourself if the hook says it couldn't, or in a checkout without the hooks. The dev, build and test scripts refuse a stale `vrcx-patched/`. |
 | `patches/` | ours | The fork's edits to upstream files, one labelled patch per change, in topic folders (§5). The last resort: prefer an alias or an overlay file. |
 | `overlay/` | ours | Fork-owned files that must sit inside upstream's tree (modules, `*.fork.test.js`, `.cs` files, icons, the desktop setup and splash pages), at the same path. |
-| `.githooks/`, `scripts/git-hooks.mts` | ours | Local pre-commit / pre-push hooks that run the same checks CI does (`vrcx:stale`, format, lint, typecheck, the facade check, upstream-line format, patch queue, fixtures, C# format, then the tests on push), only the ones the staged or pushed files call for. `pnpm install` sets `core.hooksPath` to `.githooks` (`pnpm run hooks:install` does it by hand). Add a check to the `CHECKS` list there when CI gains one. |
+| `.githooks/`, `scripts/git-hooks.mts` | ours | Local hooks: post-checkout, post-merge and post-rewrite rebuild a stale `vrcx-patched/`; pre-commit / pre-push run the same checks CI does (`vrcx:stale`, format, lint, typecheck, the facade check, upstream-line format, patch queue, fixtures, C# format, then the tests on push), only the ones the staged or pushed files call for. `pnpm install` sets `core.hooksPath` to `.githooks` (`pnpm run hooks:install` does it by hand). Add a check to the `CHECKS` list there when CI gains one. |
 | `scripts/vrcx-patches.mts` | ours | The patch queue: `vrcx:apply`, `export`, `bump`, `check`, `which`, `status` (root `package.json`). |
 | `server/**` | ours | The headless server. Setup: `server/README.md`. |
 | `server/test/harness/` | ours | Test harness: a fake VRChat, a launcher that runs the real `serve` against a scratch database, a scripted client and a headless client. Never opens a real database or reaches the internet; see its `README.md`. |
-| `shared/**` | ours | Code the server and both clients load: the wire contract in `shared/protocol` (message schemas, the RPC codec, the RPC method lists the server enforces, the protocol version, the pipeline relay policy, the database manifest, the settings-key table, the device channel's schemas), and the clients' end of the sync channel in `shared/link` (connect, resume, dispatch, RPC, the row router, the settings cache, and the stand-in socket upstream's `websocket.js` is given), which reaches upstream only through actions the client shims pass in, and `shared/settings` (a setting's store fields assigned as upstream's initialiser does, on the server and on clients). Imports nothing from `vrcx/` or `server/`; `shared/protocol` imports only `zod/v4`. The resolve hook loads it as ESM. |
+| `shared/**` | ours | Code the server and both clients load: the wire contract in `shared/protocol` (message schemas, the RPC codec, the RPC method lists the server enforces, the protocol version, the pipeline relay policy, the database manifest, the settings-key table, the device channel's schemas), and the clients' end of the sync channel in `shared/link` (connect, resume, dispatch, RPC, the row router, the settings cache, and the stand-in socket upstream's `websocket.js` is given), which reaches upstream only through actions the client shims pass in, and `shared/settings` (a setting's store fields assigned as upstream's initialiser does, on the server and on clients). Imports nothing from `vrcx-patched/` or `server/`; `shared/protocol` imports only `zod/v4`. The resolve hook loads it as ESM. |
 | `client-web/**` | ours | Browser-client shims. |
 | `client-desktop/**` | ours | Desktop shims, the device reader and outbox (`client-desktop/device/`), and the server-connection gate. Build: `client-desktop/README.md`. |
 | `server/src/sync/**` | ours | The sync hub behind `/api/sync`: sequence numbers, the replay buffer, per-connection flow control, the upgrade's checks and the tap on the server's VRChat pipeline. |
@@ -132,7 +133,7 @@ These keep upstream syncs cheap. Breaking one does not fail a test; it fails the
 5. **Additive, not subtractive.** Add a `PLATFORM=web` branch beside the `WINDOWS`/`LINUX` branches; don't restructure them.
 6. **Every unavoidable upstream-file edit is a patch (§5) whose commit message records *intent***: what the fork changes for the user or the split, why (the problem it fixes, including the symptom that revealed it), and why it can't be an alias or an overlay file. Not how the code does it, which the diff shows. One patch per meaningful change; when a later change alters what a patch is for, rewrite its message rather than adding a second patch.
 7. **Keep the conflict surface with upstream as small as possible, in every change.** New files, modules, tests and aliases in fork paths and `overlay/` are fine. Rewriting an upstream file wholesale is not, even with identical behaviour: converting it to another language, reformatting, renaming, moving or restructuring it. If upstream converts or restructures a file itself, take it through the sync.
-   - **Formatters never touch upstream code**, even code upstream shipped unformatted. The root oxfmt and oxlint configs skip `vrcx/`; `node scripts/check-upstream-format.mts` holds only the fork's lines in `vrcx/` (what the patches add, the overlay copies) to upstream's rules; for C# use `node scripts/dotnet-format.mts`, never a bare `dotnet format`. Both run in `.github/workflows/fork-format.yaml`. `ci.yaml`'s non-blocking `format_c_sharp` job also checks the upstream C# files a patch touches (`--touched`); a patch that leaves upstream's lines unindented inside a new block goes in that script's `UNFORMATTED_BY_DESIGN`.
+   - **Formatters never touch upstream code**, even code upstream shipped unformatted. The root oxfmt and oxlint configs skip `vrcx-patched/`; `node scripts/check-upstream-format.mts` holds only the fork's lines in `vrcx-patched/` (what the patches add, the overlay copies) to upstream's rules; for C# use `node scripts/dotnet-format.mts`, never a bare `dotnet format`. Both run in `.github/workflows/fork-format.yaml`. `ci.yaml`'s non-blocking `format_c_sharp` job also checks the upstream C# files a patch touches (`--touched`); a patch that leaves upstream's lines unindented inside a new block goes in that script's `UNFORMATTED_BY_DESIGN`.
    - Fork tests for an upstream module go in `overlay/<dir>/<name>.fork.test.js`, beside upstream's `<name>.test.js` once applied. Upstream's test file is patched only where a fork edit breaks one of its tests.
    - Move fork logic out of upstream files into an overlay module behind a one-line hook (`patches/fork-hooks/`). When wrapping upstream code is unavoidable, prefer a shape that keeps upstream's lines where they are (an early return) over re-indenting them.
 
@@ -140,13 +141,13 @@ These keep upstream syncs cheap. Breaking one does not fail a test; it fails the
 
 ## 3. How the server runs upstream code unmodified
 
-Upstream paths in §3 and §4 (`src/**`, `Dotnet/**`, …) are inside `vrcx/`; `server/`, `client-web/` and `client-desktop/` are at the repository root.
+Upstream paths in §3 and §4 (`src/**`, `Dotnet/**`, …) are inside `vrcx-patched/`; `server/`, `client-web/` and `client-desktop/` are at the repository root.
 
 The server imports VRCX's *real* data layer. Nothing is copied or vendored.
 
 ### 3.1 Module resolution (`server/hooks.mts`)
 
-A Node ESM `resolve` hook (registered by `server/register-hooks.mts`) emulates Vite's resolver: it tries the exact path, then `.js`/`.mjs`/`.json`/`.ts`, then `index.*`. It applies two maps: `aliases` (keyed by resolved absolute path) and `packageAliases` (keyed by bare npm specifier, matched first). The hook takes them from its registration data (`initialize`): the server registers `server/aliases.ts`, and the test harness's headless client its own set. It forces `format: 'module'` for `vrcx/src/**` (upstream's `package.json` has no `"type": "module"`), and `module-typescript` for `.ts`, so Node 24 strips the types. That handles only *erasable* syntax: an `enum`/`namespace` in upstream `.ts` is a sync task (§6.2).
+A Node ESM `resolve` hook (registered by `server/register-hooks.mts`) emulates Vite's resolver: it tries the exact path, then `.js`/`.mjs`/`.json`/`.ts`, then `index.*`. It applies two maps: `aliases` (keyed by resolved absolute path) and `packageAliases` (keyed by bare npm specifier, matched first). The hook takes them from its registration data (`initialize`): the server registers `server/aliases.ts`, and the test harness's headless client its own set. It forces `format: 'module'` for `vrcx-patched/src/**` (upstream's `package.json` has no `"type": "module"`), and `module-typescript` for `.ts`, so Node 24 strips the types. That handles only *erasable* syntax: an `enum`/`namespace` in upstream `.ts` is a sync task (§6.2).
 
 Vitest never sees this hook; `server/vite-alias-plugin.ts` applies the same `server/aliases.ts` as a Vite plugin.
 
@@ -260,13 +261,13 @@ The test harness's headless client runs the client's store graph under Node with
 
 Importing any background store pulls a ~630-file closure (~300 components, ~140 views) through two edges: `src/stores/settings/appearance.js` → `src/plugins/index.js` and `src/stores/avatarProvider.js` → `src/plugins/router.js`. Aliasing those two drops it to ~150 files, which is what lets the server run the real store graph.
 
-`src/stores/gameLog/index.js` imports `src/views/GameLog/sessions/buildGameLogSessions.js`, a pure function under `views/`. Don't add a rule that rejects `views/` paths; `.dockerignore` keeps `vrcx/src/**` whole for this.
+`src/stores/gameLog/index.js` imports `src/views/GameLog/sessions/buildGameLogSessions.js`, a pure function under `views/`. Don't add a rule that rejects `views/` paths; `.dockerignore` keeps `vrcx-patched/src/**` whole for this.
 
 ---
 
 ## 5. Patches
 
-**[`patches/README.md`](patches/README.md)**: the fork's edits to upstream files, one labelled `git format-patch` file per change in a topic folder, applied in `patches/series` order. It explains how to change, add, reorder and resolve patches, and lists the topics. `pnpm run vrcx:which <path>` names the patches that touch an upstream file; read their messages before editing it. Patches are edited as commits in `vrcx/` and written back with `pnpm run vrcx:export`; CI's `vrcx:check` fails if `patches/` is not what `export` writes.
+**[`patches/README.md`](patches/README.md)**: the fork's edits to upstream files, one labelled `git format-patch` file per change in a topic folder, applied in `patches/series` order. It explains how to change, add, reorder and resolve patches, and lists the topics. `pnpm run vrcx:which <path>` names the patches that touch an upstream file; read their messages before editing it. Patches are edited as commits in `vrcx-patched/` and written back with `pnpm run vrcx:export`; CI's `vrcx:check` fails if `patches/` is not what `export` writes.
 
 ---
 
@@ -283,18 +284,18 @@ OLD=$(git rev-parse HEAD:vrcx)
 pnpm run vrcx:bump <tag>                   # e.g. v2026.07.18, or origin/master for master HEAD
 ```
 
-`bump` stages the new gitlink (always an upstream commit, never `fork/patched`) and runs `vrcx:apply`. It stops at the first patch that no longer applies and names it: resolve it in `vrcx/` as `patches/README.md` describes, then `git -C vrcx am --continue` and `pnpm run vrcx:apply --resume`. When every patch applies, run `pnpm run vrcx:export` and commit the gitlink, `patches/` and any `overlay/` change together.
+`bump` stages the new gitlink (always an upstream commit, never `fork/patched`) and runs `vrcx:apply`. It stops at the first patch that no longer applies and names it: resolve it in `vrcx-patched/` as `patches/README.md` describes, then `git -C vrcx-patched am --continue` and `pnpm run vrcx:apply --resume`. When every patch applies, run `pnpm run vrcx:export` and commit the gitlink, `patches/` and any `overlay/` change together.
 
 ### 6.1 Where conflicts land
 
-1. **A patch that no longer applies.** Re-apply its intent (its commit message) to upstream's new code. If upstream now does the same thing, drop the patch (`git -C vrcx am --skip`) and say so in the sync commit.
+1. **A patch that no longer applies.** Re-apply its intent (its commit message) to upstream's new code. If upstream now does the same thing, drop the patch (`git -C vrcx-patched am --skip`) and say so in the sync commit.
 2. **An overlay file upstream now ships too.** `vrcx:apply` refuses to replace an upstream file: rename the fork's file, or move the change into a patch.
 3. **`src/services/database/**` and `src/services/config.js`** have no patches; needing one means invariant 1 was broken. The one exception is `security/parameterise-user-queries`, which binds values upstream put into SQL text and changes no call site.
 4. **The CefSharp client** needs nothing: it is upstream's and unbuilt.
 
 ### 6.2 Change-detection checklist
 
-These break the split *without* a patch conflict. Check every one. Run them in `vrcx/` after the bump, with `OLD` from above: `git diff $OLD` compares the old pin with the new upstream plus the patches.
+These break the split *without* a patch conflict. Check every one. Run them in `vrcx-patched/` after the bump, with `OLD` from above: `git diff $OLD` compares the old pin with the new upstream plus the patches.
 
 - [ ] **Schema version bumped?** `grep -n 'const databaseVersion' src/stores/vrcx.js`. Read automatically, but run the new migrations against the live DB.
 - [ ] **`apply*` call added or changed?** `server/test/contract/rest-observation.test.ts` names it; put it in observed, exempt or not observed, and for an observed one check that `server/src/ingest/rest-apply.ts` still does what the call site does.
@@ -318,8 +319,8 @@ These break the split *without* a patch conflict. Check every one. Run them in `
 - [ ] **`Dotnet/WebApi.cs` changed?** The cookie format, `data:` prefix, headers and `-1` sentinel are mirrored in `server/src/shims/webapi.ts` and `server/src/cookies.ts`.
 - [ ] **Aliased module gained exports, or non-erasable TypeScript?** Unit tests can't see either; a shim missing a new export kills the server at import time while every test passes. `pnpm run test:integration test/boot.integration` boots `serve` and fails on a missing module or export (`server/test/boot.integration.test.ts`). `pnpm run test:integration` also boots the headless client (`server/test/harness/client-aliases.ts`, whose stubs need the new exports too).
 - [ ] **New `src/plugins/index.js`/`router.js` importers** in stores? Those aliases keep the view tree out of the server. The boot test fails when the server loads any module under `src/components/` or `src/views/` but the game-log session builder.
-- [ ] **`zod` bumped upstream?** `server/package.json` follows `vrcx/package.json`'s range; `shared/protocol` imports only `zod/v4`, so a release that drops or moves that entry point is a sync task.
-- [ ] **New npm dependency in the server's closure?** Add it to `server/package.json` *and* `vrcx/package.json` (a patch); `node server/scripts/check-deps.ts` catches mismatches, and the boot test fails on a package the server's closure imports that `server/package.json` does not declare, at a version other than the lockfile's, or loaded twice. Then `pnpm install` and commit `pnpm-lock.yaml`.
+- [ ] **`zod` bumped upstream?** `server/package.json` follows `vrcx-patched/package.json`'s range; `shared/protocol` imports only `zod/v4`, so a release that drops or moves that entry point is a sync task.
+- [ ] **New npm dependency in the server's closure?** Add it to `server/package.json` *and* `vrcx-patched/package.json` (a patch); `node server/scripts/check-deps.ts` catches mismatches, and the boot test fails on a package the server's closure imports that `server/package.json` does not declare, at a version other than the lockfile's, or loaded twice. Then `pnpm install` and commit `pnpm-lock.yaml`.
 - [ ] **New browser global at module or store-setup scope?** Fails at import time in Node (§3.7), which fails the boot test.
 - [ ] **A `database.*` method takes or returns a `Map`/`Set`, or a call passes `undefined` before another argument?** `shared/protocol/codec.ts` tags these three (`server/test/rpc-seam-contract.test.ts`). Anything else JSON loses (a `Date`, binary, class instances) needs a decision.
 - [ ] **A new `${…}` in `src/services/database/` that reaches SQL text** fails `server/test/db-interpolation-contract.test.ts`: bind it in `patches/security/parameterise-user-queries.patch`, or, for a value the method escapes itself and no client can pass unchecked, add a reviewed entry. When upstream takes the patch, the sync drops it and the server's RPC argument checks stay.
@@ -338,7 +339,7 @@ pnpm run test:integration                # real `serve` against a fake VRChat (s
 pnpm test
 pnpm run typecheck:upstream             # upstream's JSDoc types against server/src/upstream/
 pnpm run lint && pnpm run format:check
-node scripts/check-upstream-format.mts   # the fork's lines in vrcx/
+node scripts/check-upstream-format.mts   # the fork's lines in vrcx-patched/
 node scripts/dotnet-format.mts --check   # the fork's C# files
 node scripts/coverage.mts --base=main    # overall floors, and 70% of the fork lines the change adds
 dotnet test tests/dotnet/VRCX.Tests

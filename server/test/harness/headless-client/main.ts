@@ -239,17 +239,17 @@ if (desktop) {
 }
 
 const { mountHeadlessApp } = await import('../../../src/app.ts');
-const { watchState } = await import('../../../../vrcx/src/services/watchState.js');
-const { wsState } = await import('../../../../vrcx/src/services/websocket.js');
+const { watchState } = await import('../../../../vrcx-patched/src/services/watchState.js');
+const { wsState } = await import('../../../../vrcx-patched/src/services/websocket.js');
 const { stores } = await mountHeadlessApp();
 
 // Coordinators are modules, not stores: the game log's is how the desktop hands LogWatcher's lines to the stores.
-const gameLogCoordinator = await import('../../../../vrcx/src/coordinators/gameLogCoordinator.js');
+const gameLogCoordinator = await import('../../../../vrcx-patched/src/coordinators/gameLogCoordinator.js');
 // The user coordinator's, where opening a user's profile starts.
-const userCoordinator = await import('../../../../vrcx/src/coordinators/userCoordinator.js');
+const userCoordinator = await import('../../../../vrcx-patched/src/coordinators/userCoordinator.js');
 // The client's settings repository and database, as the stores call them: a write returns the RPC's promise.
-const { default: configRepository } = await import('../../../../vrcx/src/services/config.js');
-const { database } = await import('../../../../vrcx/src/services/database/index.js');
+const { default: configRepository } = await import('../../../../vrcx-patched/src/services/config.js');
+const { database } = await import('../../../../vrcx-patched/src/services/database/index.js');
 // The desktop's settings-backup gate, as its update loop calls it.
 const backupGate = desktop ? await import('../../../../client-desktop/device/backup-gate.ts') : null;
 const gameRunning = backupGate?.createGameRunningRecorder();

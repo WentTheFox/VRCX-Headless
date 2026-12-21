@@ -3,13 +3,13 @@
  * `dotnet format whitespace`, limited to the fork's own C# files.
  *
  * `dotnet format` has no ignore file (the C# counterpart of `.prettierignore`),
- * so run bare inside vrcx/ it reformats upstream's files too. Upstream does not
+ * so run bare inside vrcx-patched/ it reformats upstream's files too. Upstream does not
  * always ship its C# formatted, and reformatting it turns every later upstream
  * change into a patch conflict (AGENTS.md §2, invariant 7). Use this instead of
  * a bare `dotnet format`.
  *
  * The fork's C# files are the ones in this repository: overlay/ (copied into
- * vrcx/ by `pnpm run vrcx:apply`) and tests/dotnet/. Fork edits inside
+ * vrcx-patched/ by `pnpm run vrcx:apply`) and tests/dotnet/. Fork edits inside
  * upstream's C# files (the patches) are not checked by default: keep them in
  * the surrounding style by hand.
  *
@@ -17,7 +17,7 @@
  *
  * --check verifies without writing. --touched (check only, never written) also
  * checks the upstream C# files a patch modifies, except UNFORMATTED_BY_DESIGN,
- * as they stand in vrcx/; CI's `format_c_sharp` job runs it. Upstream's own
+ * as they stand in vrcx-patched/; CI's `format_c_sharp` job runs it. Upstream's own
  * files (which it ships unformatted) are not ours to reformat.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -25,7 +25,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const vrcxRoot = join(repoRoot, 'vrcx');
+const vrcxRoot = join(repoRoot, 'vrcx-patched');
 const check = process.argv.includes('--check');
 const touched = process.argv.includes('--touched');
 if (touched && !check) {

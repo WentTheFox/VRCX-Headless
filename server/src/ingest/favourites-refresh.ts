@@ -114,8 +114,8 @@ export function noteFavouritesRemoteChange() {
 
 /** Upstream's loaders, once the server's stores exist. */
 export async function loadFavouritesLoaders(): Promise<FavouritesLoaders> {
-    const favourites = await import('../../../vrcx/src/coordinators/favoriteCoordinator.js');
-    const { useFavoriteStore } = await import('../../../vrcx/src/stores/favorite.js');
+    const favourites = await import('../../../vrcx-patched/src/coordinators/favoriteCoordinator.js');
+    const { useFavoriteStore } = await import('../../../vrcx-patched/src/stores/favorite.js');
     const store = useFavoriteStore();
     return {
         isRefreshing: () => store.isFavoriteLoading === true,

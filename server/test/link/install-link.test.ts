@@ -8,12 +8,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { STAND_IN_SENTINEL } from '../../../shared/link/stand-in.ts';
 import { CLOSE_CODES, PROTOCOL } from '../../../shared/protocol/version.ts';
-import { AppDebug } from '../../../vrcx/src/services/appConfig.js';
-import { watchState } from '../../../vrcx/src/services/watchState.js';
-import { setResyncing } from '../../../vrcx/src/shared/utils/resyncState.js';
+import { AppDebug } from '../../../vrcx-patched/src/services/appConfig.js';
+import { watchState } from '../../../vrcx-patched/src/services/watchState.js';
+import { setResyncing } from '../../../vrcx-patched/src/shared/utils/resyncState.js';
 
 const wsState = vi.hoisted(() => ({ connected: false }));
-vi.mock('../../../vrcx/src/services/websocket.js', () => ({ wsState }));
+vi.mock('../../../vrcx-patched/src/services/websocket.js', () => ({ wsState }));
 
 class FakeSocket extends EventTarget {
     static opened: string[] = [];

@@ -100,7 +100,7 @@ const OFF_LOOPBACK_REPLIES: Record<string, string> = {
 };
 
 function serverVersion(): string {
-    const vrcx = readFileSync(path.join(repoRoot, 'vrcx', 'Version'), 'utf8').trim();
+    const vrcx = readFileSync(path.join(repoRoot, 'vrcx-patched', 'Version'), 'utf8').trim();
     const fork = readFileSync(path.join(repoRoot, 'server', 'VERSION'), 'utf8').trim();
     return `${vrcx.replaceAll('.', '')}.${fork}`;
 }

@@ -15,13 +15,13 @@
  * the local names and shapes upstream uses, so that comparison stays a plain
  * one.
  */
-import { router } from '../../vrcx/src/plugins/router.js';
-import { database } from '../../vrcx/src/services/database/index.js';
-import { useDashboardStore } from '../../vrcx/src/stores/dashboard.js';
-import { useFeedStore } from '../../vrcx/src/stores/feed.js';
-import { useFriendStore } from '../../vrcx/src/stores/friend.js';
-import { useGameLogStore } from '../../vrcx/src/stores/gameLog/index.js';
-import { useVrcxStore } from '../../vrcx/src/stores/vrcx.js';
+import { router } from '../../vrcx-patched/src/plugins/router.js';
+import { database } from '../../vrcx-patched/src/services/database/index.js';
+import { useDashboardStore } from '../../vrcx-patched/src/stores/dashboard.js';
+import { useFeedStore } from '../../vrcx-patched/src/stores/feed.js';
+import { useFriendStore } from '../../vrcx-patched/src/stores/friend.js';
+import { useGameLogStore } from '../../vrcx-patched/src/stores/gameLog/index.js';
+import { useVrcxStore } from '../../vrcx-patched/src/stores/vrcx.js';
 
 /** `feedTableLookup`, from its `loading = true` on, without the three config writes before it. */
 export async function reloadFeedTable(): Promise<void> {

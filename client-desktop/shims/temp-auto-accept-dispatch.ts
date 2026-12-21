@@ -5,7 +5,7 @@
  * (`./temp-auto-accept.ts`) in headless mode, where only the server answers
  * them. See `./database-dispatch.ts`.
  */
-import * as local from '../../vrcx/src/shared/utils/tempAutoAccept.js';
+import * as local from '../../vrcx-patched/src/shared/utils/tempAutoAccept.js';
 import { serverTempAutoAccept } from './temp-auto-accept.ts';
 import { isLocalDesktopMode } from './mode.ts';
 

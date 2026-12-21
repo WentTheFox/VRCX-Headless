@@ -1,9 +1,9 @@
 /**
- * The fork's two branches in vrcx/src/plugins/interopApi.js: the web client
+ * The fork's two branches in vrcx-patched/src/plugins/interopApi.js: the web client
  * installs its own globals, the Electron client installs the server-backed
  * overrides after upstream's native bindings.
  *
- * Tested here rather than in the vrcx/ suite: that suite compiles `WINDOWS`
+ * Tested here rather than in the vrcx-patched/ suite: that suite compiles `WINDOWS`
  * to `true` (and `WEB` to `false`), which removes both branches before a test
  * could reach them. This suite defines `WINDOWS` as `false` and leaves `WEB`
  * a runtime global.
@@ -21,15 +21,15 @@ vi.mock('../../client-web/shims/install-globals.ts', () => ({ installWebGlobals:
 vi.mock('../../client-desktop/shims/install-globals.ts', () => ({
     installDesktopGlobals: mocks.installDesktopGlobals
 }));
-vi.mock('../../vrcx/src/services/config.js', () => ({
+vi.mock('../../vrcx-patched/src/services/config.js', () => ({
     default: { init: mocks.configInit, setString: vi.fn(async () => {}) }
 }));
-vi.mock('../../vrcx/src/services/jsonStorage.js', () => ({ default: mocks.jsonStorage }));
-vi.mock('../../vrcx/src/ipc-electron/interopApi.js', () => ({
+vi.mock('../../vrcx-patched/src/services/jsonStorage.js', () => ({ default: mocks.jsonStorage }));
+vi.mock('../../vrcx-patched/src/ipc-electron/interopApi.js', () => ({
     default: { AppApiElectron: { SetUserAgent: vi.fn() }, VRCXStorage: { native: true } }
 }));
 
-const { initInteropApi } = await import('../../vrcx/src/plugins/interopApi.js');
+const { initInteropApi } = await import('../../vrcx-patched/src/plugins/interopApi.js');
 
 describe('initInteropApi (fork branches)', () => {
     beforeEach(() => {

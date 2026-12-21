@@ -7,7 +7,10 @@
  *
  * `server/vite-alias-plugin.ts` lets this file import the module it replaces.
  */
-import { database as upstreamDatabase, dbVars as upstreamDbVars } from '../../vrcx/src/services/database/index.js';
+import {
+    database as upstreamDatabase,
+    dbVars as upstreamDbVars
+} from '../../vrcx-patched/src/services/database/index.js';
 import { database as serverDatabase, dbVars as serverDbVars } from './database.ts';
 import { isLocalDesktopMode } from './mode.ts';
 

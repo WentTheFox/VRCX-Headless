@@ -1,5 +1,5 @@
-# For the fork's files outside vrcx/ (server/, client-*/, overlay/, tests/, ...): kept
-# identical to vrcx/.editorconfig so fork code follows upstream's settings.
+# For the fork's files outside vrcx-patched/ (server/, client-*/, overlay/, tests/, ...): kept
+# identical to vrcx-patched/.editorconfig so fork code follows upstream's settings.
 
 
 [*]

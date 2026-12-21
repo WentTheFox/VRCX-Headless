@@ -13,7 +13,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { SETTINGS_KEYS_BY_KEY } from '../../shared/protocol/settings-keys.ts';
 import { applySetting, type SettingsApplyContext } from '../../shared/settings/apply.ts';
 import { UPSTREAM_SETTINGS_HELPERS } from '../../client-web/shims/settings-helpers.ts';
-import { database } from '../../vrcx/src/services/database/index.js';
+import { database } from '../../vrcx-patched/src/services/database/index.js';
 import { attachSettingsStores, detachSettingsStores } from '../src/commit/settings-apply.ts';
 import { migrate, openDatabase, type DatabaseHandle } from '../src/db/database.ts';
 import { runAsRpcClient } from '../src/rpc-caller.ts';

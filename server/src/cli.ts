@@ -19,12 +19,15 @@ import { clearActivityCache, resetActivityCacheIfRulesChanged } from './activity
 import { removeObjectStrings } from './config-repair.ts';
 import { mountHeadlessApp } from './app.ts';
 import { attachSettingsStores } from './commit/settings-apply.ts';
-import { useTrayDotSettingsStore } from '../../vrcx/src/stores/settings/trayDot.js';
+import { useTrayDotSettingsStore } from '../../vrcx-patched/src/stores/settings/trayDot.js';
 import {
     clampTempAutoAcceptHours,
     useTempAutoAcceptSettingsStore
-} from '../../vrcx/src/stores/settings/tempAutoAccept.js';
-import { setTempAutoAcceptEnabled, setTempAutoAcceptUserIds } from '../../vrcx/src/shared/utils/tempAutoAccept.js';
+} from '../../vrcx-patched/src/stores/settings/tempAutoAccept.js';
+import {
+    setTempAutoAcceptEnabled,
+    setTempAutoAcceptUserIds
+} from '../../vrcx-patched/src/shared/utils/tempAutoAccept.js';
 import { setNoticePublisher, watchDialogNotices } from './commit/notices.ts';
 import { createTempAutoAccept, installTempAutoAccept } from './features/temp-auto-accept.ts';
 import { installNotificationRelay } from './sync/notification-relay.ts';
@@ -85,13 +88,13 @@ import { publicOriginFromEnv } from './request-origin.ts';
 import { assertUpdateRepoEnv, warnIgnoredUpdateRepo } from './update-release.ts';
 import { checkForWebBundleUpdate } from './web-bundle.ts';
 import { flushCookies, installWebApi } from './webapi-init.ts';
-import { userRequest } from '../../vrcx/src/api';
+import { userRequest } from '../../vrcx-patched/src/api';
 
-import { AppDebug } from '../../vrcx/src/services/appConfig.js';
-import { watchState } from '../../vrcx/src/services/watchState.js';
+import { AppDebug } from '../../vrcx-patched/src/services/appConfig.js';
+import { watchState } from '../../vrcx-patched/src/services/watchState.js';
 import { watch } from 'vue';
 import { storeToRefs } from 'pinia';
-import { closeWebSocket } from '../../vrcx/src/services/websocket.js';
+import { closeWebSocket } from '../../vrcx-patched/src/services/websocket.js';
 
 /** The minute health line goes to the info log once in this many minutes; every minute at debug. */
 const HEALTH_INFO_EVERY_TICKS = 60;

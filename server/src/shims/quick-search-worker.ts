@@ -50,7 +50,7 @@ let activeInstance = null;
     }
 };
 
-const realFilePath = fileURLToPath(new URL('../../../vrcx/src/stores/quickSearchWorker.js', import.meta.url));
+const realFilePath = fileURLToPath(new URL('../../../vrcx-patched/src/stores/quickSearchWorker.js', import.meta.url));
 const realFileSource = readFileSync(realFilePath, 'utf8');
 await import(`data:text/javascript;base64,${Buffer.from(realFileSource).toString('base64')}`);
 

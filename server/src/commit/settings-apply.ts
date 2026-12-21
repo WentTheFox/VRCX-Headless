@@ -15,7 +15,7 @@
  * inventory and free-store checks); `server/test/contract/settings-watchers.test.ts`
  * lists each.
  */
-import { database } from '../../../vrcx/src/services/database/index.js';
+import { database } from '../../../vrcx-patched/src/services/database/index.js';
 import { SETTINGS_KEYS_BY_KEY } from '../../../shared/protocol/settings-keys.ts';
 import { applySetting, type SettingsApplyContext, type SettingsStores } from '../../../shared/settings/apply.ts';
 import { UPSTREAM_SETTINGS_HELPERS } from '../../../client-web/shims/settings-helpers.ts';

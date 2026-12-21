@@ -15,7 +15,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, test } from 'vitest';
 
-// Vitest runs from vrcx/; import.meta.url is not a file URL under jsdom.
+// Vitest runs from vrcx-patched/; import.meta.url is not a file URL under jsdom.
 const SRC = join(process.cwd(), 'src');
 
 function sourceFiles(dir) {

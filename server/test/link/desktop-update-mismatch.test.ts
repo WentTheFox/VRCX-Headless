@@ -21,7 +21,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('vue-sonner', () => ({ toast: mocks.toast }));
 // The store's check calls `updateService.getUpdateInfo({ force })` (`src/stores/vrcxUpdaterFork.js`); so does this.
-vi.mock('../../../vrcx/src/stores/vrcxUpdater.js', () => ({
+vi.mock('../../../vrcx-patched/src/stores/vrcxUpdater.js', () => ({
     useVRCXUpdaterStore: () => {
         mocks.store ??= {
             appVersion: '',

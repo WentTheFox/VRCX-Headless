@@ -89,7 +89,9 @@ describe('client RPC calls', () => {
     it('name in the database manifest every method upstream calls through the database shim', () => {
         // The client shims forward any `database.X(...)` to the `db` target, so these are its calls too.
         const methods = new Set<string>();
-        for (const file of filesUnder('vrcx/src', /\.(js|ts|vue)$/).filter((name) => !/\.(test|spec)\./.test(name))) {
+        for (const file of filesUnder('vrcx-patched/src', /\.(js|ts|vue)$/).filter(
+            (name) => !/\.(test|spec)\./.test(name)
+        )) {
             for (const [, method] of readFileSync(file, 'utf8').matchAll(/\bdatabase\.(\w+)\(/g)) {
                 methods.add(method);
             }

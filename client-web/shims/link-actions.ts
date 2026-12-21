@@ -16,9 +16,9 @@ import type { RowRouter } from '../../shared/link/row-router.ts';
 import type { PipelineStandIn } from '../../shared/link/stand-in.ts';
 import type { NoticeType } from '../../shared/protocol/messages.ts';
 import { OLD_PRINT_DELETED_TOAST } from '../../shared/protocol/relayed-toasts.ts';
-import { AppDebug } from '../../vrcx/src/services/appConfig.js';
-import { watchState } from '../../vrcx/src/services/watchState.js';
-import { isResyncing, setResyncing } from '../../vrcx/src/shared/utils/resyncState.js';
+import { AppDebug } from '../../vrcx-patched/src/services/appConfig.js';
+import { watchState } from '../../vrcx-patched/src/services/watchState.js';
+import { isResyncing, setResyncing } from '../../vrcx-patched/src/shared/utils/resyncState.js';
 import { handleConfigFrame, revalidateConfigCache } from './config-sync.ts';
 import { runLoginLoaders } from './resync-loaders.ts';
 import { clientId as webClientId } from './rpc-client.ts';
@@ -27,8 +27,8 @@ import type { ServerTempAutoAccept } from './temp-auto-accept-core.ts';
 /** Loads the user's group instances and applies them, as upstream's polling loop does. */
 export async function loadGroupInstances() {
     const [{ groupRequest }, { handleGroupUserInstances }] = await Promise.all([
-        import('../../vrcx/src/api/index.ts'),
-        import('../../vrcx/src/coordinators/groupCoordinator.js')
+        import('../../vrcx-patched/src/api/index.ts'),
+        import('../../vrcx-patched/src/coordinators/groupCoordinator.js')
     ]);
     handleGroupUserInstances(await groupRequest.getUsersGroupInstances());
 }
@@ -59,8 +59,8 @@ export function loadGroupInstancesOnSignIn(load: () => Promise<void>): () => voi
  */
 export async function runInitFriendsListFlowSignedIn() {
     const [{ runInitFriendsListFlow }, { i18n }] = await Promise.all([
-        import('../../vrcx/src/coordinators/friendSyncCoordinator.js'),
-        import('../../vrcx/src/plugins/i18n.js')
+        import('../../vrcx-patched/src/coordinators/friendSyncCoordinator.js'),
+        import('../../vrcx-patched/src/plugins/i18n.js')
     ]);
     const previous = AppDebug.dontLogMeOut;
     AppDebug.dontLogMeOut = true;
@@ -74,9 +74,9 @@ export async function runInitFriendsListFlowSignedIn() {
 /** What the friends-list flow does once the friends are loaded, for the desktop form, which loads them itself. */
 export async function runFriendsListLaterSteps() {
     const [{ syncFriendSearchIndex }, { seedFriendOnlineSince }, { useFriendStore }] = await Promise.all([
-        import('../../vrcx/src/coordinators/searchIndexCoordinator.js'),
-        import('../../vrcx/src/coordinators/friendSyncCoordinator.js'),
-        import('../../vrcx/src/stores/friend.js')
+        import('../../vrcx-patched/src/coordinators/searchIndexCoordinator.js'),
+        import('../../vrcx-patched/src/coordinators/friendSyncCoordinator.js'),
+        import('../../vrcx-patched/src/stores/friend.js')
     ]);
     const friendStore = useFriendStore();
     for (const ctx of friendStore.friends.values()) {
@@ -161,12 +161,12 @@ export function buildResyncActions(): Pick<
         isGameRunning: async () => false,
         isFriendsLoaded: () => watchState.isFriendsLoaded,
         reloadCurrentUser: async () => {
-            const { getCurrentUser } = await import('../../vrcx/src/coordinators/userCoordinator.js');
+            const { getCurrentUser } = await import('../../vrcx-patched/src/coordinators/userCoordinator.js');
             await getCurrentUser();
         },
         runInitFriendsListFlow: runInitFriendsListFlowSignedIn,
         refreshFriends: async () => {
-            const { useFriendStore } = await import('../../vrcx/src/stores/friend.js');
+            const { useFriendStore } = await import('../../vrcx-patched/src/stores/friend.js');
             await useFriendStore().refreshFriends();
         },
         runFriendsListLaterSteps,
@@ -179,18 +179,18 @@ export function buildResyncActions(): Pick<
             await (table === 'feed' ? reloadFeedTable() : reloadGameLogTable());
         },
         initFriendLogHistoryTable: async () => {
-            const { useFriendStore } = await import('../../vrcx/src/stores/friend.js');
+            const { useFriendStore } = await import('../../vrcx-patched/src/stores/friend.js');
             await useFriendStore().initFriendLogHistoryTable();
         },
         initNotifications: async () => {
-            const { useNotificationStore } = await import('../../vrcx/src/stores/notification/index.js');
+            const { useNotificationStore } = await import('../../vrcx-patched/src/stores/notification/index.js');
             await useNotificationStore().initNotifications();
         }
     };
 }
 
 export async function setPipelineConnected(connected: boolean) {
-    const { wsState } = await import('../../vrcx/src/services/websocket.js');
+    const { wsState } = await import('../../vrcx-patched/src/services/websocket.js');
     wsState.connected = connected;
 }
 
@@ -203,10 +203,10 @@ let userStore: { currentUser?: { id?: unknown } } | null = null;
 /** Upstream's apply functions, loaded once the app's Pinia exists. */
 function loadObservedAppliers(): Promise<ObservedAppliers> {
     appliers ??= Promise.all([
-        import('../../vrcx/src/coordinators/userCoordinator.js'),
-        import('../../vrcx/src/coordinators/groupCoordinator.js'),
-        import('../../vrcx/src/stores/notification/index.js'),
-        import('../../vrcx/src/stores/user.js')
+        import('../../vrcx-patched/src/coordinators/userCoordinator.js'),
+        import('../../vrcx-patched/src/coordinators/groupCoordinator.js'),
+        import('../../vrcx-patched/src/stores/notification/index.js'),
+        import('../../vrcx-patched/src/stores/user.js')
     ]).then(([users, groups, notifications, user]) => {
         const notificationStore = notifications.useNotificationStore();
         userStore = user.useUserStore();
@@ -253,7 +253,7 @@ export async function applyServerNotification(json: unknown, { muted = false }: 
     if (json === null || typeof json !== 'object') {
         return;
     }
-    const { useNotificationStore } = await import('../../vrcx/src/stores/notification/index.js');
+    const { useNotificationStore } = await import('../../vrcx-patched/src/stores/notification/index.js');
     const notificationStore = useNotificationStore();
     const id = (json as { id?: unknown }).id;
     // Muted as it was when it was delivered: a resync hands its held notifications on just before it unmutes, and
@@ -289,7 +289,7 @@ export function applyNotice(message: NoticeType, show: (level: ToastLevel, text:
 }
 
 async function refreshPrintTable() {
-    const { useGalleryStore } = await import('../../vrcx/src/stores/gallery.js');
+    const { useGalleryStore } = await import('../../vrcx-patched/src/stores/gallery.js');
     await useGalleryStore().refreshPrintTable();
 }
 
@@ -305,7 +305,7 @@ const DIALOG_LISTS = {
  * later check's items to an open dialog.
  */
 export async function mergeDialogItems(kind: keyof typeof DIALOG_LISTS, items: { id: string }[]) {
-    const { useNotificationStore } = await import('../../vrcx/src/stores/notification/index.js');
+    const { useNotificationStore } = await import('../../vrcx-patched/src/stores/notification/index.js');
     const target = DIALOG_LISTS[kind];
     const dialog = useNotificationStore()[target.dialog] as { visible: boolean } & Record<string, unknown>;
     const held: { id?: unknown }[] =

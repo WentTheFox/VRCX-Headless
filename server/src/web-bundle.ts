@@ -176,7 +176,7 @@ function isInstalledBundleServable(serverVersion: string): boolean {
  * `null`: nothing installed, or a bundle of another MINOR skipped for the
  * image's own. What `/api/update-info` reports as `webClient`.
  *
- * @param serverVersion This server's version, from `server/VERSION` and `vrcx/Version` when left out
+ * @param serverVersion This server's version, from `server/VERSION` and `vrcx-patched/Version` when left out
  */
 export function readServedWebBundle(serverVersion = runningServerVersion()): ReturnType<typeof readInstalledWebBundle> {
     return isInstalledBundleServable(serverVersion) ? readInstalledWebBundle() : null;
@@ -189,7 +189,7 @@ export function readServedWebBundle(serverVersion = runningServerVersion()): Ret
  * The first two only when the installed bundle is of this server's MINOR;
  * `previous/` belongs to the same line, so it goes with `current/`.
  *
- * @param serverVersion This server's version, from `server/VERSION` and `vrcx/Version` when left out
+ * @param serverVersion This server's version, from `server/VERSION` and `vrcx-patched/Version` when left out
  */
 export function getWebClientRoots(serverVersion = runningServerVersion()): string[] {
     const roots = [];

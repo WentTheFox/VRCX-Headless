@@ -85,18 +85,18 @@ Everything here is on top of upstream VRCX, which keeps working as before. This 
 
 ### Building from source
 
-Upstream VRCX is the `vrcx/` submodule, pinned to the release the fork is based on; the fork's edits to it are labelled patches in [`patches/`](patches/README.md), applied on checkout:
+Upstream VRCX is the `vrcx/` submodule, pinned to the release the fork is based on; the fork's edits to it are labelled patches in [`patches/`](patches/README.md), which `vrcx:apply` puts on top of it in `vrcx-patched/`:
 
 ```bash
 git clone --recursive https://github.com/WentTheFox/VRCX-Headless.git
 cd VRCX-Headless
-pnpm run vrcx:apply              # upstream + the fork's patches and files, in vrcx/
+pnpm run vrcx:apply              # upstream + the fork's patches and files, in vrcx-patched/
 pnpm install --frozen-lockfile
 ```
 
 The `--recursive` matters: without it `vrcx/` is an empty folder and nothing builds or runs. If you already cloned without it, run `git submodule update --init` first. GitHub's "Download ZIP" and the source archives of a release do not contain the submodule either, so use `git clone`.
 
-Run `pnpm run vrcx:apply` again after every pull. The server: [`server/README.md`](server/README.md). The desktop client: [`client-desktop/README.md`](client-desktop/README.md). Contributing and the day-to-day workflow: [`docs/development.md`](docs/development.md); the design rules: [`AGENTS.md`](AGENTS.md).
+Git hooks rebuild `vrcx-patched/` after later pulls. The server: [`server/README.md`](server/README.md). The desktop client: [`client-desktop/README.md`](client-desktop/README.md). Contributing and the day-to-day workflow: [`docs/development.md`](docs/development.md); the design rules: [`AGENTS.md`](AGENTS.md).
 
 ## About VRCX itself
 

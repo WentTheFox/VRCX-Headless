@@ -96,7 +96,7 @@ export function systemIsDarkMode(): boolean {
     return matchMedia('(prefers-color-scheme: dark)').matches;
 }
 
-export async function getThemeMode(configRepository: import('../../../vrcx/src/services/config.js').default) {
+export async function getThemeMode(configRepository: import('../../../vrcx-patched/src/services/config.js').default) {
     const initThemeMode = await configRepository.getString('VRCX_ThemeMode', 'system');
 
     let isDarkMode;

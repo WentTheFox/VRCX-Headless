@@ -12,7 +12,7 @@ import * as desktopDispatch from '../../../client-desktop/shims/temp-auto-accept
 import * as webShim from '../../../client-web/shims/temp-auto-accept.ts';
 import { expectFound } from './scan.ts';
 
-const MODULE = path.resolve(import.meta.dirname, '../../../vrcx/src/shared/utils/tempAutoAccept.js');
+const MODULE = path.resolve(import.meta.dirname, '../../../vrcx-patched/src/shared/utils/tempAutoAccept.js');
 
 function moduleExports(): string[] {
     const source = readFileSync(MODULE, 'utf8');

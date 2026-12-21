@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
     apply: vi.fn()
 }));
 vi.mock('vue-sonner', () => ({ toast: mocks.toast }));
-vi.mock('../../../vrcx/src/services/config.js', () => ({ default: mocks.repository }));
+vi.mock('../../../vrcx-patched/src/services/config.js', () => ({ default: mocks.repository }));
 vi.mock('../../../client-web/shims/settings-live.ts', () => ({ settingsLive: { apply: mocks.apply } }));
 
 const { registerLiveSetting, revalidateConfigCache } = await import('../../../client-web/shims/config-sync.ts');

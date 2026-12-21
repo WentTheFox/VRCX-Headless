@@ -45,23 +45,23 @@ async function loadUpstreamIngest(userRequest: Record<string, any>): Promise<Ups
         { dbVars },
         { watchState }
     ] = await Promise.all([
-        import('../../../vrcx/src/coordinators/gameLogCoordinator.js'),
-        import('../../../vrcx/src/coordinators/locationCoordinator.js'),
-        import('../../../vrcx/src/coordinators/gameCoordinator.js'),
-        import('../../../vrcx/src/services/gameLog.js'),
-        import('../../../vrcx/src/services/config.js'),
-        import('../../../vrcx/src/shared/utils/user.js'),
-        import('../../../vrcx/src/stores/location.js'),
-        import('../../../vrcx/src/stores/settings/advanced.js'),
-        import('../../../vrcx/src/stores/game.js'),
-        import('../../../vrcx/src/stores/user.js'),
-        import('../../../vrcx/src/stores/friend.js'),
-        import('../../../vrcx/src/stores/instance.js'),
-        import('../../../vrcx/src/stores/vr.js'),
-        import('../../../vrcx/src/stores/notification/index.js'),
-        import('../../../vrcx/src/stores/gameLog/index.js'),
-        import('../../../vrcx/src/services/database/index.js'),
-        import('../../../vrcx/src/services/watchState.js')
+        import('../../../vrcx-patched/src/coordinators/gameLogCoordinator.js'),
+        import('../../../vrcx-patched/src/coordinators/locationCoordinator.js'),
+        import('../../../vrcx-patched/src/coordinators/gameCoordinator.js'),
+        import('../../../vrcx-patched/src/services/gameLog.js'),
+        import('../../../vrcx-patched/src/services/config.js'),
+        import('../../../vrcx-patched/src/shared/utils/user.js'),
+        import('../../../vrcx-patched/src/stores/location.js'),
+        import('../../../vrcx-patched/src/stores/settings/advanced.js'),
+        import('../../../vrcx-patched/src/stores/game.js'),
+        import('../../../vrcx-patched/src/stores/user.js'),
+        import('../../../vrcx-patched/src/stores/friend.js'),
+        import('../../../vrcx-patched/src/stores/instance.js'),
+        import('../../../vrcx-patched/src/stores/vr.js'),
+        import('../../../vrcx-patched/src/stores/notification/index.js'),
+        import('../../../vrcx-patched/src/stores/gameLog/index.js'),
+        import('../../../vrcx-patched/src/services/database/index.js'),
+        import('../../../vrcx-patched/src/services/watchState.js')
     ]);
     const advancedSettings = useAdvancedSettingsStore();
     const gameStore = useGameStore();
@@ -137,7 +137,7 @@ function quietly(request: () => unknown): void {
 function onFriendsLoaded(onLoaded: () => void): () => void {
     let stopped = false;
     let stop: (() => void) | null = null;
-    void import('../../../vrcx/src/services/watchState.js').then(({ watchState }) => {
+    void import('../../../vrcx-patched/src/services/watchState.js').then(({ watchState }) => {
         if (stopped) {
             return;
         }
@@ -218,7 +218,7 @@ type CurrentInstancePublisher = { load(): Promise<void> };
  * before a session left open is restored, so the restore's game state reaches it.
  */
 async function publishCurrentInstance(): Promise<CurrentInstancePublisher> {
-    const { useCurrentInstanceStore } = await import('../../../vrcx/src/stores/currentInstance.js');
+    const { useCurrentInstanceStore } = await import('../../../vrcx-patched/src/stores/currentInstance.js');
     const store = useCurrentInstanceStore();
     store.setClock(eventNow);
     store.setPublisher(true);

@@ -72,7 +72,7 @@ export function renderUpstreamChangelog(
 async function main() {
     const limitArg = process.argv.find((arg) => arg.startsWith('--limit='));
     const limit = limitArg ? Number(limitArg.split('=')[1]) : DEFAULT_LIMIT;
-    const baseVersion = parseBaseVersion(readFileSync(path.join(REPO_ROOT, 'vrcx', 'Version'), 'utf8'));
+    const baseVersion = parseBaseVersion(readFileSync(path.join(REPO_ROOT, 'vrcx-patched', 'Version'), 'utf8'));
     if (!baseVersion) {
         throw new Error('The Version file does not start with YYYY.MM.DD');
     }

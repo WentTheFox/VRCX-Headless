@@ -21,8 +21,8 @@
 import { watch } from 'vue';
 
 import { runAsCatchUp } from './ingest/catch-up-scope.ts';
-import { watchState } from '../../vrcx/src/services/watchState.js';
-import { wsState } from '../../vrcx/src/services/websocket.js';
+import { watchState } from '../../vrcx-patched/src/services/watchState.js';
+import { wsState } from '../../vrcx-patched/src/services/websocket.js';
 import { log } from './log.ts';
 
 function waitUntil(predicate: () => boolean, timeoutMs: number, timeoutMessage: string): Promise<void> {
@@ -54,7 +54,7 @@ function waitUntil(predicate: () => boolean, timeoutMs: number, timeoutMessage: 
  * @returns The logged-in user
  */
 export async function loginWithCredentials(
-    stores: ReturnType<typeof import('../../vrcx/src/stores/index.js').createGlobalStores>,
+    stores: ReturnType<typeof import('../../vrcx-patched/src/stores/index.js').createGlobalStores>,
     {
         username,
         password,
@@ -83,7 +83,7 @@ export async function loginWithCredentials(
  * expected outcome here, not a failure.
  */
 export async function restoreSession(
-    stores: ReturnType<typeof import('../../vrcx/src/stores/index.js').createGlobalStores>,
+    stores: ReturnType<typeof import('../../vrcx-patched/src/stores/index.js').createGlobalStores>,
     { timeoutMs = 30_000 }: { timeoutMs?: number } = {}
 ): Promise<any> {
     await stores.auth.autoLoginAfterMounted();
@@ -103,7 +103,7 @@ export async function restoreSession(
  * command *is* the confirmation.
  */
 export async function logoutSession(
-    stores: ReturnType<typeof import('../../vrcx/src/stores/index.js').createGlobalStores>
+    stores: ReturnType<typeof import('../../vrcx-patched/src/stores/index.js').createGlobalStores>
 ) {
     await stores.auth.handleLogoutEvent();
 }
@@ -235,7 +235,7 @@ export function accountReady(): boolean {
  *   lifetime), it's there so tests can clean up fake timers deterministically
  */
 export async function scheduleSessionRestoreRetries(
-    stores: ReturnType<typeof import('../../vrcx/src/stores/index.js').createGlobalStores>,
+    stores: ReturnType<typeof import('../../vrcx-patched/src/stores/index.js').createGlobalStores>,
     handle: import('./db/database.ts').DatabaseHandle,
     {
         restoreSessionFn = restoreSession,
@@ -373,7 +373,7 @@ export function asCatchUp(restore: typeof restoreSession): typeof restoreSession
 export const restoreAsCatchUp: typeof restoreSession = asCatchUp(restoreSession);
 
 export function superviseSession(
-    stores: ReturnType<typeof import('../../vrcx/src/stores/index.js').createGlobalStores>,
+    stores: ReturnType<typeof import('../../vrcx-patched/src/stores/index.js').createGlobalStores>,
     handle: import('./db/database.ts').DatabaseHandle,
     { scheduleFn = scheduleSessionRestoreRetries }: { scheduleFn?: typeof scheduleSessionRestoreRetries } = {}
 ): () => void {

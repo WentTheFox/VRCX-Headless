@@ -20,21 +20,21 @@ export const clientWebAliases = {
     // window.SQLite binding no browser has. Aliasing the barrel (not
     // sqlite.js itself) keeps every database/*.js submodule out of the
     // client bundle too — they're only reachable through this file.
-    'vrcx/src/services/database/index.js': 'client-web/shims/database.ts',
+    'vrcx-patched/src/services/database/index.js': 'client-web/shims/database.ts',
 
     // Same story, one layer down: config.js also bottoms out in sqlite.js.
-    'vrcx/src/services/config.js': 'client-web/shims/config.ts',
+    'vrcx-patched/src/services/config.js': 'client-web/shims/config.ts',
 
     // The seam table already prescribes this: "no-op store" — the server's
     // `serve` command runs the one real 1Hz daemon loop; a second one
     // ticking in every browser tab would just be redundant duplicate
     // polling.
-    'vrcx/src/stores/updateLoop.js': 'client-web/shims/update-loop.ts',
+    'vrcx-patched/src/stores/updateLoop.js': 'client-web/shims/update-loop.ts',
 
     // The temporary auto-accept list is the server's: only the server
     // answers invite requests, so a browser reads and changes its list.
-    'vrcx/src/shared/utils/tempAutoAccept.js': 'client-web/shims/temp-auto-accept.ts',
+    'vrcx-patched/src/shared/utils/tempAutoAccept.js': 'client-web/shims/temp-auto-accept.ts',
     // The phone layout: a wrapper that renders upstream's layout unchanged and adds a tab bar at phone width.
     // An overlay file, so Tailwind and `@/` imports reach it; only this alias loads it.
-    'vrcx/src/views/Layout/MainLayout.vue': 'vrcx/src/components/mobile/MobileLayout.vue'
+    'vrcx-patched/src/views/Layout/MainLayout.vue': 'vrcx-patched/src/components/mobile/MobileLayout.vue'
 };

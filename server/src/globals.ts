@@ -26,7 +26,7 @@ export const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)
  */
 export function readVersion(): string {
     try {
-        return readFileSync(path.join(repoRoot, 'vrcx', 'Version'), 'utf8').trim();
+        return readFileSync(path.join(repoRoot, 'vrcx-patched', 'Version'), 'utf8').trim();
     } catch {
         return '0.0.0';
     }

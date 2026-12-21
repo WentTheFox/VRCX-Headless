@@ -100,7 +100,7 @@ const ALLOWED_VIEW_MODULES = new Set(['views/GameLog/sessions/buildGameLogSessio
  * files the server cannot run; the aliases in `server/aliases.ts` exist to
  * cut those edges.
  *
- * @param upstreamSrc `vrcx/src` as an absolute path
+ * @param upstreamSrc `vrcx-patched/src` as an absolute path
  */
 export function viewModuleProblems(records: ModuleRecord[], upstreamSrc: string): string[] {
     const upstream = expectFound(
@@ -111,12 +111,12 @@ export function viewModuleProblems(records: ModuleRecord[], upstreamSrc: string)
             const relative = path.relative(upstreamSrc, fileURLToPath(url)).split(path.sep).join('/');
             return relative.startsWith('..') || path.isAbsolute(relative) ? [] : [relative];
         }),
-        'loaded modules under vrcx/src'
+        'loaded modules under vrcx-patched/src'
     );
     const problems = new Set<string>();
     for (const relative of upstream) {
         if (/^(components|views)\//.test(relative) && !ALLOWED_VIEW_MODULES.has(relative)) {
-            problems.add(`loaded vrcx/src/${relative}`);
+            problems.add(`loaded vrcx-patched/src/${relative}`);
         }
     }
     return [...problems].toSorted();

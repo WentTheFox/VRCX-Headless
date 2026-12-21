@@ -2,7 +2,7 @@
 
 What a signed-in client may ask of the server, and how a browser page is kept from asking on its behalf. This covers the RPC targets behind `POST /api/rpc`, the config keys a client may read and write, saved VRChat logins, `webapi.Execute`, the update repository, and the checks on the HTTP routes and sockets themselves. How the sync channel and the commit gate use these rules is in [`sync-channel.md`](sync-channel.md) and [`commit-gate.md`](commit-gate.md); the device routes' own protocol is in [`device-channel.md`](device-channel.md).
 
-Paths are from the repository root; upstream paths (`src/...`) are inside `vrcx/`.
+Paths are from the repository root; upstream paths (`src/...`) are inside `vrcx-patched/`.
 
 ## Threat model
 

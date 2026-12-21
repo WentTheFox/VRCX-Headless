@@ -65,14 +65,14 @@ const mocks = vi.hoisted(() => {
     };
 });
 
-vi.mock('../../../vrcx/src/services/database/index.js', () => ({ database: mocks.database }));
-vi.mock('../../../vrcx/src/services/config.js', () => ({ default: mocks.configRepository }));
-vi.mock('../../../vrcx/src/stores/feed.js', () => ({ useFeedStore: () => mocks.feedStore }));
-vi.mock('../../../vrcx/src/stores/gameLog/index.js', () => ({ useGameLogStore: () => mocks.gameLogStore }));
-vi.mock('../../../vrcx/src/stores/friend.js', () => ({ useFriendStore: () => mocks.friendStore }));
-vi.mock('../../../vrcx/src/plugins/router.js', () => ({ router: { currentRoute: mocks.route } }));
-vi.mock('../../../vrcx/src/stores/dashboard.js', () => ({ useDashboardStore: () => mocks.dashboardStore }));
-vi.mock('../../../vrcx/src/stores/vrcx.js', () => ({ useVrcxStore: () => mocks.vrcxStore }));
+vi.mock('../../../vrcx-patched/src/services/database/index.js', () => ({ database: mocks.database }));
+vi.mock('../../../vrcx-patched/src/services/config.js', () => ({ default: mocks.configRepository }));
+vi.mock('../../../vrcx-patched/src/stores/feed.js', () => ({ useFeedStore: () => mocks.feedStore }));
+vi.mock('../../../vrcx-patched/src/stores/gameLog/index.js', () => ({ useGameLogStore: () => mocks.gameLogStore }));
+vi.mock('../../../vrcx-patched/src/stores/friend.js', () => ({ useFriendStore: () => mocks.friendStore }));
+vi.mock('../../../vrcx-patched/src/plugins/router.js', () => ({ router: { currentRoute: mocks.route } }));
+vi.mock('../../../vrcx-patched/src/stores/dashboard.js', () => ({ useDashboardStore: () => mocks.dashboardStore }));
+vi.mock('../../../vrcx-patched/src/stores/vrcx.js', () => ({ useVrcxStore: () => mocks.vrcxStore }));
 
 const { lookupGameLogTable, reloadFeedTable, reloadGameLogTable } =
     await import('../../../client-web/shims/table-reload.ts');

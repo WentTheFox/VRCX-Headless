@@ -5,7 +5,7 @@
  * changed annotated parameter or result fails `pnpm run typecheck:upstream`.
  *
  * Only `tsconfig.upstream-contract.json` can type this file: it reads
- * upstream's JavaScript and maps `@/` to `vrcx/src/`. In the root project
+ * upstream's JavaScript and maps `@/` to `vrcx-patched/src/`. In the root project
  * every upstream export is `any` and the check would pass whatever changed.
  * Never run, only type-checked.
  */

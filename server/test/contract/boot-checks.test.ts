@@ -15,7 +15,7 @@ import {
 } from './boot-checks.ts';
 
 const root = path.resolve('/repo');
-const upstreamSrc = path.join(root, 'vrcx', 'src');
+const upstreamSrc = path.join(root, 'vrcx-patched', 'src');
 const url = (...parts: string[]) => pathToFileURL(path.join(root, ...parts)).href;
 
 function record(specifier: string, parent: string, target: string): ModuleRecord {
@@ -31,7 +31,7 @@ describe('bootLogProblems', () => {
 
     it('fails a missing module, a missing export and an unhandled rejection', () => {
         const logs = [
-            "Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/repo/vrcx/src/x.js'",
+            "Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/repo/vrcx-patched/src/x.js'",
             "SyntaxError: The requested module './a.js' does not provide an export named 'b'",
             'ERROR Unhandled rejection (server continuing) TypeError: x is not a function',
             serving
@@ -68,34 +68,36 @@ describe('bootLogProblems', () => {
 });
 
 describe('viewModuleProblems', () => {
-    const store = url('vrcx', 'src', 'stores', 'feed.js');
+    const store = url('vrcx-patched', 'src', 'stores', 'feed.js');
 
     it('fails a view module loaded by a store', () => {
         const records = [
             record('./feed.js', url('server', 'src', 'app.ts'), store),
-            record('../views/Feed/Feed.vue', store, url('vrcx', 'src', 'views', 'Feed', 'Feed.vue')),
-            record('../components/Thing.js', store, url('vrcx', 'src', 'components', 'Thing.js'))
+            record('../views/Feed/Feed.vue', store, url('vrcx-patched', 'src', 'views', 'Feed', 'Feed.vue')),
+            record('../components/Thing.js', store, url('vrcx-patched', 'src', 'components', 'Thing.js'))
         ];
         expect(viewModuleProblems(records, upstreamSrc)).toEqual([
-            'loaded vrcx/src/components/Thing.js',
-            'loaded vrcx/src/views/Feed/Feed.vue'
+            'loaded vrcx-patched/src/components/Thing.js',
+            'loaded vrcx-patched/src/views/Feed/Feed.vue'
         ]);
     });
 
     it('allows the game-log session builder', () => {
-        const builder = url('vrcx', 'src', 'views', 'GameLog', 'sessions', 'buildGameLogSessions.js');
+        const builder = url('vrcx-patched', 'src', 'views', 'GameLog', 'sessions', 'buildGameLogSessions.js');
         expect(viewModuleProblems([record('./x.js', store, builder)], upstreamSrc)).toEqual([]);
     });
 
     it('fails a record with no upstream module in it', () => {
         const records = [record('./a.ts', url('server', 'src', 'cli.ts'), url('server', 'src', 'a.ts'))];
-        expect(() => viewModuleProblems(records, upstreamSrc)).toThrow(/found no loaded modules under vrcx\/src/);
+        expect(() => viewModuleProblems(records, upstreamSrc)).toThrow(
+            /found no loaded modules under vrcx-patched\/src/
+        );
         expect(() => viewModuleProblems([], upstreamSrc)).toThrow(/found no/);
     });
 });
 
 describe('dependencyProblems', () => {
-    const fromStore = url('vrcx', 'src', 'stores', 'a.js');
+    const fromStore = url('vrcx-patched', 'src', 'stores', 'a.js');
     const vue = record('vue', fromStore, url('node_modules', 'vue', 'index.mjs'));
     const manifest = { dependencies: { vue: '^3.5.0' } };
     const lockfile = { dependencies: { vue: { specifier: '^3.5.0', version: '3.5.46(typescript@6.0.3)' } } };
@@ -182,7 +184,7 @@ describe('imageCopyProblems', () => {
         'COPY --from=build /app/node_modules ./node_modules',
         'COPY server/ ./server/',
         'COPY shared ./shared',
-        'COPY vrcx/src ./vrcx/src',
+        'COPY vrcx-patched/src ./vrcx-patched/src',
         'CMD ["node", "server/src/cli.ts"]'
     ].join('\n');
     const loaded = (...files: string[][]) =>
@@ -192,7 +194,11 @@ describe('imageCopyProblems', () => {
     // the test's own recorder pass, and that nothing else is flagged.
     it('passes modules the runtime stage copies, or that come from node_modules', () => {
         const records = [
-            ...loaded(['server', 'src', 'cli.ts'], ['shared', 'protocol', 'version.ts'], ['vrcx', 'src', 'app.js']),
+            ...loaded(
+                ['server', 'src', 'cli.ts'],
+                ['shared', 'protocol', 'version.ts'],
+                ['vrcx-patched', 'src', 'app.js']
+            ),
             ...loaded(['node_modules', 'vue', 'index.js'], ['server', 'node_modules', 'zod', 'index.js']),
             ...loaded(['server', 'test', 'harness', 'recorder.ts']),
             record('node:fs', url('server', 'src', 'cli.ts'), 'node:fs')

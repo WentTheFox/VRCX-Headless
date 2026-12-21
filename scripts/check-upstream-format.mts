@@ -13,7 +13,7 @@
  *   are compared. A line of upstream's that oxfmt would also change is not our concern and is ignored.
  * - A file we added under an ignored path (e.g. a new module in `src/`): it is ours, so the whole file must be formatted.
  *
- * "Upstream" is the pinned vrcx submodule commit; "ours" is vrcx/'s working
+ * "Upstream" is the pinned vrcx submodule commit; "ours" is vrcx-patched/'s working
  * tree after `pnpm run vrcx:apply` (the patches, plus overlay/ copied in).
  * Nothing is written.
  *
@@ -27,11 +27,11 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const vrcxRoot = join(repoRoot, 'vrcx');
+const vrcxRoot = join(repoRoot, 'vrcx-patched');
 const oxfmtBin = join(repoRoot, 'node_modules', 'oxfmt', 'bin', 'oxfmt');
 const FORMATTED = /\.(c|m)?(j|t)sx?$|\.(vue|json|jsonc|css|scss|less|html|md|ya?ml)$/;
 
-/** Runs git in vrcx/; paths are relative to it. */
+/** Runs git in vrcx-patched/; paths are relative to it. */
 function git(args: string[]) {
     return execFileSync('git', args, { cwd: vrcxRoot, maxBuffer: 1 << 28 }).toString();
 }
@@ -39,7 +39,7 @@ function git(args: string[]) {
 /**
  * Runs oxfmt on `text` as if it were `path`, ignoring `.prettierignore`.
  *
- * @param path Relative to vrcx/, picks the parser and config overrides
+ * @param path Relative to vrcx-patched/, picks the parser and config overrides
  * @returns Null for a type oxfmt does not format
  */
 function format(path: string, text: string): Promise<string | null> {
@@ -144,7 +144,7 @@ async function check(status: string, path: string) {
     const ourBad = new Set([...touched].filter((line) => added.has(line)));
     if (ourBad.size) {
         problems.push(
-            `vrcx/${path}: lines ${ranges(ourBad)} are ours and not in upstream's format (pnpm run vrcx:which ${path})`
+            `vrcx-patched/${path}: lines ${ranges(ourBad)} are ours and not in upstream's format (pnpm run vrcx:which ${path})`
         );
     }
 }

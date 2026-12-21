@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
     checkForForkUpdate: vi.fn(async () => {})
 }));
 vi.mock('vue-sonner', () => ({ toast: mocks.toast }));
-vi.mock('../../../vrcx/src/stores/vrcxUpdater.js', () => ({
+vi.mock('../../../vrcx-patched/src/stores/vrcxUpdater.js', () => ({
     useVRCXUpdaterStore: () => ({
         appVersion: 'VRCX 20261114.10.0',
         forkUpdateStatus: 'installing',

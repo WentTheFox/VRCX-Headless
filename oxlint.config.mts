@@ -24,7 +24,7 @@ export default defineConfig({
             specifier: 'oxlint-plugin-eslint'
         }
     ],
-    // This config lints only the fork's own code: vrcx/ and overlay/ are
+    // This config lints only the fork's own code: vrcx-patched/ and overlay/ are
     // ignored below and linted with upstream's config. Overrides cannot set
     // categories, so the fork's category is set here.
     categories: {
@@ -32,10 +32,17 @@ export default defineConfig({
         suspicious: 'error',
         perf: 'error'
     },
-    // vrcx/ (upstream, the patches and the overlay copies) is linted with its
-    // own config: `pnpm --dir vrcx exec oxlint`.
+    // vrcx-patched/ (upstream, the patches and the overlay copies) is linted with its
+    // own config: `pnpm --dir vrcx-patched exec oxlint`.
     // The scan fixtures are deliberately odd code for the contract scanners to read.
-    ignorePatterns: ['build/**', 'dist/**', 'vrcx/**', 'overlay/**', 'server/test/contract/fixtures/**'],
+    ignorePatterns: [
+        'build/**',
+        'dist/**',
+        'vrcx/**',
+        'vrcx-patched/**',
+        'overlay/**',
+        'server/test/contract/fixtures/**'
+    ],
     env: {
         // specified in overrides
     },
@@ -175,7 +182,7 @@ export default defineConfig({
                         paths: [NODE_SQLITE],
                         patterns: [
                             {
-                                group: ['**/vrcx/**', '**/server/**'],
+                                group: ['**/vrcx-patched/**', '**/server/**'],
                                 message: 'shared/ does not import upstream or server code.'
                             }
                         ]

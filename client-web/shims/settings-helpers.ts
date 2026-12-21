@@ -4,7 +4,7 @@
  * apply code because `shared/` imports nothing from upstream; the server and
  * both clients use this one module.
  */
-import { languageCodes } from '../../vrcx/src/localization/locales.js';
+import { languageCodes } from '../../vrcx-patched/src/localization/locales.js';
 import {
     APP_CJK_FONT_PACK_DEFAULT_KEY,
     APP_CJK_FONT_PACKS,
@@ -18,8 +18,8 @@ import {
     TABLE_MAX_SIZE_MAX,
     TABLE_MAX_SIZE_MIN,
     THEME_CONFIG
-} from '../../vrcx/src/shared/constants/index.js';
-import { normalizeTrayDotRules } from '../../vrcx/src/shared/utils/trayDot.js';
+} from '../../vrcx-patched/src/shared/constants/index.js';
+import { normalizeTrayDotRules } from '../../vrcx-patched/src/shared/utils/trayDot.js';
 
 import type { SettingsHelpers } from '../../shared/settings/apply.ts';
 

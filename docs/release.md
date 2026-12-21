@@ -4,9 +4,9 @@
 
 ### The container
 
-`server/Dockerfile` (build context: the **repo root**, with `vrcx/` prepared by `pnpm run vrcx:apply`) is published by `.github/workflows/server-docker.yaml` to `ghcr.io/<owner>/vrcx-headless-server` for `linux/amd64` and `linux/arm64`. User docs: `server/README.md`.
+`server/Dockerfile` (build context: the **repo root**, with `vrcx-patched/` prepared by `pnpm run vrcx:apply`) is published by `.github/workflows/server-docker.yaml` to `ghcr.io/<owner>/vrcx-headless-server` for `linux/amd64` and `linux/arm64`. User docs: `server/README.md`.
 
-- The image installs `server/package.json`, not `vrcx/package.json` (upstream keeps everything in `devDependencies`). Its layout (`/app/{node_modules,vrcx/src,server}`) mirrors a checkout so `vrcx/src/**`'s bare imports resolve the same way. Versions are therefore stated twice; `server/scripts/check-deps.ts` checks them in CI.
+- The image installs `server/package.json`, not `vrcx-patched/package.json` (upstream keeps everything in `devDependencies`). Its layout (`/app/{node_modules,vrcx-patched/src,server}`) mirrors a checkout so `vrcx-patched/src/**`'s bare imports resolve the same way. Versions are therefore stated twice; `server/scripts/check-deps.ts` checks them in CI.
 - Every dependency is pure JS (`node:sqlite` is built in), so Alpine/musl is safe and the QEMU arm64 build is cheap.
 - A discarded stage runs `pnpm run build-web` for `build/html-web`, pinned to `--platform=$BUILDPLATFORM` so it builds once, not per arch.
 - CI smoke-tests the native-arch image (`migrate --create`, `--help`, a real `serve` answering `GET /` and `/api/*`) before publishing.
@@ -20,12 +20,12 @@
 
 A MINOR that changes a message on `/api/sync` also raises `PROTOCOL` in `shared/protocol/version.ts`. The server closes a client of another protocol with code 4002, whose reason says which side is newer and gives the server's version, and the client stops reconnecting and says so. A desktop also compares its own MAJOR.MINOR with the server's (`GET /api/update-info`) before it opens the socket or sends an RPC: an app newer than its server sends nothing ([`architecture/sync-channel.md`](architecture/sync-channel.md)).
 
-The bump is **derived from the changed files** by `server/scripts/release-plan.ts`, in the Release Plan workflow. Unrecognised paths count as server, since an unneeded redeploy is cheap and a client-only build against unbumped server code is not. A new upstream date in `vrcx/Version` (a `vrcx:bump` to a new release) restarts at `<new-date>.1.0`. A patch counts as the upstream paths it touches, an overlay file as its path in `vrcx/`, and any other pin move as a server change. Docs, tests and release tooling produce no release, nor does the fork's root tooling the image never loads (`scripts/**`, `.githooks/**`, `tsconfig*.json`, the knip and dependency-cruiser configs, `server/vitest*.config.ts`, `*.d.ts`).
+The bump is **derived from the changed files** by `server/scripts/release-plan.ts`, in the Release Plan workflow. Unrecognised paths count as server, since an unneeded redeploy is cheap and a client-only build against unbumped server code is not. A new upstream date in `vrcx-patched/Version` (a `vrcx:bump` to a new release) restarts at `<new-date>.1.0`. A patch counts as the upstream paths it touches, an overlay file as its path in `vrcx-patched/`, and any other pin move as a server change. Docs, tests and release tooling produce no release, nor does the fork's root tooling the image never loads (`scripts/**`, `.githooks/**`, `tsconfig*.json`, the knip and dependency-cruiser configs, `server/vitest*.config.ts`, `*.d.ts`).
 
 Sources:
 
 - **`server/VERSION`**: the fork's `<minor>.<patch>`, written by the planner. `readForkVersion()`/`readForkMinorVersion()` in `server/src/globals.ts`.
-- **`vrcx/Version`** (upstream's file at the pin): upstream's date, also used for the Electron version stamp and the VRChat user agent (`readVersion()`; don't repurpose it).
+- **`vrcx-patched/Version`** (upstream's file at the pin): upstream's date, also used for the Electron version stamp and the VRChat user agent (`readVersion()`; don't repurpose it).
 
 `buildServerVersion()` joins them. It is printed by `pnpm run server -- info` and baked into the image's `org.opencontainers.image.version` label (`server-docker.yaml` computes it the same way).
 
@@ -121,7 +121,7 @@ The first release in which the server writes the game log from desktops' lines, 
 - `build-web` packs `VRCX-Headless-Web_<version>.tar.gz` for the server's web-bundle updater.
 - `publish-release` attaches all of them and **publishes immediately**. Releases are immutable once published, so every asset must be attached here (and adding `--draft` back is the way to get a manual check before publishing). A `release: published` event from `GITHUB_TOKEN` triggers no other workflow; a future release-triggered workflow would need a PAT or `workflow_run`.
 - Windows arm64 builds on a native `windows-11-arm` runner, because `node-api-dotnet`'s prebuilt binary must match the target arch and pnpm only picks it right on a matching host.
-- **.NET:** one project, `vrcx/Dotnet/VRCX-Electron.csproj`; a patch adds `win-arm64` to `<RuntimeIdentifiers>`. Each leg passes `-r <rid>`, output in `vrcx/build/Electron/<rid>/`. `<DefineConstants>LINUX</DefineConstants>` means "Electron build" and must stay set for every RID (§1).
+- **.NET:** one project, `vrcx-patched/Dotnet/VRCX-Electron.csproj`; a patch adds `win-arm64` to `<RuntimeIdentifiers>`. Each leg passes `-r <rid>`, output in `vrcx-patched/build/Electron/<rid>/`. `<DefineConstants>LINUX</DefineConstants>` means "Electron build" and must stay set for every RID (§1).
 - **Winget:** `publish-winget` runs after `publish-release` on tags and updates `WentTheFox.VRCX-Headless` in `microsoft/winget-pkgs` with the x64 and arm64 Setup URLs (`wingetcreate update ... --submit`). It needs the `WINGET_TOKEN` secret: a classic PAT with the `public_repo` scope (wingetcreate does not support fine-grained tokens). Without it the step logs a notice and skips; the release is unaffected. The initial manifest was submitted by hand; later versions only need the secret.
 - **No macOS build.** Its runner never dispatched reliably, and electron-builder refuses self-signed macOS identities (a paid Apple Developer ID would be needed). `Dotnet/AppApi/Electron/**` also has no macOS branches.
 - **No AUR package**, permanently removed.
@@ -130,7 +130,7 @@ The first release in which the server writes the game log from desktops' lines, 
 
 ### CI install retries and caches
 
-- Every workflow prepares `vrcx/` through `.github/actions/prepare-vrcx` (the pinned commit only, then `vrcx:apply`), usually inside `.github/actions/install-deps`: `pnpm install --frozen-lockfile` with 3 attempts, after restoring caches of Electron (`~/.cache/electron`) and electron-builder's tools (`~/.cache/electron-builder`), which otherwise come from GitHub releases on every run and have failed with transient 504s. The pnpm store is cached by `setup-node`. NuGet is deliberately not cached: a cold restore (~7 s) is as fast as restoring the cache, and the caches took ~4.7 GiB of the 10 GB budget.
+- Every workflow prepares `vrcx-patched/` through `.github/actions/prepare-vrcx` (the pinned commit only, then `vrcx:apply`), usually inside `.github/actions/install-deps`: `pnpm install --frozen-lockfile` with 3 attempts, after restoring caches of Electron (`~/.cache/electron`) and electron-builder's tools (`~/.cache/electron-builder`), which otherwise come from GitHub releases on every run and have failed with transient 504s. The pnpm store is cached by `setup-node`. NuGet is deliberately not cached: a cold restore (~7 s) is as fast as restoring the cache, and the caches took ~4.7 GiB of the 10 GB budget.
 - Keys: `electron-<os>-<arch>-<cache-name>-<hash of pnpm-lock.yaml>`, `cache-name` being the matrix leg id (the two Linux legs share OS and arch but download different binaries). A changed lockfile falls back by prefix.
 - **Timeouts**: jobs have `timeout-minutes` at ~4x the slowest successful run (desktop legs 15 Linux / 25 win-x64 / 40 win-arm64, publish 10, `client-desktop` 20, server tests 10, image build 30), and the .NET restore/build steps 10 minutes. If a leg legitimately slows, raise its matrix `timeout` rather than removing it. `ci.yaml`'s jobs, derived from upstream's, have none.
 - **`warm-caches.yaml`**: a tag run can only restore caches saved on the default branch, so releases never warm each other. This workflow runs the real build on `main` (`workflow_call` into `desktop-release.yaml`; nothing is published since `publish-release` needs a tag ref) on pushes touching the lockfile, `package.json`, `electron-builder.config.js`, the install action or these workflows; every 3 days (caches are evicted after 7 days unused); and on demand. Tagging right after a dependency bump, before it finishes, gives a cold release.

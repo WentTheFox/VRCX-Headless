@@ -1,6 +1,6 @@
 import type { CurrentUser, PublicProfile, User } from 'vrchat';
 
-import type { Json, VrcxCurrentUser, VrcxUser } from '../../../vrcx/src/types/vrcx.d.ts';
+import type { Json, VrcxCurrentUser, VrcxUser } from '../../../vrcx-patched/src/types/vrcx.d.ts';
 
 /**
  * Upstream's user caches, which the server fills from the REST answers it

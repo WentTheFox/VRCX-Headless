@@ -12,7 +12,7 @@ const {
     fetchLocalUpdateInfo,
     installLocalUpdateInfoHandler,
     pickLatestRelease
-} = require('../../vrcx/src-electron/localUpdateSource.js');
+} = require('../../vrcx-patched/src-electron/localUpdateSource.js');
 
 const asset = (name) => ({
     name,
@@ -92,7 +92,7 @@ describe('installLocalUpdateInfoHandler', () => {
     });
 
     it('is the channel the preload invokes', () => {
-        const preload = readFileSync(new URL('../../vrcx/src-electron/preload.js', import.meta.url), 'utf8');
+        const preload = readFileSync(new URL('../../vrcx-patched/src-electron/preload.js', import.meta.url), 'utf8');
         expect(preload).toContain("getLocalUpdateInfo: () => ipcRenderer.invoke('vrcx-local-update-info')");
     });
 
@@ -104,7 +104,7 @@ describe('installLocalUpdateInfoHandler', () => {
             loaded: true,
             exports: { app: {}, BrowserWindow: function BrowserWindow() {}, ipcMain: { handle } }
         } as any;
-        const forkUpdaterPath = require.resolve('../../vrcx/src-electron/forkUpdater.js');
+        const forkUpdaterPath = require.resolve('../../vrcx-patched/src-electron/forkUpdater.js');
         try {
             delete require.cache[forkUpdaterPath];
             require(forkUpdaterPath).install({});

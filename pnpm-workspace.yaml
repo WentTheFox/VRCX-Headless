@@ -6,10 +6,10 @@
 # One lockfile pins both, so the server image installs exactly what CI tests
 # (`--frozen-lockfile --filter ./server`, see server/Dockerfile).
 packages:
-  - vrcx
+  - vrcx-patched
   - server
 
-# Fork code outside vrcx/ (client-web/, client-desktop/, server/'s Vitest
+# Fork code outside vrcx-patched/ (client-web/, client-desktop/, server/'s Vitest
 # config, scripts/) imports upstream's dependencies (vue, pinia, vitest, …)
 # and runs their binaries from the repository root. Hoisting every package to
 # the root node_modules lets Node's lookup find them from there, the way it did

@@ -455,7 +455,7 @@ async function endpointDomainFor(request: Request): Promise<string> {
         return '';
     }
     // Imported here, as the dispatcher does, so loading this module doesn't pull in upstream's app config.
-    const { AppDebug } = await import('../../../vrcx/src/services/appConfig.js');
+    const { AppDebug } = await import('../../../vrcx-patched/src/services/appConfig.js');
     return AppDebug.endpointDomain;
 }
 

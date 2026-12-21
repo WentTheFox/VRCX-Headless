@@ -2,8 +2,8 @@ name: Prepare vrcx
 description: >-
   Checks out the vrcx submodule (upstream VRCX at the pinned commit) and
   applies the fork's patches and overlay to it (`scripts/vrcx-patches.mts
-  apply`), so vrcx/ holds the fork's app. Needs Node (preinstalled on
-  GitHub's runners). Does nothing when vrcx/ is already prepared, so jobs may
+  apply`), so vrcx-patched/ holds the fork's app. Needs Node (preinstalled on
+  GitHub's runners). Does nothing when vrcx-patched/ is already prepared, so jobs may
   call it directly and through install-deps.
 
 inputs:
@@ -24,7 +24,7 @@ runs:
       run: |
         set -euo pipefail
         if node scripts/vrcx-patches.mts stale 2>/dev/null; then
-            echo "vrcx/ is already prepared."
+            echo "vrcx-patched/ is already prepared."
             exit 0
         fi
         if [ "$FULL_HISTORY" = true ]; then

@@ -102,10 +102,10 @@ export function applyRestItems(kind: ObservedKind, items: unknown[], fns: RestAp
  */
 export async function loadRestApplyFunctions(): Promise<RestApplyFunctions> {
     const [users, groups, relationships, notifications] = await Promise.all([
-        import('../../../vrcx/src/coordinators/userCoordinator.js'),
-        import('../../../vrcx/src/coordinators/groupCoordinator.js'),
-        import('../../../vrcx/src/coordinators/friendRelationshipCoordinator.js'),
-        import('../../../vrcx/src/stores/notification/index.js')
+        import('../../../vrcx-patched/src/coordinators/userCoordinator.js'),
+        import('../../../vrcx-patched/src/coordinators/groupCoordinator.js'),
+        import('../../../vrcx-patched/src/coordinators/friendRelationshipCoordinator.js'),
+        import('../../../vrcx-patched/src/stores/notification/index.js')
     ]);
     const notificationStore = notifications.useNotificationStore();
     return {
