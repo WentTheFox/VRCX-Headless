@@ -2,6 +2,16 @@
 
 Fork-only changes, newest first. Upstream VRCX changes are not listed here.
 
+## v20261114.22.0 (2026-12-21)
+
+The server container must be redeployed for this release.
+
+### Requires a server redeploy
+
+- Allow overriding the "Start at startup" setting per device ([#80](https://github.com/WentTheFox/VRCX-Headless/pull/80)) by [@WentTheFox](https://github.com/WentTheFox)
+- Stop relaunching VRChat after a clean quit ([#83](https://github.com/WentTheFox/VRCX-Headless/pull/83)) by [@GNimrodG](https://github.com/GNimrodG)
+- File the clean-quit patch under split-seams (bead04b)
+
 ## v20261114.21.0 (2026-12-15)
 
 The server container must be redeployed for this release.
