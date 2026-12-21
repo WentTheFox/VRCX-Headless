@@ -177,6 +177,36 @@ namespace VRCX.Tests
         }
 
         /// <summary>
+        /// AppApi answers VrcClosedGracefully() from LogWatcher.Instance, while the Electron client creates and starts
+        /// a watcher of its own and Instance never reads a line. The crash check must still see the quit that watcher
+        /// read, or every clean quit reads as a crash and VRChat is relaunched.
+        /// </summary>
+        [Fact]
+        public void A_quit_read_by_any_watcher_is_seen_through_Instance()
+        {
+            Assert.NotSame(LogWatcher.Instance, _watcher);
+            var now = DateTime.Now;
+            var log = Path.Combine(_logDirectory, "output_log_quit.txt");
+            File.WriteAllText(
+                log,
+                LogLine(now.AddMinutes(-3), "[Behaviour] Joining wrld_00000000-0000-4000-8000-000000000001:12345~region(eu)"));
+            StartWithoutThread(now.AddMinutes(-10).ToString("o", CultureInfo.InvariantCulture));
+            Drain();
+            Assert.False(LogWatcher.Instance.VrcClosedGracefully);
+
+            File.AppendAllText(log, LogLine(now.AddMinutes(-2), "VRCApplication: HandleApplicationQuit at 1224.651"));
+            Drain();
+            Assert.True(LogWatcher.Instance.VrcClosedGracefully);
+
+            // The next play's first join clears it again.
+            File.AppendAllText(
+                log,
+                LogLine(now.AddMinutes(-1), "[Behaviour] Joining wrld_00000000-0000-4000-8000-000000000001:12345~region(eu)"));
+            Drain();
+            Assert.False(LogWatcher.Instance.VrcClosedGracefully);
+        }
+
+        /// <summary>
         /// The desktop reader calls Reset() and then Get() while the watcher thread runs Update() on its own. Without
         /// the lock around Update() the two passes corrupt its file map, and an exception that escapes Update() on the
         /// watcher thread ends the test host, which fails the run as surely as an assertion would.

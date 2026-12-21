@@ -7,10 +7,11 @@
  * "HandleApplicationQuit") right as the process exits, while LogWatcher's
  * native thread rescans the log for it only once a second, on its own timer
  * (`Dotnet/LogWatcher.cs`'s ThreadLoop). A single read right after the exit
- * raced that rescan, so a clean, in-game exit read as a crash and VRChat was
- * relaunched (found live 2026-09-14; a fixed 2 s delay still lost the race on
- * 2026-09-16). Polling for up to 10 s doesn't depend on how long the flush
- * and rescan take.
+ * can race that rescan, and a clean, in-game exit would then read as a crash.
+ * Polling for up to 10 s doesn't depend on how long the flush and rescan take.
+ * (The relaunches after clean quits seen on 2026-09-14 and 09-16 were mostly
+ * another cause: on the Electron client the flag was read from a watcher that
+ * never ran, fixed in `patches/split-seams/graceful-quit-seen-by-appapi.patch`.)
  *
  * `src/coordinators/gameCoordinator.js`'s `runCheckIfGameCrashedFlow` calls
  * this in place of `AppApi.VrcClosedGracefully()`, so upstream's function is

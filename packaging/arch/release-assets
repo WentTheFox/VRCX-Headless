@@ -1,0 +1,3 @@
+# The release files the PKGBUILD downloads; @VER@ is the version. pacman.went.tf skips a tag until its release has all of them.
+VRCX-Headless_@VER@_x64.AppImage
+VRCX-Headless_@VER@_arm64.AppImage
