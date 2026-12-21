@@ -14,12 +14,10 @@ interop layer creates a LogWatcher of its own and starts that one, so the
 watcher that reads VRChat's quit line is not the one AppApi asks, and the
 answer was always "not closed gracefully".
 
-The flag is now one value shared by every LogWatcher, so the watcher the
-client started answers for Instance too. LogWatcher and AppApi are upstream's
-classes and the field is read and written inside them, so there is no seam
-for an alias or an overlay file.
+LogWatcher and AppApi are upstream's classes and the field is read and written
+inside them, so there is no seam for an alias or an overlay file.
 
-Patch-Topic: windows-native-dotnet
+Patch-Topic: split-seams
 Patch-Name: graceful-quit-seen-by-appapi
 ---
  Dotnet/LogWatcher.cs | 10 +++++++++-

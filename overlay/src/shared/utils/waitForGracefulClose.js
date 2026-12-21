@@ -11,7 +11,7 @@
  * Polling for up to 10 s doesn't depend on how long the flush and rescan take.
  * (The relaunches after clean quits seen on 2026-09-14 and 09-16 were mostly
  * another cause: on the Electron client the flag was read from a watcher that
- * never ran, fixed in `patches/windows-native-dotnet/graceful-quit-seen-by-appapi.patch`.)
+ * never ran, fixed in `patches/split-seams/graceful-quit-seen-by-appapi.patch`.)
  *
  * `src/coordinators/gameCoordinator.js`'s `runCheckIfGameCrashedFlow` calls
  * this in place of `AppApi.VrcClosedGracefully()`, so upstream's function is
