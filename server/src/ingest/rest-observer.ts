@@ -26,6 +26,7 @@ import { vrchatApiBasePath, vrchatApiOrigin } from '../vrchat-origin.ts';
 import { noteFavouritesRemoteChange } from './favourites-refresh.ts';
 import { isCatchUp } from './catch-up-scope.ts';
 import { applyRestItems, type ObservedKind, type RestApplyFunctions } from './rest-apply.ts';
+import { asText } from '../../../shared/protocol/text.ts';
 
 export type { ObservedKind } from './rest-apply.ts';
 
@@ -212,7 +213,7 @@ export function observeResponse(
     } = {}
 ): ObservedResponse | null {
     try {
-        const method = String(options?.method ?? 'GET');
+        const method = asText(options?.method ?? 'GET');
         const currentUserId = context.currentUserId();
         const kind = classifyResponse({ method, finalUrl, status: result.Item1, stayedOnOrigin, currentUserId });
         if (kind === null) {

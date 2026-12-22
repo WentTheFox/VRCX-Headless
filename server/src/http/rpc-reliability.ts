@@ -46,6 +46,7 @@ import { isDbRead, isWrappedUserWrite } from '../db/user-writes.ts';
 import { log } from '../log.ts';
 import { isDoNotStore } from '../rpc-access.ts';
 import { dispatchRpc, type DispatchOptions } from '../rpc.ts';
+import { asText } from '../../../shared/protocol/text.ts';
 
 /** A reply body larger than this is kept in memory only, for {@link LARGE_REPLY_KEPT_MS}. */
 export const LARGE_REPLY_BYTES = 64 * 1024;
@@ -464,5 +465,5 @@ function reply(httpStatus: number, body: Reply, ran = false): RpcHttpReply {
 }
 
 function errorText(err: unknown): string {
-    return err instanceof Error ? err.message : String(err);
+    return err instanceof Error ? err.message : asText(err);
 }

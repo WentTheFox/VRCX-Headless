@@ -24,6 +24,7 @@ import {
     warnPrimaryPasswordStored
 } from '../src/rpc-access.ts';
 import { PASSWORD_PLACEHOLDER } from '../src/saved-credentials.ts';
+import { asText } from '../../shared/protocol/text.ts';
 
 /**
  * Keys the server writes that clients may also read. The last game session's
@@ -151,7 +152,7 @@ describe('saved logins and the primary password', () => {
 
     it('still offers the placeholder while the primary password is on, so a click is not taken for an expired session', async () => {
         const copy = JSON.parse(
-            String(await readConfigForClient(repositoryWith(true), 'getString', 'savedCredentials', '{}'))
+            asText(await readConfigForClient(repositoryWith(true), 'getString', 'savedCredentials', '{}'))
         );
         expect(copy.usr_a.loginParams.password).toBe(PASSWORD_PLACEHOLDER);
         expect(JSON.stringify(copy)).not.toContain('fixture-pw');

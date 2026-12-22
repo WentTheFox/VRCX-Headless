@@ -18,10 +18,11 @@
  * resync's snapshot, which replaces everything (see {@link ConfigCache.loadSnapshot}).
  */
 import { MAX_SNAPSHOT_KEY_LENGTH, type ConfigSnapshotType } from '../protocol/messages.ts';
+import { asText } from '../protocol/text.ts';
 
 /** The form `configRepository` stores a key in. */
 export function normalizeConfigKey(key: unknown): string {
-    return String(key).toLowerCase();
+    return asText(key).toLowerCase();
 }
 
 /**

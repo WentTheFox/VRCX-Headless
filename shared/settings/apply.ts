@@ -16,6 +16,7 @@
  * apply function, with the initialiser's lines in {@link INITIALISER_LINES}.
  */
 import type { SettingsKeyRow, SettingsStoreName } from '../protocol/settings-keys.ts';
+import { asText } from '../protocol/text.ts';
 
 /** Upstream's exported constants and helpers the rules use. */
 export type SettingsHelpers = {
@@ -75,7 +76,7 @@ export const COPIED_CONSTANTS = {
 } as const;
 
 const clampInt = (value: unknown, min: number, max: number) => {
-    const n = parseInt(String(value), 10);
+    const n = parseInt(asText(value), 10);
     return Math.min(max, Math.max(min, n));
 };
 
@@ -95,7 +96,7 @@ function normalizeTableDensity(value: unknown): string {
 }
 
 function resolveLastDarkTheme(helpers: SettingsHelpers, value: unknown, fallback = 'dark'): string {
-    const normalized = String(value || '').trim();
+    const normalized = asText(value || '').trim();
     return helpers.themeConfig[normalized]?.isDark === true ? normalized : fallback;
 }
 

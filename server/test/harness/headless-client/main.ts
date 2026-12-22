@@ -15,6 +15,7 @@
 import { encodeRpcValue } from '../../../../shared/protocol/codec.ts';
 import { installFakeDesktopPreload } from './fake-preload.ts';
 import { records } from './recorder.ts';
+import { asText } from '../../../../shared/protocol/text.ts';
 
 export type ClientRequest = {
     id: number;
@@ -278,7 +279,7 @@ function readPath(path: string): unknown {
 
 async function answer({ op, args }: ClientRequest): Promise<unknown> {
     if (op === 'getState') {
-        return readPath(String(args[0]));
+        return readPath(asText(args[0]));
     }
     if (op === 'syncControl') {
         syncControl(args[0] as SyncCommand);
@@ -286,7 +287,7 @@ async function answer({ op, args }: ClientRequest): Promise<unknown> {
     }
     if (op === 'setState') {
         // As a form field the user types into: the last part is assigned on the object the rest names.
-        const path = String(args[0]);
+        const path = asText(args[0]);
         const cut = path.lastIndexOf('.');
         const target = readPath(path.slice(0, cut)) as Record<string, unknown> | null;
         if (cut < 0 || target === null || typeof target !== 'object') {
@@ -309,23 +310,23 @@ async function answer({ op, args }: ClientRequest): Promise<unknown> {
         return rpcCalls;
     }
     if (op === 'holdRpc') {
-        const method = String(args[0]);
+        const method = asText(args[0]);
         let release: () => void;
         const gate = new Promise<void>((resolve) => (release = resolve));
         holds.set(method, { held: 0, release, gate });
         return undefined;
     }
     if (op === 'heldRpc') {
-        return holds.get(String(args[0]))?.held ?? 0;
+        return holds.get(asText(args[0]))?.held ?? 0;
     }
     if (op === 'releaseRpc') {
-        const method = String(args[0]);
+        const method = asText(args[0]);
         holds.get(method)?.release();
         holds.delete(method);
         return undefined;
     }
     if (op === 'dropRpcReply') {
-        drops.add(String(args[0]));
+        drops.add(asText(args[0]));
         return undefined;
     }
     if (op === 'advanceClock') {

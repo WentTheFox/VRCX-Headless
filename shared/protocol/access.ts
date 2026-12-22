@@ -8,6 +8,7 @@
  * so a client naming one the manifest lacks gets the server's own error.
  */
 import { DB_MANIFEST } from './db-manifest.ts';
+import { asText } from './text.ts';
 
 /**
  * The facade methods a client may call: every class but `server` and
@@ -73,7 +74,7 @@ const IGNORED_WRITES = new Set(IGNORED_CONFIG_WRITE_KEYS.map((key) => key.toLowe
 const SERVER_WRITTEN_GAME_STATE = new Set(SERVER_WRITTEN_GAME_STATE_KEYS.map((key) => key.toLowerCase()));
 
 export function isServerWrittenKey(key: unknown): boolean {
-    const normalized = String(key).toLowerCase();
+    const normalized = asText(key).toLowerCase();
     return (
         SERVER_WRITTEN_GAME_STATE.has(normalized) ||
         SERVER_WRITTEN_CONFIG_PREFIXES.some((prefix) => normalized.startsWith(prefix))
@@ -86,7 +87,7 @@ export function isServerWrittenKey(key: unknown): boolean {
  * value the server never stored.
  */
 export function isIgnoredConfigWrite(key: unknown): boolean {
-    return IGNORED_WRITES.has(String(key).toLowerCase()) || isServerWrittenKey(key);
+    return IGNORED_WRITES.has(asText(key).toLowerCase()) || isServerWrittenKey(key);
 }
 
 export const UPDATE_METHODS = ['getUpdateInfo'] as const;

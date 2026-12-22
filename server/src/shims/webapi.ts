@@ -42,6 +42,7 @@ import { currentCaller, SERVER_CALLER } from '../rpc-caller.ts';
 import type { ExecutePolicy } from '../rpc-access.ts';
 import { NO_SAVED_PASSWORD, PASSWORD_PLACEHOLDER } from '../saved-credentials.ts';
 import { vrchatApiOrigin } from '../vrchat-origin.ts';
+import { asText } from '../../../shared/protocol/text.ts';
 
 type ExecuteResult = { Item1: number; Item2: string };
 
@@ -486,7 +487,7 @@ export class WebApiShim {
      */
     #userAgentFor(url: unknown): string | null {
         try {
-            const host = new URL(String(url)).hostname;
+            const host = new URL(asText(url)).hostname;
             if (host === 'avtrdb.com' || host.endsWith('.avtrdb.com')) {
                 const version = this.#userAgent.replace(/^VRCX (Nightly )?/, '');
                 const contact = (process.env.AVTRDB_CONTACT ?? '').trim();

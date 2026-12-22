@@ -28,6 +28,7 @@ import { currentCaller, SERVER_CALLER } from '../rpc-caller.ts';
 import type { SQLiteContract } from './database.ts';
 import { Gateway } from './gateway.ts';
 import { currentLane, Scope } from './scopes.ts';
+import { asText } from '../../../shared/protocol/text.ts';
 
 const CREATE_TABLE = 'CREATE TABLE IF NOT EXISTS `config_version` (`key` TEXT PRIMARY KEY, `version` INTEGER NOT NULL)';
 
@@ -193,7 +194,7 @@ export function installConfigVersions(
     };
 
     const write = async (method: string, key: unknown, stored: string | null): Promise<void> => {
-        const typedKey = String(key);
+        const typedKey = asText(key);
         if (gateway === null) {
             // The value and its version commit together here too, whatever the connection mode.
             await inDirectSavepoint(() => changeAndRaise(method, typedKey, stored));
@@ -248,7 +249,7 @@ export async function checkBase(
     args: unknown[],
     base: unknown
 ): Promise<void> {
-    const key = String(args[0]);
+    const key = asText(args[0]);
     const row = SETTINGS_KEYS_BY_KEY.get(normalizeConfigKey(key));
     if (row?.wholeValue !== true) {
         return;

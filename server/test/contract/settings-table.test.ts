@@ -24,6 +24,7 @@ import {
 import { APPLY_FUNCTIONS, FIELD_SET_KEYS, INITIALISER_LINES } from '../../../shared/settings/apply.ts';
 import { EFFECTS_NOT_ON_SERVER, SERVER_EFFECT_KEYS } from '../../src/commit/settings-apply.ts';
 import { expectFound, findFunction, findMemberCalls, parseUpstream, UPSTREAM_SRC } from './scan.ts';
+import { asText } from '../../../shared/protocol/text.ts';
 
 /** Each store's initialiser, by file, and the function to scan in it (the whole file when none). */
 const INITIALISERS: Record<SettingsStoreName, { file: string; fn?: string }[]> = {
@@ -136,7 +137,7 @@ describe('the settings table', () => {
             );
             if (!matching) {
                 const seen = reads.map((read) => `${read.getter}(${read.defaultText})`).join(', ');
-                wrong.push(`${row.key}: table ${row.parse.getter}(${String(row.parse.default)}), initialiser ${seen}`);
+                wrong.push(`${row.key}: table ${row.parse.getter}(${asText(row.parse.default)}), initialiser ${seen}`);
             }
         }
         expect(wrong).toEqual([]);

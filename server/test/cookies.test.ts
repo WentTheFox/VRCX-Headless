@@ -14,6 +14,7 @@ import { SQLiteShim } from '../src/db/connection.ts';
 import { Gateway } from '../src/db/gateway.ts';
 import { startWriterWorker } from '../src/db/writer-client.ts';
 import { log } from '../src/log.ts';
+import { asText } from '../../shared/protocol/text.ts';
 
 function decode(blob: string): any[] {
     return JSON.parse(Buffer.from(blob, 'base64').toString('utf8'));
@@ -180,7 +181,7 @@ describe('CookieStore', () => {
                 gateway.ExecuteInsert(statement, args),
             ExecuteNonQuery: async (statement: string, args?: Record<string, unknown>) => {
                 if (statement.startsWith('INSERT')) {
-                    written.push(String(args['@value']));
+                    written.push(asText(args['@value']));
                     if (written.length === 1) {
                         await held;
                     }
@@ -221,7 +222,7 @@ describe('CookieStore', () => {
                 if (!statement.startsWith('INSERT')) {
                     return 0;
                 }
-                const value = String(args['@value']);
+                const value = asText(args['@value']);
                 issued.push(value);
                 if (issued.length === 1) {
                     await new Promise<void>((resolve) => {

@@ -20,6 +20,7 @@ import {
     type WriterRequest,
     type WriterWorkerData
 } from './worker-protocol.ts';
+import { asText } from '../../../shared/protocol/text.ts';
 
 /**
  * The most the write-ahead log keeps on disk after a checkpoint, in bytes.
@@ -39,7 +40,7 @@ export function errorFields(err: unknown): { message: string; code?: string; err
             ...(typeof errcode === 'number' ? { errcode } : {})
         };
     }
-    return { message: String(err) };
+    return { message: asText(err) };
 }
 
 /**

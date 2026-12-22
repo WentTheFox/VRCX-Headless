@@ -38,6 +38,7 @@
 import sqliteService from '../../vrcx-patched/src/services/sqlite.js';
 import { createJsonCacheWriter } from './json-cache-writer.ts';
 import { log } from './log.ts';
+import { asText } from '../../shared/protocol/text.ts';
 
 export { WRITE_CHUNK } from './json-cache-writer.ts';
 
@@ -114,12 +115,12 @@ export const writeUser = (user: any) => writeUsers([user]);
  * users in it. Only successful GETs of user-shaped endpoints qualify.
  */
 export function extractUsers(options: { url?: unknown; method?: unknown }, status: number, body: string): any[] {
-    if (status !== 200 || String(options?.method ?? 'GET').toUpperCase() !== 'GET') {
+    if (status !== 200 || asText(options?.method ?? 'GET').toUpperCase() !== 'GET') {
         return [];
     }
     let pathname;
     try {
-        pathname = new URL(String(options.url)).pathname;
+        pathname = new URL(asText(options.url)).pathname;
     } catch {
         return [];
     }

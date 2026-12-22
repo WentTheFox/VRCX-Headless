@@ -79,6 +79,7 @@ import { runInScope, Scope, settled } from './db/scopes.ts';
 import { isWrappedUserWrite } from './db/user-writes.ts';
 import { noteFavouritesWrite } from './ingest/favourites-refresh.ts';
 import { checkForWebBundleUpdate } from './web-bundle.ts';
+import { asText } from '../../shared/protocol/text.ts';
 
 export type DispatchOptions = {
     apiEnabled?: boolean;
@@ -464,5 +465,5 @@ async function settle(
 }
 
 function errorText(err: unknown): string {
-    return err instanceof Error ? err.message : String(err);
+    return err instanceof Error ? err.message : asText(err);
 }

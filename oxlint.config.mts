@@ -140,9 +140,9 @@ export default defineConfig({
                 'typescript/no-unnecessary-type-conversion': 'off',
                 // Vitest's expect takes a message as its second argument.
                 'vitest/valid-expect': ['error', { maxArgs: 2 }],
-                // The fork turns untyped client input into strings with
-                // String() on purpose, and without strict types the rule
-                // cannot tell such a value from an object: kept as a warning.
+                // Without strict types the rule cannot tell an untyped value
+                // from an object: a warning. Where a value is untyped on
+                // purpose, convert it with asText() (shared/protocol/text.ts).
                 'typescript/no-base-to-string': 'warn',
                 'typescript/no-floating-promises': 'error',
                 'typescript/no-misused-promises': 'error',

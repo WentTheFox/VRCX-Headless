@@ -18,6 +18,7 @@ import { WebSocket } from 'ws';
 import { decodeRpcValue, rpcReplacer } from '../../../shared/protocol/codec.ts';
 import { PROTOCOL } from '../../../shared/protocol/version.ts';
 import { generateTotpCode } from '../../src/totp.ts';
+import { asText } from '../../../shared/protocol/text.ts';
 
 export type RpcTarget =
     | 'db'
@@ -203,7 +204,7 @@ export async function rawRequest(
 }
 
 function parseFrame(data: unknown): unknown {
-    const text = String(data);
+    const text = asText(data);
     try {
         return JSON.parse(text);
     } catch {

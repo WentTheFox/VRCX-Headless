@@ -95,6 +95,7 @@ import {
     type LocationStoreLike
 } from './replay-context.ts';
 import { DEVICE_ONLY_TYPES } from './types.ts';
+import { asText } from '../../../shared/protocol/text.ts';
 
 /** The most lines one second of a device's cursor may count; a line past it is stored as a dead letter, unprocessed. */
 export const MAX_CURSOR_SECOND_LINES = 1000;
@@ -216,7 +217,7 @@ const DEAD_LETTER_MESSAGES: Record<DeadLetterKind, string> = {
 };
 
 function errorText(err: unknown): string {
-    return err instanceof Error ? err.message : String(err);
+    return err instanceof Error ? err.message : asText(err);
 }
 
 /** A log line's time to the second, as an ISO time. */

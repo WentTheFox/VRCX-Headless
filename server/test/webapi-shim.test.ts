@@ -21,6 +21,7 @@ import {
     SHARED_REQUEST_TIMEOUT_MS,
     WebApiShim
 } from '../src/shims/webapi.ts';
+import { asText } from '../../shared/protocol/text.ts';
 
 const recorders = vi.hoisted(() => ({
     users: vi.fn(),
@@ -154,7 +155,7 @@ describe('WebApiShim', () => {
         const seen = [];
         vi.stubEnv('AVTRDB_CONTACT', 'https://went.tf#contact');
         const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
-            seen.push([String(url), init.headers['User-Agent']]);
+            seen.push([asText(url), init.headers['User-Agent']]);
             return new Response('[]');
         });
         try {

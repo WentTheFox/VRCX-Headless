@@ -6,7 +6,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { decideSeed } from '../../src/device/seed.ts';
-import { recordApiRow } from '../../src/device/store.ts';
 import { stateEvent } from './fixtures.ts';
 import { FILE, ingestWorld, line, lineIn } from '../ingest/fixtures.ts';
 

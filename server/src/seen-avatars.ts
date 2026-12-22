@@ -23,6 +23,7 @@ import { extractFileId } from '../../vrcx-patched/src/shared/utils/fileUtils.js'
 import { ShutdownError } from './db/gateway.ts';
 import { runAsSeparateCaller } from './db/scopes.ts';
 import { log } from './log.ts';
+import { asText } from '../../shared/protocol/text.ts';
 
 /** Feed rows read, merged and written per turn of the event loop. */
 export const BACKFILL_BATCH = 1000;
@@ -208,7 +209,7 @@ export async function backfill(userPrefix: string) {
  * so that is not worth a warning, as with the other work shutdown refuses.
  */
 function logBackfillFailure(table: string, err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
+    const message = err instanceof Error ? err.message : asText(err);
     if (err instanceof ShutdownError) {
         log.debug(`${table} backfill stopped by shutdown: ${message}`);
         return;

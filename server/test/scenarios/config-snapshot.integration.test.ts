@@ -10,6 +10,7 @@ import { expect, test } from 'vitest';
 import type { ScriptedClient } from '../harness/index.ts';
 import { waitFor } from '../harness/index.ts';
 import { scenarioServer, settle, syncWhenReady } from './setup.ts';
+import { asText } from '../../../shared/protocol/text.ts';
 
 const world = scenarioServer();
 
@@ -45,7 +46,7 @@ test('a client reads its settings from the snapshot, and takes it again on a res
     const configCalls = (await app.rpcCalls()).filter((call) => call.target === 'config');
     const resyncs = await app.getState('sync.resyncs');
     expect(configCalls.filter((call) => call.method === 'snapshot')).toHaveLength(1 + resyncs);
-    const perKey = configCalls.filter((call) => GETTERS.has(call.method)).map((call) => String(call.args[0]));
+    const perKey = configCalls.filter((call) => GETTERS.has(call.method)).map((call) => asText(call.args[0]));
     expect(perKey.filter((key) => key.toLowerCase() !== 'savedcredentials')).toEqual([]);
 
     // Another client's change arrives as a message, without a read.
@@ -67,6 +68,6 @@ test('a client reads its settings from the snapshot, and takes it again on a res
     const after = (await app.rpcCalls()).filter((call) => call.target === 'config');
     expect(after.filter((call) => call.method === 'snapshot')).toHaveLength(2 + resyncs);
     expect(
-        after.filter((call) => GETTERS.has(call.method) && String(call.args[0]).startsWith('VRCX_scenario'))
+        after.filter((call) => GETTERS.has(call.method) && asText(call.args[0]).startsWith('VRCX_scenario'))
     ).toEqual([]);
 });

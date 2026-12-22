@@ -75,6 +75,7 @@ import {
 import { callScope, currentLane, runInScope, settled, trackStatement, type Lane, type Scope } from './scopes.ts';
 import { TRANSACTION_ENDED_CODE, type CheckpointMode, type WriterReply } from './worker-protocol.ts';
 import { replyError, type WriterCall, type WriterClient } from './writer-client.ts';
+import { asText } from '../../../shared/protocol/text.ts';
 
 /** How long an open transaction's owner may send nothing, while others wait, before it is rolled back. */
 export const TRANSACTION_STALL_MS = 5000;
@@ -856,7 +857,7 @@ export class Gateway {
         }
         item.reject(err);
         // A post fails only when the writer has closed or died.
-        this.#die(err instanceof Error ? err : new Error(String(err)));
+        this.#die(err instanceof Error ? err : new Error(asText(err)));
         this.#notifyIfIdle();
     }
 
@@ -908,7 +909,7 @@ export class Gateway {
                 isBegin: false,
                 heldAt: this.#now(),
                 resolve: () => settle(true),
-                reject: (err) => settle(false, err instanceof Error ? err.message : String(err))
+                reject: (err) => settle(false, err instanceof Error ? err.message : asText(err))
             },
             false
         );

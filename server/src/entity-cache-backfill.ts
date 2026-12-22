@@ -31,6 +31,7 @@ import { ShutdownError } from './db/gateway.ts';
 import { runAsSeparateCaller } from './db/scopes.ts';
 import { ensureTable, isValidId } from './entity-cache.ts';
 import { log } from './log.ts';
+import { asText } from '../../shared/protocol/text.ts';
 
 /** Source rows read per turn of the event loop. */
 export const BACKFILL_BATCH = 1000;
@@ -92,7 +93,7 @@ export function candidate(
     if (!isValidId(type, id)) {
         return null;
     }
-    const time = Date.parse(String(at ?? ''));
+    const time = Date.parse(asText(at ?? ''));
     if (!Number.isFinite(time)) {
         return null;
     }
@@ -401,7 +402,7 @@ export function backfillEntityCache(userPrefix: string | undefined): Promise<voi
  * so that is not worth a warning, as with the other work shutdown refuses.
  */
 function logBackfillFailure(table: string, err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
+    const message = err instanceof Error ? err.message : asText(err);
     if (err instanceof ShutdownError) {
         log.debug(`${table} backfill stopped by shutdown: ${message}`);
         return;

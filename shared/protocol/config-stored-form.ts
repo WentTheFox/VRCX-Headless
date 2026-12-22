@@ -4,12 +4,14 @@
  * cache, all use it.
  */
 
+import { asText } from './text.ts';
+
 /** The string each setter stores, as `src/services/config.js` converts it. */
 const STORED_FORM: Readonly<Record<string, (value: unknown) => string>> = {
-    setString: (value) => String(value),
+    setString: (value) => asText(value),
     setBool: (value) => (value ? 'true' : 'false'),
-    setInt: (value) => String(value),
-    setFloat: (value) => String(value),
+    setInt: (value) => asText(value),
+    setFloat: (value) => asText(value),
     setObject: (value) => String(JSON.stringify(value)),
     setArray: (value) => String(JSON.stringify(value))
 };
