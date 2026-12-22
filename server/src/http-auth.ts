@@ -55,7 +55,7 @@
  */
 import crypto from 'node:crypto';
 
-import sqliteService from '../../vrcx/src/services/sqlite.js';
+import sqliteService from '../../vrcx-patched/src/services/sqlite.js';
 import { log } from './log.ts';
 import { verifyTotpCode } from './totp.ts';
 

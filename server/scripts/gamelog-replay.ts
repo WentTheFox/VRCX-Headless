@@ -148,16 +148,16 @@ async function main() {
     const handle = await openDatabase({ databasePath: replayPath, create: false });
     await migrate(handle, { userId: user });
     await installWebApi(handle, { userAgent: buildUserAgent(readVersion()) });
-    const { AppDebug } = await import('../../vrcx/src/services/appConfig.js');
+    const { AppDebug } = await import('../../vrcx-patched/src/services/appConfig.js');
     AppDebug.endpointDomain = fake.apiBase;
     AppDebug.websocketDomain = fake.wsBase;
 
     const { stores } = await mountHeadlessApp();
-    const { addGameLogEntry } = await import('../../vrcx/src/coordinators/gameLogCoordinator.js');
-    const { runUpdateIsGameRunningFlow } = await import('../../vrcx/src/coordinators/gameCoordinator.js');
-    const { runLastLocationResetFlow } = await import('../../vrcx/src/coordinators/locationCoordinator.js');
-    const { useLocationStore } = await import('../../vrcx/src/stores/location.js');
-    const { default: gameLogService } = await import('../../vrcx/src/services/gameLog.js');
+    const { addGameLogEntry } = await import('../../vrcx-patched/src/coordinators/gameLogCoordinator.js');
+    const { runUpdateIsGameRunningFlow } = await import('../../vrcx-patched/src/coordinators/gameCoordinator.js');
+    const { runLastLocationResetFlow } = await import('../../vrcx-patched/src/coordinators/locationCoordinator.js');
+    const { useLocationStore } = await import('../../vrcx-patched/src/stores/location.js');
+    const { default: gameLogService } = await import('../../vrcx-patched/src/services/gameLog.js');
     const locationStore = useLocationStore();
     // So the account's own join is skipped, as upstream does for the signed-in user.
     stores.user.currentUser.id = user;

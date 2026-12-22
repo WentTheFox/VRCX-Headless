@@ -3,7 +3,12 @@ import { createRequire } from 'node:module';
 
 // src-electron/zoom.js is CommonJS, loaded by the Electron main process
 const require = createRequire(import.meta.url);
-const { ZOOM_STORAGE_KEY, clampZoomLevel, applyZoomLevel, handleZoomCall } = require('../../vrcx/src-electron/zoom.js');
+const {
+    ZOOM_STORAGE_KEY,
+    clampZoomLevel,
+    applyZoomLevel,
+    handleZoomCall
+} = require('../../vrcx-patched/src-electron/zoom.js');
 
 function fakeWebContents(level = 0) {
     return {

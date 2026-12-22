@@ -17,7 +17,7 @@ on:
       - '.dockerignore'
       - '.github/workflows/server-docker.yaml'
       # Everything else the image copies into its web-client stage. The
-      # dependency manifests matter as much as vrcx/src/**: a missing direct
+      # dependency manifests matter as much as vrcx-patched/src/**: a missing direct
       # dependency only shows up in this build (the desktop bundle and CI
       # can resolve it by luck), and the changelog is imported with ?raw.
       - 'package.json'
@@ -147,7 +147,7 @@ jobs:
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
-      # The build context needs vrcx/ with the fork's patches applied.
+      # The build context needs vrcx-patched/ with the fork's patches applied.
       - uses: ./.github/actions/prepare-vrcx
 
       - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0

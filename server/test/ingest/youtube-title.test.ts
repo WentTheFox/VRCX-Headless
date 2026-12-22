@@ -10,7 +10,7 @@ import { createServer } from 'node:http';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { createMediaParsers } from '../../../vrcx/src/stores/gameLog/mediaParsers.js';
+import { createMediaParsers } from '../../../vrcx-patched/src/stores/gameLog/mediaParsers.js';
 import { CookieStore } from '../../src/cookies.ts';
 import { runInIngestContext } from '../../src/ingest/context.ts';
 import { WebApiShim } from '../../src/shims/webapi.ts';

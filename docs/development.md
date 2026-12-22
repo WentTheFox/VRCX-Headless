@@ -1,6 +1,6 @@
 # Developing the fork
 
-The short version: upstream VRCX is the `vrcx/` submodule and is never edited in place. Anything the fork changes in it is a labelled patch, and fork-owned files that have to sit inside it live in `overlay/`. Why it is built this way, and the rules that keep upstream syncs cheap: [`AGENTS.md`](../AGENTS.md) §2. The patch queue in detail: [`patches/README.md`](../patches/README.md).
+The short version: upstream VRCX is the `vrcx/` submodule and is never edited in place; `pnpm run vrcx:apply` builds the fork's copy of it in `vrcx-patched/`. Anything the fork changes in it is a labelled patch, and fork-owned files that have to sit inside it live in `overlay/`. Why it is built this way, and the rules that keep upstream syncs cheap: [`AGENTS.md`](../AGENTS.md) §2. The patch queue in detail: [`patches/README.md`](../patches/README.md).
 
 ## Set up
 
@@ -9,13 +9,13 @@ Needs Node 24.15 or newer and pnpm 11.22 or newer (`engines` in `package.json`),
 ```bash
 git clone --recursive https://github.com/WentTheFox/VRCX-Headless.git   # --recursive: vrcx/ is a submodule
 cd VRCX-Headless
-pnpm run vrcx:apply              # builds vrcx/: the pin + patches/ + overlay/
+pnpm run vrcx:apply              # builds vrcx-patched/: the pin + patches/ + overlay/
 pnpm install --frozen-lockfile
 ```
 
 Already cloned without `--recursive`? Run `git submodule update --init` before `vrcx:apply`.
 
-**After every pull or branch switch, run `pnpm run vrcx:apply` again.** `vrcx/` is generated from `patches/` and `overlay/`, and the dev, build and test scripts refuse to run when it is out of date (`vrcx:stale`). `pnpm run vrcx:status` shows the pin, the patch count and whether `vrcx/` is current.
+**`vrcx-patched/` is generated from `patches/` and `overlay/`.** Git hooks rebuild it after a pull, merge, rebase or branch switch. They only rebuild one you have built once, never run `pnpm install` (do that when a branch changes dependencies), and leave it alone when it holds work `vrcx:export` hasn't saved. The dev, build and test scripts refuse to run when it is out of date (`vrcx:stale`). `pnpm run vrcx:status` shows the pin, the patch count and whether `vrcx-patched/` is current.
 
 ## Where does my change go?
 
@@ -25,34 +25,34 @@ Work down this list and stop at the first that fits.
 | ------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
 | The headless server, the web or desktop client shims, scripts, docs, CI                                                        | the repo's own folders: `server/`, `client-web/`, `client-desktop/`, `scripts/`, `docs/`, `.github/` | Edit and commit normally.                                                    |
 | Replacing a module the server or client imports                                                                                | an alias in `server/aliases.ts` or the client alias maps                                             | An alias survives upstream refactors; a patch does not.                      |
-| A new file that has to live inside upstream's tree (a component, a store, a `*.fork.test.js`, a `.cs` file, an icon, a string) | `overlay/<same path as in vrcx/>`                                                                    | No patch needed. Fork strings go in `overlay/src/localization/fork/en.json`. |
+| A new file that has to live inside upstream's tree (a component, a store, a `*.fork.test.js`, a `.cs` file, an icon, a string) | `overlay/<same path as in vrcx-patched/>`                                                            | No patch needed. Fork strings go in `overlay/src/localization/fork/en.json`. |
 | An edit to a file upstream ships                                                                                               | a patch                                                                                              | The last resort. Prefer a one-line hook that imports an overlay module.      |
 
 Check what already touches an upstream file before editing it: `pnpm run vrcx:which <path>`, e.g. `src-electron/main.js`. Read those patches' messages first; they say what each edit is for.
 
 ## Editing an overlay file
 
-Edit it in `overlay/`, or edit the copy in `vrcx/` and run `pnpm run vrcx:export`, which copies it back. Either way, commit the `overlay/` change. New files created in `vrcx/` are refused by `export` until they are moved to `overlay/`.
+Edit it in `overlay/`, or edit the copy in `vrcx-patched/` and run `pnpm run vrcx:export`, which copies it back. Either way, commit the `overlay/` change. New files created in `vrcx-patched/` are refused by `export` until they are moved to `overlay/`.
 
 ## Editing upstream code (a patch)
 
-All of this happens inside `vrcx/`, on its `fork/patched` branch, with ordinary git. `pnpm run vrcx:export` writes the result back to `patches/`.
+All of this happens inside `vrcx-patched/`, on its `fork/patched` branch, with ordinary git. `pnpm run vrcx:export` writes the result back to `patches/`.
 
 ```bash
-# add a patch: edit files in vrcx/, then commit there with the message shape below
-git -C vrcx add -A && git -C vrcx commit
+# add a patch: edit files in vrcx-patched/, then commit there with the message shape below
+git -C vrcx-patched add -A && git -C vrcx-patched commit
 pnpm run vrcx:export
 
 # change an existing patch
-git -C vrcx log --grep "Patch-Name: <name>"        # find its commit
-git -C vrcx commit --fixup=<commit>
-GIT_SEQUENCE_EDITOR=: git -C vrcx rebase -i --autosquash $(git rev-parse HEAD:vrcx)
+git -C vrcx-patched log --grep "Patch-Name: <name>"        # find its commit
+git -C vrcx-patched commit --fixup=<commit>
+GIT_SEQUENCE_EDITOR=: git -C vrcx-patched rebase -i --autosquash $(git rev-parse HEAD:vrcx)
 pnpm run vrcx:export
 ```
 
 The commit message records intent: what changes for the user or the split, the problem it fixes (including the symptom that revealed it), and why it cannot be an alias or an overlay file. Not how the code does it, because the diff shows that. It ends with two trailers, `Patch-Topic:` and `Patch-Name:`; the topics and what belongs in each are listed in `patches/README.md`. Commit the changed `patches/` together with the change.
 
-Never commit inside `vrcx/` expecting that to change the repository: the repository records only the pinned upstream commit, and the `patches/` files are the source of truth.
+Never commit inside `vrcx-patched/` expecting that to change the repository: the repository records only the pinned upstream commit, and the `patches/` files are the source of truth.
 
 ## Run it
 
@@ -65,13 +65,13 @@ pnpm run dev-linux                  # the Electron desktop client in dev mode
 ## Test and check
 
 ```bash
-pnpm test                           # upstream's suite plus the fork's tests, in vrcx/
+pnpm test                           # upstream's suite plus the fork's tests, in vrcx-patched/
 pnpm run test:server                # the server suite
 pnpm run test:integration           # starts the real server against a fake VRChat; under a minute locally; VRCX_SCENARIO_RUN=all runs every scenario
 pnpm run typecheck                  # tsc over the fork's TypeScript (server/, client-*, scripts/)
 pnpm run typecheck:upstream         # upstream's JSDoc types against the facades in server/src/upstream/
 pnpm run lint && pnpm run format:check
-node scripts/check-upstream-format.mts   # the fork's lines inside vrcx/ follow upstream's formatting
+node scripts/check-upstream-format.mts   # the fork's lines inside vrcx-patched/ follow upstream's formatting
 node scripts/dotnet-format.mts --check   # the fork's C# files (never run a bare `dotnet format`)
 dotnet test tests/dotnet/VRCX.Tests
 node scripts/check-fixtures.mts     # tests/fixtures/ holds no real user ids or display names
@@ -82,7 +82,7 @@ node scripts/coverage.mts --base=main    # coverage floors (upstream's src/ and 
 
 Formatters never touch upstream's code, only the fork's lines in it. Lines you add to an upstream file are held to upstream's style; the files upstream ships keep theirs.
 
-CI runs these on every pull request. A change fails `vrcx:check` if `patches/` is not exactly what `vrcx:export` produces, so always run `export` after touching `vrcx/`.
+CI runs these on every pull request. A change fails `vrcx:check` if `patches/` is not exactly what `vrcx:export` produces, so always run `export` after touching `vrcx-patched/`.
 
 ### The soak
 
@@ -103,7 +103,7 @@ It exits non-zero on a failure and writes a JSON report (`soak-report.json` by d
 
 ### Git hooks
 
-`pnpm install` switches on local hooks (`.githooks/`, run by `scripts/git-hooks.mts`) that run the same checks before CI sees the change. `pre-commit` runs only the checks your staged files call for, such as `vrcx:stale`, `format:check`, `lint`, `typecheck`, the upstream-lines format check and `vrcx:check` (a few seconds). `pre-push` repeats them, which also catches commits made with `--no-verify`, and, with `VRCX_PUSH_TESTS=1`, adds `test:server`, `pnpm test`, `test:integration` and `test:browser`, one after another, each only when the pushed paths can affect it: the server tests for any change under `server/`, `shared/`, the clients, `scripts/`, `overlay/` or `patches/`, the others for the paths their suites load. The suites take several minutes, so they are opt-in and CI runs them otherwise. `test:browser` builds the web client and needs the browsers once: `pnpm exec playwright install chromium firefox`; without them the hook says so and skips it. `VRCX_PUSH_TESTS=1 git push` runs the suites for one push. `git commit --no-verify` or `git push --no-verify` skips them once; CI still runs everything. A fresh clone without `node_modules` or `vrcx/` gets a warning and skips them. `pnpm run hooks:install` sets `core.hooksPath` by hand. When CI gains a check, add it to the `CHECKS` list in `scripts/git-hooks.mts`.
+`pnpm install` switches on local hooks (`.githooks/`, run by `scripts/git-hooks.mts`). Besides rebuilding `vrcx-patched/`, they run the same checks before CI sees the change. `pre-commit` runs only the checks your staged files call for, such as `vrcx:stale`, `format:check`, `lint`, `typecheck`, the upstream-lines format check and `vrcx:check` (a few seconds). `pre-push` repeats them, which also catches commits made with `--no-verify`, and, with `VRCX_PUSH_TESTS=1`, adds `test:server`, `pnpm test`, `test:integration` and `test:browser`, one after another, each only when the pushed paths can affect it: the server tests for any change under `server/`, `shared/`, the clients, `scripts/`, `overlay/` or `patches/`, the others for the paths their suites load. The suites take several minutes, so they are opt-in and CI runs them otherwise. `test:browser` builds the web client and needs the browsers once: `pnpm exec playwright install chromium firefox`; without them the hook says so and skips it. `VRCX_PUSH_TESTS=1 git push` runs the suites for one push. `git commit --no-verify` or `git push --no-verify` skips them once; CI still runs everything. A fresh clone without `node_modules` or `vrcx-patched/` gets a warning and skips them. `pnpm run hooks:install` sets `core.hooksPath` by hand. When CI gains a check, add it to the `CHECKS` list in `scripts/git-hooks.mts`.
 
 ## Pull requests
 

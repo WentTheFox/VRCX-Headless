@@ -38,7 +38,7 @@ import { startWriterWorker } from './writer-client.ts';
 export function readTargetDatabaseVersion(): number {
     const fallback = 16;
     try {
-        const source = readFileSync(path.join(repoRoot, 'vrcx', 'src', 'stores', 'vrcx.js'), 'utf8');
+        const source = readFileSync(path.join(repoRoot, 'vrcx-patched', 'src', 'stores', 'vrcx.js'), 'utf8');
         const match = source.match(/const\s+databaseVersion\s*=\s*(\d+)\s*;/);
         if (match) {
             return Number(match[1]);
@@ -156,8 +156,8 @@ export async function openDatabase(
     // Imported *after* `window.SQLite` exists. These are the real upstream
     // modules; the alias map in server/aliases.ts swaps out their browser-only
     // dependencies at resolution time.
-    const { database, dbVars } = await import('../../../vrcx/src/services/database/index.js');
-    const { default: configRepository } = await import('../../../vrcx/src/services/config.js');
+    const { database, dbVars } = await import('../../../vrcx-patched/src/services/database/index.js');
+    const { default: configRepository } = await import('../../../vrcx-patched/src/services/config.js');
     let publishChanged: ((set: ChangedSet) => void) | undefined;
     if (options.readOnly !== true) {
         // Beneath `feed-dedup`, so a duplicate it collapses publishes nothing.

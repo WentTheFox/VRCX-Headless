@@ -25,8 +25,8 @@ require.cache[require.resolve('electron')] = {
     exports: { ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) } }
 } as any;
 
-const desktopMode = require('../../vrcx/src-electron/desktopMode.js');
-const headlessTransfer = require('../../vrcx/src-electron/headlessTransfer.js');
+const desktopMode = require('../../vrcx-patched/src-electron/desktopMode.js');
+const headlessTransfer = require('../../vrcx-patched/src-electron/headlessTransfer.js');
 
 function fakeStorage(initial: Record<string, string> = {}) {
     const values = new Map(Object.entries(initial));

@@ -14,7 +14,7 @@ import path from 'node:path';
 
 import ts from 'typescript';
 
-export const UPSTREAM_SRC = path.resolve(import.meta.dirname, '../../../vrcx/src');
+export const UPSTREAM_SRC = path.resolve(import.meta.dirname, '../../../vrcx-patched/src');
 
 export type FunctionLike = ts.FunctionDeclaration | ts.FunctionExpression | ts.ArrowFunction | ts.MethodDeclaration;
 
@@ -39,7 +39,7 @@ export function parseSource(filePath: string): ts.SourceFile {
     );
 }
 
-/** Parses `vrcx/src/<relPath>` as `vrcx:apply` leaves it, patches applied. */
+/** Parses `vrcx-patched/src/<relPath>` as `vrcx:apply` leaves it, patches applied. */
 export function parseUpstream(relPath: string): ts.SourceFile {
     return parseSource(path.join(UPSTREAM_SRC, relPath));
 }

@@ -19,19 +19,21 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../client-desktop/device/reader.ts', () => ({
     currentDeviceChannel: () => (mocks.channel ? Promise.resolve(mocks.channel) : null)
 }));
-vi.mock('../../vrcx/src/coordinators/gameCoordinator.js', () => ({
+vi.mock('../../vrcx-patched/src/coordinators/gameCoordinator.js', () => ({
     runUpdateIsGameRunningFlow: mocks.runUpdateIsGameRunningFlow
 }));
-vi.mock('../../vrcx/src/coordinators/gameLogCoordinator.js', () => ({ addGameLogEvent: mocks.addGameLogEvent }));
-vi.mock('../../vrcx/src/stores/vr.js', () => ({ useVrStore: () => ({ vrInit: mocks.vrInit }) }));
+vi.mock('../../vrcx-patched/src/coordinators/gameLogCoordinator.js', () => ({
+    addGameLogEvent: mocks.addGameLogEvent
+}));
+vi.mock('../../vrcx-patched/src/stores/vr.js', () => ({ useVrStore: () => ({ vrInit: mocks.vrInit }) }));
 vi.mock('../../client-web/shims/current-instance-sync.ts', () => ({
     installCurrentInstanceSync: mocks.installCurrentInstanceSync
 }));
-vi.mock('../../vrcx/src/services/watchState.js', () => ({ watchState: mocks.watchState }));
-vi.mock('../../vrcx/src/stores/settings/discordPresence.js', () => ({
+vi.mock('../../vrcx-patched/src/services/watchState.js', () => ({ watchState: mocks.watchState }));
+vi.mock('../../vrcx-patched/src/stores/settings/discordPresence.js', () => ({
     useDiscordPresenceSettingsStore: () => mocks.discord
 }));
-vi.mock('../../vrcx/src/stores/vrcx.js', () => ({
+vi.mock('../../vrcx-patched/src/stores/vrcx.js', () => ({
     useVrcxStore: () => ({ tryAutoBackupVrcRegistry: mocks.tryAutoBackupVrcRegistry })
 }));
 

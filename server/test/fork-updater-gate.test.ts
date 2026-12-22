@@ -23,7 +23,7 @@ require.cache[require.resolve('electron')] = {
     }
 } as any;
 
-const forkUpdaterModule = require('../../vrcx/src-electron/forkUpdater.js');
+const forkUpdaterModule = require('../../vrcx-patched/src-electron/forkUpdater.js');
 
 describe('fork updater opt-out', () => {
     let dir;

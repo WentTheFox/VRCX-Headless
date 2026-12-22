@@ -1,3 +1,5 @@
+# upstream with patches/ and overlay/ applied (pnpm run vrcx:apply)
+vrcx-patched/
 node_modules/
 build/
 dist/

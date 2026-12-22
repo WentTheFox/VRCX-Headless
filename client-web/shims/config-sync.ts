@@ -12,7 +12,7 @@
  */
 import { toast } from 'vue-sonner';
 
-import configRepository from '../../vrcx/src/services/config.js';
+import configRepository from '../../vrcx-patched/src/services/config.js';
 
 import { SETTINGS_KEYS_BY_KEY } from '../../shared/protocol/settings-keys.ts';
 

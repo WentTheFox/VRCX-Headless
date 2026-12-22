@@ -8,7 +8,7 @@ import type { LinkActions } from '../../shared/link/actions.ts';
 import { createLink, type Link } from '../../shared/link/link.ts';
 import { createPipelineStandIn, pinPipelineAddress } from '../../shared/link/stand-in.ts';
 import { createElectronTransport, type DesktopSyncAgent } from '../../shared/link/transport-electron.ts';
-import { AppDebug } from '../../vrcx/src/services/appConfig.js';
+import { AppDebug } from '../../vrcx-patched/src/services/appConfig.js';
 import { loadGroupInstancesOnSignIn, setPipelineConnected } from '../../client-web/shims/link-actions.ts';
 import { clientId, setRpcLink } from './agent-rpc.ts';
 import { rowRouter } from './database.ts';

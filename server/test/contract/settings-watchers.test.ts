@@ -1,5 +1,5 @@
 /**
- * Every `watch` in `vrcx/src/stores/**` whose source reads a settings store
+ * Every `watch` in `vrcx-patched/src/stores/**` whose source reads a settings store
  * acts when a setting is applied from outside, on the server or on another
  * client, as it would after a person's change. Each is listed here with its
  * decision; a new one fails until it is decided, and a listed one upstream

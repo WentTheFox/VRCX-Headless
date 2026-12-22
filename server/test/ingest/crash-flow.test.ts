@@ -12,25 +12,27 @@ const stores = vi.hoisted(() => ({
     launch: null as any,
     game: { isGameNoVR: true, isSteamVRRunning: true, state: { lastCrashedTime: null }, setLastCrashedTime() {} }
 }));
-vi.mock('../../../vrcx/src/stores/settings/advanced.js', () => ({
+vi.mock('../../../vrcx-patched/src/stores/settings/advanced.js', () => ({
     useAdvancedSettingsStore: () => ({ relaunchVRChatAfterCrash: true })
 }));
-vi.mock('../../../vrcx/src/stores/location.js', () => ({
+vi.mock('../../../vrcx-patched/src/stores/location.js', () => ({
     useLocationStore: () => ({
         lastLocation: { location: 'wrld_00000000-0000-4000-8000-000000000001:12345~region(eu)' }
     })
 }));
-vi.mock('../../../vrcx/src/stores/game.js', () => ({ useGameStore: () => stores.game }));
-vi.mock('../../../vrcx/src/stores/launch.js', () => ({ useLaunchStore: () => ({ launchGame: stores.launch }) }));
-vi.mock('../../../vrcx/src/stores/notification/index.js', () => ({
+vi.mock('../../../vrcx-patched/src/stores/game.js', () => ({ useGameStore: () => stores.game }));
+vi.mock('../../../vrcx-patched/src/stores/launch.js', () => ({
+    useLaunchStore: () => ({ launchGame: stores.launch })
+}));
+vi.mock('../../../vrcx-patched/src/stores/notification/index.js', () => ({
     useNotificationStore: () => ({ queueGameLogNoty() {} })
 }));
-vi.mock('../../../vrcx/src/stores/gameLog/index.js', () => ({ useGameLogStore: () => ({ addGameLog() {} }) }));
-vi.mock('../../../vrcx/src/services/database/index.js', () => ({
+vi.mock('../../../vrcx-patched/src/stores/gameLog/index.js', () => ({ useGameLogStore: () => ({ addGameLog() {} }) }));
+vi.mock('../../../vrcx-patched/src/services/database/index.js', () => ({
     database: { addGamelogEventToDatabase: (...args: unknown[]) => stores.write(...args) }
 }));
 
-const { runCheckIfGameCrashedFlow } = await import('../../../vrcx/src/coordinators/gameCoordinator.js');
+const { runCheckIfGameCrashedFlow } = await import('../../../vrcx-patched/src/coordinators/gameCoordinator.js');
 
 afterEach(() => {
     vi.useRealTimers();

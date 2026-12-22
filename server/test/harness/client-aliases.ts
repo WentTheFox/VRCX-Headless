@@ -29,9 +29,9 @@ import {
 const STUBS = 'server/test/harness/headless-client/stubs';
 
 const SERVER_ONLY = new Set([
-    'vrcx/src/stores/modal.js',
-    'vrcx/src/shared/utils/appActions.js',
-    'vrcx/src/shared/utils/clock.js'
+    'vrcx-patched/src/stores/modal.js',
+    'vrcx-patched/src/shared/utils/appActions.js',
+    'vrcx-patched/src/shared/utils/clock.js'
 ]);
 
 const clientBuildAliases = process.env.VRCX_HEADLESS_CLIENT === 'desktop' ? clientDesktopAliases : clientWebAliases;
@@ -39,8 +39,8 @@ const clientBuildAliases = process.env.VRCX_HEADLESS_CLIENT === 'desktop' ? clie
 export const aliases: Record<string, string> = {
     ...Object.fromEntries(Object.entries(serverAliases).filter(([from]) => !SERVER_ONLY.has(from))),
     ...clientBuildAliases,
-    'vrcx/src/stores/modal.js': `${STUBS}/modal.ts`,
-    'vrcx/src/shared/utils/appActions.js': `${STUBS}/app-actions.ts`,
+    'vrcx-patched/src/stores/modal.js': `${STUBS}/modal.ts`,
+    'vrcx-patched/src/shared/utils/appActions.js': `${STUBS}/app-actions.ts`,
     // Vite-only `import.meta.glob` for the tab icon.
     'client-web/shims/favicon.ts': `${STUBS}/favicon.ts`
 };

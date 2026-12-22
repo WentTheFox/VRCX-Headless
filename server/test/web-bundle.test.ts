@@ -395,12 +395,12 @@ describe('getWebClientRoots', () => {
 describe('checkForWebBundleUpdate repository', () => {
     afterEach(() => {
         vi.restoreAllMocks();
-        vi.doUnmock('../../vrcx/src/services/config.js');
+        vi.doUnmock('../../vrcx-patched/src/services/config.js');
     });
 
     test('a repository a client stored is not where bundles come from', async () => {
         process.env.VRCX_DATA_DIR = tempDir();
-        vi.doMock('../../vrcx/src/services/config.js', () => ({
+        vi.doMock('../../vrcx-patched/src/services/config.js', () => ({
             default: { getString: async () => 'attacker/repo' }
         }));
         const urls: string[] = [];

@@ -25,7 +25,9 @@ describe('resolve hook alias sets', () => {
         await initialize();
         await initialize({});
 
-        expect(await resolveFrom('../../../../vrcx/src/plugins/i18n.js')).toBe(fileUrl('server/src/shims/i18n.ts'));
+        expect(await resolveFrom('../../../../vrcx-patched/src/plugins/i18n.js')).toBe(
+            fileUrl('server/src/shims/i18n.ts')
+        );
         expect(await resolveFrom('vue-sonner')).toBe(fileUrl('server/src/shims/toast.ts'));
         expect(await resolveFrom('./original.js')).toBe(fileUrl(`${fixtures}/original.js`));
     });
@@ -36,7 +38,9 @@ describe('resolve hook alias sets', () => {
         expect(await resolveFrom('./original')).toBe(fileUrl(`${fixtures}/replacement.js`));
         expect(await resolveFrom('fixture-package')).toBe(fileUrl(`${fixtures}/replacement.js`));
         expect(await resolveFrom('vue-sonner')).toBe('next:vue-sonner');
-        expect(await resolveFrom('../../../../vrcx/src/plugins/i18n.js')).toBe(fileUrl('vrcx/src/plugins/i18n.js'));
+        expect(await resolveFrom('../../../../vrcx-patched/src/plugins/i18n.js')).toBe(
+            fileUrl('vrcx-patched/src/plugins/i18n.js')
+        );
     });
 
     it('lets a replacement import the module it replaces', async () => {

@@ -23,11 +23,11 @@ let loading: Promise<Stores> | null = null;
 
 function load(): Promise<Stores> {
     loading ??= Promise.all([
-        import('../../vrcx/src/stores/feed.js'),
-        import('../../vrcx/src/stores/gameLog/index.js'),
-        import('../../vrcx/src/stores/notification/index.js'),
-        import('../../vrcx/src/stores/sharedFeed.js'),
-        import('../../vrcx/src/stores/friend.js'),
+        import('../../vrcx-patched/src/stores/feed.js'),
+        import('../../vrcx-patched/src/stores/gameLog/index.js'),
+        import('../../vrcx-patched/src/stores/notification/index.js'),
+        import('../../vrcx-patched/src/stores/sharedFeed.js'),
+        import('../../vrcx-patched/src/stores/friend.js'),
         import('./table-reload.ts')
     ]).then(([feed, gameLog, notification, sharedFeed, friend, reload]) => {
         stores = {

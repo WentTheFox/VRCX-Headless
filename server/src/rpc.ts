@@ -166,7 +166,7 @@ async function fetchJarUserId(): Promise<string | null> {
     try {
         // Imported here so loading the dispatcher doesn't pull in upstream's
         // app config (and its `shared/utils` closure).
-        const { AppDebug } = await import('../../vrcx/src/services/appConfig.js');
+        const { AppDebug } = await import('../../vrcx-patched/src/services/appConfig.js');
         const response = await Promise.race([
             globalThis.WebApi?.Execute({
                 url: `${AppDebug.endpointDomain}/auth/user`,
@@ -341,7 +341,7 @@ export async function dispatchRpc(
     if (target === 'webapi' && method === 'Execute') {
         // Imported here so loading the dispatcher doesn't pull in upstream's
         // app config (and its `shared/utils` closure).
-        const { AppDebug } = await import('../../vrcx/src/services/appConfig.js');
+        const { AppDebug } = await import('../../vrcx-patched/src/services/appConfig.js');
         if (isLocalAuthRequest(decodedArgs[0], AppDebug.endpointDomain)) {
             return { ok: true, result: LOCAL_AUTH_REPLY };
         }

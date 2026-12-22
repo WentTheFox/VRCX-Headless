@@ -35,7 +35,7 @@
  * by earlier versions held only a whitelist of public fields; they are still
  * valid (merged over on the next write).
  */
-import sqliteService from '../../vrcx/src/services/sqlite.js';
+import sqliteService from '../../vrcx-patched/src/services/sqlite.js';
 import { createJsonCacheWriter } from './json-cache-writer.ts';
 import { log } from './log.ts';
 

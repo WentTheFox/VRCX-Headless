@@ -258,7 +258,7 @@ describe('mergeSavedCredentials', () => {
         // `getAllSavedCredentials` does.
         const savedCredentials = JSON.parse(redactSavedCredentials(legacyRaw));
 
-        // Copied from `migrateStoredUsers` in vrcx/src/stores/auth.js.
+        // Copied from `migrateStoredUsers` in vrcx-patched/src/stores/auth.js.
         for (const name in savedCredentials) {
             const userId = savedCredentials[name]?.user?.id;
             if (userId && userId !== name) {

@@ -27,14 +27,14 @@
  */
 import { DB_CLIENT_METHODS } from '../../../shared/protocol/access.ts';
 import { dbManifestEntry, type DbArgumentCheck } from '../../../shared/protocol/db-manifest.ts';
-import { tableAlter } from '../../../vrcx/src/services/database/tableAlter.js';
-import { tableFixes } from '../../../vrcx/src/services/database/tableFixes.js';
+import { tableAlter } from '../../../vrcx-patched/src/services/database/tableAlter.js';
+import { tableFixes } from '../../../vrcx-patched/src/services/database/tableFixes.js';
 import {
     SEARCH_LIMIT_MAX,
     SEARCH_LIMIT_MIN,
     TABLE_MAX_SIZE_MAX,
     TABLE_MAX_SIZE_MIN
-} from '../../../vrcx/src/shared/constants/settings.js';
+} from '../../../vrcx-patched/src/shared/constants/settings.js';
 
 /**
  * The facade methods upstream's own modules say only the server runs. Not

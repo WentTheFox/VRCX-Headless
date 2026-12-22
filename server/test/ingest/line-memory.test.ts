@@ -8,14 +8,14 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { database } from '../../../vrcx/src/services/database/index.js';
-import { watchState } from '../../../vrcx/src/services/watchState.js';
+import { database } from '../../../vrcx-patched/src/services/database/index.js';
+import { watchState } from '../../../vrcx-patched/src/services/watchState.js';
 import { mountHeadlessApp } from '../../src/app.ts';
 import { createLineMemory } from '../../src/ingest/line-memory.ts';
 
 // Signed in from the start, as the notification source requires. Signing in later would run upstream's sign-in
 // watchers, one of which empties the notification table, and its sign-in flow, which signs out again offline.
-vi.mock('../../../vrcx/src/services/watchState.js', async (importOriginal) => {
+vi.mock('../../../vrcx-patched/src/services/watchState.js', async (importOriginal) => {
     const actual: any = await importOriginal();
     actual.watchState.isLoggedIn = true;
     return actual;

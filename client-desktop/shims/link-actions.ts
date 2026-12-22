@@ -27,7 +27,7 @@ const MISMATCH_TOAST_ID = 'vrcx-sync-version-mismatch';
 export async function onDesktopProtocolMismatch(reason: ProtocolCloseReasonType | null) {
     const server = reason?.serverVersion ? ` (${reason.serverVersion})` : '';
     if (reason?.client === 'older') {
-        const { useVRCXUpdaterStore } = await import('../../vrcx/src/stores/vrcxUpdater.js');
+        const { useVRCXUpdaterStore } = await import('../../vrcx-patched/src/stores/vrcxUpdater.js');
         const updater = useVRCXUpdaterStore();
         // The store reads both when it is created, without waiting: a mismatch at start-up can come first, and the
         // check would then return without a word.
@@ -79,7 +79,7 @@ export function buildDesktopLinkActions({
         tempAutoAccept: serverTempAutoAccept,
         // The resync's desktop form keeps the instance state a running game's log built.
         isGameRunning: async () => {
-            const { useGameStore } = await import('../../vrcx/src/stores/game.js');
+            const { useGameStore } = await import('../../vrcx-patched/src/stores/game.js');
             return Boolean(useGameStore().isGameRunning);
         },
         onProtocolMismatch: (reason) => {

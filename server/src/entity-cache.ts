@@ -36,7 +36,7 @@
  * created here, not in upstream's `database/index.js`, and ignored by the
  * desktop app.
  */
-import sqliteService from '../../vrcx/src/services/sqlite.js';
+import sqliteService from '../../vrcx-patched/src/services/sqlite.js';
 import { createJsonCacheWriter } from './json-cache-writer.ts';
 import { log } from './log.ts';
 

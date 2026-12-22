@@ -76,7 +76,7 @@ describe('serve boots', () => {
     });
 
     test('without loading upstream components or views', () => {
-        expect(viewModuleProblems(records, path.join(repoRoot, 'vrcx', 'src'))).toEqual([]);
+        expect(viewModuleProblems(records, path.join(repoRoot, 'vrcx-patched', 'src'))).toEqual([]);
     });
 
     // Why: the server image copies only some of the repository, so a module that imports from a
@@ -92,7 +92,7 @@ describe('serve boots', () => {
         const serverManifest = readJson('server/package.json');
         expect(dependencyProblems(records, serverManifest, lockfile.importers.server)).toEqual([]);
         // The ranges too, as `check-deps` does in the image job.
-        expect(compareDependencies(readJson('vrcx/package.json'), serverManifest).problems).toEqual([]);
+        expect(compareDependencies(readJson('vrcx-patched/package.json'), serverManifest).problems).toEqual([]);
     });
 
     test('with one copy of each package it shares with upstream', () => {

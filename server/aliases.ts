@@ -6,7 +6,7 @@
  * a single line of it*. See CLAUDE.md -> "Invariants" and "Seam table".
  *
  * Keys and values are repo-relative POSIX paths (upstream's files are under
- * `vrcx/`, the submodule with the fork's patches applied). A key is matched against the
+ * `vrcx-patched/`, the submodule with the fork's patches applied). A key is matched against the
  * fully-resolved path of an import target, so it does not matter whether the
  * importing module wrote `../stores`, `../../stores/index.js`, etc.
  *
@@ -15,7 +15,7 @@
  */
 export const aliases = {
     // vue-i18n instance; only `i18n.global.t` is reachable from the data layer.
-    'vrcx/src/plugins/i18n.js': 'server/src/shims/i18n.ts',
+    'vrcx-patched/src/plugins/i18n.js': 'server/src/shims/i18n.ts',
 
     // NOT the whole `src/shared/utils/index.js` barrel — that barrel's other
     // ~31 sub-modules (group permissions, formatting, transforms, …) are
@@ -26,17 +26,17 @@ export const aliases = {
     // Vite-only `import.meta.glob('./*.json', …)`, called at module scope
     // regardless of which export a caller wants. `languageCodes` (the only
     // thing the closure needs) lives in the real, Vite-free `./locales.js`.
-    'vrcx/src/localization/index.js': 'server/src/shims/localization.ts',
+    'vrcx-patched/src/localization/index.js': 'server/src/shims/localization.ts',
     // UI actions (confirm dialog, clipboard, `<a download>` click, bare
     // `AppApi.*` calls) reached via `src/shared/utils/common.js`'s
     // backward-compat re-export. Phase 2b step 4.
-    'vrcx/src/shared/utils/appActions.js': 'server/src/shims/app-actions.ts',
+    'vrcx-patched/src/shared/utils/appActions.js': 'server/src/shims/app-actions.ts',
 
     // Theme/font/CSS DOM mutation (document.documentElement, injected
     // <style>/<link> tags). Reached directly by
     // src/stores/{settings/appearance,vrcx}.js, not just through the
     // shared/utils barrel. Phase 2b step 5.
-    'vrcx/src/shared/utils/base/ui.js': 'server/src/shims/base-ui.ts',
+    'vrcx-patched/src/shared/utils/base/ui.js': 'server/src/shims/base-ui.ts',
 
     // The two edges that pull the 629-file component/view closure into any
     // background store that imports them (CLAUDE.md § "The store-graph
@@ -44,33 +44,33 @@ export const aliases = {
     // `.vue` imports, unparseable under Node) and `./router`; the real
     // `plugins/router.js` imports every view directly to build its route
     // table. Phase 2b step 1.
-    'vrcx/src/plugins/index.js': 'server/src/shims/plugins-index.ts',
-    'vrcx/src/plugins/router.js': 'server/src/shims/router.ts',
+    'vrcx-patched/src/plugins/index.js': 'server/src/shims/plugins-index.ts',
+    'vrcx-patched/src/plugins/router.js': 'server/src/shims/router.ts',
 
     // Vite-only `?worker&inline` import; fails at resolve time under Node and
     // can't be deferred. Every message type it dispatches is a pure function
     // from `src/shared/utils/activityEngine.js`, so this runs the same
     // dispatch in-process rather than aliasing away the real `activity.js`
     // store. Phase 2b step 2.
-    'vrcx/src/workers/activityWorkerRunner.js': 'server/src/shims/activity-worker-runner.ts',
+    'vrcx-patched/src/workers/activityWorkerRunner.js': 'server/src/shims/activity-worker-runner.ts',
 
     // Same Vite-only `?worker&inline` problem as activityWorkerRunner.js
     // above, but this worker's search logic is stateful and deliberately
     // has zero imports (can't be split into an importable pure-function
     // module), so this alias loads the real file for real instead of
     // reimplementing it — see the shim's own header for how. Phase 2b step 4.
-    'vrcx/src/stores/quickSearchWorker.js': 'server/src/shims/quick-search-worker.ts',
+    'vrcx-patched/src/stores/quickSearchWorker.js': 'server/src/shims/quick-search-worker.ts',
 
     // Dialog bookkeeping only; calls `document.body.addEventListener` and
     // `useMagicKeys()` (@vueuse/core) at store-setup scope. A headless
     // process has no dialogs, so unlike the other phase 2b aliases this one
     // stays forever. Phase 2b step 3.
-    'vrcx/src/stores/ui.js': 'server/src/shims/ui.ts',
+    'vrcx-patched/src/stores/ui.js': 'server/src/shims/ui.ts',
 
     // `confirm`/`alert`/`prompt` resolve when a human clicks a dialog button
     // that only exists in a mounted Vue app; headless, they'd hang forever.
     // Stays stubbed permanently, same reasoning as `ui.js` just above.
-    'vrcx/src/stores/modal.js': 'server/src/shims/modal.ts',
+    'vrcx-patched/src/stores/modal.js': 'server/src/shims/modal.ts',
 
     // `src/stores/activity.js`'s "now" for bounding a still-open self
     // activity session. The real file's `Date.now()` is correct on a live
@@ -78,7 +78,7 @@ export const aliases = {
     // server bounds it by the device registry instead — see the
     // shim's own doc comment for the live bug this fixes (100% overlap with
     // no desktop client ever open).
-    'vrcx/src/shared/utils/clock.js': 'server/src/shims/clock.ts'
+    'vrcx-patched/src/shared/utils/clock.js': 'server/src/shims/clock.ts'
 
     // `src/stores/index.js` (the barrel) is intentionally NOT aliased here —
     // phase 2b step 4 imports it for real. Everything it needs that can't

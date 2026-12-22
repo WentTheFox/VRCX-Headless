@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Guards against dependency drift between server/package.json and upstream's
- * vrcx/package.json (with the fork's patches applied).
+ * vrcx-patched/package.json (with the fork's patches applied).
  *
  * The server declares its own runtime dependencies so the Docker image can be
  * built from a small manifest instead of installing upstream's ~100 dev
@@ -47,7 +47,7 @@ export function compareDependencies(
         if (vrcxRange === undefined) {
             serverOnly.push(`${name}@${range}`);
         } else if (vrcxRange !== range && !Object.hasOwn(INDEPENDENT_RANGES, name)) {
-            problems.push(`  ${name}: server declares ${range}, vrcx/package.json declares ${vrcxRange}`);
+            problems.push(`  ${name}: server declares ${range}, vrcx-patched/package.json declares ${vrcxRange}`);
         }
     }
     return { problems, serverOnly, count: Object.keys(serverDeps).length };
@@ -64,20 +64,23 @@ export function main({
     error = console.error,
     read = readManifest
 }: { log?: (line: string) => void; error?: (line: string) => void; read?: (path: string) => any } = {}): number {
-    const { problems, serverOnly, count } = compareDependencies(read('vrcx/package.json'), read('server/package.json'));
+    const { problems, serverOnly, count } = compareDependencies(
+        read('vrcx-patched/package.json'),
+        read('server/package.json')
+    );
     if (serverOnly.length > 0) {
         log(`Server-only dependencies (not used by the client build): ${serverOnly.join(', ')}`);
     }
     if (problems.length > 0) {
         error(
-            'Dependency drift between server/package.json and vrcx/package.json:\n' +
+            'Dependency drift between server/package.json and vrcx-patched/package.json:\n' +
                 problems.join('\n') +
                 '\n\nThe server and the client must run the same versions. Update whichever ' +
                 'is stale, or the published container will not match the app it serves.'
         );
         return 1;
     }
-    log(`server/package.json: ${count} dependencies, all consistent with vrcx/package.json.`);
+    log(`server/package.json: ${count} dependencies, all consistent with vrcx-patched/package.json.`);
     return 0;
 }
 

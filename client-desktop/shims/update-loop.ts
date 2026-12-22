@@ -44,15 +44,15 @@
  */
 import { defineStore } from 'pinia';
 
-import { runUpdateIsGameRunningFlow } from '../../vrcx/src/coordinators/gameCoordinator.js';
-import { addGameLogEvent } from '../../vrcx/src/coordinators/gameLogCoordinator.js';
-import { useDiscordPresenceSettingsStore } from '../../vrcx/src/stores/settings/discordPresence.js';
-import { useVrStore } from '../../vrcx/src/stores/vr.js';
-import { useVrcxStore } from '../../vrcx/src/stores/vrcx.js';
+import { runUpdateIsGameRunningFlow } from '../../vrcx-patched/src/coordinators/gameCoordinator.js';
+import { addGameLogEvent } from '../../vrcx-patched/src/coordinators/gameLogCoordinator.js';
+import { useDiscordPresenceSettingsStore } from '../../vrcx-patched/src/stores/settings/discordPresence.js';
+import { useVrStore } from '../../vrcx-patched/src/stores/vr.js';
+import { useVrcxStore } from '../../vrcx-patched/src/stores/vrcx.js';
 import { createGameRunningRecorder, maybeAutoBackup } from '../device/backup-gate.ts';
 import { currentDeviceChannel } from '../device/reader.ts';
 import { installCurrentInstanceSync } from '../../client-web/shims/current-instance-sync.ts';
-import { watchState } from '../../vrcx/src/services/watchState.js';
+import { watchState } from '../../vrcx-patched/src/services/watchState.js';
 
 function setIpcTimeout() {}
 function setNextCurrentUserRefresh() {}

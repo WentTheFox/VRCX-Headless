@@ -507,7 +507,7 @@ export function checkApplyCalls(
 const LISTS = { observed: OBSERVED, exempt: EXEMPT, notObserved: NOT_OBSERVED };
 
 describe('REST observation contract', () => {
-    const found = expectFound(scanApplyCalls(), 'apply calls in vrcx/src');
+    const found = expectFound(scanApplyCalls(), 'apply calls in vrcx-patched/src');
 
     it('finds every followed function called', () => {
         const names = new Set(found.map((call) => call.call));
@@ -547,7 +547,7 @@ describe('REST observation contract', () => {
     });
 
     it('fails closed on an empty scan', () => {
-        expect(() => expectFound([], 'apply calls in vrcx/src')).toThrow(/found no/);
+        expect(() => expectFound([], 'apply calls in vrcx-patched/src')).toThrow(/found no/);
         expect(checkApplyCalls([], LISTS).length).toBeGreaterThan(0);
     });
 });

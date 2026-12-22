@@ -9,7 +9,7 @@ import type { LinkActions } from '../../shared/link/actions.ts';
 import { createLink, type Link } from '../../shared/link/link.ts';
 import { createPipelineStandIn, pinPipelineAddress } from '../../shared/link/stand-in.ts';
 import { createBrowserTransport } from '../../shared/link/transport-browser.ts';
-import { AppDebug } from '../../vrcx/src/services/appConfig.js';
+import { AppDebug } from '../../vrcx-patched/src/services/appConfig.js';
 import { rowRouter } from './database.ts';
 import { buildWebLinkActions, loadGroupInstancesOnSignIn, setPipelineConnected } from './link-actions.ts';
 import { clientId, setRpcLink } from './rpc-client.ts';

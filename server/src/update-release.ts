@@ -108,7 +108,7 @@ export async function resolveRepo(): Promise<{ repo: string; locked: boolean }> 
         return { repo: DEFAULT_FORK_REPO, locked: true };
     }
     // Lazy: config.js needs the SQLite shim installed first (db.ts).
-    const { default: configRepository } = await import('../../vrcx/src/services/config.js');
+    const { default: configRepository } = await import('../../vrcx-patched/src/services/config.js');
     const saved = await configRepository.getString(REPO_CONFIG_KEY, '');
     if (saved && !parseRepoSlug(saved)) {
         throw new Error(`Saved update repository is not a valid GitHub repository: ${saved}`);

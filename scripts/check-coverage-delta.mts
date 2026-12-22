@@ -8,10 +8,10 @@
  *
  * - `--base`: the commit the change is measured from (a pull request's base, or the commit before a push). Lines that
  *   differ between its merge base with HEAD and HEAD count as changed.
- * - Outside vrcx/, that is a plain `git diff`. Inside vrcx/ (upstream plus the fork's patches and overlay/), the base's
- *   vrcx/ is rebuilt from its pin, patches and overlay, and compared with vrcx/ as `pnpm run vrcx:apply` left it. Only
- *   lines that also differ from the current pin count, so moving the pin is measured on the fork's lines and not on
- *   code upstream wrote.
+ * - Outside vrcx-patched/, that is a plain `git diff`. Inside vrcx-patched/ (upstream plus the fork's patches and
+ *   overlay/), the base's vrcx-patched/ is rebuilt from its pin, patches and overlay, and compared with vrcx-patched/
+ *   as `pnpm run vrcx:apply` left it. Only lines that also differ from the current pin count, so moving the pin is
+ *   measured on the fork's lines and not on code upstream wrote.
  * - The reports are Istanbul JSON (`--coverage.reporter=json`) from any number of suites; a line is covered if any suite
  *   ran it. A file counts only if a report lists it, so run the suites with `--coverage.include` covering the source
  *   folders, or a new file no test loads would not count at all.
@@ -34,7 +34,7 @@ if (!base || !Number.isFinite(min) || reports.length === 0) {
 }
 
 const root = resolve(import.meta.dirname, '..');
-const vrcx = join(root, 'vrcx');
+const vrcx = join(root, 'vrcx-patched');
 const gitIn = (cwd, gitArgs, options = {}) =>
     execFileSync('git', gitArgs, { cwd, encoding: 'utf8', maxBuffer: 1 << 30, ...options });
 const git = (gitArgs) => gitIn(root, gitArgs);
@@ -82,10 +82,10 @@ if (!baseCommit) {
     process.exit(2);
 }
 
-// Outside vrcx/: every changed line is the fork's.
+// Outside vrcx-patched/: every changed line is the fork's.
 const changed = addedLines(git(['diff', '-U0', '--no-renames', '--no-color', baseCommit, 'HEAD', '--', ':!vrcx']));
 
-// Inside vrcx/: the lines that differ from the pin, in the files that differ from it.
+// Inside vrcx-patched/: the lines that differ from the pin, in the files that differ from it.
 const stale = spawnSync(process.execPath, [join(root, 'scripts', 'vrcx-patches.mts'), 'stale'], { stdio: 'inherit' });
 if (stale.status !== 0) {
     process.exit(2);
@@ -175,7 +175,7 @@ for (const report of reports) {
     }
 }
 
-const candidates = [...forkLines.keys()].filter((path) => coverage.has(`vrcx/${path}`));
+const candidates = [...forkLines.keys()].filter((path) => coverage.has(`vrcx-patched/${path}`));
 const before = baseFiles(candidates);
 const scratch = mkdtempSync(join(tmpdir(), 'vrcx-delta-'));
 try {
@@ -206,7 +206,7 @@ try {
     for (const [bPath, lines] of addedLines(diff)) {
         const path = bPath.replace(/^b\//, '');
         const fork = forkLines.get(path);
-        changed.set(`vrcx/${path}`, new Set([...lines].filter((line) => fork.has(line))));
+        changed.set(`vrcx-patched/${path}`, new Set([...lines].filter((line) => fork.has(line))));
     }
 } finally {
     rmSync(scratch, { recursive: true, force: true });

@@ -120,9 +120,9 @@ export function createSettingsLive(deps: {
 async function pageStores(): Promise<LiveStores> {
     const [{ createGlobalStores }, { useTrayDotSettingsStore }, { useTempAutoAcceptSettingsStore }] = await Promise.all(
         [
-            import('../../vrcx/src/stores/index.js'),
-            import('../../vrcx/src/stores/settings/trayDot.js'),
-            import('../../vrcx/src/stores/settings/tempAutoAccept.js')
+            import('../../vrcx-patched/src/stores/index.js'),
+            import('../../vrcx-patched/src/stores/settings/trayDot.js'),
+            import('../../vrcx-patched/src/stores/settings/tempAutoAccept.js')
         ]
     );
     return {
@@ -136,7 +136,7 @@ async function pageStores(): Promise<LiveStores> {
 export const settingsLive = createSettingsLive({
     stores: pageStores,
     read: async (key) => {
-        const { default: configRepository } = await import('../../vrcx/src/services/config.js');
+        const { default: configRepository } = await import('../../vrcx-patched/src/services/config.js');
         return (await configRepository.getString(key, null)) ?? null;
     }
 });

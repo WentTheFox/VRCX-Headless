@@ -16,7 +16,7 @@ describe('vrchatApiOrigin', () => {
     });
 
     it("follows upstream's AppDebug.endpointDomain", async () => {
-        const { AppDebug } = await import('../../vrcx/src/services/appConfig.js');
+        const { AppDebug } = await import('../../vrcx-patched/src/services/appConfig.js');
         restore = AppDebug.endpointDomain;
 
         expect(vrchatApiOrigin()).toBe('https://api.vrchat.cloud');

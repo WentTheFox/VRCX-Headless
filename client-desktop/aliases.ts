@@ -11,8 +11,8 @@
  * shim (headless mode) when the app loads; see `shims/mode.ts`.
  */
 export const clientDesktopAliases = {
-    'vrcx/src/services/database/index.js': 'client-desktop/shims/database-dispatch.ts',
-    'vrcx/src/services/config.js': 'client-desktop/shims/config-dispatch.ts',
-    'vrcx/src/stores/updateLoop.js': 'client-desktop/shims/update-loop-dispatch.ts',
-    'vrcx/src/shared/utils/tempAutoAccept.js': 'client-desktop/shims/temp-auto-accept-dispatch.ts'
+    'vrcx-patched/src/services/database/index.js': 'client-desktop/shims/database-dispatch.ts',
+    'vrcx-patched/src/services/config.js': 'client-desktop/shims/config-dispatch.ts',
+    'vrcx-patched/src/stores/updateLoop.js': 'client-desktop/shims/update-loop-dispatch.ts',
+    'vrcx-patched/src/shared/utils/tempAutoAccept.js': 'client-desktop/shims/temp-auto-accept-dispatch.ts'
 };

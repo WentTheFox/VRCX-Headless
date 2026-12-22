@@ -8,7 +8,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const stored = vi.hoisted(() => new Map<string, string | null>());
-vi.mock('../../vrcx/src/services/sqlite.js', () => ({
+vi.mock('../../vrcx-patched/src/services/sqlite.js', () => ({
     default: {
         async execute(callback: (row: unknown[]) => void, _sql: string, args: Record<string, string>) {
             if (stored.has(args['@key'])) {
@@ -24,7 +24,7 @@ vi.mock('../../vrcx/src/services/sqlite.js', () => ({
     }
 }));
 
-import { ConfigRepository } from '../../vrcx/src/services/config.js';
+import { ConfigRepository } from '../../vrcx-patched/src/services/config.js';
 import { ConfigCache, TYPED_READS } from '../../shared/link/config-cache.ts';
 import { storedFormOf } from '../../shared/protocol/config-stored-form.ts';
 

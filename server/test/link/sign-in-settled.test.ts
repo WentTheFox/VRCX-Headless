@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { untilSignInSettled } from '../../../client-web/shims/link-actions.ts';
-import { watchState } from '../../../vrcx/src/services/watchState.js';
+import { watchState } from '../../../vrcx-patched/src/services/watchState.js';
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 

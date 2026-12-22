@@ -6,7 +6,7 @@
  * `initPlugins()`/`initPiniaPlugins()` and creates the real Vue app the
  * moment it's imported — there is no hook inside it to gate on. So instead,
  * this file gates *whether `src/app.js` gets imported at all*: render a
- * minimal TOTP form, and only `import('../vrcx/src/app.js')` once `/api/login`
+ * minimal TOTP form, and only `import('../vrcx-patched/src/app.js')` once `/api/login`
  * has set a valid session cookie. Everything the real app needs
  * (stores, `App.vue`, the router) stays completely untouched.
  *
@@ -290,7 +290,7 @@ async function refreshSession(): Promise<boolean> {
 
 function startApp() {
     void syncLink.start();
-    import('../vrcx/src/app.js').catch((err) => {
+    import('../vrcx-patched/src/app.js').catch((err) => {
         console.error('Could not load the app:', err);
     });
 }

@@ -26,7 +26,7 @@
  *
  * Server-owned and additive, like `seen_avatars`.
  */
-import sqliteService from '../../vrcx/src/services/sqlite.js';
+import sqliteService from '../../vrcx-patched/src/services/sqlite.js';
 import { ShutdownError } from './db/gateway.ts';
 import { runAsSeparateCaller } from './db/scopes.ts';
 import { ensureTable, isValidId } from './entity-cache.ts';

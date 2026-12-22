@@ -4,7 +4,10 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { BOOT_TIME_TOLERANCE_MS, createTempAutoAcceptStore } from '../../vrcx/src-electron/tempAutoAcceptStore.js';
+import {
+    BOOT_TIME_TOLERANCE_MS,
+    createTempAutoAcceptStore
+} from '../../vrcx-patched/src-electron/tempAutoAcceptStore.js';
 
 const BOOT = 1_000_000_000_000;
 const FILE = 'temp-auto-accept.json';

@@ -18,8 +18,8 @@
  * - `addAvatarToDatabase` is wrapped: every new feed event upserts its row.
  * - `getSeenAvatarsByOwner(ownerId)` is the read the client calls over RPC.
  */
-import sqliteService from '../../vrcx/src/services/sqlite.js';
-import { extractFileId } from '../../vrcx/src/shared/utils/fileUtils.js';
+import sqliteService from '../../vrcx-patched/src/services/sqlite.js';
+import { extractFileId } from '../../vrcx-patched/src/shared/utils/fileUtils.js';
 import { ShutdownError } from './db/gateway.ts';
 import { runAsSeparateCaller } from './db/scopes.ts';
 import { log } from './log.ts';

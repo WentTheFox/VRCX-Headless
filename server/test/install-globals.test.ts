@@ -18,7 +18,7 @@ vi.mock('../../client-web/shims/rpc-client.ts', () => ({ rpcCall: mocks.rpcCall 
 vi.mock('../../client-desktop/shims/agent-rpc.ts', () => ({ rpcCall: mocks.rpcCall }));
 const sentinel = (name) => ({ sentinel: name });
 
-vi.mock('../../vrcx/src/shared/utils/unhandledRejectionReporting.js', () => ({
+vi.mock('../../vrcx-patched/src/shared/utils/unhandledRejectionReporting.js', () => ({
     installUnhandledRejectionReporting: mocks.installUnhandledRejectionReporting
 }));
 vi.mock('../../client-web/shims/app-api.ts', () => ({ appApiTarget: sentinel('web AppApi') }));

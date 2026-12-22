@@ -14,7 +14,7 @@
  * so a new untested file lowers both numbers instead of being invisible.
  * Upstream's vitest.config.js is not patched for any of this (AGENTS.md §2,
  * invariant 7): the include patterns and floors are passed on the command line.
- * The root suite runs inside vrcx/ (`pnpm run vrcx:apply` first).
+ * The root suite runs inside vrcx-patched/ (`pnpm run vrcx:apply` first).
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
@@ -31,7 +31,7 @@ import { join, relative } from 'node:path';
 const suites = [
     {
         name: 'root',
-        cwd: 'vrcx',
+        cwd: 'vrcx-patched',
         config: 'vitest.config.js',
         include: ['src/**/*.{js,jsx,ts,vue}'],
         thresholds: { lines: 22, statements: 22, branches: 19, functions: 17 }
@@ -51,7 +51,7 @@ const suites = [
             'shared/**/*.ts',
             // Its fork branches (WEB, Electron) are compiled out of the root
             // suite, which defines WINDOWS as true: server/test/interop-api.test.ts.
-            'vrcx/src/plugins/interopApi.js'
+            'vrcx-patched/src/plugins/interopApi.js'
         ],
         // Passing an exclude list replaces Vitest's defaults, so this one is
         // complete on its own.

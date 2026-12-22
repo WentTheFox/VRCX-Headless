@@ -14,7 +14,7 @@ vi.mock('node:https', () => ({
 }));
 
 const configGet = vi.hoisted(() => vi.fn());
-vi.mock('../../vrcx/src/services/config.js', () => ({
+vi.mock('../../vrcx-patched/src/services/config.js', () => ({
     default: { getString: configGet }
 }));
 

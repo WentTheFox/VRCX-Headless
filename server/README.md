@@ -87,7 +87,7 @@ The **server itself never updates itself**: pull the new image and recreate the 
 The server needs a Node whose bundled SQLite is 3.51.3 or later (`node -p process.versions.sqlite`; Node 24.21.0 bundles 3.53.4) and refuses to start on an older one; the repo as a whole needs Node ≥ 24.15.
 
 ```bash
-pnpm run vrcx:apply              # upstream + the fork's patches, in vrcx/ (README's "Building from source")
+pnpm run vrcx:apply              # upstream + the fork's patches, in vrcx-patched/ (README's "Building from source")
 pnpm install --frozen-lockfile
 pnpm run server -- info
 pnpm run server -- migrate

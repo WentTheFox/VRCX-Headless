@@ -9,8 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createLink } from '../../../shared/link/link.ts';
 import { RESYNC_FAILED_TOAST, RESYNC_LIMITS } from '../../../shared/link/resync.ts';
 import { untilSignInSettled } from '../../../client-web/shims/link-actions.ts';
-import { watchState } from '../../../vrcx/src/services/watchState.js';
-import { isResyncing, MAX_RESYNC_MS, setResyncing } from '../../../vrcx/src/shared/utils/resyncState.js';
+import { watchState } from '../../../vrcx-patched/src/services/watchState.js';
+import { isResyncing, MAX_RESYNC_MS, setResyncing } from '../../../vrcx-patched/src/shared/utils/resyncState.js';
 import { fakeActions, FakeTransport, quietLog } from './fakes.ts';
 
 beforeEach(() => {

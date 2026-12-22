@@ -1,6 +1,6 @@
 # Building the desktop client
 
-The Electron desktop client (`client-desktop/**` + `vrcx/src-electron/**`, with the fork's patches) never opens `VRCX.sqlite3` or talks to VRChat's API itself: it always connects to a `serve` instance running elsewhere ([`server/README.md`](../server/README.md)). Releases are built by CI ([`docs/release.md`](../docs/release.md)); this is the manual sequence.
+The Electron desktop client (`client-desktop/**` + `vrcx-patched/src-electron/**`, with the fork's patches) never opens `VRCX.sqlite3` or talks to VRChat's API itself: it always connects to a `serve` instance running elsewhere ([`server/README.md`](../server/README.md)). Releases are built by CI ([`docs/release.md`](../docs/release.md)); this is the manual sequence.
 
 ## Prerequisites
 
@@ -9,20 +9,20 @@ The Electron desktop client (`client-desktop/**` + `vrcx/src-electron/**`, with 
 
 ## 1. Build the .NET side
 
-Compiles the native bindings (`AppApiElectron`, `Discord`, `LogWatcher`, `AssetBundleManager`, `AppApiVrElectron`) into `vrcx/build/Electron/<rid>/`. One project covers every OS and arch; the RID picks the target (`linux-x64`, `linux-arm64`, `win-x64`, `win-arm64`).
+Compiles the native bindings (`AppApiElectron`, `Discord`, `LogWatcher`, `AssetBundleManager`, `AppApiVrElectron`) into `vrcx-patched/build/Electron/<rid>/`. One project covers every OS and arch; the RID picks the target (`linux-x64`, `linux-arm64`, `win-x64`, `win-arm64`).
 
 ```bash
-dotnet build 'vrcx/Dotnet/VRCX-Electron.csproj' -p:Configuration=Release -p:WarningLevel=0 -p:Platform=x64 -t:"Restore;Clean;Build" -m -r linux-x64
+dotnet build 'vrcx-patched/Dotnet/VRCX-Electron.csproj' -p:Configuration=Release -p:WarningLevel=0 -p:Platform=x64 -t:"Restore;Clean;Build" -m -r linux-x64
 ```
 
 ## 2. Build the Vue app and package
 
 ```bash
-pnpm run prod-linux            # vrcx/build/html; "linux" means the Electron build, on every OS
+pnpm run prod-linux            # vrcx-patched/build/html; "linux" means the Electron build, on every OS
 pnpm run build-electron        # x64; or build-electron-arm64
 ```
 
-`build-electron` first downloads a self-contained .NET runtime (needs network), then runs electron-builder. Output in `vrcx/build/`: an AppImage on Linux, an NSIS installer plus `win-unpacked/` on Windows. For a quick unpackaged run: `pnpm run start-electron` after `prod-linux`.
+`build-electron` first downloads a self-contained .NET runtime (needs network), then runs electron-builder. Output in `vrcx-patched/build/`: an AppImage on Linux, an NSIS installer plus `win-unpacked/` on Windows. For a quick unpackaged run: `pnpm run start-electron` after `prod-linux`.
 
 The `PLATFORM=linux`/`LINUX` naming is upstream's and means "Electron", not the host OS; see `AGENTS.md` §1 for what each OS supports.
 

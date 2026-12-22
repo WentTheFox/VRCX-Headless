@@ -10,7 +10,7 @@ Thank you for your interest in contributing! This is a fork of [VRCX](https://gi
 
 ## How the repository is organised
 
-Upstream is pinned unmodified as the `vrcx/` submodule. The fork's edits to upstream's files are labelled patches in `patches/`, and fork-owned files that have to sit inside upstream's tree live in `overlay/`. So **clone with `--recursive`**, and run `pnpm run vrcx:apply` after every pull.
+Upstream is pinned unmodified as the `vrcx/` submodule. The fork's edits to upstream's files are labelled patches in `patches/`, and fork-owned files that have to sit inside upstream's tree live in `overlay/`. So **clone with `--recursive`**, and run `pnpm run vrcx:apply` once; git hooks keep the built copy current after that.
 
 Everything you need is in [`docs/development.md`](../docs/development.md): setup, where a change goes (most changes need no patch), how to write a patch, and the checks CI runs. The design rules behind it are in [`AGENTS.md`](../AGENTS.md).
 
@@ -18,4 +18,4 @@ Everything you need is in [`docs/development.md`](../docs/development.md): setup
 
 1. Fork the repository and branch from `main`.
 2. Make your change and run the checks listed in `docs/development.md` locally.
-3. Open a pull request against `main` with a description of what you changed and why. If you edited `vrcx/`, run `pnpm run vrcx:export` and commit the resulting `patches/` and `overlay/` changes; CI fails if they are not canonical.
+3. Open a pull request against `main` with a description of what you changed and why. If you edited `vrcx-patched/`, run `pnpm run vrcx:export` and commit the resulting `patches/` and `overlay/` changes; CI fails if they are not canonical.

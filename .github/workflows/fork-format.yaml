@@ -3,8 +3,8 @@ name: Fork lint and formatting
 # The blocking lint, and formatting checks that respect AGENTS.md §2,
 # invariant 7: the fork formats its own code and never upstream's.
 # `pnpm run format:check` (ci.yaml's format_js job) covers the fork's own
-# paths, since .prettierignore excludes vrcx/. The format job covers the
-# rest: the fork's lines in vrcx/ (what the patches add, the overlay copies)
+# paths, since .prettierignore excludes vrcx-patched/. The format job covers the
+# rest: the fork's lines in vrcx-patched/ (what the patches add, the overlay copies)
 # and the fork's C# files.
 on:
   pull_request:
@@ -20,7 +20,7 @@ permissions:
 
 jobs:
   lint:
-    # Fork code with the root config, then vrcx/ with upstream's (patched) one.
+    # Fork code with the root config, then vrcx-patched/ with upstream's (patched) one.
     # The main ruleset requires this name (it was ci.yaml's lint job).
     name: Lint JS (Oxlint)
     runs-on: ubuntu-latest
@@ -36,7 +36,7 @@ jobs:
       - run: pnpm run lint
 
   format:
-    name: Fork code in vrcx/ (oxfmt, dotnet format)
+    name: Fork code in vrcx-patched/ (oxfmt, dotnet format)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

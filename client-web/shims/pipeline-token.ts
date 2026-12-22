@@ -4,7 +4,7 @@
  * sync link's stand-in, so the token is not used, and answering without a
  * request lets upstream open it even while the server cannot be reached.
  */
-import { AppDebug } from '../../vrcx/src/services/appConfig.js';
+import { AppDebug } from '../../vrcx-patched/src/services/appConfig.js';
 
 export const LOCAL_AUTH_REPLY = { Item1: 200, Item2: '{"ok":true,"token":"headless"}' } as const;
 

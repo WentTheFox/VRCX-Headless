@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
 /**
  * The browser client's entry, client-web/bootstrap.ts: it loads the real app
- * (vrcx/src/app.js) only once the server accepts the session cookie, and shows
+ * (vrcx-patched/src/app.js) only once the server accepts the session cookie, and shows
  * the TOTP login form otherwise.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const app = vi.hoisted(() => ({ loaded: vi.fn() }));
 
-vi.mock('../../vrcx/src/app.js', () => {
+vi.mock('../../vrcx-patched/src/app.js', () => {
     app.loaded();
     return {};
 });

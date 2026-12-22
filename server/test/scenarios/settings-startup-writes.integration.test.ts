@@ -14,7 +14,7 @@
  */
 import { expect, test } from 'vitest';
 
-import { sharedFeedFiltersDefaults } from '../../../vrcx/src/shared/constants/feedFilters.js';
+import { sharedFeedFiltersDefaults } from '../../../vrcx-patched/src/shared/constants/feedFilters.js';
 import type { HeadlessClient } from '../harness/headless-client/index.ts';
 import type { PageRpcCall } from '../harness/headless-client/main.ts';
 import { queryDatabase, scenarioServer, settle, waitForSignedIn } from './setup.ts';

@@ -3,7 +3,7 @@
  * `configRepository` in local mode, the server-backed one (`./config.ts`) in
  * headless mode. See `./database-dispatch.ts`.
  */
-import upstreamConfigRepository, { ConfigRepository, transformKey } from '../../vrcx/src/services/config.js';
+import upstreamConfigRepository, { ConfigRepository, transformKey } from '../../vrcx-patched/src/services/config.js';
 import serverConfigRepository, { ClientConfigRepository } from './config.ts';
 import { isLocalDesktopMode } from './mode.ts';
 

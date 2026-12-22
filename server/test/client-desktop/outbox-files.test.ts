@@ -105,7 +105,7 @@ describe('the data folder', () => {
             path.join('/Users/a', 'Library/Application Support/VRCX')
         );
         // The copy in main.js this mirrors: a change there must be made here too.
-        const main = readFileSync(path.join(import.meta.dirname, '../../../vrcx/src-electron/main.js'), 'utf8');
+        const main = readFileSync(path.join(import.meta.dirname, '../../../vrcx-patched/src-electron/main.js'), 'utf8');
         const getVRCXPath = /function getVRCXPath\(\) \{[\s\S]*?\n\}/.exec(main)?.[0] ?? '';
         expect(getVRCXPath).toContain("path.join(process.env.APPDATA, 'VRCX')");
         expect(getVRCXPath).toContain("'Library/Application Support/VRCX'");

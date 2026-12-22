@@ -26,7 +26,7 @@ import {
     computeActivityView,
     computeOverlapView,
     normalizeBuckets
-} from '../../../vrcx/src/shared/utils/activityEngine.js';
+} from '../../../vrcx-patched/src/shared/utils/activityEngine.js';
 
 function computeSessionsSnapshot(payload) {
     const sourceRevision = payload.sourceRevision || '';

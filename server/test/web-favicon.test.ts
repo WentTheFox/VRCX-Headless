@@ -3,8 +3,8 @@
  * Tests the web favicon dot (client-web/shims/favicon.ts) in the suite whose
  * coverage counts client-web/.
  * The behaviour itself is tested in
- * overlay/src/shared/utils/__tests__/trayDotFavicon.test.js (the vrcx/ suite,
- * which only measures vrcx/src/); this covers the icon lookup into vrcx/images.
+ * overlay/src/shared/utils/__tests__/trayDotFavicon.test.js (the vrcx-patched/ suite,
+ * which only measures vrcx-patched/src/); this covers the icon lookup into vrcx-patched/images.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 
@@ -17,7 +17,7 @@ describe('web favicon dot (client-web coverage)', () => {
         document.head.innerHTML = '';
     });
 
-    it('loads the coloured dot icon from vrcx/images', async () => {
+    it('loads the coloured dot icon from vrcx-patched/images', async () => {
         await setFaviconDot('green');
         expect(href()).toContain('VRCX_notify_green');
     });

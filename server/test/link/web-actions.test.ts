@@ -8,6 +8,7 @@ const upstream = vi.hoisted(() => ({
     watchState: { isLoggedIn: true, isFriendsLoaded: true },
     wsState: { connected: false },
     handleGroupUserInstances: vi.fn(),
+    getCurrentUser: vi.fn(async () => {}),
     getUsersGroupInstances: vi.fn(async () => ({ json: { instances: [] } })),
     refreshFriends: vi.fn(async () => {}),
     runInitFriendsListFlow: vi.fn(async (_t: unknown) => {}),
@@ -31,20 +32,23 @@ const upstream = vi.hoisted(() => ({
     }
 }));
 
-vi.mock('../../../vrcx/src/services/watchState.js', () => ({ watchState: upstream.watchState }));
-vi.mock('../../../vrcx/src/services/websocket.js', () => ({ wsState: upstream.wsState }));
-vi.mock('../../../vrcx/src/coordinators/groupCoordinator.js', () => ({
+vi.mock('../../../vrcx-patched/src/services/watchState.js', () => ({ watchState: upstream.watchState }));
+vi.mock('../../../vrcx-patched/src/services/websocket.js', () => ({ wsState: upstream.wsState }));
+vi.mock('../../../vrcx-patched/src/coordinators/groupCoordinator.js', () => ({
     handleGroupUserInstances: upstream.handleGroupUserInstances,
     applyGroup: vi.fn(),
     handleGroupList: vi.fn()
 }));
-vi.mock('../../../vrcx/src/coordinators/userCoordinator.js', () => ({
+vi.mock('../../../vrcx-patched/src/coordinators/userCoordinator.js', () => ({
     applyUser: vi.fn(),
     applyCurrentUser: vi.fn(),
-    applyPublicProfile: vi.fn()
+    applyPublicProfile: vi.fn(),
+    getCurrentUser: upstream.getCurrentUser
 }));
-vi.mock('../../../vrcx/src/stores/user.js', () => ({ useUserStore: () => ({ currentUser: { id: 'usr_me' } }) }));
-vi.mock('../../../vrcx/src/api/index.ts', () => ({
+vi.mock('../../../vrcx-patched/src/stores/user.js', () => ({
+    useUserStore: () => ({ currentUser: { id: 'usr_me' } })
+}));
+vi.mock('../../../vrcx-patched/src/api/index.ts', () => ({
     groupRequest: { getUsersGroupInstances: upstream.getUsersGroupInstances }
 }));
 upstream.friendStore = {
@@ -56,21 +60,21 @@ upstream.friendStore = {
     tryApplyFriendOrder: upstream.tryApplyFriendOrder,
     getAllUserStats: upstream.getAllUserStats
 };
-vi.mock('../../../vrcx/src/stores/friend.js', () => ({ useFriendStore: () => upstream.friendStore }));
-vi.mock('../../../vrcx/src/stores/notification/index.js', () => ({
+vi.mock('../../../vrcx-patched/src/stores/friend.js', () => ({ useFriendStore: () => upstream.friendStore }));
+vi.mock('../../../vrcx-patched/src/stores/notification/index.js', () => ({
     useNotificationStore: () => upstream.notificationStore
 }));
-vi.mock('../../../vrcx/src/stores/gallery.js', () => ({
+vi.mock('../../../vrcx-patched/src/stores/gallery.js', () => ({
     useGalleryStore: () => ({ refreshPrintTable: upstream.refreshPrintTable })
 }));
-vi.mock('../../../vrcx/src/coordinators/friendSyncCoordinator.js', () => ({
+vi.mock('../../../vrcx-patched/src/coordinators/friendSyncCoordinator.js', () => ({
     runInitFriendsListFlow: upstream.runInitFriendsListFlow,
     seedFriendOnlineSince: upstream.seedFriendOnlineSince
 }));
-vi.mock('../../../vrcx/src/coordinators/searchIndexCoordinator.js', () => ({
+vi.mock('../../../vrcx-patched/src/coordinators/searchIndexCoordinator.js', () => ({
     syncFriendSearchIndex: upstream.syncFriendSearchIndex
 }));
-vi.mock('../../../vrcx/src/plugins/i18n.js', () => ({ i18n: { global: { t: upstream.t } } }));
+vi.mock('../../../vrcx-patched/src/plugins/i18n.js', () => ({ i18n: { global: { t: upstream.t } } }));
 vi.mock('../../../client-web/shims/config-sync.ts', () => ({
     handleConfigFrame: upstream.handleConfigFrame,
     revalidateConfigCache: upstream.revalidateConfigCache
@@ -79,7 +83,7 @@ vi.mock('vue-sonner', () => ({ toast: upstream.toast }));
 vi.mock('../../../client-web/shims/rpc-client.ts', () => ({ rpcCall: upstream.rpcCall, clientId: 'web-client-0001' }));
 
 const { buildWebLinkActions } = await import('../../../client-web/shims/link-actions.ts');
-const { AppDebug } = await import('../../../vrcx/src/services/appConfig.js');
+const { AppDebug } = await import('../../../vrcx-patched/src/services/appConfig.js');
 const { webApiTarget } = await import('../../../client-web/shims/webapi-target.ts');
 
 function build() {
@@ -143,7 +147,7 @@ describe('web link actions', () => {
     });
 
     it('keeps a notification handed on during a resync muted, though its store loads after the resync ends', async () => {
-        const { isResyncing } = await import('../../../vrcx/src/shared/utils/resyncState.js');
+        const { isResyncing } = await import('../../../vrcx-patched/src/shared/utils/resyncState.js');
         const { actions } = build();
         const mutedWhenShown: boolean[] = [];
         upstream.notificationStore.handleNotification.mockImplementation(() => mutedWhenShown.push(isResyncing()));
@@ -329,5 +333,23 @@ describe('pipeline token', () => {
         } finally {
             Reflect.set(URL, 'parse', parse);
         }
+    });
+});
+
+describe('resync actions on upstream', () => {
+    it("reloads the user, friends, friend log and notifications through upstream's loaders", async () => {
+        const initFriendLogHistoryTable = vi.fn(async () => {});
+        const initNotifications = vi.fn(async () => {});
+        Object.assign(upstream.friendStore, { initFriendLogHistoryTable });
+        Object.assign(upstream.notificationStore, { initNotifications });
+        const { actions } = build();
+        await actions.reloadCurrentUser();
+        await actions.refreshFriends();
+        await actions.initFriendLogHistoryTable();
+        await actions.initNotifications();
+        expect(upstream.getCurrentUser).toHaveBeenCalledOnce();
+        expect(upstream.refreshFriends).toHaveBeenCalledOnce();
+        expect(initFriendLogHistoryTable).toHaveBeenCalledOnce();
+        expect(initNotifications).toHaveBeenCalledOnce();
     });
 });

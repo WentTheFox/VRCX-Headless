@@ -19,9 +19,9 @@
         "strictFunctionTypes": true,
         "noImplicitAny": false,
         "paths": {
-            "@/*": ["./vrcx/src/*"]
+            "@/*": ["./vrcx-patched/src/*"]
         }
     },
     "files": ["server/test/contract/upstream-facades.check.ts"],
-    "include": ["server/globals.d.ts", "server/src/upstream/**/*.d.ts", "vrcx/src/types/**/*.d.ts"]
+    "include": ["server/globals.d.ts", "server/src/upstream/**/*.d.ts", "vrcx-patched/src/types/**/*.d.ts"]
 }

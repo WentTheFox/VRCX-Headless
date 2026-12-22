@@ -22,7 +22,7 @@ export const baseConfig = defineConfig({
         globals: true,
         environment: 'node',
         setupFiles: [resolve(import.meta.dirname, 'test/setup.ts')],
-        // Several tests scan the whole `vrcx/` tree or run many ingest seeds;
+        // Several tests scan the whole `vrcx-patched/` tree or run many ingest seeds;
         // on a loaded machine they take over 5 s without the logic being slow.
         // The integration suite raises these further.
         testTimeout: 120_000,
@@ -33,7 +33,7 @@ export const baseConfig = defineConfig({
     },
     resolve: {
         alias: {
-            '@': resolve(repoRoot, 'vrcx', 'src')
+            '@': resolve(repoRoot, 'vrcx-patched', 'src')
         }
     }
 });
