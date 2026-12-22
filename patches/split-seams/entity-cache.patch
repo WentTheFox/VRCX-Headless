@@ -341,7 +341,7 @@ index 035ad3c361a88828474373da6fd55d246bb9c6c3..d2ac6a06fcfcc6107a361c41163077f0
  
  // --- Sort helpers ---
 diff --git a/src/coordinators/worldCoordinator.js b/src/coordinators/worldCoordinator.js
-index a1d9d42f97d3fcad3e6cbf86b6f7ccfcd94e7900..8e7b503b47d7152d565788de678d4004e5781551 100644
+index 95274c9b908c8622480a3b12fc37b4ddeee7f505..683d5c382a64b708f7a230b704b94e1b7294efc7 100644
 --- a/src/coordinators/worldCoordinator.js
 +++ b/src/coordinators/worldCoordinator.js
 @@ -110,9 +110,12 @@ export function showWorldDialog(tag, shortName = null, options = {}) {

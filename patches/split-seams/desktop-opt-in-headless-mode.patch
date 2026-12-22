@@ -29,7 +29,7 @@ Patch-Name: desktop-opt-in-headless-mode
  2 files changed, 29 insertions(+), 2 deletions(-)
 
 diff --git a/src-electron/main.js b/src-electron/main.js
-index 28f84df9f573d786f5d71a1e0e98f8d9e28025fc..eb81d9305ba24559ae6ecfa5e87e859f44052e92 100644
+index 8fe3c7665447900da6c4d5d6bad7fd13dd79db7d..bc79fdb5cad3735982f01a70a8567b198772dd94 100644
 --- a/src-electron/main.js
 +++ b/src-electron/main.js
 @@ -211,6 +211,8 @@ interopApi.getDotNetObject('ProgramElectron').Init();
@@ -81,7 +81,7 @@ index 28f84df9f573d786f5d71a1e0e98f8d9e28025fc..eb81d9305ba24559ae6ecfa5e87e859f
              loadRealApp();
          } else {
 diff --git a/src-electron/preload.js b/src-electron/preload.js
-index 151a010b9a0471d35bfbc522dc0383f2fd36ad9b..13d93cdc2cac27ebf89d9f0b695bcc5a560edd27 100644
+index 83f96f8a3d25c9525ae1ecb6867870d9fe9241ab..ac91c82114e0d92ae5295795cf939ffa5e7843da 100644
 --- a/src-electron/preload.js
 +++ b/src-electron/preload.js
 @@ -44,6 +44,17 @@ contextBridge.exposeInMainWorld('interopApi', {

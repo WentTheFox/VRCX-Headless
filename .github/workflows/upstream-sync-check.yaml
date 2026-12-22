@@ -83,7 +83,10 @@ jobs:
         run: |
           set -euo pipefail
           pin=$(git ls-tree HEAD vrcx | awk '{print $3}')
-          git -C vrcx fetch --no-tags --filter=blob:none origin master
+          # prepare-vrcx clones the submodule with --depth 1, which leaves
+          # master's tip in it with no parents: without --unshallow the
+          # count stops at that one commit.
+          git -C vrcx fetch --no-tags --filter=blob:none --unshallow origin master
           ahead=$(git -C vrcx rev-list --count "$pin..FETCH_HEAD")
           echo "ahead=$ahead" >> "$GITHUB_OUTPUT"
           echo "Upstream master is $ahead commit(s) ahead of main."

@@ -17,7 +17,7 @@ Patch-Name: pre-window-updater
  1 file changed, 39 insertions(+), 4 deletions(-)
 
 diff --git a/src-electron/main.js b/src-electron/main.js
-index 5d617738092451a70e197294d923d055c600f733..3417d778b32ccfd488b42017b7d90d01f585d5d0 100644
+index 469510ba87b74df5b2b7d7eae7b1e1d0b77d662c..dcdaedca20ed6f6cfc1cd634d6f6a454a5c23c4c 100644
 --- a/src-electron/main.js
 +++ b/src-electron/main.js
 @@ -100,6 +100,15 @@ const noDesktop = args.includes('--no-desktop');
@@ -53,7 +53,7 @@ index 5d617738092451a70e197294d923d055c600f733..3417d778b32ccfd488b42017b7d90d01
  });
  
  /**
-@@ -844,9 +863,15 @@ async function installVRCX() {
+@@ -839,9 +858,15 @@ async function installVRCX() {
          }
      }
  
@@ -72,7 +72,7 @@ index 5d617738092451a70e197294d923d055c600f733..3417d778b32ccfd488b42017b7d90d01
          const result = dialog.showMessageBoxSync(mainWindow, {
              type: 'question',
              title: 'VRCX Headless Desktop',
-@@ -1146,7 +1171,17 @@ function applyWindowState() {
+@@ -1141,7 +1166,17 @@ function applyWindowState() {
      }
  }
  

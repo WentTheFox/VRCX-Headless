@@ -18,7 +18,7 @@ Patch-Name: linux-wayland-launch
  1 file changed, 66 insertions(+), 5 deletions(-)
 
 diff --git a/src-electron/main.js b/src-electron/main.js
-index b716f9c38d6c0ca745339b9d4977b03c1459390d..4925fec5270e214271f75aa127f125059211b4be 100644
+index 6d905420ed8d55381b8c8fa6fc3dd8e4a8859a5b..1f2fc5aec036877a22459cd9255abea33a826bd2 100644
 --- a/src-electron/main.js
 +++ b/src-electron/main.js
 @@ -12,7 +12,7 @@ const {
@@ -96,7 +96,7 @@ index b716f9c38d6c0ca745339b9d4977b03c1459390d..4925fec5270e214271f75aa127f12505
  /**
   * Loads the real, unmodified upstream app — same debug/hot-reload branch as
   * before the fork, just factored out so both the initial boot path and a
-@@ -791,6 +836,21 @@ function updateDesktopFile() {
+@@ -786,6 +831,21 @@ function updateDesktopFile() {
      const applicationsDir = path.join(homePath, '.local/share/applications');
      const existingDesktopFilePath = path.join(applicationsDir, desktopFileName);
  
@@ -118,7 +118,7 @@ index b716f9c38d6c0ca745339b9d4977b03c1459390d..4925fec5270e214271f75aa127f12505
      // Found live the same day, on a machine with a custom CA cert imported
      // (`customCaCertPath`'s own doc comment above): even with that
      // self-relaunch's `env: process.env` fix, the *packaged* AppImage build
-@@ -810,6 +870,7 @@ function updateDesktopFile() {
+@@ -805,6 +865,7 @@ function updateDesktopFile() {
      // launch after any `vrcx-import-ca-cert`/`vrcx-remove-ca-cert` call,
      // since `updateDesktopFile()` runs unconditionally on every startup.
      const caCertPrefix = fs.existsSync(customCaCertPath) ? `env NODE_EXTRA_CA_CERTS=${customCaCertPath} ` : '';
@@ -126,7 +126,7 @@ index b716f9c38d6c0ca745339b9d4977b03c1459390d..4925fec5270e214271f75aa127f12505
  
      // note that when using spawnSync you DO NOT quote any paths as they are passed directly to the process
      try {
-@@ -817,14 +878,14 @@ function updateDesktopFile() {
+@@ -812,14 +873,14 @@ function updateDesktopFile() {
          if (fs.existsSync(existingDesktopFilePath)) {
              var editResult = spawnSync('desktop-file-edit', [
                  '--set-key=Exec',
@@ -143,7 +143,7 @@ index b716f9c38d6c0ca745339b9d4977b03c1459390d..4925fec5270e214271f75aa127f12505
              }
          } else {
              const exeDir = path.dirname(app.getPath('exe'));
-@@ -832,7 +893,7 @@ function updateDesktopFile() {
+@@ -827,7 +888,7 @@ function updateDesktopFile() {
  
              var installResult = spawnSync('desktop-file-install', [
                  '--set-key=Exec',
@@ -152,7 +152,7 @@ index b716f9c38d6c0ca745339b9d4977b03c1459390d..4925fec5270e214271f75aa127f12505
                  `--dir=${applicationsDir}`,
                  '--rebuild-mime-info-cache',
                  packageAppImagePath
-@@ -841,7 +902,7 @@ function updateDesktopFile() {
+@@ -836,7 +897,7 @@ function updateDesktopFile() {
              if (installResult.error) {
                  console.log(`Error trying to install ${desktopFileName} file: `, installResult.error.message);
              } else {

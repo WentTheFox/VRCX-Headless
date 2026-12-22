@@ -22,7 +22,7 @@ Patch-Name: temp-auto-accept
  6 files changed, 50 insertions(+), 4 deletions(-)
 
 diff --git a/src-electron/main.js b/src-electron/main.js
-index e8fedf1c4586a4afbd253f8dbe353b0b32ae2f3c..3353ccdb4b36bff65350160ed65db36874f53b91 100644
+index bd8e4faad85609a4d24f734d3423521a0d2ca1b0..ded78367ec058dfa25b75e4eceeedb4f637359f2 100644
 --- a/src-electron/main.js
 +++ b/src-electron/main.js
 @@ -16,6 +16,7 @@ const { spawn, spawnSync } = require('child_process');
@@ -60,7 +60,7 @@ index e8fedf1c4586a4afbd253f8dbe353b0b32ae2f3c..3353ccdb4b36bff65350160ed65db368
  
      // Fork: gate on an already-connected, still-valid server session
 diff --git a/src-electron/preload.js b/src-electron/preload.js
-index 80a6c317e195d50769cb359c2857fef980a502f3..644e282fd995a64dc42465f33c491f49359bd99b 100644
+index 855ff5a448af6b8bdaa0e4aa29ab1d1f7d2ee32a..ec94c62a35eb58289ccbc22d0f6ecd00c1fbc138 100644
 --- a/src-electron/preload.js
 +++ b/src-electron/preload.js
 @@ -92,6 +92,8 @@ const validChannels = ['launch-command'];
@@ -73,7 +73,7 @@ index 80a6c317e195d50769cb359c2857fef980a502f3..644e282fd995a64dc42465f33c491f49
      getNoUpdater: () => ipcRenderer.invoke('app:getNoUpdater'),
      getCanSelfUpdate: () => ipcRenderer.invoke('app:getCanSelfUpdate'),
 diff --git a/src/stores/notification/index.js b/src/stores/notification/index.js
-index 01380d08c2efc1b7b2696665afcc87060926273d..43ff74b1a4ad86b0b6abdf27c6f4918c86da9d71 100644
+index d1529660406f8e1ef6853b7d5e9b145487238f55..9727dbfd009afe538b7f09b2290bfaaf29172ae1 100644
 --- a/src/stores/notification/index.js
 +++ b/src/stores/notification/index.js
 @@ -28,6 +28,7 @@ import {
@@ -118,7 +118,7 @@ index 01380d08c2efc1b7b2696665afcc87060926273d..43ff74b1a4ad86b0b6abdf27c6f4918c
              if (groups.length === 0) {
                  return;
 diff --git a/src/types/globals.d.ts b/src/types/globals.d.ts
-index 964efe3ef0023133f8611dc213c336934e89c602..09fa352f402b0ccde2611d87377b019223a73396 100644
+index 0fd53684d4e96f56153adeda0504946dc648d333..54840769bdb8c99569afd9bf1f7e1eb84fc0c2f8 100644
 --- a/src/types/globals.d.ts
 +++ b/src/types/globals.d.ts
 @@ -37,6 +37,8 @@ declare global {

@@ -291,7 +291,7 @@ index 122fe219f1f7364f8a874762e827559e79ae660b..f052a2fe5231535c96f6b5d70c1552ca
                      byte[] imageData = GetLatestOverlayFrame();
                      if (imageData != null)
 diff --git a/src-electron/main.js b/src-electron/main.js
-index e75a1205306d15ba8ee33c2b714480ddeb3cf110..2ad4f909b1cc0a08afdadd757b26287e63b8688d 100644
+index ae7aada5ac3fd7847b3d98de02a4aeab9cdadf4b..e546c07cb08871fd578ee39d5acf1ae110180f7f 100644
 --- a/src-electron/main.js
 +++ b/src-electron/main.js
 @@ -17,6 +17,13 @@ const fs = require('fs');
@@ -319,7 +319,7 @@ index e75a1205306d15ba8ee33c2b714480ddeb3cf110..2ad4f909b1cc0a08afdadd757b26287e
  const overlayFrameBuffer = Buffer.alloc(OVERLAY_FRAME_SIZE + 1);
  let activeNotification = null;
  
-@@ -603,12 +612,12 @@ function createWindow() {
+@@ -598,12 +607,12 @@ function createWindow() {
  let overlayWindow = undefined;
  
  function createOverlayWindowOffscreen() {
@@ -335,7 +335,7 @@ index e75a1205306d15ba8ee33c2b714480ddeb3cf110..2ad4f909b1cc0a08afdadd757b26287e
          createOverlayWindowShm();
      }
  
-@@ -636,19 +645,70 @@ function createOverlayWindowOffscreen() {
+@@ -631,19 +640,70 @@ function createOverlayWindowOffscreen() {
      });
      overlayWindow.webContents.setFrameRate(48);
  
@@ -409,7 +409,7 @@ index e75a1205306d15ba8ee33c2b714480ddeb3cf110..2ad4f909b1cc0a08afdadd757b26287e
  function writeOverlayFrame(imageBuffer) {
      let fd;
      try {
-@@ -1104,7 +1164,7 @@ function disposeOverlay() {
+@@ -1099,7 +1159,7 @@ function disposeOverlay() {
      }
      overlayWindow = undefined;
      isOverlayActive = false;

@@ -312,6 +312,7 @@ export const SETTINGS_KEYS: readonly SettingsKeyRow[] = [
         effect: 'drops the loaded alarm audio (stopNotificationAlarm)'
     }),
     notifications('VRCX_notificationAlarmVolume', 'notificationAlarmVolume', int(100)),
+    notifications('VRCX_notificationAlarmRepeat', 'notificationAlarmRepeat', bool(false)),
     notifications('VRCX_notificationTTS', 'notificationTTS', str('Never')),
     notifications('VRCX_notificationTTSNickName', 'notificationTTSNickName', bool(false)),
     notifications('VRCX_inventoryBundleNotifications', 'inventoryBundleNotifications', bool(true), {

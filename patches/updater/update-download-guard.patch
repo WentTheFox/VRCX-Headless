@@ -18,7 +18,7 @@ Patch-Name: update-download-guard
  1 file changed, 42 insertions(+), 1 deletion(-)
 
 diff --git a/src-electron/main.js b/src-electron/main.js
-index 3417d778b32ccfd488b42017b7d90d01f585d5d0..693dde03852b5c327a736fa88d095dbf482dfd3f 100644
+index dcdaedca20ed6f6cfc1cd634d6f6a454a5c23c4c..920a3b6f4834c2e284bc5789dfaccb23633c9298 100644
 --- a/src-electron/main.js
 +++ b/src-electron/main.js
 @@ -17,6 +17,7 @@ const fs = require('fs');

@@ -323,7 +323,7 @@ index 46cd98f2e540cac215e0524e98854aade1b13656..774b3fc3e2b8d49ff2779e6447689d61
                      D.outgoingRequest = true;
                  }
 diff --git a/src/stores/notification/index.js b/src/stores/notification/index.js
-index 43ff74b1a4ad86b0b6abdf27c6f4918c86da9d71..6f46548232fd1c78e3feae0369d0e730136f2f9b 100644
+index 9727dbfd009afe538b7f09b2290bfaaf29172ae1..77c0eed0702e5544744ccdd52e32b78b9012ac25 100644
 --- a/src/stores/notification/index.js
 +++ b/src/stores/notification/index.js
 @@ -36,7 +36,7 @@ import { flashWindow } from '../../shared/utils/base/ui';

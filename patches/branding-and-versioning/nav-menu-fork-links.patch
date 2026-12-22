@@ -19,7 +19,7 @@ Patch-Name: nav-menu-fork-links
  3 files changed, 5 insertions(+), 9 deletions(-)
 
 diff --git a/src/components/nav-menu/NavMenu.vue b/src/components/nav-menu/NavMenu.vue
-index 58cbc7bfc9b36f006642836a314d8017ffe9daea..92e2c916234a3c8fa82ce66080f8ad543729de81 100644
+index 563f4d5203064ff30be380ce771faa69819ba1fd..1a5dad19e55de8cdebed66ad33d902cace579fe0 100644
 --- a/src/components/nav-menu/NavMenu.vue
 +++ b/src/components/nav-menu/NavMenu.vue
 @@ -212,7 +212,7 @@
@@ -50,7 +50,7 @@ index 58cbc7bfc9b36f006642836a314d8017ffe9daea..92e2c916234a3c8fa82ce66080f8ad54
  
      const handleSupportLink = (id) => {
 diff --git a/src/components/nav-menu/NavMenuFooter.vue b/src/components/nav-menu/NavMenuFooter.vue
-index a65d2a40ced65412d017f1fa3281993d35254afd..75ec213648489acb2890286596b0cf55b62b0c4f 100644
+index f4738b2ba3a5a3f3a5b5ba4296bb3b7fce473cb4..c105a73ed0fb760f848a9769711817068d64dcee 100644
 --- a/src/components/nav-menu/NavMenuFooter.vue
 +++ b/src/components/nav-menu/NavMenuFooter.vue
 @@ -23,9 +23,6 @@

@@ -44,7 +44,7 @@ index 8043ebd1569ae8fcf49b0293d5ee73452ef16b8e..cff8d4e077e2e4ef4dab096c4b673230
                  if (!result) {
                      toast.error('Failed to launch VRChat, invalid custom path set');
 diff --git a/src/stores/settings/notifications.js b/src/stores/settings/notifications.js
-index 53154e689b625e1bba3964738b3651036fb1b865..ba23a4133ee342944bf83c15f5a28b28cb29aff9 100644
+index 2c595921aad5c99a8c09214cfa34693610930e84..0618061b44d92edf1d89c72fba68cc2caa7bb283 100644
 --- a/src/stores/settings/notifications.js
 +++ b/src/stores/settings/notifications.js
 @@ -8,6 +8,7 @@ import { useModalStore } from '../modal';
@@ -55,7 +55,7 @@ index 53154e689b625e1bba3964738b3651036fb1b865..ba23a4133ee342944bf83c15f5a28b28
  
  const audioMimeTypes = {
      '.mp3': 'audio/mpeg',
-@@ -548,7 +549,9 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
+@@ -582,7 +583,9 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
  
      function updateTTSVoices() {
          TTSvoices.value = speechSynthesis.getVoices();

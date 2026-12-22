@@ -200,7 +200,7 @@ index 50518e3428bb217729dbb26c754d4afc6ffc877a..de48abca43cb113a302d3fb3f02103f1
      import { useGroupDialogCommands } from './useGroupDialogCommands';
      import GroupDialogMembersTab from './GroupDialogMembersTab.vue';
 diff --git a/src/components/dialogs/WorldDialog/WorldDialog.vue b/src/components/dialogs/WorldDialog/WorldDialog.vue
-index 380fdbd1009e37ddc379bc2af7fc069cb964906d..ab267e595a13f3e6d1ee0b5ab39ffb2583aecd8e 100644
+index bda3c30dd4f72e9b02a153b39bed2e54fceaa0a8..c9ed93c11cb4e6b617d7f1e6afa65e7e96a5da06 100644
 --- a/src/components/dialogs/WorldDialog/WorldDialog.vue
 +++ b/src/components/dialogs/WorldDialog/WorldDialog.vue
 @@ -319,6 +319,7 @@
@@ -211,7 +211,7 @@ index 380fdbd1009e37ddc379bc2af7fc069cb964906d..ab267e595a13f3e6d1ee0b5ab39ffb25
              <WorldDialogInfo />
          </div>
  
-@@ -462,6 +463,7 @@
+@@ -463,6 +464,7 @@
      import { useWorldDialogCommands } from './useWorldDialogCommands';
  
      import DialogJsonTab from '../DialogJsonTab.vue';

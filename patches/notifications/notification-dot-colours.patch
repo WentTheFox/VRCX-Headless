@@ -45,7 +45,7 @@ index ee56b4216d1cfd1662e76961289ff756909fa721..5968e98482fe6b6fbb6bd5ed8d3f9ff8
          'src-electron/libs/linux/libopenvr_api.so',
          '.no-updater'
 diff --git a/src-electron/main.js b/src-electron/main.js
-index 6b99dad63954213a35ce676126e6342e8adbdb09..e8fedf1c4586a4afbd253f8dbe353b0b32ae2f3c 100644
+index b5aa97597083f5bb51cf3d5a0be7bd41d59fe4c8..bd8e4faad85609a4d24f734d3423521a0d2ca1b0 100644
 --- a/src-electron/main.js
 +++ b/src-electron/main.js
 @@ -78,8 +78,8 @@ let tray = null;
@@ -70,7 +70,7 @@ index 6b99dad63954213a35ce676126e6342e8adbdb09..e8fedf1c4586a4afbd253f8dbe353b0b
  });
  
  function tryRelaunchWithArgs(args) {
-@@ -850,23 +850,41 @@ function destroyTray() {
+@@ -845,23 +845,41 @@ function destroyTray() {
      }
  }
  
@@ -127,7 +127,7 @@ index 6b99dad63954213a35ce676126e6342e8adbdb09..e8fedf1c4586a4afbd253f8dbe353b0b
      tray = new Tray(trayIcon);
      const contextMenu = Menu.buildFromTemplate([
          {
-@@ -901,11 +919,13 @@ function createTray() {
+@@ -896,11 +914,13 @@ function createTray() {
  }
  
  /**
@@ -145,7 +145,7 @@ index 6b99dad63954213a35ce676126e6342e8adbdb09..e8fedf1c4586a4afbd253f8dbe353b0b
  }
  
 diff --git a/src-electron/preload.js b/src-electron/preload.js
-index 87e4eaa2aad9c0eef72745798e33f192a413ed60..80a6c317e195d50769cb359c2857fef980a502f3 100644
+index fa52776bcb0b5b920b8f2daf940a9ea18e76c537..855ff5a448af6b8bdaa0e4aa29ab1d1f7d2ee32a 100644
 --- a/src-electron/preload.js
 +++ b/src-electron/preload.js
 @@ -95,7 +95,7 @@ contextBridge.exposeInMainWorld('electron', {
@@ -158,7 +158,7 @@ index 87e4eaa2aad9c0eef72745798e33f192a413ed60..80a6c317e195d50769cb359c2857fef9
      setThemeSource: (source) => ipcRenderer.invoke('app:setThemeSource', source),
      onSystemThemeChanged: (callback) => registerManagedListener('systemThemeChanged', callback),
 diff --git a/src/components/nav-menu/NavMenu.vue b/src/components/nav-menu/NavMenu.vue
-index 92e2c916234a3c8fa82ce66080f8ad543729de81..34a8d21530ddd2400460c7b7d9610de3e12a418f 100644
+index 1a5dad19e55de8cdebed66ad33d902cace579fe0..b2b86381fb82486aba511e0db857b3e3c15348fe 100644
 --- a/src/components/nav-menu/NavMenu.vue
 +++ b/src/components/nav-menu/NavMenu.vue
 @@ -34,9 +34,10 @@
@@ -430,7 +430,7 @@ index 740f46294074812c7a1dba81280b2d296574b804..d8f14ba4f52639c446f5bf236f68b515
          notificationStore.queueNotificationNoty(noty);
          sharedFeedStore.addEntry(noty);
 diff --git a/src/stores/notification/index.js b/src/stores/notification/index.js
-index 23bf4556af6368c9e44dde989e2f3cbccbb1bbe0..1669043336d70dd4d6a29a0065a6e6c2a931576f 100644
+index 8542d0aeb51ff3d5def4ac7f854afd8ef7a7c4ee..50ab681689711e4f62b30e8b048b6a47dd6e929b 100644
 --- a/src/stores/notification/index.js
 +++ b/src/stores/notification/index.js
 @@ -234,7 +234,7 @@ export const useNotificationStore = defineStore('Notification', () => {
@@ -602,7 +602,7 @@ index 67d3d054fae43ad443889c6c53eff7261b3ef333..8519e42e611fda51258affb3e719a144
          clearAllNotifications,
          showConsole,
 diff --git a/src/types/globals.d.ts b/src/types/globals.d.ts
-index 263ef41a824aafaee44aeae0d440ff3558d359d0..964efe3ef0023133f8611dc213c336934e89c602 100644
+index a1d828f38fae8f5a90e1611354a30a1db1193831..0fd53684d4e96f56153adeda0504946dc648d333 100644
 --- a/src/types/globals.d.ts
 +++ b/src/types/globals.d.ts
 @@ -40,7 +40,7 @@ declare global {
@@ -614,7 +614,7 @@ index 263ef41a824aafaee44aeae0d440ff3558d359d0..964efe3ef0023133f8611dc213c33693
              flashWindow: () => Promise<void>;
              setThemeSource: (source: 'system' | 'light' | 'dark') => Promise<void>;
              onSystemThemeChanged: (Function: (event: any, isDark: boolean) => void) => () => void;
-@@ -174,7 +174,7 @@ declare global {
+@@ -172,7 +172,7 @@ declare global {
          CopyImageToClipboard(path: string): Promise<void>;
          FlashWindow(): Promise<void>;
          SetUserAgent(): Promise<void>;
