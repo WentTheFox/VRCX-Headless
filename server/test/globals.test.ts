@@ -20,6 +20,7 @@ import {
     installAppApiPolyfill,
     installConnectAttemptTimeout,
     installDiscordPolyfill,
+    installDocumentPolyfill,
     installHistoryPolyfill,
     installLogWatcherPolyfill,
     installNarrowWindowPolyfill,
@@ -91,6 +92,33 @@ describe('installNarrowWindowPolyfill', () => {
             expect(electron.getTempAutoAccept).toBeUndefined();
         } finally {
             globalThis.window = savedWindow;
+        }
+    });
+
+    it('takes the focus listeners upstream adds at store setup', () => {
+        const savedWindow = globalThis.window;
+        delete globalThis.window;
+        try {
+            installNarrowWindowPolyfill();
+            const listener = () => {};
+            expect(() => globalThis.window.addEventListener('focus', listener)).not.toThrow();
+            expect(() => globalThis.window.removeEventListener('focus', listener)).not.toThrow();
+        } finally {
+            globalThis.window = savedWindow;
+        }
+    });
+});
+
+describe('installDocumentPolyfill', () => {
+    it('reports the server as always focused', () => {
+        const savedDocument = globalThis.document;
+        delete globalThis.document;
+        try {
+            installDocumentPolyfill();
+            expect(globalThis.document.hasFocus()).toBe(true);
+            expect(globalThis.document.querySelectorAll('style')).toEqual([]);
+        } finally {
+            globalThis.document = savedDocument;
         }
     });
 });
