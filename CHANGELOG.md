@@ -2,6 +2,17 @@
 
 Fork-only changes, newest first. Upstream VRCX changes are not listed here.
 
+## v20261114.23.0 (2026-12-22)
+
+The server container must be redeployed for this release.
+
+### Requires a server redeploy
+
+- Build the patched upstream tree outside the vrcx/ submodule ([#85](https://github.com/WentTheFox/VRCX-Headless/pull/85)) by [@WentTheFox](https://github.com/WentTheFox)
+- Mark the server CLI executable (7af6445)
+- Convert untyped values to text in one typed place (dc9d0bb)
+- Sync upstream VRCX to d3a4de58 ([#87](https://github.com/WentTheFox/VRCX-Headless/pull/87)) by [@WentTheFox](https://github.com/WentTheFox)
+
 ## v20261114.22.0 (2026-12-21)
 
 The server container must be redeployed for this release.
