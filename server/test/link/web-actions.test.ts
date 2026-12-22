@@ -8,6 +8,7 @@ const upstream = vi.hoisted(() => ({
     watchState: { isLoggedIn: true, isFriendsLoaded: true },
     wsState: { connected: false },
     handleGroupUserInstances: vi.fn(),
+    getCurrentUser: vi.fn(async () => {}),
     getUsersGroupInstances: vi.fn(async () => ({ json: { instances: [] } })),
     refreshFriends: vi.fn(async () => {}),
     runInitFriendsListFlow: vi.fn(async (_t: unknown) => {}),
@@ -41,7 +42,8 @@ vi.mock('../../../vrcx-patched/src/coordinators/groupCoordinator.js', () => ({
 vi.mock('../../../vrcx-patched/src/coordinators/userCoordinator.js', () => ({
     applyUser: vi.fn(),
     applyCurrentUser: vi.fn(),
-    applyPublicProfile: vi.fn()
+    applyPublicProfile: vi.fn(),
+    getCurrentUser: upstream.getCurrentUser
 }));
 vi.mock('../../../vrcx-patched/src/stores/user.js', () => ({
     useUserStore: () => ({ currentUser: { id: 'usr_me' } })
@@ -331,5 +333,23 @@ describe('pipeline token', () => {
         } finally {
             Reflect.set(URL, 'parse', parse);
         }
+    });
+});
+
+describe('resync actions on upstream', () => {
+    it("reloads the user, friends, friend log and notifications through upstream's loaders", async () => {
+        const initFriendLogHistoryTable = vi.fn(async () => {});
+        const initNotifications = vi.fn(async () => {});
+        Object.assign(upstream.friendStore, { initFriendLogHistoryTable });
+        Object.assign(upstream.notificationStore, { initNotifications });
+        const { actions } = build();
+        await actions.reloadCurrentUser();
+        await actions.refreshFriends();
+        await actions.initFriendLogHistoryTable();
+        await actions.initNotifications();
+        expect(upstream.getCurrentUser).toHaveBeenCalledOnce();
+        expect(upstream.refreshFriends).toHaveBeenCalledOnce();
+        expect(initFriendLogHistoryTable).toHaveBeenCalledOnce();
+        expect(initNotifications).toHaveBeenCalledOnce();
     });
 });
