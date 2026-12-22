@@ -50,7 +50,7 @@ index 87891c8d51e968553b70ccd23a48adca7541e5ea..3c5f08792bd00717dbd66943a7e31934
      D.ownerDisplayName = '';
      D.announcement = {};
 diff --git a/src/coordinators/worldCoordinator.js b/src/coordinators/worldCoordinator.js
-index 8e7b503b47d7152d565788de678d4004e5781551..567debda7a9f9f73ffef96b2a7f9470ef49fcc97 100644
+index 683d5c382a64b708f7a230b704b94e1b7294efc7..14189f90b9e9833ee785e18b7c8baff27bfec65f 100644
 --- a/src/coordinators/worldCoordinator.js
 +++ b/src/coordinators/worldCoordinator.js
 @@ -64,6 +64,12 @@ export function showWorldDialog(tag, shortName = null, options = {}) {

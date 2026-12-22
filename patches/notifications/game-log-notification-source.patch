@@ -260,7 +260,7 @@ index 9d00ba41784c4b14e667bf56db84e09c7709f556..a7c07536450eb8ae4d01aa835240a47c
  };
  
 diff --git a/src/stores/notification/index.js b/src/stores/notification/index.js
-index 1669043336d70dd4d6a29a0065a6e6c2a931576f..01380d08c2efc1b7b2696665afcc87060926273d 100644
+index 50ab681689711e4f62b30e8b048b6a47dd6e929b..d1529660406f8e1ef6853b7d5e9b145487238f55 100644
 --- a/src/stores/notification/index.js
 +++ b/src/stores/notification/index.js
 @@ -28,6 +28,7 @@ import {

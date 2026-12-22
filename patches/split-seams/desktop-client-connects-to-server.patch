@@ -30,7 +30,7 @@ Patch-Name: desktop-client-connects-to-server
  2 files changed, 115 insertions(+), 8 deletions(-)
 
 diff --git a/src-electron/main.js b/src-electron/main.js
-index 15eb3329b935c5aca3eb2f063d999a771f03dc8b..07afd8475336200386d267193c3d3ed56c35adc5 100644
+index 126997d965390963af46e884163781ab8a45bd79..4089eb234d50b8331e806da0f8af892e48b3761a 100644
 --- a/src-electron/main.js
 +++ b/src-electron/main.js
 @@ -145,10 +145,13 @@ function createOverlayWindowShm() {
@@ -137,7 +137,7 @@ index 15eb3329b935c5aca3eb2f063d999a771f03dc8b..07afd8475336200386d267193c3d3ed5
      // add proxy config, doesn't work, thanks electron
      // const proxy = VRCXStorage.Get('VRCX_Proxy');
 diff --git a/src-electron/preload.js b/src-electron/preload.js
-index 3b924fd70a0bec1b628ba83acb4bf4ded7f76536..4ab75da4613bf26e504ad6d7bdf006709d34c37d 100644
+index ee26779551af5ed24709836c883dd41d96d8a0d4..440d5450e618d5c4bf6e974dd63d29dba1d24eb6 100644
 --- a/src-electron/preload.js
 +++ b/src-electron/preload.js
 @@ -38,6 +38,56 @@ contextBridge.exposeInMainWorld('interopApi', {

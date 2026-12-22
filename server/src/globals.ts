@@ -625,7 +625,11 @@ export function installDocumentPolyfill() {
         createElement,
         getElementById: () => null,
         querySelector: () => null,
-        querySelectorAll: () => []
+        querySelectorAll: () => [],
+        // Read by `src/stores/vrcx.js` at store setup. No window to lose
+        // focus, so always focused: VRChat status is polled at the normal
+        // interval and no alarm repeats.
+        hasFocus: () => true
     } as any;
 }
 
@@ -747,7 +751,11 @@ export function installNarrowWindowPolyfill() {
     const store: Record<string, any> = {
         matchMedia: globalThis.matchMedia,
         crypto: globalThis.crypto,
-        electron: createInertElectron()
+        electron: createInertElectron(),
+        // `src/stores/vrcx.js` listens for focus and blur at store setup;
+        // nothing here ever fires them.
+        addEventListener() {},
+        removeEventListener() {}
     };
     globalThis.window = new Proxy<any>(store, {
         set(target, prop, value) {

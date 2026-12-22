@@ -18,7 +18,7 @@ Patch-Name: custom-ca-trust
  1 file changed, 36 insertions(+)
 
 diff --git a/src-electron/main.js b/src-electron/main.js
-index 0b14dee45d1669c8f113aed94374bddd4a38f543..b716f9c38d6c0ca745339b9d4977b03c1459390d 100644
+index 40d02dd905c93dc8d9952ef5fe219a3ada911453..6d905420ed8d55381b8c8fa6fc3dd8e4a8859a5b 100644
 --- a/src-electron/main.js
 +++ b/src-electron/main.js
 @@ -16,9 +16,17 @@ const { spawnSync } = require('child_process');
@@ -55,7 +55,7 @@ index 0b14dee45d1669c8f113aed94374bddd4a38f543..b716f9c38d6c0ca745339b9d4977b03c
      const indexPath = path.join(rootDir, 'build/html/index.html');
      mainWindow.loadFile(indexPath);
      if (debug) {
-@@ -774,6 +791,25 @@ function updateDesktopFile() {
+@@ -769,6 +786,25 @@ function updateDesktopFile() {
      const applicationsDir = path.join(homePath, '.local/share/applications');
      const existingDesktopFilePath = path.join(applicationsDir, desktopFileName);
  

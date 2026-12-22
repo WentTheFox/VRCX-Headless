@@ -43,7 +43,7 @@ Patch-Name: automatic-vrchat-settings-backup
  2 files changed, 115 insertions(+), 62 deletions(-)
 
 diff --git a/src/stores/vrcx.js b/src/stores/vrcx.js
-index 066cd2bd7c8f91098494655a287ec7724554fb18..71f7cd91f488263ba51a1d67d2fac0a7d4fcb708 100644
+index a95db8b479c61b19696f30846b470eb10f287936..45e4e22781d5f27cddf6f8462978d89b2b3bd858 100644
 --- a/src/stores/vrcx.js
 +++ b/src/stores/vrcx.js
 @@ -6,6 +6,19 @@ import { useI18n } from 'vue-i18n';
@@ -66,7 +66,7 @@ index 066cd2bd7c8f91098494655a287ec7724554fb18..71f7cd91f488263ba51a1d67d2fac0a7
  import { AppDebug } from '../services/appConfig';
  import { database } from '../services/database';
  import { refreshCustomScript } from '../shared/utils/base/ui';
-@@ -642,7 +655,7 @@ export const useVrcxStore = defineStore('Vrcx', () => {
+@@ -641,7 +654,7 @@ export const useVrcxStore = defineStore('Vrcx', () => {
      /**
       * @param name
       */
@@ -75,7 +75,7 @@ index 066cd2bd7c8f91098494655a287ec7724554fb18..71f7cd91f488263ba51a1d67d2fac0a7
          let regJson;
          try {
              if (WINDOWS) {
-@@ -653,47 +666,109 @@ export const useVrcxStore = defineStore('Vrcx', () => {
+@@ -652,47 +665,109 @@ export const useVrcxStore = defineStore('Vrcx', () => {
              }
          } catch (e) {
              console.error('Failed to get VRChat registry for backup:', e);
@@ -206,7 +206,7 @@ index 066cd2bd7c8f91098494655a287ec7724554fb18..71f7cd91f488263ba51a1d67d2fac0a7
          }
      }
  
-@@ -702,37 +777,26 @@ export const useVrcxStore = defineStore('Vrcx', () => {
+@@ -701,37 +776,26 @@ export const useVrcxStore = defineStore('Vrcx', () => {
      }
  
      async function tryAutoBackupVrcRegistry() {
@@ -257,8 +257,8 @@ index 066cd2bd7c8f91098494655a287ec7724554fb18..71f7cd91f488263ba51a1d67d2fac0a7
 +        }
      }
  
-     // ran from Cef and Electron when browser is focused
-@@ -767,6 +831,7 @@ export const useVrcxStore = defineStore('Vrcx', () => {
+     return {
+@@ -757,6 +821,7 @@ export const useVrcxStore = defineStore('Vrcx', () => {
          eventLaunchCommand,
          showRegistryBackupDialog,
          checkAutoBackupRestoreVrcRegistry,

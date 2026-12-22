@@ -66,7 +66,7 @@ index 5bb8fe4cfdda6759e2f016a93636983743e49419..f64075d1fdf4d9d3870b783e86b457a6
              const int chunkSize = 8192;
  
 diff --git a/src-electron/main.js b/src-electron/main.js
-index 2ad4f909b1cc0a08afdadd757b26287e63b8688d..5d617738092451a70e197294d923d055c600f733 100644
+index e546c07cb08871fd578ee39d5acf1ae110180f7f..469510ba87b74df5b2b7d7eae7b1e1d0b77d662c 100644
 --- a/src-electron/main.js
 +++ b/src-electron/main.js
 @@ -347,6 +347,20 @@ ipcMain.handle('app:getNoUpdater', () => {
@@ -91,7 +91,7 @@ index 2ad4f909b1cc0a08afdadd757b26287e63b8688d..5d617738092451a70e197294d923d055
      setTrayIconNotification(notify);
  });
 diff --git a/src-electron/preload.js b/src-electron/preload.js
-index 4ab75da4613bf26e504ad6d7bdf006709d34c37d..243c44154830ed87f27739231c495a3ca422ef00 100644
+index 440d5450e618d5c4bf6e974dd63d29dba1d24eb6..d190661b7c1d4b738543b306eeb992f13c053f27 100644
 --- a/src-electron/preload.js
 +++ b/src-electron/preload.js
 @@ -94,6 +94,7 @@ contextBridge.exposeInMainWorld('electron', {
@@ -204,7 +204,7 @@ index 22e3e3853bec125a69d45b502b9406564e7a13f5..53e0216b85a1d2cffcb4c33b3af5fbe9
      };
  });
 diff --git a/src/types/globals.d.ts b/src/types/globals.d.ts
-index 70ab73e65628c9f37b3f87ec0128c6d0030ae40e..263ef41a824aafaee44aeae0d440ff3558d359d0 100644
+index 515f0edae5e5e7c477b5f134be8b3a8bd2a81f5b..a1d828f38fae8f5a90e1611354a30a1db1193831 100644
 --- a/src/types/globals.d.ts
 +++ b/src/types/globals.d.ts
 @@ -39,6 +39,7 @@ declare global {

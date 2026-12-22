@@ -17,7 +17,7 @@ Patch-Name: api-keys-frame
  1 file changed, 19 insertions(+)
 
 diff --git a/src-electron/main.js b/src-electron/main.js
-index 07afd8475336200386d267193c3d3ed56c35adc5..0b14dee45d1669c8f113aed94374bddd4a38f543 100644
+index 4089eb234d50b8331e806da0f8af892e48b3761a..40d02dd905c93dc8d9952ef5fe219a3ada911453 100644
 --- a/src-electron/main.js
 +++ b/src-electron/main.js
 @@ -15,6 +15,7 @@ const {

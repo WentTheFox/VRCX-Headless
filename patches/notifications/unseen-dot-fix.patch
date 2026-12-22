@@ -15,7 +15,7 @@ Patch-Name: unseen-dot-fix
  1 file changed, 22 insertions(+)
 
 diff --git a/src/stores/notification/index.js b/src/stores/notification/index.js
-index ee4bc7a1e833c1cee63ce910ec9238ff7f2ee354..23bf4556af6368c9e44dde989e2f3cbccbb1bbe0 100644
+index 1661c6c5b8369a5eef5be018142844bb480517b8..8542d0aeb51ff3d5def4ac7f854afd8ef7a7c4ee 100644
 --- a/src/stores/notification/index.js
 +++ b/src/stores/notification/index.js
 @@ -249,6 +249,7 @@ export const useNotificationStore = defineStore('Notification', () => {

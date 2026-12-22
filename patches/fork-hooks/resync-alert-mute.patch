@@ -27,7 +27,7 @@ Patch-Name: resync-alert-mute
  1 file changed, 7 insertions(+)
 
 diff --git a/src/stores/notification/index.js b/src/stores/notification/index.js
-index 6f46548232fd1c78e3feae0369d0e730136f2f9b..e459879dcc7b84529efa415d7c36eef6e30c3e1a 100644
+index 77c0eed0702e5544744ccdd52e32b78b9012ac25..5b0acc1aaaf11bff8aa8978761f49d564225c4c9 100644
 --- a/src/stores/notification/index.js
 +++ b/src/stores/notification/index.js
 @@ -30,6 +30,7 @@ import { database, dbVars } from '../../services/database';

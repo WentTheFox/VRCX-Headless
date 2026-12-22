@@ -38,7 +38,7 @@ index ea1c0654bc2bb4d591598c9d4c68a90e96cee5f2..0179f3f06188a49d6ace9937ba754e4e
      <Product>VRCX</Product>
      <Copyright>vrcx-team, pypy, natsumi</Copyright>
 diff --git a/src-electron/main.js b/src-electron/main.js
-index aae813419d6f8300d1ebb54b90a9e2870c760c5c..15eb3329b935c5aca3eb2f063d999a771f03dc8b 100644
+index 4584033da8ace7dec13e8b036fa02a78952b1456..126997d965390963af46e884163781ab8a45bd79 100644
 --- a/src-electron/main.js
 +++ b/src-electron/main.js
 @@ -38,7 +38,10 @@ function dotnetSetup() {
@@ -105,7 +105,7 @@ index aae813419d6f8300d1ebb54b90a9e2870c760c5c..15eb3329b935c5aca3eb2f063d999a77
      applyWindowState();
      const indexPath = path.join(rootDir, 'build/html/index.html');
      mainWindow.loadFile(indexPath);
-@@ -532,7 +556,7 @@ function createTray() {
+@@ -527,7 +551,7 @@ function createTray() {
              }
          },
          {
@@ -114,7 +114,7 @@ index aae813419d6f8300d1ebb54b90a9e2870c760c5c..15eb3329b935c5aca3eb2f063d999a77
              type: 'normal',
              click: function () {
                  appIsQuitting = true;
-@@ -540,7 +564,7 @@ function createTray() {
+@@ -535,7 +559,7 @@ function createTray() {
              }
          }
      ]);
@@ -123,7 +123,7 @@ index aae813419d6f8300d1ebb54b90a9e2870c760c5c..15eb3329b935c5aca3eb2f063d999a77
      tray.setContextMenu(contextMenu);
  
      tray.on('click', () => {
-@@ -570,13 +594,17 @@ async function installVRCX() {
+@@ -565,13 +589,17 @@ async function installVRCX() {
          return;
      }
  
@@ -144,7 +144,7 @@ index aae813419d6f8300d1ebb54b90a9e2870c760c5c..15eb3329b935c5aca3eb2f063d999a77
              if (fs.existsSync(newPath)) {
                  fs.unlinkSync(newPath);
              }
-@@ -585,7 +613,7 @@ async function installVRCX() {
+@@ -580,7 +608,7 @@ async function installVRCX() {
              appImagePath = newPath;
          } catch (err) {
              console.error(`Error renaming AppImage ${newPath}`, err);
@@ -153,7 +153,7 @@ index aae813419d6f8300d1ebb54b90a9e2870c760c5c..15eb3329b935c5aca3eb2f063d999a77
              return;
          }
      }
-@@ -595,9 +623,9 @@ async function installVRCX() {
+@@ -590,9 +618,9 @@ async function installVRCX() {
      if (!hasAskedToMoveAppImage && appImagePath !== appImageHomePath) {
          const result = dialog.showMessageBoxSync(mainWindow, {
              type: 'question',
@@ -166,7 +166,7 @@ index aae813419d6f8300d1ebb54b90a9e2870c760c5c..15eb3329b935c5aca3eb2f063d999a77
              buttons: ['No', 'Yes']
          });
          if (result === 0) {
-@@ -614,7 +642,7 @@ async function installVRCX() {
+@@ -609,7 +637,7 @@ async function installVRCX() {
                  if (!fs.existsSync(applicationsPath)) {
                      fs.mkdirSync(applicationsPath);
                  }
@@ -175,7 +175,7 @@ index aae813419d6f8300d1ebb54b90a9e2870c760c5c..15eb3329b935c5aca3eb2f063d999a77
                  if (fs.existsSync(appImageHomePath)) {
                      fs.unlinkSync(appImageHomePath);
                  }
-@@ -624,7 +652,7 @@ async function installVRCX() {
+@@ -619,7 +647,7 @@ async function installVRCX() {
                  await updateDesktopFile();
              } catch (err) {
                  console.error(`Error moving AppImage ${appImageHomePath}`, err);
@@ -184,7 +184,7 @@ index aae813419d6f8300d1ebb54b90a9e2870c760c5c..15eb3329b935c5aca3eb2f063d999a77
                  return;
              }
          }
-@@ -635,13 +663,29 @@ async function installVRCX() {
+@@ -630,13 +658,29 @@ async function installVRCX() {
  }
  
  /**
@@ -215,7 +215,7 @@ index aae813419d6f8300d1ebb54b90a9e2870c760c5c..15eb3329b935c5aca3eb2f063d999a77
   * @returns Void
   */
  function updateDesktopFile() {
-@@ -650,8 +694,10 @@ function updateDesktopFile() {
+@@ -645,8 +689,10 @@ function updateDesktopFile() {
          return;
      }
  
@@ -227,7 +227,7 @@ index aae813419d6f8300d1ebb54b90a9e2870c760c5c..15eb3329b935c5aca3eb2f063d999a77
  
      // note that when using spawnSync you DO NOT quote any paths as they are passed directly to the process
      try {
-@@ -664,13 +710,13 @@ function updateDesktopFile() {
+@@ -659,13 +705,13 @@ function updateDesktopFile() {
              ]);
  
              if (editResult.error) {
@@ -243,7 +243,7 @@ index aae813419d6f8300d1ebb54b90a9e2870c760c5c..15eb3329b935c5aca3eb2f063d999a77
  
              var installResult = spawnSync('desktop-file-install', [
                  '--set-key=Exec',
-@@ -681,14 +727,14 @@ function updateDesktopFile() {
+@@ -676,14 +722,14 @@ function updateDesktopFile() {
              ]);
  
              if (installResult.error) {
@@ -260,7 +260,7 @@ index aae813419d6f8300d1ebb54b90a9e2870c760c5c..15eb3329b935c5aca3eb2f063d999a77
          return;
      }
  }
-@@ -738,17 +784,25 @@ function getVersion() {
+@@ -733,17 +779,25 @@ function getVersion() {
      try {
          const versionFile = fs.readFileSync(path.join(rootDir, 'Version'), 'utf8').trim();
  
@@ -291,7 +291,7 @@ index aae813419d6f8300d1ebb54b90a9e2870c760c5c..15eb3329b935c5aca3eb2f063d999a77
      }
  }
  
-@@ -802,7 +856,7 @@ function tryCopyFromWinePrefix() {
+@@ -797,7 +851,7 @@ function tryCopyFromWinePrefix() {
          }
      } catch (err) {
          console.error('Error copying from wine prefix:', err);

@@ -18,7 +18,7 @@ Patch-Name: preload-server-logout
  1 file changed, 3 insertions(+)
 
 diff --git a/src-electron/preload.js b/src-electron/preload.js
-index 2908e2290f1ca17217fda0d4b4ede7b8beb2c210..180d879b5447593ca1d64379e785fdbf6b8f486d 100644
+index e44250ffecafd20b88e7be6412efd99e2fb307a3..98b8550f3da830a766583bcee97fe16e8b5ecd16 100644
 --- a/src-electron/preload.js
 +++ b/src-electron/preload.js
 @@ -85,6 +85,9 @@ contextBridge.exposeInMainWorld('vrcxDesktopAgent', {

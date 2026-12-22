@@ -141,10 +141,10 @@ index f2bf463674d1dddbf152d4fd5cea916b6690eb03..bbc0e7d3665a7e4c5ac2602bff661aee
  
          public override void CopyImageToClipboard(string path)
 diff --git a/src/stores/settings/notifications.js b/src/stores/settings/notifications.js
-index f4eb4742e4f151ec187aad7546b6ee4a0ac150f6..53154e689b625e1bba3964738b3651036fb1b865 100644
+index fa63d65b5d178827db241a395b035cc29c5f4c8e..2c595921aad5c99a8c09214cfa34693610930e84 100644
 --- a/src/stores/settings/notifications.js
 +++ b/src/stores/settings/notifications.js
-@@ -78,6 +78,7 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
+@@ -81,6 +81,7 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
  
      const overlayToast = ref('Game Running');
      const openVR = ref(false);
@@ -152,7 +152,7 @@ index f4eb4742e4f151ec187aad7546b6ee4a0ac150f6..53154e689b625e1bba3964738b365103
      const overlayNotifications = ref(true);
      const xsNotifications = ref(true);
      const ovrtHudNotifications = ref(true);
-@@ -199,6 +200,7 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
+@@ -204,6 +205,7 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
              overlayToastConfig,
              overlayNotificationsConfig,
              openVRConfig,
@@ -160,7 +160,7 @@ index f4eb4742e4f151ec187aad7546b6ee4a0ac150f6..53154e689b625e1bba3964738b365103
              xsNotificationsConfig,
              ovrtHudNotificationsConfig,
              ovrtWristNotificationsConfig,
-@@ -220,6 +222,7 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
+@@ -226,6 +228,7 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
              configRepository.getString('VRCX_overlayToast', 'Game Running'),
              configRepository.getBool('VRCX_overlayNotifications', true),
              configRepository.getBool('openVR', false),
@@ -168,7 +168,7 @@ index f4eb4742e4f151ec187aad7546b6ee4a0ac150f6..53154e689b625e1bba3964738b365103
              configRepository.getBool('VRCX_xsNotifications', true),
              configRepository.getBool('VRCX_ovrtHudNotifications', true),
              configRepository.getBool('VRCX_ovrtWristNotifications', false),
-@@ -241,6 +244,16 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
+@@ -248,6 +251,16 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
  
          overlayToast.value = overlayToastConfig;
          openVR.value = openVRConfig;
@@ -185,7 +185,7 @@ index f4eb4742e4f151ec187aad7546b6ee4a0ac150f6..53154e689b625e1bba3964738b365103
          overlayNotifications.value = overlayNotificationsConfig;
          xsNotifications.value = xsNotificationsConfig;
          ovrtHudNotifications.value = ovrtHudNotificationsConfig;
-@@ -282,6 +295,13 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
+@@ -290,6 +303,13 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
          openVR.value = !openVR.value;
          configRepository.setBool('openVR', openVR.value);
      }
@@ -199,7 +199,7 @@ index f4eb4742e4f151ec187aad7546b6ee4a0ac150f6..53154e689b625e1bba3964738b365103
      function setXsNotifications() {
          xsNotifications.value = !xsNotifications.value;
          configRepository.setBool('VRCX_xsNotifications', xsNotifications.value);
-@@ -604,6 +624,7 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
+@@ -638,6 +658,7 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
      return {
          overlayToast,
          openVR,
@@ -207,7 +207,7 @@ index f4eb4742e4f151ec187aad7546b6ee4a0ac150f6..53154e689b625e1bba3964738b365103
          overlayNotifications,
          xsNotifications,
          ovrtHudNotifications,
-@@ -628,6 +649,7 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
+@@ -663,6 +684,7 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
  
          setOverlayToast,
          setOpenVR,
@@ -216,10 +216,10 @@ index f4eb4742e4f151ec187aad7546b6ee4a0ac150f6..53154e689b625e1bba3964738b365103
          setXsNotifications,
          setOvrtHudNotifications,
 diff --git a/src/types/globals.d.ts b/src/types/globals.d.ts
-index f244dc1ffb7795a42c1a0ab41283d8c2c5c4ddd6..70ab73e65628c9f37b3f87ec0128c6d0030ae40e 100644
+index 706d7e077e53c52578f69695e5dfa440eb088409..515f0edae5e5e7c477b5f134be8b3a8bd2a81f5b 100644
 --- a/src/types/globals.d.ts
 +++ b/src/types/globals.d.ts
-@@ -169,6 +169,7 @@ declare global {
+@@ -167,6 +167,7 @@ declare global {
          DoFunny(): Promise<void>;
          GetClipboard(): Promise<string>;
          SetStartup(enabled: boolean): Promise<void>;
