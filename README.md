@@ -8,7 +8,7 @@
 
 </div>
 
-**VRCX-Headless** is a fork of [VRCX](https://github.com/vrcx-team/VRCX) that splits the app into a headless server and a client. The server owns `VRCX.sqlite3` and the VRChat API connection; the client is the same Vue app VRCX has always shipped, running either in the desktop shell or a browser, so you can see the same data in sync across several devices instead of one machine holding the only copy.
+**VRCX-Headless** is a set of patches on top of [VRCX](https://github.com/vrcx-team/VRCX) (plus some additional code) that splits the business logic from the desktop client into a separate headless server. The server owns `VRCX.sqlite3` and the VRChat API connection; the client is the same Vue app VRCX has always shipped, running either in the desktop shell or a browser, so you can see the same data in sync across several devices instead of one machine holding the only copy.
 
 - **Server setup, Docker images and CLI reference → [`server/README.md`](./server/README.md)** (multi-arch, runs on a Raspberry Pi)
 - **Building and running the Electron desktop client → [`client-desktop/README.md`](./client-desktop/README.md)**
