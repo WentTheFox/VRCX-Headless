@@ -102,7 +102,10 @@ describe('classifyFile', () => {
             'src-electron/zoom.js',
             'client-web/shims/app-api.ts',
             'Dotnet/AppApi/Electron/AppApiElectron.cs',
-            'electron-builder.config.js'
+            'electron-builder.config.js',
+            'custom_components/vrcx_headless/sensor.py',
+            'custom_components/vrcx_headless/manifest.json',
+            'hacs.json'
         ]) {
             expect(classifyFile(file), file).toBe('client');
         }
@@ -116,6 +119,8 @@ describe('classifyFile', () => {
             'server/VERSION',
             'server/scripts/release-plan.ts',
             'server/test/release-plan.test.ts',
+            'pyproject.toml',
+            'tests/home_assistant/test_api.py',
             'src/stores/__tests__/activity.test.js',
             'src/views/PlayerList/__tests__/columns.test.js',
             '.github/workflows/release-plan.yaml',

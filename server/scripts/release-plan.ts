@@ -11,8 +11,9 @@
  *
  * - MINOR when anything the running server executes changed, because the container has to be redeployed for the release
  *   to take effect;
- * - PATCH when only client code changed (components, views, `src-electron`, `Dotnet`, the client shims), because the
- *   browser bundle and the desktop client update themselves;
+ * - PATCH when only client code changed (components, views, `src-electron`, `Dotnet`, the client shims, the Home
+ *   Assistant integration), because the server does not have to be redeployed: the browser bundle and the desktop
+ *   client update themselves, and HACS updates the integration;
  * - A new VRCX base (`vrcx/Version` differs from the last tag's date) restarts the counter at `<new-date>.1.0`;
  * - Documentation, tests and release tooling do not need a release at all.
  *
@@ -77,6 +78,7 @@ const IGNORED_PATTERNS = [
     /^packaging\//, // the Arch package: repackages a finished release, built by WentTheFox/pacman-repo
     /^server\/scripts\//, // this planner and check-deps.ts: tooling, never imported by the server
     /^server\/VERSION$/, // release bookkeeping
+    /^pyproject\.toml$/, // the Home Assistant integration's test and lint settings
     /^\.(?:gitignore|gitattributes|editorconfig|vscode|idea)\b/,
     /^(?:oxlint|vitest|vite)\.config\./,
     /^vitest\.setup\./,
@@ -143,7 +145,11 @@ const CLIENT_ONLY_PATTERNS = [
     /^client-desktop\//,
     /^client-web\//,
     /^Dotnet\//,
-    /^electron-builder\.config\.js$/
+    /^electron-builder\.config\.js$/,
+    // The Home Assistant integration: HACS installs it from a release, and the
+    // server never loads it.
+    /^custom_components\//,
+    /^hacs\.json$/
 ];
 
 const LEVEL_RANK = { none: 0, client: 1, server: 2, major: 3 };
