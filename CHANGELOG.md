@@ -2,6 +2,14 @@
 
 Fork-only changes, newest first. Upstream VRCX changes are not listed here.
 
+## v20261114.24.0 (2026-12-25)
+
+The server container must be redeployed for this release.
+
+### Requires a server redeploy
+
+- Add a Home Assistant integration fed by a presence stream (02ef5bb)
+
 ## v20261114.23.0 (2026-12-22)
 
 The server container must be redeployed for this release.
