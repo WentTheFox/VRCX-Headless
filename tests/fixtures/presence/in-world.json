@@ -7,6 +7,9 @@
         "displayName": "Example User",
         "status": "join me",
         "statusDescription": "Come say hi",
+        "profilePictureUrl": "https://api.vrchat.cloud/api/1/file/file_00000000-0000-4000-8000-000000000003/1/file",
+        "avatarId": "avtr_00000000-0000-4000-8000-000000000000",
+        "avatarName": "Example Avatar",
         "avatarImageUrl": "https://api.vrchat.cloud/api/1/file/file_00000000-0000-4000-8000-000000000001/1/file",
         "avatarThumbnailUrl": "https://api.vrchat.cloud/api/1/image/file_00000000-0000-4000-8000-000000000001/1/256"
     },

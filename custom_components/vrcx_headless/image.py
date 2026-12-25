@@ -1,4 +1,4 @@
-"""The world's and the avatar's pictures."""
+"""The world's picture and the account's profile picture."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from .coordinator import VrcxConfigEntry, VrcxCoordinator
 from .entity import VrcxEntity
 
 # Key, the block of the presence data, and the field holding the address.
-IMAGES = (("world_image", "world", "imageUrl"), ("avatar_image", "user", "avatarImageUrl"))
+IMAGES = (("world_image", "world", "imageUrl"), ("avatar_image", "user", "profilePictureUrl"))
 
 
 async def async_setup_entry(

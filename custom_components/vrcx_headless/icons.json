@@ -3,7 +3,14 @@
         "binary_sensor": {
             "in_world": { "default": "mdi:virtual-reality" }
         },
+        "select": {
+            "status": { "default": "mdi:circle" }
+        },
+        "text": {
+            "status_text": { "default": "mdi:message-text" }
+        },
         "sensor": {
+            "avatar": { "default": "mdi:account-box" },
             "world": { "default": "mdi:earth" },
             "instance_type": { "default": "mdi:door" },
             "region": { "default": "mdi:map-marker" },

@@ -114,7 +114,7 @@ This is headless mode. The Electron client also has a **local mode** (`VRCX_Desk
 | `tests/fixtures/` | ours | Synthetic or anonymised recordings, such as VRChat logs for the LogWatcher test (`scripts/anonymise-vrchat-log.mts` makes them). Never real ids or names: `scripts/check-fixtures.mts` guards them in CI and the pre-commit hook. |
 | `server/src/upstream/` | ours | Typed facades (`.d.ts`) of the upstream functions the fork calls, each tagged with its module and export. `server/test/contract/upstream-functions.test.ts` checks each exists. |
 | `tsconfig.upstream-contract.json` | ours | The facade check (`pnpm run typecheck:upstream`): types upstream's JavaScript from its JSDoc, with `@/` mapped, and checks it against the facades. A separate project, because the root one types every upstream export as `any`. |
-| `server/src/api-keys*.ts`, `public-api*.ts` | ours | Opt-in read-only external API (`VRCX_API_ENABLED`); see [`docs/external-api.md`](docs/external-api.md). |
+| `server/src/api-keys*.ts`, `public-api*.ts` | ours | Opt-in external API, read-only but for the status (`VRCX_API_ENABLED`); see [`docs/external-api.md`](docs/external-api.md). |
 | `docs/architecture/` | ours | How the server, as the only writer of what VRChat's events cause, keeps clients and desktops in step: the sync channel, the commit gate, the device channel, the database worker, access control and their tests. Read the part's document before changing it. |
 | `docs/decisions/` | ours | One MADR record per architectural decision; an open decision gets its record when taken. |
 | `.github/CODEOWNERS` | ours | Makes the `main` ruleset's code-owner review apply to everyone but the owner. |

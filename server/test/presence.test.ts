@@ -26,6 +26,8 @@ const currentUser = (snapshot: any, location: string) => ({
     displayName: snapshot.user.displayName,
     status: snapshot.user.status,
     statusDescription: snapshot.user.statusDescription,
+    iconUrl: snapshot.user.profilePictureUrl ?? '',
+    currentAvatar: snapshot.user.avatarId ?? '',
     currentAvatarImageUrl: snapshot.user.avatarImageUrl ?? '',
     currentAvatarThumbnailImageUrl: snapshot.user.avatarThumbnailUrl ?? '',
     $locationTag: location
@@ -55,6 +57,9 @@ describe('presence feed', () => {
             currentUser: () => user,
             playersHere: () => players,
             fetchWorld: vi.fn(async () => world),
+            fetchProfile: vi.fn(async () => ({ iconUrl: inWorld.user.profilePictureUrl })),
+            fetchAvatar: async () => ({ name: inWorld.user.avatarName }),
+            saveStatus: vi.fn(async (change) => Object.assign(user, change)),
             fetchInstance: vi.fn(async () => ({ userCount: 9 }))
         };
     });
@@ -77,6 +82,43 @@ describe('presence feed', () => {
     it('has no user while signed out', () => {
         user = {};
         expect(createPresenceFeed(sources).current()).toMatchObject({ state: 'offline', user: null });
+    });
+
+    it('shows the picture chosen on the profile rather than the worn avatar', async () => {
+        user.iconUrl = '';
+        const feed = createPresenceFeed(sources);
+        expect(feed.current().user.profilePictureUrl).toBe(inWorld.user.avatarImageUrl);
+        await settle();
+        expect(feed.current().user.profilePictureUrl).toBe(inWorld.user.profilePictureUrl);
+        expect(sources.fetchProfile).toHaveBeenCalledTimes(1);
+    });
+
+    it('asks for the profile again after a move', async () => {
+        const feed = createPresenceFeed(sources);
+        feed.current();
+        await settle();
+        user.$locationTag = 'offline';
+        feed.changed();
+        await settle();
+        expect(sources.fetchProfile).toHaveBeenCalledTimes(2);
+    });
+
+    it('passes a status change on once, and no more than ten a minute', async () => {
+        const feed = createPresenceFeed(sources);
+        expect(await feed.setStatus({ status: user.status })).toBe('unchanged');
+        for (let i = 0; i < 10; i++) {
+            expect(await feed.setStatus({ statusDescription: `text ${i}` })).toBe('saved');
+        }
+        expect(await feed.setStatus({ statusDescription: 'one more' })).toBe('limited');
+        expect(sources.saveStatus).toHaveBeenCalledTimes(10);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(await feed.setStatus({ statusDescription: 'one more' })).toBe('saved');
+    });
+
+    it('changes nothing while signed out', async () => {
+        user = {};
+        expect(await createPresenceFeed(sources).setStatus({ status: 'busy' })).toBe('signed_out');
+        expect(sources.saveStatus).not.toHaveBeenCalled();
     });
 
     it('takes VRChat’s count when no game log says, and says so', async () => {
@@ -162,6 +204,14 @@ describe('presence API', () => {
         currentUser: () => user,
         playersHere: () => null,
         fetchWorld: async () => world,
+        fetchProfile: async () => null,
+        fetchAvatar: async () => ({ name: inWorld.user.avatarName }),
+        saveStatus: async (change) => {
+            if (change.statusDescription === 'refused') {
+                throw new Error('VRChat said no');
+            }
+            user = { ...user, ...change };
+        },
         fetchInstance: async () => ({ userCount: 1 }),
         delayMs: 1
     });
@@ -189,6 +239,36 @@ describe('presence API', () => {
     const mint = async (scopes = ['presence:read']) => createApiKey(handle, { name: 'test', scopes });
     const get = (route: string, key: string) =>
         fetch(`${origin}${route}`, { headers: { Authorization: `Bearer ${key}` } });
+
+    afterEach(() => {
+        user = currentUser(offline, 'offline');
+    });
+
+    const put = (key: string, body: unknown) =>
+        fetch(`${origin}/api/v1/presence/status`, {
+            method: 'PUT',
+            headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
+        });
+
+    it('changes the status only with status:write', async () => {
+        expect((await put((await mint()).key, { status: 'busy' })).status).toBe(403);
+        const { key } = await mint(['status:write']);
+        const response = await put(key, { status: 'busy' });
+        expect(await response.json()).toEqual({ ok: true, changed: true });
+        expect(user.status).toBe('busy');
+    });
+
+    it.each([[{}], [{ status: 'offline' }], [{ statusDescription: 'x'.repeat(33) }], [{ bio: 'no' }], [['busy']]])(
+        'refuses %j',
+        async (body) => {
+            expect((await put((await mint(['status:write'])).key, body)).status).toBe(400);
+        }
+    );
+
+    it('says when VRChat refused the change', async () => {
+        expect((await put((await mint(['status:write'])).key, { statusDescription: 'refused' })).status).toBe(502);
+    });
 
     /** The stream's `data:` payloads, one per call; null once it ends. */
     function events(response: Response) {
@@ -288,6 +368,9 @@ describe('presence stream', () => {
             currentUser: () => null,
             playersHere: () => null,
             fetchWorld: async () => null,
+            fetchProfile: async () => null,
+            fetchAvatar: async () => ({ name: inWorld.user.avatarName }),
+            saveStatus: async () => null,
             fetchInstance: async () => null
         });
         openPresenceStream(

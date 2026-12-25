@@ -7,6 +7,7 @@ import { expect, it } from 'vitest';
 
 import { generateTotpCode } from '../src/totp.ts';
 import { rawRequest } from './harness/index.ts';
+import { currentUserBody, DEFAULT_ACCOUNT } from './harness/fake-vrchat.ts';
 import { scenarioServer, waitForSignedIn } from './scenarios/setup.ts';
 
 const WORLD_ID = 'wrld_00000000-0000-4000-8000-000000000001';
@@ -17,6 +18,9 @@ const world = scenarioServer({
     env: { VRCX_API_ENABLED: '1' },
     fake: {
         routes: {
+            [`PUT /users/${DEFAULT_ACCOUNT.id}`]: {
+                body: { ...currentUserBody(DEFAULT_ACCOUNT), status: 'busy', statusDescription: 'From outside' }
+            },
             [`GET /worlds/${WORLD_ID}`]: {
                 body: { id: WORLD_ID, name: 'Example World', capacity: 40, recommendedCapacity: 20, tags: [] }
             },
@@ -37,7 +41,7 @@ it('streams the world the account moves to', async () => {
     });
     const minted = await rawRequest(server.origin, 'POST', '/api/keys', {
         headers: { ...json, Authorization: `Bearer ${JSON.parse(login.body).token}` },
-        body: { name: 'test', scopes: ['presence:read'] }
+        body: { name: 'test', scopes: ['presence:read', 'status:write'] }
     });
     const headers = { Authorization: `Bearer ${JSON.parse(minted.body).key}` };
 
@@ -78,6 +82,16 @@ it('streams the world the account moves to', async () => {
             world: { id: WORLD_ID, name: 'Example World', capacity: 40, recommendedCapacity: 20 },
             instance: { id: '12345', type: 'public', region: 'eu', playerCount: 7, playerCountSource: 'api' }
         });
+
+        const changed = await fetch(`${server.origin}/api/v1/presence/status`, {
+            method: 'PUT',
+            headers: { ...headers, ...json },
+            body: JSON.stringify({ status: 'busy', statusDescription: 'From outside' })
+        });
+        expect(await changed.json()).toEqual({ ok: true, changed: true });
+        await until(
+            (snapshot) => snapshot.user?.status === 'busy' && snapshot.user.statusDescription === 'From outside'
+        );
     } finally {
         abort.abort();
     }

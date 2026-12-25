@@ -7,6 +7,9 @@
         "displayName": "Example User",
         "status": "active",
         "statusDescription": "",
+        "profilePictureUrl": null,
+        "avatarId": null,
+        "avatarName": null,
         "avatarImageUrl": null,
         "avatarThumbnailUrl": null
     },

@@ -8,7 +8,13 @@ from typing import Any
 
 import aiohttp
 
-from .const import CONNECT_TIMEOUT, PRESENCE_PATH, STREAM_PATH, STREAM_READ_TIMEOUT
+from .const import (
+    CONNECT_TIMEOUT,
+    PRESENCE_PATH,
+    STATUS_PATH,
+    STREAM_PATH,
+    STREAM_READ_TIMEOUT,
+)
 
 type Presence = dict[str, Any]
 
@@ -35,6 +41,26 @@ class VrcxApiDisabledError(VrcxError):
     """The server has no presence routes: the API is off or the server is too old."""
 
     reason = "api_disabled"
+
+
+# Why a status change failed, by the server's answer.
+WRITE_ERRORS = {
+    401: "invalid_auth",
+    403: "missing_write_scope",
+    404: "server_too_old",
+    409: "not_signed_in",
+    429: "rate_limited",
+    502: "vrchat_refused",
+}
+
+
+class VrcxWriteError(VrcxError):
+    """A status change did not happen."""
+
+    def __init__(self, reason: str) -> None:
+        """Keep the reason, which names a translation."""
+        super().__init__(reason)
+        self.reason = reason
 
 
 def _raise_for_status(response: aiohttp.ClientResponse) -> None:
@@ -72,6 +98,18 @@ class VrcxClient:
             return _check(body["presence"])
         except (aiohttp.ClientError, TimeoutError, ValueError, KeyError, TypeError) as err:
             raise VrcxError(f"Could not read presence: {err}") from err
+
+    async def set_status(self, change: dict[str, str]) -> None:
+        """Change the status, the status text, or both."""
+        timeout = aiohttp.ClientTimeout(total=CONNECT_TIMEOUT)
+        try:
+            async with self._session.put(
+                self._url + STATUS_PATH, headers=self._headers, json=change, timeout=timeout
+            ) as response:
+                if response.status != 200:
+                    raise VrcxWriteError(WRITE_ERRORS.get(response.status, "cannot_connect"))
+        except (aiohttp.ClientError, TimeoutError) as err:
+            raise VrcxWriteError("cannot_connect") from err
 
     async def stream(self) -> AsyncIterator[Presence]:
         """Yield the current presence, then each change, until the stream ends."""

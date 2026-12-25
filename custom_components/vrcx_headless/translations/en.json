@@ -10,7 +10,7 @@
                 },
                 "data_description": {
                     "url": "For example http://192.168.1.10:9000",
-                    "api_key": "A key with the presence:read scope, from the server's /admin/api-keys page"
+                    "api_key": "A key with the presence:read scope, and status:write to change the status, from the server's /admin/api-keys page"
                 }
             },
             "reconfigure": {
@@ -42,15 +42,41 @@
             "reconfigure_successful": "The connection was updated."
         }
     },
+    "exceptions": {
+        "cannot_connect": { "message": "Could not reach the server." },
+        "invalid_auth": { "message": "The server refused the API key." },
+        "missing_write_scope": {
+            "message": "The API key does not have the status:write scope. Create a key with it and reconfigure the integration."
+        },
+        "server_too_old": { "message": "The server cannot change the status yet. Update it." },
+        "not_signed_in": { "message": "The server is not signed in to VRChat." },
+        "rate_limited": { "message": "Too many status changes. Try again in a minute." },
+        "vrchat_refused": { "message": "VRChat did not accept the change." }
+    },
     "entity": {
         "binary_sensor": {
             "in_world": { "name": "In world" }
         },
         "image": {
             "world_image": { "name": "World image" },
-            "avatar_image": { "name": "Avatar image" }
+            "avatar_image": { "name": "Profile picture" }
+        },
+        "select": {
+            "status": {
+                "name": "Status",
+                "state": {
+                    "join_me": "Join me",
+                    "active": "Online",
+                    "ask_me": "Ask me",
+                    "busy": "Do not disturb"
+                }
+            }
+        },
+        "text": {
+            "status_text": { "name": "Status text" }
         },
         "sensor": {
+            "avatar": { "name": "Avatar" },
             "world": { "name": "World" },
             "instance_type": {
                 "name": "Instance type",

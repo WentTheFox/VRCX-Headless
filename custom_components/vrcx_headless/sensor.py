@@ -16,11 +16,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
+from .const import STATUSES
 from .coordinator import VrcxConfigEntry, VrcxCoordinator
 from .entity import VrcxEntity
 
-# VRChat's names, as Home Assistant can translate them.
-STATUSES = {"join me": "join_me", "active": "active", "ask me": "ask_me", "busy": "busy"}
 INSTANCE_TYPES = {
     "public": "public",
     "invite": "invite",
@@ -91,6 +90,15 @@ SENSORS = (
         key="since",
         device_class=SensorDeviceClass.TIMESTAMP,
         value=lambda entity: dt_util.parse_datetime(entity.coordinator.data.get("since") or ""),
+    ),
+    VrcxSensorDescription(
+        key="avatar",
+        value=lambda entity: entity.part("user").get("avatarName"),
+        attributes=lambda entity: {
+            "avatar_id": entity.part("user").get("avatarId"),
+            "image_url": entity.part("user").get("avatarImageUrl"),
+            "thumbnail_url": entity.part("user").get("avatarThumbnailUrl"),
+        },
     ),
     VrcxSensorDescription(
         key="status",

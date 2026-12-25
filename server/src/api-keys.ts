@@ -1,5 +1,5 @@
 /**
- * Persistent, scope-limited API keys for external, read-only consumers of
+ * Persistent, scope-limited API keys for external consumers of
  * `/api/v1/*` (`./public-api.ts`). A separate credential from the TOTP-minted
  * session tokens in `./http-auth.ts`: sessions are all-powerful (full
  * `/api/rpc` read/write), keys can only ever do what their scopes name.
@@ -41,7 +41,8 @@ export const SCOPES = Object.freeze({
         'Your private notes on users, added as `note` to user and friend entries (also needs users:read or friends:read)',
     'friends:read': 'Your friend list: name, picture, status and online state (from the server cache)',
     'presence:read':
-        'Where you are right now (world and instance, private ones included, and how many are there) and your avatar and status'
+        'Where you are right now (world and instance, private ones included, and how many are there) and your avatar and status',
+    'status:write': 'Change your status and custom status text, which everyone who can see them will see'
 });
 
 export type ApiKeyRecord = {

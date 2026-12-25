@@ -6,8 +6,10 @@ from unittest.mock import patch
 
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+import pytest
 
-from custom_components.vrcx_headless.api import VrcxAuthError, VrcxError
+from custom_components.vrcx_headless.api import VrcxAuthError, VrcxError, VrcxWriteError
 
 from .conftest import presence_fixture
 
@@ -35,10 +37,11 @@ async def test_shows_the_world_instance_and_status(hass, client, entry) -> None:
     assert state(hass, "sensor.vrchat_region") == "eu"
     assert state(hass, "sensor.vrchat_players") == "17"
     assert state(hass, "sensor.vrchat_in_world_since") == "2026-01-01T20:00:00+00:00"
+    assert state(hass, "sensor.vrchat_avatar") == "Example Avatar"
     assert state(hass, "sensor.vrchat_status") == "join_me"
     assert state(hass, "sensor.vrchat_status_text") == "Come say hi"
     assert state(hass, "image.vrchat_world_image") != "unavailable"
-    assert state(hass, "image.vrchat_avatar_image") != "unavailable"
+    assert state(hass, "image.vrchat_profile_picture") != "unavailable"
 
 
 async def test_follows_the_stream(hass, client, entry) -> None:
@@ -89,3 +92,37 @@ async def test_unloads(hass, client, entry) -> None:
     await setup(hass, entry)
     assert await hass.config_entries.async_unload(entry.entry_id)
     assert entry.state is ConfigEntryState.NOT_LOADED
+
+
+async def test_changes_the_status(hass, client, entry) -> None:
+    await setup(hass, entry)
+    assert state(hass, "select.vrchat_status") == "join_me"
+    assert state(hass, "text.vrchat_status_text") == "Come say hi"
+
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {"entity_id": "select.vrchat_status", "option": "busy"},
+        blocking=True,
+    )
+    await hass.services.async_call(
+        "text",
+        "set_value",
+        {"entity_id": "text.vrchat_status_text", "value": "Away"},
+        blocking=True,
+    )
+    assert client.changes == [{"status": "busy"}, {"statusDescription": "Away"}]
+
+
+async def test_reports_a_refused_change(hass, client, entry) -> None:
+    await setup(hass, entry)
+    client.refusal = VrcxWriteError("missing_write_scope")
+
+    with pytest.raises(HomeAssistantError) as raised:
+        await hass.services.async_call(
+            "text",
+            "set_value",
+            {"entity_id": "text.vrchat_status_text", "value": "Away"},
+            blocking=True,
+        )
+    assert raised.value.translation_key == "missing_write_scope"

@@ -29,3 +29,4 @@ One record per architectural decision, in the short form of [MADR 4](https://adr
 | [0018](0018-temporary-auto-accept-list-on-the-server.md) | The server keeps the temporary auto-accept list for a configurable number of hours    | accepted              |
 | [0019](0019-document-the-implementation-not-the-spec.md) | How the app works is documented as built; the sync spec and plans are removed         | accepted              |
 | [0020](0020-home-assistant-presence.md)                  | Home Assistant follows the owner's presence through an integration in this repository | accepted              |
+| [0021](0021-status-changes-through-external-api.md)      | The external API may change the account's status, and nothing else                    | accepted              |

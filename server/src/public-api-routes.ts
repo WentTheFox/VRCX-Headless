@@ -7,6 +7,8 @@
  */
 import { getDiscordId } from './discord-ids.ts';
 import type { PresenceFeed } from './presence.ts';
+import { log } from './log.ts';
+import { STATUS_DESCRIPTION_MAX, STATUSES, type StatusChange } from './presence.ts';
 
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 500;
@@ -177,6 +179,9 @@ export const schemas: Record<string, Record<string, any>> = {
         displayName: { type: 'string' },
         status: { type: 'string', description: '`join me`, `active`, `ask me` or `busy`' },
         statusDescription: { type: 'string', description: 'The custom status text' },
+        profilePictureUrl: nullable('string'),
+        avatarId: nullable('string'),
+        avatarName: nullable('string', { description: 'Null until VRChat has answered, and where it will not say' }),
         avatarImageUrl: nullable('string'),
         avatarThumbnailUrl: nullable('string')
     }),
@@ -332,7 +337,7 @@ export type RouteContext = {
     presence: PresenceFeed | null;
 };
 export type Route = {
-    method?: 'GET' | 'POST';
+    method?: 'GET' | 'POST' | 'PUT';
     path: string;
     requestBody?: Record<string, any>;
     scope: string;
@@ -479,6 +484,20 @@ function togetherHandler(fromPath: boolean) {
     };
 }
 
+/** @returns The change a request body asks for, or null if it asks for none or for something else */
+function statusChange(body: unknown): StatusChange | null {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return null;
+    }
+    const entries = Object.entries(body);
+    const valid = entries.every(([field, value]) =>
+        field === 'status'
+            ? (STATUSES as readonly unknown[]).includes(value)
+            : field === 'statusDescription' && typeof value === 'string' && value.length <= STATUS_DESCRIPTION_MAX
+    );
+    return entries.length > 0 && valid ? body : null;
+}
+
 const PRESENCE_STARTING = { status: 503, body: { ok: false, error: 'The server is still starting' } };
 
 export const routes: Route[] = [
@@ -516,6 +535,67 @@ export const routes: Route[] = [
         },
         handler({ presence }) {
             return presence ? { status: 200, stream: presence } : PRESENCE_STARTING;
+        }
+    },
+    {
+        method: 'PUT',
+        path: '/api/v1/presence/status',
+        scope: 'status:write',
+        operationId: 'setStatus',
+        summary: 'Change your status',
+        description:
+            'Changes the account’s status, custom status text, or both, at VRChat. Send at least one. A change to what is already set is not passed on, and at most 10 changes a minute are.',
+        requestBody: {
+            required: true,
+            content: {
+                'application/json': {
+                    schema: {
+                        type: 'object',
+                        additionalProperties: false,
+                        minProperties: 1,
+                        properties: {
+                            status: { type: 'string', enum: [...STATUSES] },
+                            statusDescription: { type: 'string', maxLength: STATUS_DESCRIPTION_MAX }
+                        }
+                    }
+                }
+            }
+        },
+        responses: {
+            200: {
+                description: 'The status is as asked',
+                content: { 'application/json': { schema: okEnvelope('changed', { type: 'boolean' }) } }
+            },
+            ...errorResponses(400, 401, 403, 409, 429, 502, 503)
+        },
+        async handler({ presence, body }) {
+            const change = statusChange(body);
+            if (!change) {
+                return {
+                    status: 400,
+                    body: {
+                        ok: false,
+                        error: `Send status (${STATUSES.join(', ')}), statusDescription (at most ${STATUS_DESCRIPTION_MAX} characters), or both`
+                    }
+                };
+            }
+            if (!presence) {
+                return PRESENCE_STARTING;
+            }
+            let outcome: string;
+            try {
+                outcome = await presence.setStatus(change);
+            } catch (err) {
+                log.warn('Public API: VRChat refused a status change', { message: err?.message });
+                return { status: 502, body: { ok: false, error: 'VRChat did not accept the change' } };
+            }
+            if (outcome === 'signed_out') {
+                return { status: 409, body: { ok: false, error: 'The server is not signed in to VRChat' } };
+            }
+            if (outcome === 'limited') {
+                return { status: 429, body: { ok: false, error: 'Too many status changes; try again in a minute' } };
+            }
+            return { status: 200, body: { ok: true, changed: outcome === 'saved' } };
         }
     },
     {
@@ -972,7 +1052,7 @@ export function buildOpenApiSpec(scopes: Record<string, string>): Record<string,
             title: 'VRCX-Headless external API',
             version: '1',
             description:
-                "Read-only, API-key-authenticated access to the headless server's local cache (POST is used only to send long id lists in a body). Opt-in via VRCX_API_ENABLED. Scopes: " +
+                "API-key-authenticated access to the headless server's local cache (POST is used only to send long id lists in a body). Read-only except for the routes of the `status:write` scope. Opt-in via VRCX_API_ENABLED. Scopes: " +
                 Object.entries(scopes)
                     .map(([name, what]) => `\`${name}\` (${what})`)
                     .join('; ') +

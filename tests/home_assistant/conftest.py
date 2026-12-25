@@ -37,11 +37,18 @@ class FakeClient:
         self.current: dict[str, Any] | Exception = presence_fixture("in-world")
         self.queue: asyncio.Queue[Any] = asyncio.Queue()
         self.connections = 0
+        self.changes: list[dict[str, str]] = []
+        self.refusal: Exception | None = None
 
     async def presence(self) -> dict[str, Any]:
         if isinstance(self.current, Exception):
             raise self.current
         return self.current
+
+    async def set_status(self, change: dict[str, str]) -> None:
+        if self.refusal:
+            raise self.refusal
+        self.changes.append(change)
 
     async def stream(self):
         self.connections += 1

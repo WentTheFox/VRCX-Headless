@@ -5,9 +5,11 @@ from __future__ import annotations
 from typing import Any
 
 from homeassistant.const import CONF_URL
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .api import VrcxWriteError
 from .const import DOMAIN
 from .coordinator import VrcxCoordinator
 
@@ -30,6 +32,13 @@ class VrcxEntity(CoordinatorEntity[VrcxCoordinator]):
             entry_type=DeviceEntryType.SERVICE,
             configuration_url=entry.data[CONF_URL],
         )
+
+    async def set_status(self, change: dict[str, str]) -> None:
+        """Ask the server to change the status; its stream then reports the result."""
+        try:
+            await self.coordinator.client.set_status(change)
+        except VrcxWriteError as err:
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key=err.reason) from err
 
     def part(self, name: str) -> dict[str, Any]:
         """A block of the presence data, empty where the server sent null."""

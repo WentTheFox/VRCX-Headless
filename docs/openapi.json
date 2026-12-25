@@ -3,7 +3,7 @@
   "info": {
     "title": "VRCX-Headless external API",
     "version": "1",
-    "description": "Read-only, API-key-authenticated access to the headless server's local cache (POST is used only to send long id lists in a body). Opt-in via VRCX_API_ENABLED. Scopes: `profile:read` (Current user: id, display name, profile picture); `playtime:read` (When you were in the same instance as other players, with start/end and player count (from the game log)); `users:read` (Cached name and picture for users, looked up by id); `notes:read` (Your private notes on users, added as `note` to user and friend entries (also needs users:read or friends:read)); `friends:read` (Your friend list: name, picture, status and online state (from the server cache)); `presence:read` (Where you are right now (world and instance, private ones included, and how many are there) and your avatar and status)."
+    "description": "API-key-authenticated access to the headless server's local cache (POST is used only to send long id lists in a body). Read-only except for the routes of the `status:write` scope. Opt-in via VRCX_API_ENABLED. Scopes: `profile:read` (Current user: id, display name, profile picture); `playtime:read` (When you were in the same instance as other players, with start/end and player count (from the game log)); `users:read` (Cached name and picture for users, looked up by id); `notes:read` (Your private notes on users, added as `note` to user and friend entries (also needs users:read or friends:read)); `friends:read` (Your friend list: name, picture, status and online state (from the server cache)); `presence:read` (Where you are right now (world and instance, private ones included, and how many are there) and your avatar and status); `status:write` (Change your status and custom status text, which everyone who can see them will see)."
   },
   "paths": {
     "/api/v1/presence": {
@@ -116,6 +116,142 @@
           },
           "403": {
             "description": "Key lacks the required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server is not logged in to VRChat right now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/presence/status": {
+      "put": {
+        "operationId": "setStatus",
+        "summary": "Change your status",
+        "description": "Changes the account’s status, custom status text, or both, at VRChat. Send at least one. A change to what is already set is not passed on, and at most 10 changes a minute are.",
+        "tags": [
+          "status"
+        ],
+        "security": [
+          {
+            "apiKey": []
+          }
+        ],
+        "x-required-scope": "status:write",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "minProperties": 1,
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "join me",
+                      "active",
+                      "ask me",
+                      "busy"
+                    ]
+                  },
+                  "statusDescription": {
+                    "type": "string",
+                    "maxLength": 32
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The status is as asked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ok",
+                    "changed"
+                  ],
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "changed": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Key lacks the required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
             "content": {
               "application/json": {
                 "schema": {
@@ -1082,6 +1218,9 @@
           "displayName",
           "status",
           "statusDescription",
+          "profilePictureUrl",
+          "avatarId",
+          "avatarName",
           "avatarImageUrl",
           "avatarThumbnailUrl"
         ],
@@ -1100,6 +1239,25 @@
           "statusDescription": {
             "type": "string",
             "description": "The custom status text"
+          },
+          "profilePictureUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "avatarId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "avatarName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null until VRChat has answered, and where it will not say"
           },
           "avatarImageUrl": {
             "type": [

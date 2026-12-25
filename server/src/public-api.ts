@@ -1,11 +1,9 @@
 /**
- * The read-only, API-key-authenticated surface under `/api/v1/*`, for
- * external consumers (a stream overlay, a Discord bot, a personal site…).
- * Everything here reads the server's local cache — the SQLite database and
- * the already-logged-in VRChat user. The one exception is a user the cache
- * lacks or holds stale: `resolveUser` fetches it once, shares the request
- * between concurrent callers and remembers a failure for a while, so a
- * misbehaving consumer can't burn the account's rate limit.
+ * The API-key-authenticated surface under `/api/v1/*`, for external consumers (a stream overlay, a Discord bot, a
+ * personal site…). Apart from changing the account's status (scope `status:write`), everything here reads the server's
+ * local cache — the SQLite database and the already-logged-in VRChat user. The one exception is a user the cache lacks
+ * or holds stale: `resolveUser` fetches it once, shares the request between concurrent callers and remembers a failure
+ * for a while, so a misbehaving consumer can't burn the account's rate limit.
  *
  * Deliberately a hand-written allowlist of endpoints, not a window onto
  * `/api/rpc`: each route (`./public-api-routes.ts`, which also generates the
@@ -78,11 +76,11 @@ export async function handlePublicApi(
         return null;
     }
     // GET everywhere; POST only on the routes that declare it (batch lookups
-    // whose id list is too long for a URL). Nothing here ever mutates.
-    if (req.method !== 'GET' && req.method !== 'POST') {
+    // whose id list is too long for a URL). Only a PUT route changes anything.
+    if (req.method !== 'GET' && req.method !== 'POST' && req.method !== 'PUT') {
         return {
             status: 405,
-            body: { ok: false, error: 'Read-only API: GET (or POST for batch lookups) only' }
+            body: { ok: false, error: 'GET, POST or PUT only' }
         };
     }
     // The spec describes the API but exposes no data, so it needs no key.
@@ -109,7 +107,7 @@ export async function handlePublicApi(
         };
     }
     let body;
-    if (req.method === 'POST') {
+    if (req.method === 'POST' || req.method === 'PUT') {
         try {
             body = await readJsonBody(req);
         } catch (err) {

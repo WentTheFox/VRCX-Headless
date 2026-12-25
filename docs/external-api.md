@@ -1,7 +1,7 @@
-# External read-only API
+# External API
 
 Persistent, scope-limited API keys let external tools (a stream overlay, a bot,
-a personal site) read from the headless server's local cache. Code:
+a personal site) read from the headless server's local cache, and one write: changing the account's status. Code:
 `server/src/api-keys.ts` (keys), `server/src/public-api-routes.ts` (route table + OpenAPI generation), `server/src/public-api.ts` (dispatch and the
 public-only listener), tests in `server/test/api-keys.test.ts`.
 
@@ -19,9 +19,10 @@ otherwise terminate TLS in a reverse proxy.
 
 ## Design
 
-- **Read-only.** `GET` is accepted on `/api/v1/*`; `POST` only on routes that
+- **Read-only but for the status.** `GET` is accepted on `/api/v1/*`; `POST` only on routes that
   declare it (batch lookups whose id list is too long for a URL), and never
-  mutates anything. Keys never reach
+  mutates anything. The one change a key can make is `PUT /api/v1/presence/status`, with the
+  `status:write` scope. Keys never reach
   `/api/rpc`, the `/api/sync` WebSocket, the device routes, or key management. The one long-lived response is the presence
   stream.
 - **Local cache first.** Routes read `VRCX.sqlite3` and the already-logged-in
@@ -67,6 +68,7 @@ the spec is generated from it, so they cannot describe different things.
 - `friends:read`: `GET /api/v1/friends`
 - `notes:read`: adds `note` to user and friend entries; unlocks no route on its own
 - `presence:read`: `GET /api/v1/presence`, `GET /api/v1/presence/stream`
+- `status:write`: `PUT /api/v1/presence/status`
 
 New endpoint = add its scope to `SCOPES` in `server/src/api-keys.ts` if it needs a new one, add a route entry in `public-api-routes.ts`, then `pnpm run openapi`.
 
@@ -180,6 +182,9 @@ Where the account is now, and how it appears there. Used by the [Home Assistant 
 in [`tests/fixtures/presence/`](../tests/fixtures/presence/).
 
 - `state` is `in_world` or `offline` (also while the server is not signed in). `user` is kept when offline.
+- `user.profilePictureUrl` is the picture chosen on the VRChat profile, which the server asks VRChat for when the
+  account's picture fields or place change; until it answers, or with none chosen, it is what the user object has
+  (`userIcon`, `profilePicOverride`, the worn avatar). `avatarImageUrl` is always the worn avatar's.
 - `location`, `type`, `region` and `groupId` come from the location tag, private instances included, so grant the scope
   with that in mind. No other player's name or id is sent.
 - `world` is read from the entity cache or asked from VRChat on arrival. Until then only `id` is set.
@@ -188,6 +193,13 @@ in [`tests/fixtures/presence/`](../tests/fixtures/presence/).
 - The stream is server-sent events: a whole snapshot per `data:` line, the current one first, then one per change,
   changes gathered for 2 seconds. A comment line every 25 seconds keeps it alive. It ends when the key is revoked or
   expires and when the server stops; reconnect. `503` until the server has started.
+
+### `PUT /api/v1/presence/status` (`status:write`)
+
+Changes the account's status at VRChat. The body is `status` (`join me`, `active`, `ask me` or `busy`),
+`statusDescription` (at most 32 characters), or both. `changed` is false when that is already so, and nothing is sent.
+At most 10 changes a minute are passed on (`429`). `409` while the server is not signed in, `502` when VRChat
+refuses. The new status arrives on the presence stream.
 
 ### Discord ids
 

@@ -89,21 +89,23 @@ Everything here is on top of upstream VRCX, which keeps working as before. This 
 
 This repository is also a [HACS](https://www.hacs.xyz/) integration. It shows where you are in VRChat in Home Assistant, pushed by your server as it changes, so it works with the desktop app closed.
 
-| Entity                                                  | What it shows                                                                                                                                               |
-| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `binary_sensor.vrchat_in_world`                         | On while you are in any world                                                                                                                               |
-| `sensor.vrchat_world`                                   | The world's name; its id, author, description, capacity and picture addresses as attributes                                                                 |
-| `sensor.vrchat_instance_type`                           | Public, Friends+, Invite, …; the instance id, full location and group id as attributes                                                                      |
-| `sensor.vrchat_region`                                  | The instance's region                                                                                                                                       |
-| `sensor.vrchat_players`                                 | Players in the instance. Live while the desktop app runs with your game, otherwise VRChat's count from when you arrived (the `source` attribute says which) |
-| `sensor.vrchat_in_world_since`                          | When you arrived                                                                                                                                            |
-| `sensor.vrchat_status`, `sensor.vrchat_status_text`     | Your status and custom status text                                                                                                                          |
-| `image.vrchat_world_image`, `image.vrchat_avatar_image` | The world's and your avatar's pictures                                                                                                                      |
+| Entity                                                     | What it shows                                                                                                                                               |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `binary_sensor.vrchat_in_world`                            | On while you are in any world                                                                                                                               |
+| `sensor.vrchat_world`                                      | The world's name; its id, author, description, capacity and picture addresses as attributes                                                                 |
+| `sensor.vrchat_instance_type`                              | Public, Friends+, Invite, …; the instance id, full location and group id as attributes                                                                      |
+| `sensor.vrchat_region`                                     | The instance's region                                                                                                                                       |
+| `sensor.vrchat_players`                                    | Players in the instance. Live while the desktop app runs with your game, otherwise VRChat's count from when you arrived (the `source` attribute says which) |
+| `sensor.vrchat_in_world_since`                             | When you arrived                                                                                                                                            |
+| `sensor.vrchat_status`, `sensor.vrchat_status_text`        | Your status and custom status text                                                                                                                          |
+| `sensor.vrchat_avatar`                                     | The name of the avatar you wear; its id and picture addresses as attributes                                                                                 |
+| `select.vrchat_status`, `text.vrchat_status_text`          | Change your status and status text. Needs a key with `status:write`                                                                                         |
+| `image.vrchat_world_image`, `image.vrchat_profile_picture` | The world's and your profile's pictures                                                                                                                     |
 
 **On the server**
 
 1. Set `VRCX_API_ENABLED=1` and restart it.
-2. Open `/admin/api-keys` on the server and create a key with the `presence:read` scope.
+2. Open `/admin/api-keys` on the server and create a key with the `presence:read` scope, and `status:write` to change your status from Home Assistant.
 
 **In Home Assistant** (2026.3 or later, with [HACS](https://www.hacs.xyz/docs/use/))
 
