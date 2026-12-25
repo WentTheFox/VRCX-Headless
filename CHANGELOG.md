@@ -2,6 +2,14 @@
 
 Fork-only changes, newest first. Upstream VRCX changes are not listed here.
 
+## v20261114.25.0 (2026-12-25)
+
+The server container must be redeployed for this release.
+
+### Requires a server redeploy
+
+- Show the profile picture and avatar name, and let Home Assistant set the status (eda8ec9)
+
 ## v20261114.24.0 (2026-12-25)
 
 The server container must be redeployed for this release.
