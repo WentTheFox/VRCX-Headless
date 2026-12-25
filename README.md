@@ -12,6 +12,7 @@
 
 - **Server setup, Docker images and CLI reference → [`server/README.md`](./server/README.md)** (multi-arch, runs on a Raspberry Pi)
 - **Building and running the Electron desktop client → [`client-desktop/README.md`](./client-desktop/README.md)**
+- **Home Assistant integration, installed through HACS → [Home Assistant](#home-assistant)**
 - **Architecture, fork invariants and the upstream merge procedure → [`AGENTS.md`](./AGENTS.md)**
 
 ## What this fork adds
@@ -37,10 +38,11 @@ Everything here is on top of upstream VRCX, which keeps working as before. This 
 ### Server features
 
 - **Local read-only API (optional, off by default).** Let your own tools (a stream overlay, a Discord bot, a personal site) read your VRChat data straight from the server's local cache, without needing a VRChat login of their own. Enable it with `VRCX_API_ENABLED=1`; until then it doesn't exist, and `/api/v1/*` returns 404.
-  - Scoped, expiring API keys (`profile:read`, `playtime:read`, `users:read`, `friends:read`, `notes:read`), shown once and revocable instantly.
+  - Scoped, expiring API keys (`profile:read`, `playtime:read`, `users:read`, `friends:read`, `notes:read`, `presence:read`), shown once and revocable instantly.
   - Endpoints for your profile, time spent together (single and batch), user lookups, your friends list, notes and Discord ids, with an OpenAPI spec at `/api/v1/openapi.json`.
   - Strictly read-only. Keys can't reach the web client, the RPC channel or key management, and the API can optionally run on its own separate port so none of that is exposed.
   - Key management page, embedded in the web and desktop status bar. See [`docs/external-api.md`](./docs/external-api.md).
+- **[Home Assistant integration](#home-assistant)**: the world and instance you are in, how many are there, and your avatar and status, as entities that update as they change.
 - **Persistent user cache.** Every user VRChat returns to the server (single lookups, friends list, searches) is stored, and the app reads it back instead of asking VRChat again for anyone it has already seen. Set `VRCX_USER_CACHE_TTL` (seconds, default 7 days) to change how long a stored user is trusted.
 - **World, avatar and group cache, for entities that disappear.** Every world, avatar and group VRChat returns is stored. Lookups within `VRCX_ENTITY_CACHE_FRESH_TTL` (seconds, default 60) are answered from the cache; explicit refreshes still ask VRChat. When VRChat later reports one deleted or private, the app shows the last data it saw instead, so deleted favourites keep their name, author and thumbnail, and its dialog says it is no longer on VRChat and whether it is a saved copy or one rebuilt from the logs. After login the cache is also filled from what the database already holds (game log, friends' locations, notifications, the desktop app's old cache).
 - **A health page** (`/api/health`) shows event-loop delay, connected clients and how far behind each is, the database queue, and the connected desktops with the game seat and each one's session.
@@ -82,6 +84,55 @@ Everything here is on top of upstream VRCX, which keeps working as before. This 
 - **Built-in changelog**: the Change Log dialog shows this fork's own `CHANGELOG.md` (one section per release, split into changes that need a server redeploy and client-only ones, each entry a merged PR with its author) together with upstream VRCX's release notes for the version the fork is based on, in one list, newest first. When either has a release your account hasn't seen yet, the dialog opens by itself on start with just those, like upstream VRCX's own changelog.
 - **Toast history**: a Toasts tab in the Notification Center keeps every pop-up message the client has shown since it started, so a toast that disappeared before you read it can still be looked up. It is kept in memory only, so a reload or restart clears it.
 - **What the server did for you shows everywhere**: every connected app shows the server's automatic invite, automatic decline, automatic status change and old-print clean-up as a toast, and the new inventory bundles and free store items its checks find in their dialogs. Only the server deletes old prints.
+
+### Home Assistant
+
+This repository is also a [HACS](https://www.hacs.xyz/) integration. It shows where you are in VRChat in Home Assistant, pushed by your server as it changes, so it works with the desktop app closed.
+
+| Entity                                                  | What it shows                                                                                                                                               |
+| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `binary_sensor.vrchat_in_world`                         | On while you are in any world                                                                                                                               |
+| `sensor.vrchat_world`                                   | The world's name; its id, author, description, capacity and picture addresses as attributes                                                                 |
+| `sensor.vrchat_instance_type`                           | Public, Friends+, Invite, …; the instance id, full location and group id as attributes                                                                      |
+| `sensor.vrchat_region`                                  | The instance's region                                                                                                                                       |
+| `sensor.vrchat_players`                                 | Players in the instance. Live while the desktop app runs with your game, otherwise VRChat's count from when you arrived (the `source` attribute says which) |
+| `sensor.vrchat_in_world_since`                          | When you arrived                                                                                                                                            |
+| `sensor.vrchat_status`, `sensor.vrchat_status_text`     | Your status and custom status text                                                                                                                          |
+| `image.vrchat_world_image`, `image.vrchat_avatar_image` | The world's and your avatar's pictures                                                                                                                      |
+
+**On the server**
+
+1. Set `VRCX_API_ENABLED=1` and restart it.
+2. Open `/admin/api-keys` on the server and create a key with the `presence:read` scope.
+
+**In Home Assistant** (2026.3 or later, with [HACS](https://www.hacs.xyz/docs/use/))
+
+1. In HACS, open the menu (⋮) → **Custom repositories**, add `https://github.com/WentTheFox/VRCX-Headless` with the type **Integration**.
+2. Find **VRCX-Headless** in HACS, download it and restart Home Assistant.
+3. **Settings → Devices & services → Add integration → VRCX-Headless**, and enter the server's address and the key. Turn certificate verification off only for a self-signed certificate.
+
+The address can be the main server or the API-only listener (`VRCX_PUBLIC_API_PORT`). Behind a reverse proxy, the proxy must pass `/api/v1/presence/stream` through without buffering it.
+
+Anyone who can see these entities can see where you are, private instances included. No other players' names or ids are sent.
+
+A condition for "I am at home and in one particular world":
+
+```yaml
+conditions:
+  - condition: state
+    entity_id: person.owner
+    state: home
+  - condition: template
+    value_template: "{{ state_attr('sensor.vrchat_world', 'world_id') == 'wrld_…' }}"
+```
+
+To work on the integration, on Linux or WSL with Python 3.14:
+
+```bash
+pip install -r tests/home_assistant/requirements.txt
+ruff check && ruff format --check
+pytest --cov
+```
 
 ### Building from source
 

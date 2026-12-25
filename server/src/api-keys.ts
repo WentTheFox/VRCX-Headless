@@ -39,7 +39,9 @@ export const SCOPES = Object.freeze({
     'users:read': 'Cached name and picture for users, looked up by id',
     'notes:read':
         'Your private notes on users, added as `note` to user and friend entries (also needs users:read or friends:read)',
-    'friends:read': 'Your friend list: name, picture, status and online state (from the server cache)'
+    'friends:read': 'Your friend list: name, picture, status and online state (from the server cache)',
+    'presence:read':
+        'Where you are right now (world and instance, private ones included, and how many are there) and your avatar and status'
 });
 
 export type ApiKeyRecord = {
@@ -151,17 +153,31 @@ export async function listApiKeys(
     return (await readRecords(handle)).map(({ hash: _hash, ...rest }) => rest);
 }
 
+const revokedListeners = new Set<(id: string) => void>();
+
+/** For what outlives the request a key authenticated. @returns Stops listening */
+export function onApiKeyRevoked(listener: (id: string) => void): () => void {
+    revokedListeners.add(listener);
+    return () => void revokedListeners.delete(listener);
+}
+
 /**
  * @returns Whether a key was removed
  */
 export async function revokeApiKey(handle: import('./db/database.ts').DatabaseHandle, id: string): Promise<boolean> {
-    return updateRecords(handle, (records) => {
+    const removed = await updateRecords(handle, (records) => {
         const remaining = records.filter((record) => record.id !== id);
         return {
             records: remaining,
             result: remaining.length !== records.length
         };
     });
+    if (removed) {
+        for (const listener of revokedListeners) {
+            listener(id);
+        }
+    }
+    return removed;
 }
 
 /**

@@ -27,3 +27,10 @@ bun.lock
 # .NET test project build output
 tests/dotnet/**/bin/
 tests/dotnet/**/obj/
+
+# Python: the Home Assistant integration and its tests
+__pycache__/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.coverage

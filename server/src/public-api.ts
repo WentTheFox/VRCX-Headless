@@ -17,6 +17,8 @@ import https from 'node:https';
 
 import { authenticateApiKey, readApiKey, SCOPES } from './api-keys.ts';
 import { log } from './log.ts';
+import { openPresenceStream } from './presence-stream.ts';
+import type { PresenceFeed } from './presence.ts';
 import { resolveUser } from './user-cache.ts';
 import { allowedMethods, buildOpenApiSpec, matchRoute } from './public-api-routes.ts';
 
@@ -64,8 +66,9 @@ export async function handlePublicApi(
         fetchUser?: (id: string) => Promise<any>;
         getFriends?: () => any[];
         getNote?: (id: string) => string | undefined;
+        getPresence?: () => PresenceFeed | null;
     }
-): Promise<{ status: number; body: any } | null> {
+): Promise<{ status: number; body?: any; stream?: (res: import('node:http').ServerResponse) => void } | null> {
     // Opt-in: with the API disabled the routes don't exist at all (callers
     // fall through to their ordinary 404), so nothing is probeable.
     if (!options.apiEnabled) {
@@ -113,7 +116,7 @@ export async function handlePublicApi(
             return { status: 400, body: { ok: false, error: err.message } };
         }
     }
-    return matched.route.handler({
+    const result = await matched.route.handler({
         handle,
         body,
         getCurrentUser: () => options.getCurrentUser?.(),
@@ -125,9 +128,16 @@ export async function handlePublicApi(
             }),
         getFriends: () => options.getFriends?.() ?? [],
         noteFor: (id) => (key.scopes.includes('notes:read') ? { note: options.getNote?.(id) || null } : {}),
+        presence: options.getPresence?.() ?? null,
         url,
         params: matched.params
     });
+    const { stream } = result;
+    return {
+        status: result.status,
+        body: result.body,
+        ...(stream ? { stream: (res) => openPresenceStream(res, stream, key) } : {})
+    };
 }
 
 /**
@@ -163,6 +173,10 @@ export function createPublicApiServer(
                 status: 500,
                 body: { ok: false, error: 'Internal error' }
             };
+        }
+        if (result.stream) {
+            result.stream(res);
+            return;
         }
         const payload = JSON.stringify(result.body);
         res.writeHead(result.status, {

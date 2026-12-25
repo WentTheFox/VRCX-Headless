@@ -79,6 +79,8 @@ import {
 import { onClientSignedIn } from './shims/webapi.ts';
 import { createSyncHub } from './sync/hub.ts';
 import { installPipelineTap, isPipelineUrl } from './sync/pipeline-tap.ts';
+import { startPresence } from './presence-watch.ts';
+import type { PresenceFeed } from './presence.ts';
 import { parseMajorMinor } from '../../shared/protocol/version.ts';
 import { fenceSQLite } from './db/connection.ts';
 import { FENCE_MESSAGE, fenceFlag } from './db/fence.ts';
@@ -884,6 +886,8 @@ async function main() {
         let beginShutdown: () => void;
         let logHealthFields: Awaited<ReturnType<typeof createHttpServer>>['healthLogFields'];
         let useHttps: boolean;
+        /** Where the account is, for the external API; started once the stores have loaded. */
+        let presence: PresenceFeed | null = null;
 
         const serverVersion = parseMajorMinor(buildServerVersion(readForkVersion(), readVersion())) ?? '0.0';
         const syncHub = createSyncHub({ serverVersion });
@@ -937,6 +941,7 @@ async function main() {
                 publicOrigin,
                 oidc,
                 apiEnabled: isApiEnabled(),
+                getPresence: () => presence,
                 ready,
                 onImportStaged: markImportStaged,
                 getCurrentUser: () => stores?.user.currentUser,
@@ -1004,6 +1009,9 @@ async function main() {
             await installRestObservation(stores, (message) => syncHub.publish(message));
             // The close rules read the account's presence from here on.
             deviceIngest.watchAccount(stores.user);
+            if (isApiEnabled()) {
+                presence = await startPresence(stores.user);
+            }
             await deviceIngest.publishCurrentInstance();
             // Before the session is restored: a device session left open makes the game running again, so a world
             // change the pipeline reports during start-up writes no world join of the server's own.
@@ -1096,6 +1104,7 @@ async function main() {
             publicServer = createPublicApiServer(handle, {
                 apiEnabled: true,
                 tls,
+                getPresence: () => presence,
                 getCurrentUser: () => stores.user.currentUser,
                 getCachedUser: (id) => stores.user.cachedUsers.get(id),
                 fetchUser: (id) =>
@@ -1149,6 +1158,7 @@ async function main() {
         stopSupervisor();
         stopDevicePruning();
         deviceIngest.stop();
+        presence?.stop();
         installTempAutoAccept(null);
         setNoticePublisher(null);
         (await stoppingRetries)();

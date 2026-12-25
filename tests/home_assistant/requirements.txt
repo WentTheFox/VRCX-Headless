@@ -1,0 +1,5 @@
+# Pins Home Assistant too (2026.10.4). Python 3.14.
+pytest-homeassistant-custom-component==0.13.375
+ruff==0.17.7
+# What Home Assistant 2026.10.4 itself pins; a newer one breaks the test plugin.
+habluetooth==7.1.2

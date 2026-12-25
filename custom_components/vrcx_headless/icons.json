@@ -1,0 +1,15 @@
+{
+    "entity": {
+        "binary_sensor": {
+            "in_world": { "default": "mdi:virtual-reality" }
+        },
+        "sensor": {
+            "world": { "default": "mdi:earth" },
+            "instance_type": { "default": "mdi:door" },
+            "region": { "default": "mdi:map-marker" },
+            "player_count": { "default": "mdi:account-group" },
+            "status": { "default": "mdi:circle" },
+            "status_text": { "default": "mdi:message-text" }
+        }
+    }
+}

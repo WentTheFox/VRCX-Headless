@@ -50,6 +50,7 @@ import {
     startDeviceLogin,
     startWebLogin
 } from './oidc.ts';
+import { closePresenceStreams } from './presence-stream.ts';
 import { handlePublicApi } from './public-api.ts';
 import { normalizeClientId } from './config-sync.ts';
 import { rpcReplacer } from '../../shared/protocol/codec.ts';
@@ -584,6 +585,7 @@ async function handleOidcRoute(
 export interface HttpServerOptions {
     tls?: { cert: Buffer | string; key: Buffer | string };
     apiEnabled?: boolean;
+    getPresence?: () => import('./presence.ts').PresenceFeed | null;
     getCurrentUser?: () => any;
     getCachedUser?: (id: string) => any;
     fetchUser?: (id: string) => Promise<any>;
@@ -848,6 +850,7 @@ export async function createHttpServer(
         clearInterval(expirySweep);
         stopRevokedListener();
         stopReplacedListener();
+        closePresenceStreams();
         if (force) {
             for (const client of syncWss.clients) {
                 client.terminate();
@@ -937,7 +940,11 @@ async function handleRequest(
     // public-api.ts. Handled first so a key can never reach a session route.
     const publicResult = await handlePublicApi(handle, req, url, options);
     if (publicResult) {
-        sendJson(res, publicResult.status, publicResult.body);
+        if (publicResult.stream) {
+            publicResult.stream(res);
+        } else {
+            sendJson(res, publicResult.status, publicResult.body);
+        }
         return;
     }
 

@@ -1,0 +1,83 @@
+{
+    "config": {
+        "step": {
+            "user": {
+                "title": "Connect to VRCX-Headless",
+                "data": {
+                    "url": "Server address",
+                    "api_key": "API key",
+                    "verify_ssl": "Verify the TLS certificate"
+                },
+                "data_description": {
+                    "url": "For example http://192.168.1.10:9000",
+                    "api_key": "A key with the presence:read scope, from the server's /admin/api-keys page"
+                }
+            },
+            "reconfigure": {
+                "title": "Change the server",
+                "data": {
+                    "url": "Server address",
+                    "api_key": "API key",
+                    "verify_ssl": "Verify the TLS certificate"
+                }
+            },
+            "reauth_confirm": {
+                "title": "New API key",
+                "description": "The server refused the API key. Create a new one with the presence:read scope.",
+                "data": { "api_key": "API key" }
+            }
+        },
+        "error": {
+            "cannot_connect": "Could not reach the server.",
+            "invalid_auth": "The server refused the API key.",
+            "missing_scope": "The API key does not have the presence:read scope.",
+            "api_disabled": "The server has no presence API. Set VRCX_API_ENABLED=1 and make sure it is up to date.",
+            "not_signed_in": "The server is not signed in to VRChat.",
+            "invalid_url": "Enter an address starting with http:// or https://."
+        },
+        "abort": {
+            "already_configured": "This VRChat account is already set up.",
+            "unique_id_mismatch": "That server is signed in to a different VRChat account.",
+            "reauth_successful": "The new key works.",
+            "reconfigure_successful": "The connection was updated."
+        }
+    },
+    "entity": {
+        "binary_sensor": {
+            "in_world": { "name": "In world" }
+        },
+        "image": {
+            "world_image": { "name": "World image" },
+            "avatar_image": { "name": "Avatar image" }
+        },
+        "sensor": {
+            "world": { "name": "World" },
+            "instance_type": {
+                "name": "Instance type",
+                "state": {
+                    "public": "Public",
+                    "invite": "Invite",
+                    "invite_plus": "Invite+",
+                    "friends": "Friends",
+                    "friends_plus": "Friends+",
+                    "group": "Group",
+                    "group_public": "Group public",
+                    "group_plus": "Group+"
+                }
+            },
+            "region": { "name": "Region" },
+            "player_count": { "name": "Players", "unit_of_measurement": "players" },
+            "since": { "name": "In world since" },
+            "status": {
+                "name": "Status",
+                "state": {
+                    "join_me": "Join me",
+                    "active": "Online",
+                    "ask_me": "Ask me",
+                    "busy": "Do not disturb"
+                }
+            },
+            "status_text": { "name": "Status text" }
+        }
+    }
+}

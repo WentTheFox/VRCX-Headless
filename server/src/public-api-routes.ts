@@ -6,6 +6,7 @@
  * adding an entry here; nothing else describes the API.
  */
 import { getDiscordId } from './discord-ids.ts';
+import type { PresenceFeed } from './presence.ts';
 
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 500;
@@ -154,7 +155,58 @@ async function computeTogether(
 
 const ref = (name) => ({ $ref: `#/components/schemas/${name}` });
 
+const nullable = (type: string, extra: Record<string, any> = {}) => ({ type: [type, 'null'], ...extra });
+const nullableRef = (name: string) => ({ oneOf: [ref(name), { type: 'null' }] });
+const object = (properties: Record<string, any>) => ({
+    type: 'object',
+    required: Object.keys(properties),
+    properties
+});
+
 export const schemas: Record<string, Record<string, any>> = {
+    Presence: object({
+        version: { type: 'integer', enum: [1] },
+        state: { type: 'string', enum: ['in_world', 'offline'] },
+        since: nullable('string', { format: 'date-time', description: 'When the server saw the account arrive' }),
+        user: nullableRef('PresenceUser'),
+        world: nullableRef('PresenceWorld'),
+        instance: nullableRef('PresenceInstance')
+    }),
+    PresenceUser: object({
+        id: { type: 'string', example: 'usr_00000000-0000-0000-0000-000000000000' },
+        displayName: { type: 'string' },
+        status: { type: 'string', description: '`join me`, `active`, `ask me` or `busy`' },
+        statusDescription: { type: 'string', description: 'The custom status text' },
+        avatarImageUrl: nullable('string'),
+        avatarThumbnailUrl: nullable('string')
+    }),
+    PresenceWorld: object({
+        id: { type: 'string', example: 'wrld_00000000-0000-0000-0000-000000000000' },
+        name: nullable('string', { description: 'Null, like every field below, until VRChat has answered' }),
+        author: nullable('string'),
+        description: nullable('string'),
+        imageUrl: nullable('string'),
+        thumbnailUrl: nullable('string'),
+        capacity: nullable('integer'),
+        recommendedCapacity: nullable('integer'),
+        releaseStatus: nullable('string')
+    }),
+    PresenceInstance: object({
+        id: { type: 'string', example: '12345' },
+        location: { type: 'string' },
+        type: {
+            type: 'string',
+            enum: ['public', 'invite', 'invite+', 'friends', 'friends+', 'group', 'groupPublic', 'groupPlus']
+        },
+        groupId: nullable('string'),
+        region: nullable('string'),
+        playerCount: nullable('integer', { description: 'The account included' }),
+        playerCountSource: {
+            type: ['string', 'null'],
+            enum: ['game', 'api', null],
+            description: '`game`: live, from the game log of an open desktop session. `api`: asked once on arrival.'
+        }
+    }),
     Error: {
         type: 'object',
         required: ['ok', 'error'],
@@ -276,6 +328,8 @@ export type RouteContext = {
     url: URL;
     params: Record<string, string>;
     body?: any;
+    /** Null until the server's stores have loaded */
+    presence: PresenceFeed | null;
 };
 export type Route = {
     method?: 'GET' | 'POST';
@@ -287,8 +341,10 @@ export type Route = {
     description?: string;
     parameters?: Record<string, any>[];
     responses: Record<string, Record<string, any>>;
-    handler: (ctx: RouteContext) => { status: number; body: any } | Promise<{ status: number; body: any }>;
+    handler: (ctx: RouteContext) => RouteResult | Promise<RouteResult>;
 };
+/** A JSON answer, or with `stream` the presence feed as server-sent events */
+export type RouteResult = { status: number; body?: any; stream?: PresenceFeed };
 
 const MAX_IDS = 50;
 
@@ -423,7 +479,45 @@ function togetherHandler(fromPath: boolean) {
     };
 }
 
+const PRESENCE_STARTING = { status: 503, body: { ok: false, error: 'The server is still starting' } };
+
 export const routes: Route[] = [
+    {
+        path: '/api/v1/presence',
+        scope: 'presence:read',
+        operationId: 'getPresence',
+        summary: 'Where you are now',
+        description:
+            'The world and instance the account is in (private instances included), how many players are there, and its avatar and status. `state` is `offline` outside a world and while the server is not logged in. See `docs/external-api.md`.',
+        responses: {
+            200: {
+                description: 'The current presence',
+                content: { 'application/json': { schema: okEnvelope('presence', ref('Presence')) } }
+            },
+            ...errorResponses(401, 403, 503)
+        },
+        handler({ presence }) {
+            return presence ? { status: 200, body: { ok: true, presence: presence.current() } } : PRESENCE_STARTING;
+        }
+    },
+    {
+        path: '/api/v1/presence/stream',
+        scope: 'presence:read',
+        operationId: 'streamPresence',
+        summary: 'Where you are, as it changes',
+        description:
+            'Server-sent events: each `data:` line is a whole `Presence` object, the current one first, then one per change. Comment lines keep the connection alive. Ends when the key is revoked or expires, and when the server stops.',
+        responses: {
+            200: {
+                description: 'The event stream',
+                content: { 'text/event-stream': { schema: ref('Presence') } }
+            },
+            ...errorResponses(401, 403, 503)
+        },
+        handler({ presence }) {
+            return presence ? { status: 200, stream: presence } : PRESENCE_STARTING;
+        }
+    },
     {
         path: '/api/v1/me',
         scope: 'profile:read',

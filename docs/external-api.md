@@ -22,7 +22,8 @@ otherwise terminate TLS in a reverse proxy.
 - **Read-only.** `GET` is accepted on `/api/v1/*`; `POST` only on routes that
   declare it (batch lookups whose id list is too long for a URL), and never
   mutates anything. Keys never reach
-  `/api/rpc`, the `/api/sync` WebSocket, the device routes, or key management.
+  `/api/rpc`, the `/api/sync` WebSocket, the device routes, or key management. The one long-lived response is the presence
+  stream.
 - **Local cache first.** Routes read `VRCX.sqlite3` and the already-logged-in
   user in memory. The one exception is `GET /api/v1/users/{userId}`, which may
   fetch a single unknown user from VRChat and cache it (see below); bulk routes
@@ -65,6 +66,7 @@ the spec is generated from it, so they cannot describe different things.
 - `users:read`: `GET /api/v1/users?ids=`, `POST /api/v1/users`, `GET /api/v1/users/{userId}`
 - `friends:read`: `GET /api/v1/friends`
 - `notes:read`: adds `note` to user and friend entries; unlocks no route on its own
+- `presence:read`: `GET /api/v1/presence`, `GET /api/v1/presence/stream`
 
 New endpoint = add its scope to `SCOPES` in `server/src/api-keys.ts` if it needs a new one, add a route entry in `public-api-routes.ts`, then `pnpm run openapi`.
 
@@ -170,6 +172,22 @@ Your friend list from the server's in-memory friend store; VRChat is never queri
 - **Deliberately limited:** no location or instance, no status text, no favourites or notes. A friend whose
   profile isn't in the user cache still appears (name from the friend store, empty picture fields).
 - `503` while the server isn't logged in to VRChat.
+
+### `GET /api/v1/presence` and `GET /api/v1/presence/stream` (`presence:read`)
+
+Where the account is now, and how it appears there. Used by the [Home Assistant integration](../README.md#home-assistant).
+`{ "ok": true, "presence": { … } }`; the object is the `Presence` schema in [`openapi.json`](openapi.json), with an example
+in [`tests/fixtures/presence/`](../tests/fixtures/presence/).
+
+- `state` is `in_world` or `offline` (also while the server is not signed in). `user` is kept when offline.
+- `location`, `type`, `region` and `groupId` come from the location tag, private instances included, so grant the scope
+  with that in mind. No other player's name or id is sent.
+- `world` is read from the entity cache or asked from VRChat on arrival. Until then only `id` is set.
+- `playerCount` is live (`playerCountSource: "game"`) while a desktop's game log follows this instance, otherwise
+  VRChat's count asked once on arrival (`"api"`).
+- The stream is server-sent events: a whole snapshot per `data:` line, the current one first, then one per change,
+  changes gathered for 2 seconds. A comment line every 25 seconds keeps it alive. It ends when the key is revoked or
+  expires and when the server stops; reconnect. `503` until the server has started.
 
 ### Discord ids
 

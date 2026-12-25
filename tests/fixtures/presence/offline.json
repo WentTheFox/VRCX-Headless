@@ -1,0 +1,15 @@
+{
+    "version": 1,
+    "state": "offline",
+    "since": null,
+    "user": {
+        "id": "usr_00000000-0000-4000-8000-000000000000",
+        "displayName": "Example User",
+        "status": "active",
+        "statusDescription": "",
+        "avatarImageUrl": null,
+        "avatarThumbnailUrl": null
+    },
+    "world": null,
+    "instance": null
+}

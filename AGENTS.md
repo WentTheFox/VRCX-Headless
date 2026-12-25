@@ -122,6 +122,14 @@ This is headless mode. The Electron client also has a **local mode** (`VRCX_Desk
 
 ---
 
+## Home Assistant integration
+
+`custom_components/vrcx_headless/` is installed through HACS from this repository (`hacs.json`), so it stays at that
+path and there is only ever one integration under `custom_components/`. It is Python, tested by `tests/home_assistant/`
+(`.github/workflows/home-assistant.yaml`), and talks only to the external API's presence routes. Both sides are held to
+the JSON in `tests/fixtures/presence/`: change the fixtures with the shape. Bump `version` in its `manifest.json` when
+the integration changes.
+
 ## 2. Invariants
 
 These keep upstream syncs cheap. Breaking one does not fail a test; it fails the *next* sync.

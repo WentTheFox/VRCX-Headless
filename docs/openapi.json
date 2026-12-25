@@ -3,9 +3,140 @@
   "info": {
     "title": "VRCX-Headless external API",
     "version": "1",
-    "description": "Read-only, API-key-authenticated access to the headless server's local cache (POST is used only to send long id lists in a body). Opt-in via VRCX_API_ENABLED. Scopes: `profile:read` (Current user: id, display name, profile picture); `playtime:read` (When you were in the same instance as other players, with start/end and player count (from the game log)); `users:read` (Cached name and picture for users, looked up by id); `notes:read` (Your private notes on users, added as `note` to user and friend entries (also needs users:read or friends:read)); `friends:read` (Your friend list: name, picture, status and online state (from the server cache))."
+    "description": "Read-only, API-key-authenticated access to the headless server's local cache (POST is used only to send long id lists in a body). Opt-in via VRCX_API_ENABLED. Scopes: `profile:read` (Current user: id, display name, profile picture); `playtime:read` (When you were in the same instance as other players, with start/end and player count (from the game log)); `users:read` (Cached name and picture for users, looked up by id); `notes:read` (Your private notes on users, added as `note` to user and friend entries (also needs users:read or friends:read)); `friends:read` (Your friend list: name, picture, status and online state (from the server cache)); `presence:read` (Where you are right now (world and instance, private ones included, and how many are there) and your avatar and status)."
   },
   "paths": {
+    "/api/v1/presence": {
+      "get": {
+        "operationId": "getPresence",
+        "summary": "Where you are now",
+        "description": "The world and instance the account is in (private instances included), how many players are there, and its avatar and status. `state` is `offline` outside a world and while the server is not logged in. See `docs/external-api.md`.",
+        "tags": [
+          "presence"
+        ],
+        "security": [
+          {
+            "apiKey": []
+          }
+        ],
+        "x-required-scope": "presence:read",
+        "responses": {
+          "200": {
+            "description": "The current presence",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ok",
+                    "presence"
+                  ],
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "presence": {
+                      "$ref": "#/components/schemas/Presence"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Key lacks the required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server is not logged in to VRChat right now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/presence/stream": {
+      "get": {
+        "operationId": "streamPresence",
+        "summary": "Where you are, as it changes",
+        "description": "Server-sent events: each `data:` line is a whole `Presence` object, the current one first, then one per change. Comment lines keep the connection alive. Ends when the key is revoked or expires, and when the server stops.",
+        "tags": [
+          "presence"
+        ],
+        "security": [
+          {
+            "apiKey": []
+          }
+        ],
+        "x-required-scope": "presence:read",
+        "responses": {
+          "200": {
+            "description": "The event stream",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/Presence"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Key lacks the required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server is not logged in to VRChat right now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/me": {
       "get": {
         "operationId": "getMe",
@@ -880,6 +1011,244 @@
       }
     },
     "schemas": {
+      "Presence": {
+        "type": "object",
+        "required": [
+          "version",
+          "state",
+          "since",
+          "user",
+          "world",
+          "instance"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "enum": [
+              1
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "in_world",
+              "offline"
+            ]
+          },
+          "since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the server saw the account arrive"
+          },
+          "user": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PresenceUser"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "world": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PresenceWorld"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "instance": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PresenceInstance"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "PresenceUser": {
+        "type": "object",
+        "required": [
+          "id",
+          "displayName",
+          "status",
+          "statusDescription",
+          "avatarImageUrl",
+          "avatarThumbnailUrl"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "usr_00000000-0000-0000-0000-000000000000"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "`join me`, `active`, `ask me` or `busy`"
+          },
+          "statusDescription": {
+            "type": "string",
+            "description": "The custom status text"
+          },
+          "avatarImageUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "avatarThumbnailUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "PresenceWorld": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "author",
+          "description",
+          "imageUrl",
+          "thumbnailUrl",
+          "capacity",
+          "recommendedCapacity",
+          "releaseStatus"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "wrld_00000000-0000-0000-0000-000000000000"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null, like every field below, until VRChat has answered"
+          },
+          "author": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "imageUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "thumbnailUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "capacity": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "recommendedCapacity": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "releaseStatus": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "PresenceInstance": {
+        "type": "object",
+        "required": [
+          "id",
+          "location",
+          "type",
+          "groupId",
+          "region",
+          "playerCount",
+          "playerCountSource"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "12345"
+          },
+          "location": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "public",
+              "invite",
+              "invite+",
+              "friends",
+              "friends+",
+              "group",
+              "groupPublic",
+              "groupPlus"
+            ]
+          },
+          "groupId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "region": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "playerCount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The account included"
+          },
+          "playerCountSource": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "game",
+              "api",
+              null
+            ],
+            "description": "`game`: live, from the game log of an open desktop session. `api`: asked once on arrival."
+          }
+        }
+      },
       "Error": {
         "type": "object",
         "required": [

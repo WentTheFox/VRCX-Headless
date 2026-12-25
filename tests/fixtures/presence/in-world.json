@@ -1,0 +1,33 @@
+{
+    "version": 1,
+    "state": "in_world",
+    "since": "2026-01-01T20:00:00.000Z",
+    "user": {
+        "id": "usr_00000000-0000-4000-8000-000000000000",
+        "displayName": "Example User",
+        "status": "join me",
+        "statusDescription": "Come say hi",
+        "avatarImageUrl": "https://api.vrchat.cloud/api/1/file/file_00000000-0000-4000-8000-000000000001/1/file",
+        "avatarThumbnailUrl": "https://api.vrchat.cloud/api/1/image/file_00000000-0000-4000-8000-000000000001/1/256"
+    },
+    "world": {
+        "id": "wrld_00000000-0000-4000-8000-000000000000",
+        "name": "Example World",
+        "author": "Example Author",
+        "description": "A world for tests",
+        "imageUrl": "https://api.vrchat.cloud/api/1/file/file_00000000-0000-4000-8000-000000000002/1/file",
+        "thumbnailUrl": "https://api.vrchat.cloud/api/1/image/file_00000000-0000-4000-8000-000000000002/1/256",
+        "capacity": 40,
+        "recommendedCapacity": 20,
+        "releaseStatus": "public"
+    },
+    "instance": {
+        "id": "12345",
+        "location": "wrld_00000000-0000-4000-8000-000000000000:12345~region(eu)",
+        "type": "public",
+        "groupId": null,
+        "region": "eu",
+        "playerCount": 17,
+        "playerCountSource": "game"
+    }
+}
