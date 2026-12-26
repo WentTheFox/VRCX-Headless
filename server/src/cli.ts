@@ -17,6 +17,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import { clearActivityCache, resetActivityCacheIfRulesChanged } from './activity-cache.ts';
 import { removeObjectStrings } from './config-repair.ts';
+import { repairEarlyLeaves } from './early-leave-repair.ts';
 import { mountHeadlessApp } from './app.ts';
 import { attachSettingsStores } from './commit/settings-apply.ts';
 import { useTrayDotSettingsStore } from '../../vrcx-patched/src/stores/settings/trayDot.js';
@@ -1004,6 +1005,8 @@ async function main() {
             await resetActivityCacheIfRulesChanged(handle);
             // Before the stores load, so none reads a value a misreading client stored.
             await removeObjectStrings(handle);
+            // Before the stores load and any device sends a line.
+            await repairEarlyLeaves(handle);
             const bootstrapped = await bootstrapSession(handle);
             stores = bootstrapped.stores;
             await installRestObservation(stores, (message) => syncHub.publish(message));
