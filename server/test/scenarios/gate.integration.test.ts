@@ -25,7 +25,16 @@ import {
 } from '../harness/index.ts';
 import { DEFAULT_ACCOUNT } from '../harness/fake-vrchat.ts';
 import { scenario } from './scenario.ts';
-import { countRows, queryDatabase, scenarioServer, settle, userTable, waitForSignedIn } from './setup.ts';
+import {
+    countRows,
+    queryDatabase,
+    scenarioServer,
+    seedUserProfile,
+    settle,
+    syncWhenReady,
+    userTable,
+    waitForSignedIn
+} from './setup.ts';
 
 const FRIENDS = [1, 2, 3, 4].map((n) => fakeFriend(n, { location: `wrld_00000000-0000-4000-8000-00000000000${n}:1` }));
 const [ALICE, BOB, CAROL, DAVE] = FRIENDS;
@@ -397,6 +406,8 @@ scenario('S38', 'A client opens the profile of a friend whose bio changed', asyn
     const stream = await watcher.sync();
     const client = await world.headless(server);
     await client.waitForState('watchState.isLoggedIn', (value) => value === true, 120_000);
+    // A change is only one against a bio the server already holds.
+    seedUserProfile(server, fake, CAROL);
     const before = rowsFor(server, fake, 'feed_bio', CAROL.id);
     fake.updateFriend(CAROL.id, { bio: 'A fixture bio, changed' });
 
@@ -508,9 +519,11 @@ scenario('S40', 'A signed-out client sees the server publish the current user', 
 });
 
 scenario('S41', "The server's pipeline drops and reconnects while three friends change state", async () => {
-    const { server, fake } = await world.get();
+    // A server of its own: on the shared one, a change an earlier scenario left unseen is caught up here too.
+    const server = await world.own();
+    const { fake } = await world.get();
     const [watcher] = await signedInClients(server, 1);
-    const stream = await watcher.sync();
+    const stream = await syncWhenReady(watcher);
     const clients = [await world.headless(server), await world.headless(server)];
     for (const client of clients) {
         await client.waitForState('watchState.isLoggedIn', (value) => value === true, 120_000);

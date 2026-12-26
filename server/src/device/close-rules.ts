@@ -46,7 +46,8 @@ export function presenceOf(currentUser: any): AccountPresence | null {
     }
     const location = currentUser.$locationTag ?? currentUser.location ?? '';
     return {
-        offline: location === 'offline' || currentUser.state === 'offline',
+        // Not `state`: VRChat's /auth/user reports the account's own as offline even while it is in a world.
+        offline: location === 'offline',
         platform: currentUser.presence?.platform ?? null
     };
 }

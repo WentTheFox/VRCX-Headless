@@ -162,6 +162,8 @@ describe('the device routes', () => {
 
 describe('the outbox files', () => {
     it('live under VRCX’s data folder, one folder per server, and only the active server’s may be written', async () => {
+        // Other tests here write to this outbox: it starts empty.
+        rmSync(path.join(dataDir, 'VRCX', 'device-outbox'), { recursive: true, force: true });
         const { key, segments } = await invoke('vrcx-outbox-read');
         expect(key).toBe(deviceOutbox.serverKey(SERVER));
         expect(segments).toEqual([]);

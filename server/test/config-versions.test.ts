@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ConfigMessageBody } from '../src/config-sync.ts';
 import { migrate, openDatabase, type DatabaseHandle } from '../src/db/database.ts';
@@ -23,7 +23,7 @@ const published: ConfigMessageBody[] = [];
 const version = (key: string) => handle.configVersions.getVersion(key);
 const stored = (key: string) => handle.configVersions.readStored(key);
 
-beforeAll(async () => {
+beforeEach(async () => {
     dir = mkdtempSync(path.join(tmpdir(), 'vrcx-config-versions-'));
     handle = await openDatabase({
         databasePath: path.join(dir, 'VRCX.sqlite3'),
@@ -32,6 +32,8 @@ beforeAll(async () => {
         publish: (message) => void published.push(message as ConfigMessageBody)
     });
     await migrate(handle);
+    // What the migration stored is not the test's to see.
+    published.length = 0;
 });
 
 afterEach(() => {
@@ -39,7 +41,7 @@ afterEach(() => {
     vi.restoreAllMocks();
 });
 
-afterAll(async () => {
+afterEach(async () => {
     await handle.close();
     rmSync(dir, { recursive: true, force: true });
 });
@@ -137,6 +139,7 @@ describe('config versions', () => {
     });
 
     it('answers a read with the value and its version, and a write with the version after it', async () => {
+        await handle.configRepository.setString('VRCX_crash', 'before');
         const read = await dispatchRpc(handle, { target: 'config', method: 'getString', args: ['VRCX_crash', ''] });
         expect(read).toEqual({ ok: true, result: { value: 'before', version: await version('VRCX_crash') } });
         const write = await dispatchRpc(handle, { target: 'config', method: 'setString', args: ['VRCX_crash', 'new'] });
@@ -152,7 +155,7 @@ describe('config versions on a direct connection', () => {
     let direct: DatabaseHandle;
     const directPublished: ConfigMessageBody[] = [];
 
-    beforeAll(async () => {
+    beforeEach(async () => {
         directDir = mkdtempSync(path.join(tmpdir(), 'vrcx-config-versions-direct-'));
         direct = await openDatabase({
             databasePath: path.join(directDir, 'VRCX.sqlite3'),
@@ -163,7 +166,7 @@ describe('config versions on a direct connection', () => {
         await migrate(direct);
     });
 
-    afterAll(async () => {
+    afterEach(async () => {
         await direct.close();
         rmSync(directDir, { recursive: true, force: true });
     });

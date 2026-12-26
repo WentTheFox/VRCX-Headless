@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TYPED_READS } from '../../shared/link/config-cache.ts';
 import { ConfigSnapshot, MAX_INLINE_VALUE_BYTES, MAX_SNAPSHOT_KEY_LENGTH } from '../../shared/protocol/messages.ts';
@@ -48,7 +48,7 @@ async function snapshot() {
     return reply.keys;
 }
 
-beforeAll(async () => {
+beforeEach(async () => {
     dir = mkdtempSync(path.join(tmpdir(), 'vrcx-config-snapshot-'));
     handle = await openDatabase({
         databasePath: path.join(dir, 'VRCX.sqlite3'),
@@ -58,15 +58,20 @@ beforeAll(async () => {
     await migrate(handle);
 });
 
-afterAll(async () => {
+afterEach(async () => {
     await handle.close();
     rmSync(dir, { recursive: true, force: true });
 });
 
 describe('buildConfigSnapshot', () => {
-    it('strips the stored prefix and gives a key its version', async () => {
+    /** A key written twice, so at version 2 */
+    const storePlain = async () => {
         await handle.configRepository.setString('VRCX_snapshotPlain', 'first');
         await handle.configRepository.setString('VRCX_snapshotPlain', 'second');
+    };
+
+    it('strips the stored prefix and gives a key its version', async () => {
+        await storePlain();
         const keys = await snapshot();
         expect(keys.vrcx_snapshotplain).toEqual({ value: 'second', version: 2 });
         expect(Object.keys(keys).some((key) => key.startsWith('config:'))).toBe(false);
@@ -128,6 +133,7 @@ describe('buildConfigSnapshot', () => {
     });
 
     it('leaves out a key longer than the snapshot allows, and still parses', async () => {
+        await storePlain();
         const long = `vrcx_${'k'.repeat(MAX_SNAPSHOT_KEY_LENGTH)}`;
         await handle.configRepository.setString(long, 'kept on the server');
         const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
@@ -139,9 +145,22 @@ describe('buildConfigSnapshot', () => {
     });
 
     // Every config read path must go through the one read function, so a rule added to it (a new secret, a new
-    // override) applies to the snapshot without a case of its own here. Runs last, over every row the tests
-    // above stored: what a client reads from the snapshot equals what the getter would answer it.
+    // override) applies to the snapshot without a case of its own here. Over rows of every kind: what a client
+    // reads from the snapshot equals what the getter would answer it.
     it('gives, for every stored key, what the getter gives a client', async () => {
+        await storePlain();
+        for (const [index, key] of SERVER_ONLY_CONFIG_KEYS.entries()) {
+            // oxlint-disable-next-line no-await-in-loop -- one row after another
+            await handle.configRepository.setString(key, `server-only-${index}`);
+        }
+        await handle.configRepository.setString('savedCredentials', SAVED);
+        await storeUnversioned('enableprimarypassword', 'true');
+        await storeUnversioned('vrcx_snapshotundefined', 'undefined');
+        await handle.configRepository.setString('VRCX_snapshotLarge', 'x'.repeat(MAX_INLINE_VALUE_BYTES + 1));
+        await handle.configRepository.setString(`vrcx_${'k'.repeat(MAX_SNAPSHOT_KEY_LENGTH)}`, 'kept');
+        await handle.configRepository.setString('VRCX_snapshotRemoved', 'here');
+        await handle.configRepository.remove('VRCX_snapshotRemoved');
+        vi.spyOn(log, 'warn').mockImplementation(() => {});
         const rows = await handle.sql.Execute("SELECT substr(key, 8) FROM configs WHERE substr(key, 1, 7) = 'config:'");
         expect(rows.length).toBeGreaterThan(SERVER_ONLY_CONFIG_KEYS.length);
         const keys = await snapshot();
@@ -166,6 +185,7 @@ describe('buildConfigSnapshot', () => {
     });
 
     it('answers config.snapshot over RPC, with no arguments only', async () => {
+        await storePlain();
         const reply = await dispatchRpc(handle, { target: 'config', method: 'snapshot', args: [] });
         expect(reply.ok).toBe(true);
         expect(ConfigSnapshot.parse(reply.result).keys.vrcx_snapshotplain).toEqual({ value: 'second', version: 2 });

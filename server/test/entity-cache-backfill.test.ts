@@ -91,6 +91,8 @@ describe('backfillEntityCache', () => {
     beforeEach(() => {
         run('DELETE FROM entity_cache');
         run('DELETE FROM entity_cache_meta');
+        // The source the tests write to: a row of an earlier test would win over this one's.
+        run('DELETE FROM gamelog_location');
     });
 
     it('runs the login backfill as a caller of its own, outside the initUserTables call', async () => {
@@ -199,6 +201,11 @@ describe('backfillEntityCache', () => {
     });
 
     it('resumes from its cursor instead of rescanning', async () => {
+        run(
+            `INSERT INTO gamelog_location (created_at, location, world_id, world_name, time, group_name)
+            VALUES ('2026-01-06T00:00:00.000Z', @loc, @world, 'Resumed World', 0, '')`,
+            { '@loc': `${WORLD}:7`, '@world': WORLD }
+        );
         await backfillEntityCache(PREFIX);
         const before = handle.sqlite.Execute(
             "SELECT key, value FROM entity_cache_meta WHERE key = 'cursor:gamelog_location'"

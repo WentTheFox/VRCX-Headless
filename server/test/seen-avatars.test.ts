@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { migrate, openDatabase } from '../src/db/database.ts';
 import { BACKFILL_BATCH, backfill } from '../src/seen-avatars.ts';
@@ -23,7 +23,7 @@ describe('seen_avatars', () => {
     let dir: string;
     let handle: Awaited<ReturnType<typeof openDatabase>>;
 
-    beforeAll(async () => {
+    beforeEach(async () => {
         dir = mkdtempSync(path.join(tmpdir(), 'vrcx-headless-seen-avatars-'));
         handle = await openDatabase({
             databasePath: path.join(dir, 'VRCX.sqlite3'),
@@ -32,7 +32,7 @@ describe('seen_avatars', () => {
         await migrate(handle, { userId: USER_ID });
     });
 
-    afterAll(async () => {
+    afterEach(async () => {
         await handle?.close();
         rmSync(dir, { recursive: true, force: true });
     });
@@ -49,6 +49,20 @@ describe('seen_avatars', () => {
         previousCurrentAvatarThumbnailImageUrl: '',
         ...overrides
     });
+
+    /** The feed saw the avatar, then saw it again, renamed */
+    const seenOnce = () => handle.database.addAvatarToDatabase(event());
+    const seenTwice = async () => {
+        await seenOnce();
+        await handle.database.addAvatarToDatabase(
+            event({
+                created_at: '2026-09-02T10:00:00.000Z',
+                userId: 'usr_other',
+                avatarName: 'Cool Avatar v2',
+                currentAvatarImageUrl: url(FILE_A, 2)
+            })
+        );
+    };
 
     it('runs the login backfill as a caller of its own, outside the initUserTables call', async () => {
         const recorded = recordStatementScopes();
@@ -69,7 +83,7 @@ describe('seen_avatars', () => {
     });
 
     it('records an avatar the first time a feed event sees it', async () => {
-        await handle.database.addAvatarToDatabase(event());
+        await seenOnce();
         const rows = await handle.database.getSeenAvatarsByOwner(AUTHOR);
         expect(rows).toHaveLength(1);
         expect(rows[0]).toMatchObject({
@@ -82,14 +96,7 @@ describe('seen_avatars', () => {
     });
 
     it('keeps one row per file, updating last_seen and the newest name', async () => {
-        await handle.database.addAvatarToDatabase(
-            event({
-                created_at: '2026-09-02T10:00:00.000Z',
-                userId: 'usr_other',
-                avatarName: 'Cool Avatar v2',
-                currentAvatarImageUrl: url(FILE_A, 2)
-            })
-        );
+        await seenTwice();
         const rows = await handle.database.getSeenAvatarsByOwner(AUTHOR);
         expect(rows).toHaveLength(1);
         expect(rows[0]).toMatchObject({
@@ -100,6 +107,7 @@ describe('seen_avatars', () => {
     });
 
     it('ignores events without an author or a file id, and other authors', async () => {
+        await seenOnce();
         await handle.database.addAvatarToDatabase(event({ created_at: '2026-09-03T10:00:00.000Z', ownerId: '' }));
         await handle.database.addAvatarToDatabase(
             event({
@@ -112,6 +120,7 @@ describe('seen_avatars', () => {
     });
 
     it('backfills existing feed rows, newest first, and is idempotent', async () => {
+        await seenOnce();
         const prefix = handle.dbVars.userPrefix;
         const insert = (created, file, name) =>
             handle.sqlite.ExecuteNonQuery(

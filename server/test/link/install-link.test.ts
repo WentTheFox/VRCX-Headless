@@ -31,6 +31,7 @@ class FakeSocket extends EventTarget {
 }
 
 afterEach(() => {
+    FakeSocket.opened = [];
     vi.unstubAllGlobals();
     watchState.isLoggedIn = false;
     watchState.isFriendsLoaded = false;

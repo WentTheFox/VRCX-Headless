@@ -3,3 +3,5 @@ pytest-homeassistant-custom-component==0.13.375
 ruff==0.17.7
 # What Home Assistant 2026.10.4 itself pins; a newer one breaks the test plugin.
 habluetooth==7.1.2
+# Runs the tests in a random order and prints the seed; `-p randomly --randomly-seed=<n>` repeats one.
+pytest-randomly==4.0.1

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Each shim is replaced by a sentinel: these tests check which global gets
 // which shim, not what the shims do (their own tests cover that).
@@ -81,6 +81,12 @@ describe("the desktop client's WebApi", () => {
 });
 
 describe('installDesktopGlobals', () => {
+    // Deleting through `window` leaves the copy a write to it puts on `globalThis`, which the shim reads.
+    beforeEach(() => {
+        delete window.vrcxDesktopAgent;
+        delete globalThis.vrcxDesktopAgent;
+    });
+
     it("replaces upstream's WebApi and SQLite, and keeps its native objects", () => {
         // What upstream's Electron branch of interopApi.js has installed by then.
         const nativeAppApi = { native: 'AppApiElectron' };

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { migrate, openDatabase } from '../src/db/database.ts';
 
@@ -13,14 +13,14 @@ describe('notification delivery tracking', () => {
     let handle;
     let database;
 
-    beforeAll(async () => {
+    beforeEach(async () => {
         dir = mkdtempSync(path.join(tmpdir(), 'vrcx-headless-notif-'));
         handle = await openDatabase({ databasePath: path.join(dir, 'VRCX.sqlite3'), create: true });
         await migrate(handle, { userId: 'usr_00000000-0000-0000-0000-000000000001' });
         database = handle.database;
     });
 
-    afterAll(() => {
+    afterEach(() => {
         handle?.close();
         rmSync(dir, { recursive: true, force: true });
     });
@@ -32,14 +32,19 @@ describe('notification delivery tracking', () => {
         createdAt: '2026-11-05T22:48:49.000Z'
     };
 
+    /** The game's log saw `not_1` */
+    const seenByGame = () =>
+        database.recordNotificationDelivery({ ...base, source: 'log', at: '2026-11-05T22:48:49.000Z' });
+
     it('reports a notification only the game saw as game-only (the pipeline missed it)', async () => {
-        await database.recordNotificationDelivery({ ...base, source: 'log', at: '2026-11-05T22:48:49.000Z' });
+        await seenByGame();
         expect(await database.getNotificationDeliveries()).toEqual([
             expect.objectContaining({ id: 'not_1', status: 'game-only', delayMs: null, pipelineAt: null })
         ]);
     });
 
     it('is idempotent: replaying the log changes nothing, first write per source wins', async () => {
+        await seenByGame();
         await database.recordNotificationDelivery({ ...base, source: 'log', at: '2030-01-01T00:00:00.000Z' });
         await database.recordNotificationDelivery({ ...base, source: 'log', at: '2026-11-05T22:48:49.000Z' });
         const rows = await database.getNotificationDeliveries();
@@ -48,6 +53,7 @@ describe('notification delivery tracking', () => {
     });
 
     it('computes the delay once both sources have seen it', async () => {
+        await seenByGame();
         await database.recordNotificationDelivery({ ...base, source: 'pipeline', at: '2026-11-05T22:48:51.500Z' });
         await database.recordNotificationDelivery({ ...base, source: 'pipeline', at: '2026-11-05T23:59:59.000Z' });
         const [row] = await database.getNotificationDeliveries();

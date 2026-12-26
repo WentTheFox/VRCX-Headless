@@ -10,7 +10,7 @@ import path from 'node:path';
 
 import { DatabaseSync } from 'node:sqlite';
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { hasPendingImport } from '../src/db/import.ts';
 import { openDatabase } from '../src/db/database.ts';
@@ -27,7 +27,8 @@ let stagedCalls = 0;
 let desktopDb: Buffer;
 let secret = '';
 
-beforeAll(async () => {
+beforeEach(async () => {
+    stagedCalls = 0;
     dir = mkdtempSync(path.join(tmpdir(), 'vrcx-headless-http-import-'));
     handle = await openDatabase({ databasePath: path.join(dir, 'VRCX.sqlite3'), create: true });
     await handle.configRepository.init();
@@ -57,7 +58,7 @@ beforeAll(async () => {
     desktopDb = readFileSync(file);
 });
 
-afterAll(async () => {
+afterEach(async () => {
     await new Promise((resolve) => server.close(resolve));
     handle.close();
     rmSync(dir, { recursive: true, force: true });

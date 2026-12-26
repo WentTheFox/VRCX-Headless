@@ -215,6 +215,10 @@ describe('close rules', () => {
         });
     });
 
+    it('does not take the account’s own `state` for offline', () => {
+        expect(presenceOf({ id: 'usr_me', state: 'offline', $locationTag: 'wrld_a:1' })?.offline).toBe(false);
+    });
+
     it('takes N from the environment', () => {
         expect(sessionCloseMinutes({})).toBe(MINUTES);
         expect(sessionCloseMinutes({ VRCX_SESSION_CLOSE_MINUTES: '3' })).toBe(3);

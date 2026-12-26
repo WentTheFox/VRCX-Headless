@@ -126,14 +126,16 @@ export const SERVER_SECRET_CONFIG_KEYS: readonly string[] = [
 /**
  * Keys only the server reads and writes: its secrets, the activity cache's
  * rule version, the seen-avatar backfill cursor and the temporary
- * auto-accept list (whose only way in is the `tempAutoAccept` target). A
+ * auto-accept list (whose only way in is the `tempAutoAccept` target), and
+ * the mark of the one-time early-leave repair. A
  * client reads its own default for them and cannot write them.
  */
 export const SERVER_ONLY_CONFIG_KEYS: readonly string[] = [
     ...SERVER_SECRET_CONFIG_KEYS,
     'VRCXHeadless_ActivitySessionRules',
     'seen_avatars_backfill_cursor',
-    'VRCXHeadless_TempAutoAccept'
+    'VRCXHeadless_TempAutoAccept',
+    'VRCXHeadless_EarlyLeaveRepair'
 ];
 
 const SERVER_ONLY = new Set(SERVER_ONLY_CONFIG_KEYS.map(normalizeConfigKey));

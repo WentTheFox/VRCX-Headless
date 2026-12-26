@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { migrate, openDatabase, readTargetDatabaseVersion } from '../src/db/database.ts';
 
@@ -62,15 +62,19 @@ describe('headless database', () => {
     let dir: string;
     let handle: Awaited<ReturnType<typeof openDatabase>>;
 
-    beforeAll(async () => {
+    /** What the migration of each test's fresh database answered */
+    let migrated: Awaited<ReturnType<typeof migrate>>;
+
+    beforeEach(async () => {
         dir = mkdtempSync(path.join(tmpdir(), 'vrcx-headless-'));
         handle = await openDatabase({
             databasePath: path.join(dir, 'VRCX.sqlite3'),
             create: true
         });
+        migrated = await migrate(handle, { userId: TEST_USER_ID });
     });
 
-    afterAll(async () => {
+    afterEach(async () => {
         await handle?.close();
         rmSync(dir, { recursive: true, force: true });
     });
@@ -83,9 +87,8 @@ describe('headless database', () => {
 
     it('migrates a fresh database to the current schema version', async () => {
         const target = readTargetDatabaseVersion();
-        const result = await migrate(handle, { userId: TEST_USER_ID });
 
-        expect(result).toEqual({
+        expect(migrated).toEqual({
             fromVersion: 0,
             toVersion: target,
             migrated: true

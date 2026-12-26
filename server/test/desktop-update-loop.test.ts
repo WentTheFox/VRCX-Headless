@@ -125,6 +125,7 @@ describe('desktop update loop', () => {
         const tick = vi.fn(async () => ({ gameRunning: true, steamVRRunning: true }));
 
         beforeEach(() => {
+            tick.mockResolvedValue({ gameRunning: true, steamVRRunning: true });
             mocks.channel = { reader: { tick, holdsSeat: () => true } };
         });
 

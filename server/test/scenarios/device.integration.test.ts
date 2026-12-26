@@ -152,7 +152,8 @@ scenario('S7', 'The server is killed and restarted in the middle of a recorded g
 });
 
 scenario('S8', 'The device reports game stop after a 30-second outage', async () => {
-    const { server } = await world.get();
+    // A server of its own: other scenarios leave "left" rows for the same players on the shared one.
+    const server = await world.own();
     const lines = movedTo(fixtureLines(SHORT_SESSION)).filter(
         (line) => line[2] !== 'vrc-quit' && line[2] !== 'player-left'
     );

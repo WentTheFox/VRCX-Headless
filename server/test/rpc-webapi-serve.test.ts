@@ -10,7 +10,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../src/update-release.ts', () => ({
     getUpdateInfo: vi.fn(async () => ({ available: false })),
@@ -46,7 +46,7 @@ describe("a client's webapi.Execute through serve's WebApi", () => {
     let origin: string;
     let received: { url: string; authorization?: string }[];
 
-    beforeAll(async () => {
+    beforeEach(async () => {
         received = [];
         api = createServer((req, res) => {
             received.push({ url: req.url, authorization: req.headers.authorization });
@@ -85,7 +85,7 @@ describe("a client's webapi.Execute through serve's WebApi", () => {
         vi.restoreAllMocks();
     });
 
-    afterAll(async () => {
+    afterEach(async () => {
         delete globalThis.WebApi;
         await handle?.close();
         rmSync(dir, { recursive: true, force: true });

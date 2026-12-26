@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SETTINGS_KEYS_BY_KEY } from '../../shared/protocol/settings-keys.ts';
 import { applySetting, type SettingsApplyContext } from '../../shared/settings/apply.ts';
@@ -189,7 +189,7 @@ describe('applyCommittedSetting', () => {
     const wholeValueWrite = async (key: string, value: string) =>
         clientWrite('setString', [key, value], await handle.configVersions.getVersion(key));
 
-    beforeAll(async () => {
+    beforeEach(async () => {
         dir = mkdtempSync(path.join(tmpdir(), 'vrcx-settings-apply-'));
         handle = await openDatabase({
             databasePath: path.join(dir, 'VRCX.sqlite3'),
@@ -209,7 +209,7 @@ describe('applyCommittedSetting', () => {
         vi.restoreAllMocks();
     });
 
-    afterAll(async () => {
+    afterEach(async () => {
         await handle.close();
         rmSync(dir, { recursive: true, force: true });
     });
