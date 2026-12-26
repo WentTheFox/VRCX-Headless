@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { migrate, openDatabase } from '../src/db/database.ts';
 import { dispatchRpc } from '../src/rpc.ts';
@@ -21,7 +21,7 @@ describe('db injection', () => {
     let dir: string;
     let handle: Awaited<ReturnType<typeof openDatabase>>;
 
-    beforeAll(async () => {
+    beforeEach(async () => {
         dir = mkdtempSync(path.join(tmpdir(), 'vrcx-headless-injection-'));
         handle = await openDatabase({ databasePath: path.join(dir, 'VRCX.sqlite3'), create: true });
         await migrate(handle, { userId: USER_ID });
@@ -53,7 +53,7 @@ describe('db injection', () => {
         await handle.database.getFriendLogCurrent();
     });
 
-    afterAll(async () => {
+    afterEach(async () => {
         await handle?.close();
         rmSync(dir, { recursive: true, force: true });
     });

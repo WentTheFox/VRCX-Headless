@@ -1,7 +1,7 @@
 # The tests that start the real `serve` against a fake VRChat: the scenarios
 # (server/test/scenarios/) and the harness and boot checks. Each test file
 # boots a server, which can take two minutes on a runner, so they run here,
-# sharded, and not in the ten-minute "Server tests" job.
+# two files at a time, and not in the ten-minute "Server tests" job.
 #
 # Which scenarios run (server/test/scenarios/scenario.ts):
 #   pr       the scenarios that need no large database (pull requests, pushes)
@@ -11,7 +11,7 @@
 #
 # Locally: `pnpm run test:integration`, with VRCX_SCENARIO_RUN=all for everything.
 #
-# If a shard outgrows its 30 minutes, move test files to the nightly set one
+# If the job outgrows its 45 minutes, move test files to the nightly set one
 # at a time, slowest first, and record each move here.
 name: Integration
 
@@ -74,15 +74,11 @@ concurrency:
 
 jobs:
   scenarios:
-    name: Scenarios (shard ${{ matrix.shard }}/3)
+    name: Scenarios
     # A label re-runs the suite only when it asks for every scenario.
     if: github.event.action != 'labeled' || github.event.label.name == 'scenarios:all'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
+    timeout-minutes: 45
     env:
       VRCX_SCENARIO_RUN: >-
         ${{
@@ -117,17 +113,16 @@ jobs:
       - name: Point the scenarios at the large database
         if: env.VRCX_SCENARIO_RUN != 'pr'
         run: echo "VRCX_LARGE_DATABASE=$RUNNER_TEMP/large-db/VRCX.sqlite3" >> "$GITHUB_ENV"
-      - name: Run shard ${{ matrix.shard }} (${{ env.VRCX_SCENARIO_RUN }})
+      - name: Run the scenarios (${{ env.VRCX_SCENARIO_RUN }})
         run: >-
           pnpm exec vitest run --config server/vitest.integration.config.ts
-          --shard=${{ matrix.shard }}/3
           --reporter=default --reporter=junit
-          --outputFile.junit=scenarios-${{ matrix.shard }}.xml
+          --outputFile.junit=scenarios-results.xml
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         if: always()
         with:
-          name: scenarios-${{ matrix.shard }}
-          path: scenarios-${{ matrix.shard }}.xml
+          name: scenarios-results
+          path: scenarios-results.xml
           if-no-files-found: warn
 
   report:

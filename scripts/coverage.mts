@@ -33,6 +33,8 @@ const suites = [
         name: 'root',
         cwd: 'vrcx-patched',
         config: 'vitest.config.js',
+        // Upstream's tests are not all independent of each other: only the order of files is shuffled.
+        flags: ['--sequence.shuffle.files'],
         include: ['src/**/*.{js,jsx,ts,vue}'],
         thresholds: { lines: 22, statements: 22, branches: 19, functions: 17 }
     },
@@ -116,6 +118,7 @@ for (const suite of suites) {
             'run',
             '--config',
             suite.config,
+            ...(suite.flags ?? []),
             '--coverage',
             '--coverage.provider=v8',
             `--coverage.reportsDirectory=${dir}`,

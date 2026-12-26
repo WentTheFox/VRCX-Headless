@@ -5,9 +5,7 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { describe, expect, it } from 'vitest';
-
-import { initialize, resolve } from '../hooks.mts';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const repoRoot = path.resolve(import.meta.dirname, '..', '..');
 const fileUrl = (relative: string) => pathToFileURL(path.join(repoRoot, relative)).href;
@@ -15,11 +13,18 @@ const fixtures = 'server/test/fixtures/hooks';
 const parentURL = fileUrl(`${fixtures}/parent.js`);
 const next = async (specifier: string) => ({ url: `next:${specifier}` });
 
+// The hook keeps its alias set in the module, so each test loads its own.
+let initialize: typeof import('../hooks.mts').initialize;
+let resolve: typeof import('../hooks.mts').resolve;
+beforeEach(async () => {
+    vi.resetModules();
+    ({ initialize, resolve } = await import('../hooks.mts'));
+});
+
 async function resolveFrom(specifier: string, parent: string = parentURL) {
     return (await resolve(specifier, { parentURL: parent }, next)).url;
 }
 
-// One module instance, so the order matters: the server's set first, then the fixture's.
 describe('resolve hook alias sets', () => {
     it("uses the server's aliases when registered without data", async () => {
         await initialize();

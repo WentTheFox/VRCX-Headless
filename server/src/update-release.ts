@@ -152,6 +152,11 @@ export async function ignoredUpdateRepo(configRepository: {
 /** Keyed by `repo|prefix` */
 const cache: Map<string, { release: Record<string, any> | null; at: number }> = new Map();
 
+/** Forgets every cached answer, so the next lookup asks GitHub again. */
+export function forgetCachedReleases() {
+    cache.clear();
+}
+
 /**
  * @param data Raw GitHub release object
  */
