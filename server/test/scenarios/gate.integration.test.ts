@@ -25,7 +25,15 @@ import {
 } from '../harness/index.ts';
 import { DEFAULT_ACCOUNT } from '../harness/fake-vrchat.ts';
 import { scenario } from './scenario.ts';
-import { countRows, queryDatabase, scenarioServer, settle, userTable, waitForSignedIn } from './setup.ts';
+import {
+    countRows,
+    queryDatabase,
+    scenarioServer,
+    seedUserProfile,
+    settle,
+    userTable,
+    waitForSignedIn
+} from './setup.ts';
 
 const FRIENDS = [1, 2, 3, 4].map((n) => fakeFriend(n, { location: `wrld_00000000-0000-4000-8000-00000000000${n}:1` }));
 const [ALICE, BOB, CAROL, DAVE] = FRIENDS;
@@ -397,6 +405,8 @@ scenario('S38', 'A client opens the profile of a friend whose bio changed', asyn
     const stream = await watcher.sync();
     const client = await world.headless(server);
     await client.waitForState('watchState.isLoggedIn', (value) => value === true, 120_000);
+    // A change is only one against a bio the server already holds.
+    seedUserProfile(server, fake, CAROL);
     const before = rowsFor(server, fake, 'feed_bio', CAROL.id);
     fake.updateFriend(CAROL.id, { bio: 'A fixture bio, changed' });
 

@@ -49,6 +49,9 @@ beforeEach(() => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     stores.notification.notificationTable.data.splice(0);
     stores.notification.unseenNotifications.splice(0);
+    stores.gameLog.setLastVideoUrl('');
+    stores.gameLog.setLastResourceloadUrl('');
+    stores.gameLog.nowPlaying = { ...stores.gameLog.nowPlaying, url: '', playing: false };
 });
 
 afterEach(() => {

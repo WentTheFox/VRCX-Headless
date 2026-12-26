@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Tests never reach the internet: `/api/update-info` asks GitHub for releases.
 const { githubGet } = vi.hoisted(() => ({ githubGet: vi.fn(async () => []) }));
@@ -22,6 +22,7 @@ import { createHttpServer } from '../src/http-server.ts';
 import { createSyncHub } from '../src/sync/hub.ts';
 import { PASSWORD_PLACEHOLDER } from '../src/saved-credentials.ts';
 import { generateTotpCode, generateTotpSecret } from '../src/totp.ts';
+import { forgetCachedReleases } from '../src/update-release.ts';
 import { LOGIN_MAX_FAILURES, LoginThrottle } from '../src/login-throttle.ts';
 
 async function startServer(
@@ -68,11 +69,11 @@ async function post(origin: string, route: string, body: any, headers: Record<st
 describe('/api/login', () => {
     let ctx: Awaited<ReturnType<typeof startServer>>;
 
-    beforeAll(async () => {
+    beforeEach(async () => {
         ctx = await startServer('login');
     });
 
-    afterAll(async () => {
+    afterEach(async () => {
         await new Promise((resolve) => ctx.server.close(resolve));
         ctx.handle.close();
         rmSync(ctx.dir, { recursive: true, force: true });
@@ -101,10 +102,8 @@ describe('/api/login', () => {
         expect(typeof body.token).toBe('string');
     });
 
-    // Last: it leaves the sign-in refused for the rest of the window.
     it('refuses every sign-in, the right code too, once too many codes were wrong', async () => {
-        // One wrong code came before, in 'rejects a wrong code'.
-        for (let tried = 1; tried < LOGIN_MAX_FAILURES; tried += 1) {
+        for (let tried = 0; tried < LOGIN_MAX_FAILURES; tried += 1) {
             // oxlint-disable-next-line eslint/no-await-in-loop -- one wrong code after another
             expect((await post(ctx.origin, '/api/web/login', { code: '000000' })).status).toBe(401);
         }
@@ -134,11 +133,11 @@ describe('LoginThrottle', () => {
 describe('/api/totp/setup + /api/totp/confirm — already configured', () => {
     let ctx: Awaited<ReturnType<typeof startServer>>;
 
-    beforeAll(async () => {
+    beforeEach(async () => {
         ctx = await startServer('configured');
     });
 
-    afterAll(async () => {
+    afterEach(async () => {
         await new Promise((resolve) => ctx.server.close(resolve));
         ctx.handle.close();
         rmSync(ctx.dir, { recursive: true, force: true });
@@ -189,7 +188,7 @@ describe('/api/totp/setup + /api/totp/confirm — first-run enrollment', () => {
     let server: import('node:http').Server;
     let origin: string;
 
-    beforeAll(async () => {
+    beforeEach(async () => {
         // No setServerTotp call here — this database genuinely has no
         // secret configured yet, the real state `serve` starts in before
         // anyone has ever run setup-totp or used the browser flow.
@@ -204,7 +203,7 @@ describe('/api/totp/setup + /api/totp/confirm — first-run enrollment', () => {
         origin = `http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}`;
     });
 
-    afterAll(async () => {
+    afterEach(async () => {
         await new Promise((resolve) => server.close(resolve));
         await handle.close();
         rmSync(dir, { recursive: true, force: true });
@@ -259,11 +258,11 @@ describe('/api/totp/setup + /api/totp/confirm — first-run enrollment', () => {
 describe('/api/session/refresh', () => {
     let ctx: Awaited<ReturnType<typeof startServer>>;
 
-    beforeAll(async () => {
+    beforeEach(async () => {
         ctx = await startServer('session-refresh');
     });
 
-    afterAll(async () => {
+    afterEach(async () => {
         await new Promise((resolve) => ctx.server.close(resolve));
         ctx.handle.close();
         rmSync(ctx.dir, { recursive: true, force: true });
@@ -318,7 +317,7 @@ describe('/api/rpc — Map/Set return values survive the JSON round trip', () =>
     let ctx: Awaited<ReturnType<typeof startServer>>;
     let token: string;
 
-    beforeAll(async () => {
+    beforeEach(async () => {
         ctx = await startServer('rpc-map-set');
         const login = await post(ctx.origin, '/api/login', {
             code: generateTotpCode(ctx.secret)
@@ -326,7 +325,7 @@ describe('/api/rpc — Map/Set return values survive the JSON round trip', () =>
         token = login.body.token;
     });
 
-    afterAll(async () => {
+    afterEach(async () => {
         await new Promise((resolve) => ctx.server.close(resolve));
         ctx.handle.close();
         rmSync(ctx.dir, { recursive: true, force: true });
@@ -382,11 +381,11 @@ describe('/api/rpc — Map/Set return values survive the JSON round trip', () =>
 describe('/api/web/* — cookie-only mirrors never expose the raw token', () => {
     let ctx: Awaited<ReturnType<typeof startServer>>;
 
-    beforeAll(async () => {
+    beforeEach(async () => {
         ctx = await startServer('web-cookie-only');
     });
 
-    afterAll(async () => {
+    afterEach(async () => {
         await new Promise((resolve) => ctx.server.close(resolve));
         ctx.handle.close();
         rmSync(ctx.dir, { recursive: true, force: true });
@@ -479,11 +478,11 @@ describe('/api/web/* — cookie-only mirrors never expose the raw token', () => 
 describe('Secure cookie flag', () => {
     let ctx: Awaited<ReturnType<typeof startServer>>;
 
-    beforeAll(async () => {
+    beforeEach(async () => {
         ctx = await startServer('secure-cookie-plain');
     });
 
-    afterAll(async () => {
+    afterEach(async () => {
         await new Promise((resolve) => ctx.server.close(resolve));
         ctx.handle.close();
         rmSync(ctx.dir, { recursive: true, force: true });
@@ -504,7 +503,7 @@ describe('Secure cookie flag — trustProxy', () => {
     let origin: string;
     let secret: string;
 
-    beforeAll(async () => {
+    beforeEach(async () => {
         dir = mkdtempSync(path.join(tmpdir(), 'vrcx-headless-http-server-trust-proxy-'));
         handle = await openDatabase({
             databasePath: path.join(dir, 'VRCX.sqlite3'),
@@ -518,7 +517,7 @@ describe('Secure cookie flag — trustProxy', () => {
         origin = `http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}`;
     });
 
-    afterAll(async () => {
+    afterEach(async () => {
         await new Promise((resolve) => server.close(resolve));
         await handle.close();
         rmSync(dir, { recursive: true, force: true });
@@ -555,17 +554,19 @@ describe('Secure cookie flag — trustProxy', () => {
 describe('/api/update-info', () => {
     let ctx: Awaited<ReturnType<typeof startServer>>;
 
-    beforeAll(async () => {
+    beforeEach(async () => {
         ctx = await startServer('update-info');
     });
 
-    afterAll(async () => {
+    afterEach(async () => {
         await new Promise((resolve) => ctx.server.close(resolve));
         ctx.handle.close();
         rmSync(ctx.dir, { recursive: true, force: true });
     });
 
     it('answers with no auth required at all — the desktop client needs this before it has (or attempts) a session', async () => {
+        // An answer another test left cached would never reach GitHub.
+        forgetCachedReleases();
         const response = await fetch(`${ctx.origin}/api/update-info`);
         expect(response.status).toBe(200);
         const body = await response.json();
@@ -579,14 +580,14 @@ describe("/api/rpc — the update repository is the operator's", () => {
     let ctx: Awaited<ReturnType<typeof startServer>>;
     let token: string;
 
-    beforeAll(async () => {
+    beforeEach(async () => {
         delete process.env.VRCX_ALLOW_CLIENT_UPDATE_REPO;
         ctx = await startServer('update-repo');
         const login = await post(ctx.origin, '/api/login', { code: generateTotpCode(ctx.secret) });
         token = login.body.token;
     });
 
-    afterAll(async () => {
+    afterEach(async () => {
         await new Promise((resolve) => ctx.server.close(resolve));
         ctx.handle.close();
         rmSync(ctx.dir, { recursive: true, force: true });
@@ -655,14 +656,14 @@ describe('/api/rpc — saved logins stay on the server', () => {
         return JSON.parse(text);
     }
 
-    beforeAll(async () => {
+    beforeEach(async () => {
         ctx = await startServer('saved-credentials');
         await ctx.handle.configRepository.setString('savedCredentials', storedValue);
         const login = await post(ctx.origin, '/api/login', { code: generateTotpCode(ctx.secret) });
         token = login.body.token;
     });
 
-    afterAll(async () => {
+    afterEach(async () => {
         await new Promise((resolve) => ctx.server.close(resolve));
         ctx.handle.close();
         rmSync(ctx.dir, { recursive: true, force: true });
@@ -779,11 +780,11 @@ describe('cookie requests must be same-origin JSON', () => {
     const rpcBody = { target: 'config', method: 'getString', args: ['lastUserLoggedIn', ''] };
     let ctx: Awaited<ReturnType<typeof startServer>>;
 
-    beforeAll(async () => {
+    beforeEach(async () => {
         ctx = await startServer('origin', { apiEnabled: true, publicOrigin: null });
     });
 
-    afterAll(async () => {
+    afterEach(async () => {
         await new Promise((resolve) => ctx.server.close(resolve));
         ctx.handle.close();
         rmSync(ctx.dir, { recursive: true, force: true });
@@ -1007,11 +1008,11 @@ describe('cookie requests behind a proxy', () => {
 describe('sockets follow their session', () => {
     let ctx: Awaited<ReturnType<typeof startServer>>;
 
-    beforeAll(async () => {
+    beforeEach(async () => {
         ctx = await startServer('socket-session', { publicOrigin: null });
     });
 
-    afterAll(async () => {
+    afterEach(async () => {
         await new Promise((resolve) => ctx.server.close(resolve));
         ctx.handle.close();
         rmSync(ctx.dir, { recursive: true, force: true });
@@ -1131,13 +1132,13 @@ describe('clients older than the server', () => {
     let ctx: Awaited<ReturnType<typeof startServer>>;
     let token: string;
 
-    beforeAll(async () => {
+    beforeEach(async () => {
         ctx = await startServer('old-client');
         token = (await post(ctx.origin, '/api/login', { code: generateTotpCode(ctx.secret) })).body.token;
         await ctx.handle.configRepository.setBool('VRCX_old_client', true);
     });
 
-    afterAll(async () => {
+    afterEach(async () => {
         await new Promise((resolve) => ctx.server.close(resolve));
         await ctx.handle.close();
         rmSync(ctx.dir, { recursive: true, force: true });

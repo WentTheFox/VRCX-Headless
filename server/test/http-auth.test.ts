@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { openDatabase } from '../src/db/database.ts';
 import {
@@ -32,7 +32,7 @@ describe('session tokens', () => {
     let dir: string;
     let handle: Awaited<ReturnType<typeof openDatabase>>;
 
-    beforeAll(async () => {
+    beforeEach(async () => {
         dir = mkdtempSync(path.join(tmpdir(), 'vrcx-headless-http-auth-sessions-'));
         handle = await openDatabase({
             databasePath: path.join(dir, 'VRCX.sqlite3'),
@@ -41,7 +41,7 @@ describe('session tokens', () => {
         await handle.configRepository.init();
     });
 
-    afterAll(async () => {
+    afterEach(async () => {
         await handle?.close();
         rmSync(dir, { recursive: true, force: true });
     });
@@ -60,6 +60,7 @@ describe('session tokens', () => {
     });
 
     it('rejects a token signed with a different secret', async () => {
+        await createSession(handle);
         const otherDir = mkdtempSync(path.join(tmpdir(), 'vrcx-headless-http-auth-sessions-other-'));
         const otherHandle = await openDatabase({
             databasePath: path.join(otherDir, 'VRCX.sqlite3'),
@@ -169,7 +170,7 @@ describe('refreshing a session', () => {
     let dir: string;
     let handle: Awaited<ReturnType<typeof openDatabase>>;
 
-    beforeAll(async () => {
+    beforeEach(async () => {
         dir = mkdtempSync(path.join(tmpdir(), 'vrcx-headless-http-auth-refresh-'));
         handle = await openDatabase({ databasePath: path.join(dir, 'VRCX.sqlite3'), create: true });
         await handle.configRepository.init();
@@ -179,7 +180,7 @@ describe('refreshing a session', () => {
         vi.useRealTimers();
     });
 
-    afterAll(async () => {
+    afterEach(async () => {
         await handle?.close();
         rmSync(dir, { recursive: true, force: true });
     });
@@ -331,7 +332,7 @@ describe('TOTP secret source precedence', () => {
     let dir: string;
     let handle: Awaited<ReturnType<typeof openDatabase>>;
 
-    beforeAll(async () => {
+    beforeEach(async () => {
         dir = mkdtempSync(path.join(tmpdir(), 'vrcx-headless-http-auth-'));
         handle = await openDatabase({
             databasePath: path.join(dir, 'VRCX.sqlite3'),
@@ -344,7 +345,7 @@ describe('TOTP secret source precedence', () => {
         await handle.configRepository.init();
     });
 
-    afterAll(async () => {
+    afterEach(async () => {
         await handle?.close();
         rmSync(dir, { recursive: true, force: true });
     });

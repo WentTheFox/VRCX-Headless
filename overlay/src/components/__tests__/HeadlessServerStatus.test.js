@@ -50,6 +50,8 @@ afterEach(() => {
     delete window.vrcxDesktopAgent;
     localStorage.clear();
     vi.unstubAllGlobals();
+    // A test that spies on `navigator.onLine` must not leave the next one offline.
+    vi.restoreAllMocks();
 });
 
 describe('HeadlessServerStatus.vue (web client)', () => {

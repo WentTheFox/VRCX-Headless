@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import ts from 'typescript';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { log } from '../src/log.ts';
 import {
@@ -372,7 +372,7 @@ describe('config versions over RPC', () => {
     const call = (method: string, args: unknown[], base?: number) =>
         dispatch(handle, { target: 'config', method, args, ...(base === undefined ? {} : { base }) });
 
-    beforeAll(async () => {
+    beforeEach(async () => {
         ({ dispatchRpc: dispatch } = await import('../src/rpc.ts'));
         const { openDatabase } = await import('../src/db/database.ts');
         dir = mkdtempSync(path.join(tmpdir(), 'vrcx-config-base-'));
@@ -380,7 +380,7 @@ describe('config versions over RPC', () => {
         await handle.configRepository.init();
     });
 
-    afterAll(async () => {
+    afterEach(async () => {
         await handle.close();
         rmSync(dir, { recursive: true, force: true });
     });
@@ -447,6 +447,7 @@ describe('config versions over RPC', () => {
     });
 
     it('accepts a whole-value write of the stored value with any base, and raises nothing', async () => {
+        await handle.configRepository.setString(KEY, '["a"]');
         const { result } = await call('getString', [KEY, '[]']);
         for (const base of [undefined, 0, result.version]) {
             expect(await call('setString', [KEY, result.value], base)).toEqual({

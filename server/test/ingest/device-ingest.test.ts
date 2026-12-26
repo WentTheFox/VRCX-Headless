@@ -307,7 +307,7 @@ describe('device ingest', () => {
         expect(health.devices[0].deadLetters.overflow).toMatchObject({ count: 1 });
         expect(health.devices[0].fault).toBeNull();
         // A thousand lines, each through the writer worker.
-    }, 30_000);
+    });
 });
 
 describe('secondOf', () => {

@@ -27,6 +27,9 @@ export const baseConfig = defineConfig({
         // The integration suite raises these further.
         testTimeout: 120_000,
         hookTimeout: 120_000,
+        // A random order each run, so a test that leans on another's leftovers shows up.
+        // Vitest prints the seed; `--sequence.seed=<n>` runs that order again.
+        sequence: { shuffle: true },
         // They start the real server: `vitest.integration.config.ts` runs them.
         exclude: [...configDefaults.exclude, 'server/test/**/*.integration.test.ts'],
         root: repoRoot

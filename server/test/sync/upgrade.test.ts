@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 
 import { openDatabase } from '../../src/db/database.ts';
@@ -43,7 +43,7 @@ describe('/api/sync upgrade', () => {
     const hub = createSyncHub({ serverVersion: SERVER_VERSION, randomEpoch: () => 'epoch-1' });
     const open: WebSocket[] = [];
 
-    beforeAll(async () => {
+    beforeEach(async () => {
         dir = mkdtempSync(path.join(tmpdir(), 'vrcx-headless-sync-upgrade-'));
         handle = await openDatabase({ databasePath: path.join(dir, 'VRCX.sqlite3'), create: true });
         await handle.configRepository.init();
@@ -59,7 +59,7 @@ describe('/api/sync upgrade', () => {
         origin = `http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}`;
     });
 
-    afterAll(async () => {
+    afterEach(async () => {
         for (const socket of open) socket.terminate();
         closeSockets(true);
         await new Promise((resolve) => server.close(resolve));

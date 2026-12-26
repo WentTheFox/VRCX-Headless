@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 
 import { PROTOCOL } from '../../../shared/protocol/version.ts';
@@ -28,7 +28,7 @@ describe('/api/health', () => {
     let token: string;
     const hub = createSyncHub({ serverVersion: '20261114.10', randomEpoch: () => 'epoch-1' });
 
-    beforeAll(async () => {
+    beforeEach(async () => {
         dir = mkdtempSync(path.join(tmpdir(), 'vrcx-headless-health-'));
         handle = await openDatabase({ databasePath: path.join(dir, 'VRCX.sqlite3'), create: true });
         await handle.configRepository.init();
@@ -54,7 +54,7 @@ describe('/api/health', () => {
         token = (await response.json()).token;
     });
 
-    afterAll(async () => {
+    afterEach(async () => {
         closeSockets(true);
         await new Promise((resolve) => server.close(resolve));
         await handle.close();
