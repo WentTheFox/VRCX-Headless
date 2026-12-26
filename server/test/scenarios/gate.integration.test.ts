@@ -31,6 +31,7 @@ import {
     scenarioServer,
     seedUserProfile,
     settle,
+    syncWhenReady,
     userTable,
     waitForSignedIn
 } from './setup.ts';
@@ -518,9 +519,11 @@ scenario('S40', 'A signed-out client sees the server publish the current user', 
 });
 
 scenario('S41', "The server's pipeline drops and reconnects while three friends change state", async () => {
-    const { server, fake } = await world.get();
+    // A server of its own: on the shared one, a change an earlier scenario left unseen is caught up here too.
+    const server = await world.own();
+    const { fake } = await world.get();
     const [watcher] = await signedInClients(server, 1);
-    const stream = await watcher.sync();
+    const stream = await syncWhenReady(watcher);
     const clients = [await world.headless(server), await world.headless(server)];
     for (const client of clients) {
         await client.waitForState('watchState.isLoggedIn', (value) => value === true, 120_000);
