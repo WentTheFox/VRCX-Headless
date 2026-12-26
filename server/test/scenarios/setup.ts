@@ -19,6 +19,7 @@ import {
     startServer,
     userPrefixOf,
     waitFor,
+    type FakeFriend,
     type FakeVRChat,
     type FakeVRChatScript,
     type ScriptedClient,
@@ -151,6 +152,20 @@ export function seedAvatarHistory(server: ServerUnderTest, owner: { account: { i
             `INSERT INTO ${userTable(owner, 'avatar_history')} (avatar_id, created_at, time) VALUES (?, ?, 0)
             ON CONFLICT(avatar_id) DO UPDATE SET created_at = excluded.created_at`
         ).run(avatarId, new Date().toJSON());
+    } finally {
+        db.close();
+    }
+}
+
+/** Stores the bio the server last saw for a friend, unless it has one already. */
+export function seedUserProfile(server: ServerUnderTest, owner: { account: { id: string } }, friend: FakeFriend) {
+    const db = new DatabaseSync(server.scratch.databasePath);
+    try {
+        db.exec('PRAGMA busy_timeout = 5000');
+        db.prepare(
+            `INSERT OR IGNORE INTO ${userTable(owner, 'user_profile')} (user_id, bio, bio_links, updated_at)
+            VALUES (?, ?, ?, ?)`
+        ).run(friend.id, friend.bio, JSON.stringify(friend.bioLinks), new Date().toJSON());
     } finally {
         db.close();
     }
