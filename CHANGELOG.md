@@ -2,6 +2,14 @@
 
 Fork-only changes, newest first. Upstream VRCX changes are not listed here.
 
+## v20261114.26.0 (2026-12-26)
+
+The server container must be redeployed for this release.
+
+### Requires a server redeploy
+
+- Stop closing game sessions early, and repair the time spent ([#92](https://github.com/WentTheFox/VRCX-Headless/pull/92)) by [@WentTheFox](https://github.com/WentTheFox)
+
 ## v20261114.25.0 (2026-12-25)
 
 The server container must be redeployed for this release.
