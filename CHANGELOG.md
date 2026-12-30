@@ -2,6 +2,14 @@
 
 Fork-only changes, newest first. Upstream VRCX changes are not listed here.
 
+## v20261114.27.0 (2026-12-30)
+
+The server container must be redeployed for this release.
+
+### Requires a server redeploy
+
+- Make every repeating alarm persistent, and fix the alarm sound picker (f066804)
+
 ## v20261114.26.0 (2026-12-26)
 
 The server container must be redeployed for this release.
