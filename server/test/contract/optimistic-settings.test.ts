@@ -34,7 +34,6 @@ const NOT_AN_EDIT = 'not a value a person edits on screen: awaited by its caller
 /** Each settings write a patch adds, as `<patch>#<key>`, and how a failed write leaves what is shown. */
 const PATCH_WRITES: Record<string, string> = {
     "friends-and-users/status-instead-of-private.patch#'VRCX_showStatusInsteadOfPrivate'": UPSTREAM_TOGGLE,
-    "notifications/persistent-invite-notifications.patch#'VRCX_persistentInviteToast'": UPSTREAM_TOGGLE,
     "startup-and-host-os/start-with-steamvr.patch#'VRCX_startWithSteamVR'": UPSTREAM_TOGGLE,
     "startup-and-host-os/device-setting-overrides.patch#'VRCX_StartAtWindowsStartup'": UPSTREAM_TOGGLE,
     "other-features/automatic-vrchat-settings-backup.patch#'VRCX_VRChatRegistryBackups'": NOT_AN_EDIT,

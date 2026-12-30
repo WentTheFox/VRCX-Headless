@@ -27,7 +27,7 @@ Patch-Name: resync-alert-mute
  1 file changed, 7 insertions(+)
 
 diff --git a/src/stores/notification/index.js b/src/stores/notification/index.js
-index 77c0eed0702e5544744ccdd52e32b78b9012ac25..5b0acc1aaaf11bff8aa8978761f49d564225c4c9 100644
+index f92738ab7cbadf80368ac13b7840309460e7249e..d613a9f024065ca62e57322ea7f1ee2353d133ba 100644
 --- a/src/stores/notification/index.js
 +++ b/src/stores/notification/index.js
 @@ -30,6 +30,7 @@ import { database, dbVars } from '../../services/database';
@@ -37,8 +37,8 @@ index 77c0eed0702e5544744ccdd52e32b78b9012ac25..5b0acc1aaaf11bff8aa8978761f49d56
 +import { isResyncing } from '../../shared/utils/resyncState'; // fork
  import { AppDebug } from '../../services/appConfig';
  import { createOverlayDispatch } from './overlayDispatch';
- import { flashWindow } from '../../shared/utils/base/ui';
-@@ -865,6 +866,9 @@ export const useNotificationStore = defineStore('Notification', () => {
+ import { showPersistentAlarm } from './persistentAlarm';
+@@ -864,6 +865,9 @@ export const useNotificationStore = defineStore('Notification', () => {
       * @param {object} noty
       */
      function playNotyAlarm(noty) {
@@ -48,10 +48,10 @@ index 77c0eed0702e5544744ccdd52e32b78b9012ac25..5b0acc1aaaf11bff8aa8978761f49d56
          if (!watchState.isFriendsLoaded) {
              return;
          }
-@@ -884,6 +888,9 @@ export const useNotificationStore = defineStore('Notification', () => {
-      * @param noty
+@@ -892,6 +896,9 @@ export const useNotificationStore = defineStore('Notification', () => {
+      * @param {boolean} [hasPersistentAlarm] The alarm shows the system notification for this noty
       */
-     function playNoty(noty) {
+     function playNoty(noty, hasPersistentAlarm = false) {
 +        if (isResyncing()) {
 +            return;
 +        }

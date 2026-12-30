@@ -109,10 +109,7 @@
             },
             "notifications": {
                 "notifications": {
-                    "desktop_notifications": {
-                        "persistent_invite_toast": "Keep Invite Requests Until Dismissed",
-                        "persistent_invite_toast_description": "While VRChat isn't running, invite requests and replies show a system notification that stays until you dismiss it, regardless of the setting above"
-                    }
+                    "notification_alarm_repeat_description": "Keep playing the alarm until VRCX is focused (up to 1 minute), and in the desktop app show a system notification that stays until you dismiss it. Preview plays once."
                 }
             }
         }

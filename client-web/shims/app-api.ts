@@ -180,6 +180,11 @@ const IMPLEMENTED = {
     // not a stand-in for a missing capability, but unlike that one this
     // was blocking a core flow rather than a background hint.
     async FlashWindow() {},
+    // The alarm sound setting is shared between devices, so it can name a file
+    // picked on a desktop. A browser cannot read it: null plays the default chime.
+    async GetAudioBase64() {
+        return null;
+    },
     // Native `OpenLink` (Dotnet/AppApi/Common/AppApiCommon.cs) hands an
     // http(s) URL to the OS browser and ignores anything else; a browser tab
     // does the same with a new tab. `noopener` so the opened page gets no

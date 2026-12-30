@@ -73,7 +73,7 @@ index 855ff5a448af6b8bdaa0e4aa29ab1d1f7d2ee32a..ec94c62a35eb58289ccbc22d0f6ecd00
      getNoUpdater: () => ipcRenderer.invoke('app:getNoUpdater'),
      getCanSelfUpdate: () => ipcRenderer.invoke('app:getCanSelfUpdate'),
 diff --git a/src/stores/notification/index.js b/src/stores/notification/index.js
-index d1529660406f8e1ef6853b7d5e9b145487238f55..9727dbfd009afe538b7f09b2290bfaaf29172ae1 100644
+index 3366b344291dc1d66ff30ba9d3c7d7eea16819cd..391597c4cfcc7d5ef0aab7367ca926d1418408e7 100644
 --- a/src/stores/notification/index.js
 +++ b/src/stores/notification/index.js
 @@ -28,6 +28,7 @@ import {
@@ -84,7 +84,7 @@ index d1529660406f8e1ef6853b7d5e9b145487238f55..9727dbfd009afe538b7f09b2290bfaaf
  import { useGameLogNotifications } from './gameLogNotifications'; // fork
  import { AppDebug } from '../../services/appConfig';
  import { createOverlayDispatch } from './overlayDispatch';
-@@ -298,11 +299,14 @@ export const useNotificationStore = defineStore('Notification', () => {
+@@ -295,11 +296,14 @@ export const useNotificationStore = defineStore('Notification', () => {
          if (ref.type === 'friendRequest' && generalSettingsStore.autoDeclineFriendRequests) {
              handleAutoDeclineFriendRequest(ref);
          }
@@ -101,7 +101,7 @@ index d1529660406f8e1ef6853b7d5e9b145487238f55..9727dbfd009afe538b7f09b2290bfaaf
              return;
          }
  
-@@ -321,13 +325,14 @@ export const useNotificationStore = defineStore('Notification', () => {
+@@ -318,13 +322,14 @@ export const useNotificationStore = defineStore('Notification', () => {
              return;
          }
          if (

@@ -41,7 +41,6 @@ export const REFUSED_IN_WEB: readonly string[] = [
     'FileLength',
     'FindScreenshotsBySearch',
     'FocusWindow',
-    'GetAudioBase64',
     'GetColourBulk',
     'GetColourFromUserID',
     'GetImage',

@@ -37,7 +37,7 @@ updater/pre-window-updater.patch
 updater/update-download-guard.patch
 updater/relaunch-after-update.patch
 updater/changelog-dialog.patch
-notifications/persistent-invite-notifications.patch
+notifications/persistent-alarm-notifications.patch
 notifications/unseen-dot-fix.patch
 notifications/notification-dot-colours.patch
 notifications/game-log-notification-source.patch
@@ -83,3 +83,4 @@ split-seams/request-merge-by-auth.patch
 notifications/group-deleted-notice.patch
 startup-and-host-os/device-setting-overrides.patch
 split-seams/graceful-quit-seen-by-appapi.patch
+notifications/alarm-sound-picker.patch

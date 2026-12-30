@@ -430,10 +430,10 @@ index 740f46294074812c7a1dba81280b2d296574b804..d8f14ba4f52639c446f5bf236f68b515
          notificationStore.queueNotificationNoty(noty);
          sharedFeedStore.addEntry(noty);
 diff --git a/src/stores/notification/index.js b/src/stores/notification/index.js
-index 8542d0aeb51ff3d5def4ac7f854afd8ef7a7c4ee..50ab681689711e4f62b30e8b048b6a47dd6e929b 100644
+index a86642b8b7ffbde66fc5280cb4bdc5a59db6622e..2ebfdb94bc5ba75c7619808844f9434306023c16 100644
 --- a/src/stores/notification/index.js
 +++ b/src/stores/notification/index.js
-@@ -234,7 +234,7 @@ export const useNotificationStore = defineStore('Notification', () => {
+@@ -231,7 +231,7 @@ export const useNotificationStore = defineStore('Notification', () => {
                  sharedFeedStore.addEntry(ref);
              }
              if (matchesNotificationTypeFilter && !isExcludedType) {
@@ -442,7 +442,7 @@ index 8542d0aeb51ff3d5def4ac7f854afd8ef7a7c4ee..50ab681689711e4f62b30e8b048b6a47
              }
          }
          notificationTable.value.data.push(ref);
-@@ -630,7 +630,7 @@ export const useNotificationStore = defineStore('Notification', () => {
+@@ -627,7 +627,7 @@ export const useNotificationStore = defineStore('Notification', () => {
              notificationTable.value.filters[0].value.length === 0 ||
              notificationTable.value.filters[0].value.includes(ref.type);
          if (isNotificationInitReady && matchesNotificationTypeFilter) {

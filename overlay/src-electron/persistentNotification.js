@@ -27,6 +27,8 @@ function showPersistentNotification(title, body, icon, getMainWindow) {
         body,
         icon,
         timeoutType: 'never',
+        // the alarm is already sounding
+        silent: true,
         urgency: 'critical'
     });
     notification.on('click', () => {

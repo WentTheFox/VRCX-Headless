@@ -1,0 +1,77 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Let the alarm sound picker choose audio files in the desktop app
+
+Settings > Notifications > Alarm Sound > Browse opened a dialog that listed
+only PNG images, so no sound could be picked. The dialog is upstream's main
+process handler, shared with the screenshot picker, so it has to be edited
+there.
+
+Patch-Topic: notifications
+Patch-Name: alarm-sound-picker
+---
+ src-electron/main.js                 | 4 ++--
+ src-electron/preload.js              | 2 +-
+ src/stores/settings/notifications.js | 4 +++-
+ src/types/globals.d.ts               | 2 +-
+ 4 files changed, 7 insertions(+), 5 deletions(-)
+
+diff --git a/src-electron/main.js b/src-electron/main.js
+index f61b6dcfaf6648d91ec0bb6e52366fb3775a60a4..91b638c35b9422884c7564edf30c79770be69d8b 100644
+--- a/src-electron/main.js
++++ b/src-electron/main.js
+@@ -329,10 +329,10 @@ if (!gotTheLock) {
+     });
+ }
+ 
+-ipcMain.handle('dialog:openFile', async () => {
++ipcMain.handle('dialog:openFile', async (_event, filters) => {
+     const result = await dialog.showOpenDialog(mainWindow, {
+         properties: ['openFile'],
+-        filters: [{ name: 'Images', extensions: ['png'] }]
++        filters: filters ?? [{ name: 'Images', extensions: ['png'] }]
+     });
+ 
+     if (!result.canceled && result.filePaths.length > 0) {
+diff --git a/src-electron/preload.js b/src-electron/preload.js
+index 98b8550f3da830a766583bcee97fe16e8b5ecd16..10d26926597a85d6fe331eb2d94babb418ba9c4f 100644
+--- a/src-electron/preload.js
++++ b/src-electron/preload.js
+@@ -120,7 +120,7 @@ contextBridge.exposeInMainWorld('electron', {
+     flashWindow: () => ipcRenderer.invoke('app:flashWindow'),
+     setThemeSource: (source) => ipcRenderer.invoke('app:setThemeSource', source),
+     onSystemThemeChanged: (callback) => registerManagedListener('systemThemeChanged', callback),
+-    openFileDialog: () => ipcRenderer.invoke('dialog:openFile'),
++    openFileDialog: (filters) => ipcRenderer.invoke('dialog:openFile', filters),
+     openDirectoryDialog: () => ipcRenderer.invoke('dialog:openDirectory'),
+     onWindowPositionChanged: (callback) => registerManagedListener('setWindowPosition', callback),
+     onWindowSizeChanged: (callback) => registerManagedListener('setWindowSize', callback),
+diff --git a/src/stores/settings/notifications.js b/src/stores/settings/notifications.js
+index 0618061b44d92edf1d89c72fba68cc2caa7bb283..9a242cdddf91635cb2d2f0826309ed5d80961406 100644
+--- a/src/stores/settings/notifications.js
++++ b/src/stores/settings/notifications.js
+@@ -349,7 +349,9 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
+             .map((ext) => `*${ext}`)
+             .join(';');
+         const path = LINUX
+-            ? await window.electron.openFileDialog()
++            ? await window.electron.openFileDialog([
++                  { name: 'Audio Files', extensions: Object.keys(audioMimeTypes).map((ext) => ext.slice(1)) }
++              ])
+             : await AppApi.OpenFileSelectorDialog('', '.mp3', `Audio Files (${patterns})|${patterns}`);
+         if (!path) {
+             return;
+diff --git a/src/types/globals.d.ts b/src/types/globals.d.ts
+index 54840769bdb8c99569afd9bf1f7e1eb84fc0c2f8..43b01c1d3f1e9ae2bbaa629012cf60587e342c8f 100644
+--- a/src/types/globals.d.ts
++++ b/src/types/globals.d.ts
+@@ -46,7 +46,7 @@ declare global {
+             flashWindow: () => Promise<void>;
+             setThemeSource: (source: 'system' | 'light' | 'dark') => Promise<void>;
+             onSystemThemeChanged: (Function: (event: any, isDark: boolean) => void) => () => void;
+-            openFileDialog: () => Promise<string>;
++            openFileDialog: (filters?: { name: string; extensions: string[] }[]) => Promise<string>;
+             openDirectoryDialog: () => Promise<string>;
+             desktopNotification: (displayName: string, body?: string, image?: string) => Promise<void>;
+             onWindowPositionChanged: (Function: (event: any, position: { x: number; y: number }) => void) => () => void;

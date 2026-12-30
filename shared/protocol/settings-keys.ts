@@ -307,7 +307,6 @@ export const SETTINGS_KEYS: readonly SettingsKeyRow[] = [
     notifications('VRCX_imageNotifications', 'imageNotifications', bool(true)),
     notifications('VRCX_desktopToast', 'desktopToast', str('Never')),
     notifications('VRCX_afkDesktopToast', 'afkDesktopToast', bool(false)),
-    notifications('VRCX_persistentInviteToast', 'persistentInviteToast', bool(false)),
     notifications('VRCX_notificationAlarmSound', 'notificationAlarmSound', str(''), {
         effect: 'drops the loaded alarm audio (stopNotificationAlarm)'
     }),

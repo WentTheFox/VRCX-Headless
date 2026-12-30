@@ -260,7 +260,7 @@ index 9d00ba41784c4b14e667bf56db84e09c7709f556..a7c07536450eb8ae4d01aa835240a47c
  };
  
 diff --git a/src/stores/notification/index.js b/src/stores/notification/index.js
-index 50ab681689711e4f62b30e8b048b6a47dd6e929b..d1529660406f8e1ef6853b7d5e9b145487238f55 100644
+index 2ebfdb94bc5ba75c7619808844f9434306023c16..3366b344291dc1d66ff30ba9d3c7d7eea16819cd 100644
 --- a/src/stores/notification/index.js
 +++ b/src/stores/notification/index.js
 @@ -28,6 +28,7 @@ import {
@@ -270,8 +270,8 @@ index 50ab681689711e4f62b30e8b048b6a47dd6e929b..d1529660406f8e1ef6853b7d5e9b1454
 +import { useGameLogNotifications } from './gameLogNotifications'; // fork
  import { AppDebug } from '../../services/appConfig';
  import { createOverlayDispatch } from './overlayDispatch';
- import { flashWindow } from '../../shared/utils/base/ui';
-@@ -195,6 +196,17 @@ export const useNotificationStore = defineStore('Notification', () => {
+ import { showPersistentAlarm } from './persistentAlarm';
+@@ -192,6 +193,17 @@ export const useNotificationStore = defineStore('Notification', () => {
      function handleNotification(args) {
          args.ref = applyNotification(args.json);
          const { ref } = args;
@@ -289,7 +289,7 @@ index 50ab681689711e4f62b30e8b048b6a47dd6e929b..d1529660406f8e1ef6853b7d5e9b1454
          const array = notificationTable.value.data;
          const { length } = array;
          if (ref.seen) {
-@@ -245,6 +257,16 @@ export const useNotificationStore = defineStore('Notification', () => {
+@@ -242,6 +254,16 @@ export const useNotificationStore = defineStore('Notification', () => {
          D.incomingRequest = true;
      }
  
