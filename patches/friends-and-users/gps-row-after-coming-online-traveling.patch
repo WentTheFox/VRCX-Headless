@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Log where a friend lands after coming online while travelling
+
+A friend who comes online already travelling got an Online feed row that
+says "travelling" and nothing when they arrived, so the feed never showed
+which instance they were in. A client opened later had no arrival time
+either, and its instance timer for that friend started when the app was
+opened. Upstream treats the arrival as having no previous location and
+drops it. The fork now logs it as a GPS row with no previous location.
+
+This is an edit inside upstream's presence handling, which neither an alias
+nor an overlay file can reach.
+
+Patch-Topic: friends-and-users
+Patch-Name: gps-row-after-coming-online-traveling
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+---
+ src/coordinators/userEventCoordinator.js | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/src/coordinators/userEventCoordinator.js b/src/coordinators/userEventCoordinator.js
+index 3f921003d56af504bbe20fca0f975447092be904..0e4b5ed504f80127fafb2896caa4f670245adfc0 100644
+--- a/src/coordinators/userEventCoordinator.js
++++ b/src/coordinators/userEventCoordinator.js
+@@ -106,7 +106,8 @@ export async function runHandleUserUpdateFlow(ref, props, { now = Date.now, nowI
+         if (previousLocation === 'offline') {
+             previousLocation = '';
+         }
+-        if (!previousLocation) {
++        // Fork: a friend who came online already travelling left no instance, but this is their only arrival row
++        if (!previousLocation && !(props.location[1] === 'traveling' && ref.$previousLocation === 'offline')) {
+             // no previous location
+             if (AppDebug.debugFriendState) {
+                 console.log(ref.displayName, 'Ignoring GPS, no previous location', newLocation);
