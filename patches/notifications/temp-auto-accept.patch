@@ -73,7 +73,7 @@ index 855ff5a448af6b8bdaa0e4aa29ab1d1f7d2ee32a..ec94c62a35eb58289ccbc22d0f6ecd00
      getNoUpdater: () => ipcRenderer.invoke('app:getNoUpdater'),
      getCanSelfUpdate: () => ipcRenderer.invoke('app:getCanSelfUpdate'),
 diff --git a/src/stores/notification/index.js b/src/stores/notification/index.js
-index bae2cc78a8471a6d7e48725acfa749e843e0c2bd..3407bf2abc618ff073dc43d540951c897640ca27 100644
+index d5c73d6c5e77a4f012cb31be65dc7bd3b47b143c..0a670ff2a3afede87e9a3f054b6c4302d055249a 100644
 --- a/src/stores/notification/index.js
 +++ b/src/stores/notification/index.js
 @@ -28,6 +28,7 @@ import {

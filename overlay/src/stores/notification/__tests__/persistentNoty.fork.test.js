@@ -85,7 +85,7 @@ function invite() {
     };
 }
 
-describe('persistent notification for a repeating alarm', () => {
+describe('persistent notifications', () => {
     let notificationStore;
     let settings;
     const linux = globalThis.LINUX;
@@ -100,12 +100,6 @@ describe('persistent notification for a repeating alarm', () => {
         watchState.isFriendsLoaded = true;
         settings.imageNotifications = false;
         settings.desktopToast = 'Always';
-        settings.sharedFeedFilters = {
-            ...settings.sharedFeedFilters,
-            noty: { ...settings.sharedFeedFilters.noty, invite: 'On' },
-            desktop: { ...settings.sharedFeedFilters.desktop, invite: 'On' },
-            alarm: { ...settings.sharedFeedFilters.alarm, invite: 'On' }
-        };
         vi.spyOn(settings, 'playNotificationAlarm').mockImplementation(() => {});
         // after the stores exist: their setup would otherwise look for Electron
         globalThis.LINUX = true;
@@ -116,12 +110,23 @@ describe('persistent notification for a repeating alarm', () => {
         watchState.isFriendsLoaded = false;
     });
 
+    function filters({ desktop, alarm, persistent }) {
+        settings.sharedFeedFilters = {
+            ...settings.sharedFeedFilters,
+            noty: { ...settings.sharedFeedFilters.noty, invite: 'Off' },
+            desktop: { ...settings.sharedFeedFilters.desktop, invite: desktop },
+            alarm: { ...settings.sharedFeedFilters.alarm, invite: alarm },
+            persistent: { ...settings.sharedFeedFilters.persistent, invite: persistent }
+        };
+    }
+
     const persistentFlags = () => dispatch.displayDesktopToast.mock.calls.map((call) => Boolean(call[3]));
 
-    it('replaces the desktop toast while Repeat Alarm is on, even in Do Not Disturb', async () => {
-        settings.notificationAlarmRepeat = true;
+    it('replaces the desktop toast, without an alarm, even in Do Not Disturb', async () => {
+        filters({ desktop: 'On', alarm: 'Off', persistent: 'On' });
         notificationStore.queueNotificationNoty(invite());
         await vi.waitFor(() => expect(persistentFlags()).toEqual([true]));
+        expect(settings.playNotificationAlarm).not.toHaveBeenCalled();
 
         dispatch.displayDesktopToast.mockClear();
         useUserStore().currentUser = { id: 'usr_me', status: 'busy' };
@@ -129,9 +134,38 @@ describe('persistent notification for a repeating alarm', () => {
         await vi.waitFor(() => expect(persistentFlags()).toEqual([true]));
     });
 
-    it('leaves the desktop toast as it was while Repeat Alarm is off', async () => {
-        settings.notificationAlarmRepeat = false;
+    it('is shown with every other filter off', async () => {
+        filters({ desktop: 'Off', alarm: 'Off', persistent: 'On' });
+        notificationStore.queueNotificationNoty(invite());
+        await vi.waitFor(() => expect(persistentFlags()).toEqual([true]));
+    });
+
+    it('is not raised by a repeating alarm alone', async () => {
+        settings.notificationAlarmRepeat = true;
+        filters({ desktop: 'On', alarm: 'On', persistent: 'Off' });
         notificationStore.queueNotificationNoty(invite());
         await vi.waitFor(() => expect(persistentFlags()).toEqual([false]));
+        expect(settings.playNotificationAlarm).toHaveBeenCalled();
+    });
+
+    it.each([
+        [true, 'On'],
+        [false, 'Off']
+    ])('a stored value without the filter: Repeat Alarm %s starts it %s', async (repeat, expected) => {
+        const config = (await import('../../../services/config')).default;
+        const stored = JSON.parse(JSON.stringify(settings.sharedFeedFilters));
+        delete stored.persistent;
+        stored.alarm.invite = 'On';
+        config.getString.mockImplementation((key, fallback) =>
+            Promise.resolve(key === 'sharedFeedFilters' ? JSON.stringify(stored) : fallback)
+        );
+        config.getBool.mockImplementation((key, fallback) =>
+            Promise.resolve(key === 'VRCX_notificationAlarmRepeat' ? repeat : fallback)
+        );
+        // as in the outer set-up: a new store must not look for Electron
+        globalThis.LINUX = linux;
+        setActivePinia(createPinia());
+        const fresh = useNotificationsSettingsStore();
+        await vi.waitFor(() => expect(fresh.sharedFeedFilters.persistent?.invite).toBe(expected));
     });
 });

@@ -39,6 +39,7 @@ const PATCH_WRITES: Record<string, string> = {
     "other-features/automatic-vrchat-settings-backup.patch#'VRCX_VRChatRegistryBackups'": NOT_AN_EDIT,
     "other-features/automatic-vrchat-settings-backup.patch#'VRCX_VRChatRegistryLastRestoreCheck'": NOT_AN_EDIT,
     "other-features/automatic-vrchat-settings-backup.patch#'VRCX_VRChatRegistryLastBackupDate'": NOT_AN_EDIT,
+    "notifications/persistent-notifications.patch#'sharedFeedFilters'": NOT_AN_EDIT,
     'updater/changelog-dialog.patch#SEEN_FORK_KEY': 'which change log entries were seen; not shown as a setting',
     'updater/changelog-dialog.patch#SEEN_UPSTREAM_KEY': 'which change log entries were seen; not shown as a setting'
 };

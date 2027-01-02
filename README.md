@@ -69,7 +69,7 @@ Everything here is on top of upstream VRCX, which keeps working as before. This 
 - **Linux support**: autostart `.desktop` entry, open instances in a running VRChat under Wine/Proton, VR overlay via OpenGL, Steam path autodetection.
 - **Start with SteamVR** option.
 - **Per-device setting overrides**: a setting shared across your devices can be overridden on one device only, kept on that device and falling back to the shared value if it goes stale. "Start at startup" is the first.
-- **Persistent alarm notifications** in the desktop app: with Repeat Alarm on, every Notification Alarm also shows a system notification that stays until dismissed.
+- **Persistent notifications** in the desktop app: a filter of its own picks which notifications stay on screen until dismissed, with or without an alarm.
 - **Customizable tray and in-app notification dot colors** per notification type.
 - **Temporary auto-accept for specific friends** (Auto Change Status dialog): pick friends whose invite requests are accepted automatically, for example in case you fall asleep. It's off by default. With a VRCX server the server keeps the list and answers the requests, so it keeps working with every app closed, and it switches itself off after the hours you set (12 by default); a list that was on before you upgraded must be turned on again. In a desktop app in local mode it survives an app restart or update, but not a system restart.
 
