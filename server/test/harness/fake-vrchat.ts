@@ -258,6 +258,8 @@ function defaultRoutes(account: FakeAccount, friends: FakeFriend[]): Record<stri
         'GET /cosmetics/index/iconFrame': empty,
         'GET /cosmetics/index/nameplateEffect': empty,
         'GET /economy/purchases': empty,
+        'GET /economy/store/shelves': empty,
+        'GET /inventory': { body: { data: [], totalCount: 0 } },
         [`GET /users/${account.id}/groups`]: empty,
         [`GET /users/${account.id}/clientConfig`]: { body: {} },
         [`GET /users/${account.id}/groups/permissions`]: { body: {} },

@@ -24,7 +24,8 @@ vi.mock('../../../services/database', () => ({
         updateNotificationExpired: vi.fn(),
         seenNotificationV2: vi.fn(),
         recordNotificationDelivery: vi.fn(() => Promise.resolve()),
-        getAllUserMemos: vi.fn(() => Promise.resolve([]))
+        getAllUserMemos: vi.fn(() => Promise.resolve([])),
+        getAllGroupMemos: vi.fn(() => Promise.resolve([]))
     },
     dbVars: { maxTableSize: 1000 }
 }));
@@ -102,6 +103,7 @@ describe('persistent notification for a repeating alarm', () => {
         settings.sharedFeedFilters = {
             ...settings.sharedFeedFilters,
             noty: { ...settings.sharedFeedFilters.noty, invite: 'On' },
+            desktop: { ...settings.sharedFeedFilters.desktop, invite: 'On' },
             alarm: { ...settings.sharedFeedFilters.alarm, invite: 'On' }
         };
         vi.spyOn(settings, 'playNotificationAlarm').mockImplementation(() => {});

@@ -103,7 +103,7 @@ index 440d5450e618d5c4bf6e974dd63d29dba1d24eb6..d190661b7c1d4b738543b306eeb992f1
      flashWindow: () => ipcRenderer.invoke('app:flashWindow'),
      setThemeSource: (source) => ipcRenderer.invoke('app:setThemeSource', source),
 diff --git a/src/stores/vrcxUpdater.js b/src/stores/vrcxUpdater.js
-index 22e3e3853bec125a69d45b502b9406564e7a13f5..53e0216b85a1d2cffcb4c33b3af5fbe9574ece17 100644
+index 22e3e3853bec125a69d45b502b9406564e7a13f5..6b6fef70cf77e48efc445831622122282e7ec357 100644
 --- a/src/stores/vrcxUpdater.js
 +++ b/src/stores/vrcxUpdater.js
 @@ -9,6 +9,7 @@ import { getWhatsNewRelease, normalizeReleaseVersion } from '../shared/constants
@@ -119,7 +119,7 @@ index 22e3e3853bec125a69d45b502b9406564e7a13f5..53e0216b85a1d2cffcb4c33b3af5fbe9
  
      const appVersion = ref('');
 +    // Fork addition (VRCX-Headless): `VERSION` is Vite's compile-time global
-+    // (src/vite.config.js's `define` block) — upstream's own date-only
++    // (src/vite.config.mjs's `define` block) — upstream's own date-only
 +    // `Version` file, installed the same way as a real global by
 +    // server/src/globals.js for the headless server. It's always this raw
 +    // upstream string regardless of platform/branding, unlike `appVersion`

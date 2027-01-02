@@ -17,7 +17,7 @@ Patch-Name: status-instead-of-private
  4 files changed, 33 insertions(+), 1 deletion(-)
 
 diff --git a/src/stores/settings/appearance.js b/src/stores/settings/appearance.js
-index e9046fe0d27edbf611b34301b8ade1c50e162809..35e90f3506dbd6ad71944191cdccedc8ac23604e 100644
+index 95c0c2b95acae14f6280f97298e6924ded4b4fd8..16c286cca56a3a7128dd68b59d5c290868477d07 100644
 --- a/src/stores/settings/appearance.js
 +++ b/src/stores/settings/appearance.js
 @@ -83,6 +83,7 @@ export const useAppearanceSettingsStore = defineStore(
@@ -64,7 +64,7 @@ index e9046fe0d27edbf611b34301b8ade1c50e162809..35e90f3506dbd6ad71944191cdccedc8
          function setIsHideFriendsInSameInstance() {
              isHideFriendsInSameInstance.value = !isHideFriendsInSameInstance.value;
              configRepository.setBool('VRCX_hideFriendsInSameInstance', isHideFriendsInSameInstance.value);
-@@ -938,6 +947,7 @@ export const useAppearanceSettingsStore = defineStore(
+@@ -941,6 +950,7 @@ export const useAppearanceSettingsStore = defineStore(
              navWidth,
              isSidebarGroupByInstance,
              isHideFriendsInSameInstance,
@@ -72,7 +72,7 @@ index e9046fe0d27edbf611b34301b8ade1c50e162809..35e90f3506dbd6ad71944191cdccedc8
              isSameInstanceAboveFavorites,
              isSidebarDivideByFriendGroup,
              sidebarFavoriteGroups,
-@@ -985,6 +995,7 @@ export const useAppearanceSettingsStore = defineStore(
+@@ -988,6 +998,7 @@ export const useAppearanceSettingsStore = defineStore(
              setNavWidth,
              setIsSidebarGroupByInstance,
              setIsHideFriendsInSameInstance,

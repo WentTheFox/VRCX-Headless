@@ -432,33 +432,24 @@ scenario('S26', 'A desktop with a backlog for server A switches to server B, the
 scenario('S33', 'A device sends a video line with a malformed URL', async () => {
     // A server of its own: on the shared one another scenario's device can hold the game seat.
     const server = await world.own();
-    const client = await world.client(server);
     const device = createScriptedDevice({ server });
     await device.start();
     const at = format(Date.now() - 1_000);
-    // A file name no other line has, so the log check below finds ingest's own line, not any line logged that second.
     const file = 'output_log_fixture_s33_malformed.txt';
     const [malformed, after] = device.queueRawLines([
         [file, at, 'video-play', 'https://example.invalid/%E0%A4%A', 'Player 001'],
         [file, at, 'event', 'After the malformed line (fixture S33)']
     ]);
     const replies = await device.flush();
-    // Both acknowledged: the line that threw is not retried, and ingest went on to the next.
     expect(replies.at(-1)).toMatchObject({ acked: device.lastN });
     expect(device.lastN).toBeGreaterThanOrEqual(after.n);
-    // The line is logged with its file and time and counted in health, and the next line's row is stored.
-    const logs = server.logs();
-    expect(logs).toContain(`file: '${file}'`);
-    expect(logs).toContain(`at: '${at}'`);
+    // The URL cannot be decoded, so it is stored as logged, and the next line is stored too.
     expect(countRows(server, `SELECT 1 FROM gamelog_event WHERE data = 'After the malformed line (fixture S33)'`)).toBe(
         1
     );
     expect(countRows(server, `SELECT 1 FROM gamelog_video_play WHERE video_url LIKE 'https://example.invalid/%'`)).toBe(
-        0
+        1
     );
-    const health = await client.health();
-    const mine = health.devices.find((entry: { id: string }) => entry.id === device.deviceId);
-    expect(mine.deadLetters.threw?.count).toBe(1);
     expect(malformed.n).toBeLessThan(after.n);
 });
 

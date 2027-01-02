@@ -4,7 +4,7 @@
  * apply code because `shared/` imports nothing from upstream; the server and
  * both clients use this one module.
  */
-import { languageCodes } from '../../vrcx-patched/src/localization/locales.js';
+import { languageCodes } from '../../vrcx-patched/src/localization/locales.mjs';
 import {
     APP_CJK_FONT_PACK_DEFAULT_KEY,
     APP_CJK_FONT_PACKS,

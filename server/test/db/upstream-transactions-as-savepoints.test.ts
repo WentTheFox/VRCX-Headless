@@ -110,7 +110,7 @@ beforeEach(async () => {
     await gateway.exec('CREATE TABLE outer_marker (v TEXT NOT NULL)');
     // Committed before each test, outside any outer transaction.
     await handle.database.replaceActivitySessionsV2(USER_ID, [session(100), session(200)]);
-    await handle.database.saveMutualGraphSnapshot(new Map([[FRIEND, ['usr_old']]]));
+    await handle.database.saveMutualGraphSnapshot(new Map([[FRIEND, ['usr_old']]]), [FRIEND]);
     sent.length = 0;
 });
 
@@ -144,7 +144,7 @@ describe('the three methods inside an outer transaction', () => {
                 sessions: [session(400)],
                 replaceFromStartAt: null
             });
-            await handle.database.saveMutualGraphSnapshot(new Map([[FRIEND, ['usr_new']]]));
+            await handle.database.saveMutualGraphSnapshot(new Map([[FRIEND, ['usr_new']]]), [FRIEND]);
             // Upstream's COMMITs released savepoints only: the outer transaction is still open.
             expect(gateway.inTransaction).toBe(true);
         });
@@ -158,7 +158,7 @@ describe('the three methods inside an outer transaction', () => {
 
     it('commit the early exit of saveMutualGraphSnapshot with the outer transaction', async () => {
         await inOuterTransaction(async () => {
-            await handle.database.saveMutualGraphSnapshot(new Map());
+            await handle.database.saveMutualGraphSnapshot(new Map(), []);
             expect(gateway.inTransaction).toBe(true);
         });
         expect(await mutualLinks()).toEqual([]);
@@ -174,7 +174,7 @@ describe('the three methods inside an outer transaction', () => {
                     sessions: [session(400)],
                     replaceFromStartAt: 0
                 });
-                await handle.database.saveMutualGraphSnapshot(new Map());
+                await handle.database.saveMutualGraphSnapshot(new Map(), []);
                 throw abandoned;
             })
         ).rejects.toBe(abandoned);
@@ -237,7 +237,7 @@ describe("upstream's own ROLLBACK", () => {
         const outcome = inOuterTransaction(async () => {
             await mark('before');
             await expect(
-                handle.database.saveMutualGraphSnapshot(new Map([[FRIEND, ['usr_new', 'usr_refused']]]))
+                handle.database.saveMutualGraphSnapshot(new Map([[FRIEND, ['usr_new', 'usr_refused']]]), [FRIEND])
             ).rejects.toThrow(/refused by the test/);
             expect(gateway.inTransaction).toBe(true);
             expect(await markers()).toEqual(['before']);
@@ -337,7 +337,7 @@ describe('the rewrite', () => {
         const outcome = inOuterTransaction(async () => {
             const [replaced, saved] = await Promise.allSettled([
                 handle.database.replaceActivitySessionsV2(USER_ID, [session(300)]),
-                handle.database.saveMutualGraphSnapshot(new Map([[FRIEND, ['usr_new', 'usr_refused']]]))
+                handle.database.saveMutualGraphSnapshot(new Map([[FRIEND, ['usr_new', 'usr_refused']]]), [FRIEND])
             ]);
             expect(replaced.status).toBe('fulfilled');
             expect(saved).toMatchObject({
@@ -361,7 +361,7 @@ describe('the rewrite', () => {
             // Fails as soon as one does, while the other is still running.
             return Promise.all([
                 replacing,
-                handle.database.saveMutualGraphSnapshot(new Map([[FRIEND, ['usr_new', 'usr_refused']]]))
+                handle.database.saveMutualGraphSnapshot(new Map([[FRIEND, ['usr_new', 'usr_refused']]]), [FRIEND])
             ]);
         });
         await expect(outcome).rejects.toThrow(/^cannot start a transaction within a transaction$/);
@@ -389,7 +389,7 @@ describe('the rewrite', () => {
     it('commits two of the methods run one after the other', async () => {
         await inOuterTransaction(async () => {
             await handle.database.replaceActivitySessionsV2(USER_ID, [session(300)]);
-            await handle.database.saveMutualGraphSnapshot(new Map([[FRIEND, ['usr_new']]]));
+            await handle.database.saveMutualGraphSnapshot(new Map([[FRIEND, ['usr_new']]]), [FRIEND]);
         });
         expect(await sessions()).toEqual([[300, 310]]);
         expect(await mutualLinks()).toEqual([[FRIEND, 'usr_new']]);

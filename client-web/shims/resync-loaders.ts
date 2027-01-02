@@ -262,16 +262,16 @@ export const LOGIN_LOADERS: LoginLoader[] = [
     {
         file: 'stores/user.js',
         flags: ['isFriendsLoaded'],
-        calls: ['getAllUserMemos', 'initUserNotes'],
+        calls: ['getAllGroupMemos', 'getAllUserMemos', 'initUserNotes'],
         decision: 'call',
         reason: 'memos and notes; the full form runs the watcher itself',
         forms: DESKTOP,
         run: async () => {
-            const [{ getAllUserMemos }, { useUserStore }] = await Promise.all([
+            const [{ getAllUserMemos, getAllGroupMemos }, { useUserStore }] = await Promise.all([
                 import('../../vrcx-patched/src/coordinators/memoCoordinator.js'),
                 import('../../vrcx-patched/src/stores/user.js')
             ]);
-            await Promise.all([getAllUserMemos(), useUserStore().initUserNotes()]);
+            await Promise.all([getAllUserMemos(), getAllGroupMemos(), useUserStore().initUserNotes()]);
         }
     },
     {

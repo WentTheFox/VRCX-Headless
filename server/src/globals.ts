@@ -1,6 +1,6 @@
 /**
  * Installs the compile-time globals that Vite injects into `src/**` via its
- * `define` block (see src/vite.config.js), plus the minimal `window` surface
+ * `define` block (see src/vite.config.mjs), plus the minimal `window` surface
  * the data layer touches.
  *
  * Keep this in sync with the `define` block on every upstream merge — see the

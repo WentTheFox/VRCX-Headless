@@ -48,10 +48,10 @@ index 98b8550f3da830a766583bcee97fe16e8b5ecd16..10d26926597a85d6fe331eb2d94babb4
      onWindowPositionChanged: (callback) => registerManagedListener('setWindowPosition', callback),
      onWindowSizeChanged: (callback) => registerManagedListener('setWindowSize', callback),
 diff --git a/src/stores/settings/notifications.js b/src/stores/settings/notifications.js
-index 0618061b44d92edf1d89c72fba68cc2caa7bb283..9a242cdddf91635cb2d2f0826309ed5d80961406 100644
+index 2d9453298a462953544521dd8f597b1286695bc1..c5d3f4726b797335152bf0f68209057de23a3f43 100644
 --- a/src/stores/settings/notifications.js
 +++ b/src/stores/settings/notifications.js
-@@ -349,7 +349,9 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
+@@ -257,7 +257,9 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
              .map((ext) => `*${ext}`)
              .join(';');
          const path = LINUX

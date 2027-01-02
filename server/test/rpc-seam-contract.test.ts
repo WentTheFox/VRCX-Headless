@@ -151,7 +151,8 @@ describe.each([
             new Map([
                 ['usr_a', ['usr_x', 'usr_y']],
                 ['usr_b', ['usr_x']]
-            ])
+            ]),
+            ['usr_a', 'usr_b']
         ]);
 
         const snapshot = await rpcCall('db', 'getMutualGraphSnapshot', []);

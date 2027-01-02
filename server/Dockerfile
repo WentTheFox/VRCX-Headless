@@ -86,7 +86,7 @@ COPY vrcx-patched/package.json ./vrcx-patched/package.json
 # default) — this env var just makes that approved run a no-op.
 ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1
 RUN pnpm install --frozen-lockfile
-# vrcx-patched/src/vite.config.js's PLATFORM=web branch still unconditionally imports
+# vrcx-patched/src/vite.config.mjs's PLATFORM=web branch still unconditionally imports
 # client-desktop/aliases.ts and server/vite-alias-plugin.ts (→
 # server/aliases.ts) at module scope, even though neither's content is used
 # for this platform — so all four of these need to be present, not just

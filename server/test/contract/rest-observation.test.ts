@@ -293,7 +293,7 @@ const EXEMPT: (Site & { reason: string })[] = [
         file: 'coordinators/groupCoordinator.js',
         in: 'handleGroupUserInstances',
         call: 'applyGroup',
-        argument: 'args.json',
+        argument: 'group.json',
         reason: 'a group fetched while applying group instances, which only the server fetches'
     },
     {
@@ -343,6 +343,7 @@ const NOT_OBSERVED: Record<string, string> = {
     applyPresenceLocation: 'called by applyCurrentUser, which is followed',
     applyPresenceGroups: 'called after the current user is applied, which is followed',
     applyUserMemo: 'a memo from the database',
+    applyUserNote: 'puts a note on the cached user; the note row is written through the db target by whoever saved it',
     applyFriendLogFriendOrder: 'friend order from the database',
     applyFriendLogFriendOrderInReverse: 'friend order from the database',
     applyFriendOrderBackup: 'friend order from the database',

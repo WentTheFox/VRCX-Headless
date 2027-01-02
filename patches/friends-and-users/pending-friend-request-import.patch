@@ -302,7 +302,7 @@ index 1310861b68fe12e7d4945f7c5abf07aaa73aef82..8cd9dd5ea9e6b9f71a48804f5600edbc
   * @param {string} userId
   */
 diff --git a/src/coordinators/userCoordinator.js b/src/coordinators/userCoordinator.js
-index 46cd98f2e540cac215e0524e98854aade1b13656..774b3fc3e2b8d49ff2779e6447689d617c544eba 100644
+index fb47b87f014fc2863af9cd0efeeeb18b2b3fcbbf..bc74156afbfb0cb4585d9aee6300b1632d39735b 100644
 --- a/src/coordinators/userCoordinator.js
 +++ b/src/coordinators/userCoordinator.js
 @@ -34,7 +34,7 @@ import {
@@ -314,8 +314,8 @@ index 46cd98f2e540cac215e0524e98854aade1b13656..774b3fc3e2b8d49ff2779e6447689d61
  import { handleGroupRepresented } from './groupCoordinator';
  import { useAppearanceSettingsStore } from '../stores/settings/appearance';
  import { useAuthStore } from '../stores/auth';
-@@ -488,6 +488,7 @@ export function showUserDialog(userId) {
-                     favoriteStore.getCachedFavoritesByObjectId(D.id) || favoriteStore.isInAnyLocalFriendGroup(D.id);
+@@ -499,6 +499,7 @@ export function showUserDialog(userId) {
+                 }
                  if (D.ref.friendRequestStatus === 'incoming') {
                      D.incomingRequest = true;
 +                    recordPendingFriendRequestImport(D.id, D.ref.displayName);
@@ -323,7 +323,7 @@ index 46cd98f2e540cac215e0524e98854aade1b13656..774b3fc3e2b8d49ff2779e6447689d61
                      D.outgoingRequest = true;
                  }
 diff --git a/src/stores/notification/index.js b/src/stores/notification/index.js
-index 391597c4cfcc7d5ef0aab7367ca926d1418408e7..f92738ab7cbadf80368ac13b7840309460e7249e 100644
+index 3407bf2abc618ff073dc43d540951c897640ca27..b07bd8c9802936e58944f8cc22942e00cef4c67d 100644
 --- a/src/stores/notification/index.js
 +++ b/src/stores/notification/index.js
 @@ -37,7 +37,7 @@ import { flashWindow } from '../../shared/utils/base/ui';

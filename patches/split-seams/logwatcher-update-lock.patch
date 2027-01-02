@@ -27,7 +27,7 @@ Patch-Name: logwatcher-update-lock
  1 file changed, 26 insertions(+), 1 deletion(-)
 
 diff --git a/Dotnet/LogWatcher.cs b/Dotnet/LogWatcher.cs
-index beb7a14781a5a6f8c18601774d7b633d456133a9..554ba74b1a035d4bbbe5b46fea9e3e5fe731202f 100644
+index 5c97e099bfdafd57cf061df40ca2afb52151b8fd..2f61e0d76729842dbe88c00411ae10a1f2db3752 100644
 --- a/Dotnet/LogWatcher.cs
 +++ b/Dotnet/LogWatcher.cs
 @@ -26,6 +26,7 @@ namespace VRCX
@@ -47,7 +47,7 @@ index beb7a14781a5a6f8c18601774d7b633d456133a9..554ba74b1a035d4bbbe5b46fea9e3e5f
  
                  try
                  {
-@@ -1464,7 +1465,31 @@ namespace VRCX
+@@ -1480,7 +1481,31 @@ namespace VRCX
              return true;
          }
  

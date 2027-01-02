@@ -89,8 +89,8 @@ function normalizeTablePageSizes(input: unknown): number[] {
 }
 
 function normalizeTableDensity(value: unknown): string {
-    if (value === 'compact' || value === 'comfortable' || value === 'standard') {
-        return value;
+    if (['standard', 'comfortable', 'compact', 'extra-compact'].includes(value as string)) {
+        return value as string;
     }
     return 'standard';
 }
@@ -337,7 +337,7 @@ export const INITIALISER_LINES: Record<string, { file: string; lines: readonly s
         file: 'stores/settings/appearance.js',
         lines: [
             "tableDensityConfig || (compactTableModeConfig ? 'compact' : 'standard')",
-            "if (value === 'compact' || value === 'comfortable' || value === 'standard') { return value; } return 'standard';"
+            "if (['standard', 'comfortable', 'compact', 'extra-compact'].includes(value)) { return value; } return 'standard';"
         ]
     },
     trustColor: {

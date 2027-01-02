@@ -11,20 +11,38 @@ sync, take upstream's side when it fixes these itself, and re-run pnpm test.
 Patch-Topic: upstream-test-fixes
 Patch-Name: upstream-tests-vs-upstream-code
 ---
- .../__tests__/QuickSearchSync.test.js         | 12 ++++++
- .../dialogs/__tests__/CustomNavDialog.test.js |  2 +
- .../__tests__/notificationTransforms.test.js  |  2 +-
- .../utils/__tests__/quickSearchUtils.test.js  |  2 +-
- .../utils/__tests__/userTransforms.test.js    |  3 +-
- src/views/Feed/__tests__/Feed.test.js         |  6 +++
- src/views/Feed/__tests__/columns.test.js      |  4 +-
- .../FriendLog/__tests__/FriendLog.test.js     |  5 +++
- src/views/GameLog/__tests__/GameLog.test.js   |  3 +-
- .../GameLog/__tests__/GameLogSessions.test.js |  6 +++
- src/views/Sidebar/__tests__/Sidebar.test.js   |  2 +
- vitest.setup.js                               | 40 +++++++++++++++++++
- 12 files changed, 82 insertions(+), 5 deletions(-)
+ src/components/__tests__/AvatarInfo.test.js   |   4 +-
+ .../__tests__/QuickSearchSync.test.js         |  12 ++
+ .../__tests__/useWorldDialogCommands.test.js  | 178 +-----------------
+ .../ChooseFavoriteGroupDialog.test.js         |  23 +--
+ .../dialogs/__tests__/CustomNavDialog.test.js |   2 +
+ .../__tests__/notificationTransforms.test.js  |   2 +-
+ .../utils/__tests__/quickSearchUtils.test.js  |   2 +-
+ .../utils/__tests__/userTransforms.test.js    |   3 +-
+ src/views/Feed/__tests__/Feed.test.js         |   6 +
+ src/views/Feed/__tests__/columns.test.js      |   4 +-
+ .../FriendLog/__tests__/FriendLog.test.js     |   5 +
+ src/views/GameLog/__tests__/GameLog.test.js   |   3 +-
+ .../GameLog/__tests__/GameLogSessions.test.js |   6 +
+ src/views/Sidebar/__tests__/Sidebar.test.js   |   2 +
+ vitest.setup.js                               |  40 ++++
+ 15 files changed, 103 insertions(+), 189 deletions(-)
 
+diff --git a/src/components/__tests__/AvatarInfo.test.js b/src/components/__tests__/AvatarInfo.test.js
+index 70405741e4324e54b0e84e8414dbcb0603484e9f..8afeef77f45430ab408e2d5494d2adc281968950 100644
+--- a/src/components/__tests__/AvatarInfo.test.js
++++ b/src/components/__tests__/AvatarInfo.test.js
+@@ -183,8 +183,8 @@ describe('AvatarInfo.vue', () => {
+                 hintavatarname: 'Test',
+                 avatartags: ['content_horror', 'content_gore', 'content_adult_language']
+             });
+-            expect(wrapper.text()).toContain('horror');
+-            expect(wrapper.text()).toContain('gore');
++            expect(wrapper.text()).toContain('Horror');
++            expect(wrapper.text()).toContain('Gore');
+             expect(wrapper.text()).toContain('adult_language');
+             expect(wrapper.text()).not.toContain('content_horror');
+         });
 diff --git a/src/components/__tests__/QuickSearchSync.test.js b/src/components/__tests__/QuickSearchSync.test.js
 index 89d0c64d33b4b43f897da2322775495438498d41..349073f646077af90dd56d597a5f53e1f00874a8 100644
 --- a/src/components/__tests__/QuickSearchSync.test.js
@@ -52,6 +70,278 @@ index 89d0c64d33b4b43f897da2322775495438498d41..349073f646077af90dd56d597a5f53e1
  import QuickSearchSync from '../QuickSearchSync.vue';
  
  describe('QuickSearchSync.vue', () => {
+diff --git a/src/components/dialogs/WorldDialog/__tests__/useWorldDialogCommands.test.js b/src/components/dialogs/WorldDialog/__tests__/useWorldDialogCommands.test.js
+index fcca3ca20a96344eca7097ee00330c7cb5b9b194..51b7ae73699539fdca4fc41a1a241a3d5d740d4d 100644
+--- a/src/components/dialogs/WorldDialog/__tests__/useWorldDialogCommands.test.js
++++ b/src/components/dialogs/WorldDialog/__tests__/useWorldDialogCommands.test.js
+@@ -100,19 +100,13 @@ describe('useWorldDialogCommands', () => {
+     describe('initial state', () => {
+         test('provides reactive state refs', () => {
+             const worldDialog = createWorldDialog();
+-            const {
+-                worldAllowedDomainsDialog,
+-                isSetWorldTagsDialogVisible,
+-                newInstanceDialogLocationTag,
+-                cropDialogOpen,
+-                cropDialogFile
+-            } = useWorldDialogCommands(worldDialog, createDeps());
+-
+-            expect(worldAllowedDomainsDialog.value.visible).toBe(false);
+-            expect(isSetWorldTagsDialogVisible.value).toBe(false);
++            const { isWorldEditDialogVisible, newInstanceDialogLocationTag } = useWorldDialogCommands(
++                worldDialog,
++                createDeps()
++            );
++
++            expect(isWorldEditDialogVisible.value).toBe(false);
+             expect(newInstanceDialogLocationTag.value).toBe('');
+-            expect(cropDialogOpen.value).toBe(false);
+-            expect(cropDialogFile.value).toBeNull();
+         });
+     });
+ 
+@@ -166,22 +160,12 @@ describe('useWorldDialogCommands', () => {
+             expect(deps.showPreviousInstancesListDialog).toHaveBeenCalledWith('world', worldDialog.value.ref);
+         });
+ 
+-        test('Change Tags sets isSetWorldTagsDialogVisible to true', () => {
++        test('Edit World opens the edit dialog', () => {
+             const worldDialog = createWorldDialog();
+-            const deps = createDeps();
+-            const { worldDialogCommand, isSetWorldTagsDialogVisible, registerCallbacks } = useWorldDialogCommands(
+-                worldDialog,
+-                deps
+-            );
++            const { worldDialogCommand, isWorldEditDialogVisible } = useWorldDialogCommands(worldDialog, createDeps());
+ 
+-            registerCallbacks({
+-                showSetWorldTagsDialog: () => {
+-                    isSetWorldTagsDialogVisible.value = true;
+-                }
+-            });
+-
+-            worldDialogCommand('Change Tags');
+-            expect(isSetWorldTagsDialogVisible.value).toBe(true);
++            worldDialogCommand('Edit World');
++            expect(isWorldEditDialogVisible.value).toBe(true);
+         });
+ 
+         test('Download Unity Package opens external link', () => {
+@@ -206,23 +190,6 @@ describe('useWorldDialogCommands', () => {
+             worldDialogCommand('Share');
+             expect(navigator.clipboard.writeText).toHaveBeenCalledWith('https://vrchat.com/home/world/wrld_123');
+         });
+-
+-        test('Change Allowed Domains opens the allowed domains dialog', () => {
+-            const worldDialog = createWorldDialog();
+-            const deps = createDeps();
+-            const { worldDialogCommand, worldAllowedDomainsDialog, showWorldAllowedDomainsDialog, registerCallbacks } =
+-                useWorldDialogCommands(worldDialog, deps);
+-
+-            registerCallbacks({
+-                showWorldAllowedDomainsDialog: () => {
+-                    showWorldAllowedDomainsDialog();
+-                }
+-            });
+-
+-            worldDialogCommand('Change Allowed Domains');
+-            expect(worldAllowedDomainsDialog.value.visible).toBe(true);
+-            expect(worldAllowedDomainsDialog.value.worldId).toBe('wrld_123');
+-        });
+     });
+ 
+     describe('confirmation commands', () => {
+@@ -324,131 +291,6 @@ describe('useWorldDialogCommands', () => {
+         });
+     });
+ 
+-    describe('prompt commands', () => {
+-        test('Rename calls prompt then saveWorld', async () => {
+-            worldRequest.saveWorld.mockResolvedValue({ ok: true });
+-            const worldDialog = createWorldDialog();
+-            const deps = createDeps();
+-            deps.modalStore.prompt.mockResolvedValue({
+-                ok: true,
+-                value: 'New Name'
+-            });
+-            const { worldDialogCommand } = useWorldDialogCommands(worldDialog, deps);
+-
+-            worldDialogCommand('Rename');
+-            await vi.waitFor(() => {
+-                expect(worldRequest.saveWorld).toHaveBeenCalledWith({
+-                    id: 'wrld_123',
+-                    name: 'New Name'
+-                });
+-            });
+-        });
+-
+-        test('Change Description calls prompt then saveWorld', async () => {
+-            worldRequest.saveWorld.mockResolvedValue({ ok: true });
+-            const worldDialog = createWorldDialog();
+-            const deps = createDeps();
+-            deps.modalStore.prompt.mockResolvedValue({
+-                ok: true,
+-                value: 'New Desc'
+-            });
+-            const { worldDialogCommand } = useWorldDialogCommands(worldDialog, deps);
+-
+-            worldDialogCommand('Change Description');
+-            await vi.waitFor(() => {
+-                expect(worldRequest.saveWorld).toHaveBeenCalledWith({
+-                    id: 'wrld_123',
+-                    description: 'New Desc'
+-                });
+-            });
+-        });
+-
+-        test('Change Capacity calls prompt then saveWorld with number', async () => {
+-            worldRequest.saveWorld.mockResolvedValue({ ok: true });
+-            const worldDialog = createWorldDialog();
+-            const deps = createDeps();
+-            deps.modalStore.prompt.mockResolvedValue({ ok: true, value: '30' });
+-            const { worldDialogCommand } = useWorldDialogCommands(worldDialog, deps);
+-
+-            worldDialogCommand('Change Capacity');
+-            await vi.waitFor(() => {
+-                expect(worldRequest.saveWorld).toHaveBeenCalledWith({
+-                    id: 'wrld_123',
+-                    capacity: 30
+-                });
+-            });
+-        });
+-
+-        test('Change Recommended Capacity calls prompt then saveWorld', async () => {
+-            worldRequest.saveWorld.mockResolvedValue({ ok: true });
+-            const worldDialog = createWorldDialog();
+-            const deps = createDeps();
+-            deps.modalStore.prompt.mockResolvedValue({ ok: true, value: '15' });
+-            const { worldDialogCommand } = useWorldDialogCommands(worldDialog, deps);
+-
+-            worldDialogCommand('Change Recommended Capacity');
+-            await vi.waitFor(() => {
+-                expect(worldRequest.saveWorld).toHaveBeenCalledWith({
+-                    id: 'wrld_123',
+-                    recommendedCapacity: 15
+-                });
+-            });
+-        });
+-
+-        test('prompt cancelled does not call saveWorld', async () => {
+-            const worldDialog = createWorldDialog();
+-            const deps = createDeps();
+-            deps.modalStore.prompt.mockResolvedValue({ ok: false });
+-            const { worldDialogCommand } = useWorldDialogCommands(worldDialog, deps);
+-
+-            worldDialogCommand('Rename');
+-            await vi.waitFor(() => {
+-                expect(deps.modalStore.prompt).toHaveBeenCalled();
+-            });
+-            expect(worldRequest.saveWorld).not.toHaveBeenCalled();
+-        });
+-    });
+-
+-    describe('promptChangeWorldYouTubePreview', () => {
+-        test('parses YouTube URL with v parameter', async () => {
+-            worldRequest.saveWorld.mockResolvedValue({ ok: true });
+-            const worldDialog = createWorldDialog();
+-            const deps = createDeps();
+-            deps.modalStore.prompt.mockResolvedValue({
+-                ok: true,
+-                value: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'
+-            });
+-            const { worldDialogCommand } = useWorldDialogCommands(worldDialog, deps);
+-
+-            worldDialogCommand('Change YouTube Preview');
+-            await vi.waitFor(() => {
+-                expect(worldRequest.saveWorld).toHaveBeenCalledWith({
+-                    id: 'wrld_123',
+-                    previewYoutubeId: 'dQw4w9WgXcQ'
+-                });
+-            });
+-        });
+-
+-        test('uses short id directly', async () => {
+-            worldRequest.saveWorld.mockResolvedValue({ ok: true });
+-            const worldDialog = createWorldDialog();
+-            const deps = createDeps();
+-            deps.modalStore.prompt.mockResolvedValue({
+-                ok: true,
+-                value: 'dQw4w9WgXcQ'
+-            });
+-            const { worldDialogCommand } = useWorldDialogCommands(worldDialog, deps);
+-
+-            worldDialogCommand('Change YouTube Preview');
+-            await vi.waitFor(() => {
+-                expect(worldRequest.saveWorld).toHaveBeenCalledWith({
+-                    id: 'wrld_123',
+-                    previewYoutubeId: 'dQw4w9WgXcQ'
+-                });
+-            });
+-        });
+-    });
+-
+     describe('clipboard operations', () => {
+         beforeEach(() => {
+             Object.defineProperty(navigator, 'clipboard', {
+diff --git a/src/components/dialogs/__tests__/ChooseFavoriteGroupDialog.test.js b/src/components/dialogs/__tests__/ChooseFavoriteGroupDialog.test.js
+index 2b596e387117ca3ce346ffa155063d63ff116b4c..528ad38e1363418a220f88f4bd86dbaa1e7ff8cf 100644
+--- a/src/components/dialogs/__tests__/ChooseFavoriteGroupDialog.test.js
++++ b/src/components/dialogs/__tests__/ChooseFavoriteGroupDialog.test.js
+@@ -1,20 +1,12 @@
+ import { beforeEach, describe, expect, it, vi } from 'vitest';
+ import { mount } from '@vue/test-utils';
+-import { ref } from 'vue';
++import { nextTick, ref } from 'vue';
+ 
+ const mocks = vi.hoisted(() => ({
+     addFavorite: vi.fn(() => Promise.resolve()),
+     deleteFavoriteNoConfirm: vi.fn(),
+     toastSuccess: vi.fn(),
+-    favoriteDialog: {
+-        __v_isRef: true,
+-        value: {
+-            visible: true,
+-            type: 'friend',
+-            objectId: 'usr_1',
+-            currentGroup: null
+-        }
+-    }
++    favoriteDialog: null
+ }));
+ 
+ vi.mock('pinia', async (i) => ({ ...(await i()), storeToRefs: (s) => s }));
+@@ -73,17 +65,17 @@ describe('ChooseFavoriteGroupDialog.vue', () => {
+     beforeEach(() => {
+         mocks.addFavorite.mockClear();
+         mocks.toastSuccess.mockClear();
+-        mocks.favoriteDialog.value = {
+-            visible: true,
++        mocks.favoriteDialog = ref({
++            visible: false,
+             type: 'friend',
+             objectId: 'usr_1',
+             currentGroup: null
+-        };
++        });
+     });
+ 
+     it('runs delete action for current group', async () => {
+         mocks.favoriteDialog.value = {
+-            visible: true,
++            visible: false,
+             type: 'friend',
+             objectId: 'usr_1',
+             currentGroup: {
+@@ -94,6 +86,9 @@ describe('ChooseFavoriteGroupDialog.vue', () => {
+             }
+         };
+         const wrapper = mount(ChooseFavoriteGroupDialog);
++        // the dialog fills its group list when it opens
++        mocks.favoriteDialog.value.visible = true;
++        await nextTick();
+         await wrapper.get('[data-testid="btn"]').trigger('click');
+ 
+         expect(mocks.deleteFavoriteNoConfirm).toHaveBeenCalledWith('usr_1');
 diff --git a/src/components/dialogs/__tests__/CustomNavDialog.test.js b/src/components/dialogs/__tests__/CustomNavDialog.test.js
 index e661fbc2a516c619a8759f4c61781e76860f52f7..2968785ef9c89cf47320fe41601c512d83d2a84b 100644
 --- a/src/components/dialogs/__tests__/CustomNavDialog.test.js

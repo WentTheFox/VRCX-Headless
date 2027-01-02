@@ -85,10 +85,9 @@ describe("a device line's memory", () => {
         expect(notifications.unseenNotifications).toEqual([]);
 
         // The retry recovers it again: nothing in memory says it is known.
-        const retry = memory.save();
+        memory.save();
         await memory.handleGameLogNotification(inviteLine('not_attempt', 10 * 60_000));
         expect(ids(notifications.notificationTable.data)).toEqual(['not_before', 'not_attempt']);
-        void retry;
     });
 
     // Live lines do not hold the pipeline's frames, and clients mark notifications seen while a line awaits its

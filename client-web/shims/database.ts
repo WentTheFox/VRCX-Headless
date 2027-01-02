@@ -1,6 +1,6 @@
 /**
  * Client-side replacement for `src/services/database/index.js`, aliased in
- * under `PLATFORM=web` (`src/vite.config.js`). A browser has no SQLite: the
+ * under `PLATFORM=web` (`src/vite.config.mjs`). A browser has no SQLite: the
  * server owns `VRCX.sqlite3`, and each method is what the database manifest
  * says a client may do with it (`./database-core.ts`): an RPC, or for the
  * rows the server alone commits, an empty value while the server pushes the

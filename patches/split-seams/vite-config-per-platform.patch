@@ -16,7 +16,7 @@ Patch-Topic: split-seams
 Patch-Name: vite-config-per-platform
 ---
  src/styles/globals.css |  6 +++
- src/vite.config.js     | 89 +++++++++++++++++++++++++++++++++++++-----
+ src/vite.config.mjs    | 89 +++++++++++++++++++++++++++++++++++++-----
  2 files changed, 86 insertions(+), 9 deletions(-)
 
 diff --git a/src/styles/globals.css b/src/styles/globals.css
@@ -34,10 +34,10 @@ index 57b6d1b71663b82835f769ba3a71d9eb26a69eca..5da7387cb667a6c57fde7d5e7f64e6b7
  @import 'tw-animate-css';
  
  @import 'noty/lib/noty.css';
-diff --git a/src/vite.config.js b/src/vite.config.js
-index ea276e968e1cdfc68897dbcf8f73f7c8c465c4c6..f7e0a2cd96bbe2e830c27ed6624c5bbb28dfc2ed 100644
---- a/src/vite.config.js
-+++ b/src/vite.config.js
+diff --git a/src/vite.config.mjs b/src/vite.config.mjs
+index c96b84b79067c27360f4e8137cd5f743ef33f7d5..0519665f84e960145574fbc366ec0cfa6514e066 100644
+--- a/src/vite.config.mjs
++++ b/src/vite.config.mjs
 @@ -10,6 +10,9 @@ import tailwindcss from '@tailwindcss/vite';
  import vue from '@vitejs/plugin-vue';
  import vueJsx from '@vitejs/plugin-vue-jsx';
@@ -45,7 +45,7 @@ index ea276e968e1cdfc68897dbcf8f73f7c8c465c4c6..f7e0a2cd96bbe2e830c27ed6624c5bbb
 +import { clientDesktopAliases } from '../../client-desktop/aliases.js';
 +import { clientWebAliases } from '../../client-web/aliases.js';
 +import { headlessAliasPlugin } from '../../server/vite-alias-plugin.js';
- import { languageCodes } from './localization/locales';
+ import { languageCodes } from './localization/locales.mjs';
  
  /**
 @@ -102,10 +105,46 @@ export default defineConfig(({ mode }) => {

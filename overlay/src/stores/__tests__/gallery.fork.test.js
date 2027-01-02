@@ -28,7 +28,9 @@ vi.mock('../../services/appConfig', () => ({ AppDebug: { errorNoty: null } }));
 vi.mock('../../coordinators/imageUploadCoordinator', () => ({ handleImageUploadInput: vi.fn() }));
 vi.mock('../../plugins/router', () => ({ router: {} }));
 vi.mock('../settings/advanced', () => ({ useAdvancedSettingsStore: () => ({ autoDeleteOldPrints: true }) }));
-vi.mock('../auth', () => ({ useAuthStore: () => ({ cachedPermissions: { maxUserPrints: 4 } }) }));
+vi.mock('../auth', () => ({
+    useAuthStore: () => ({ cachedPermissions: { maxUserPrints: 4 }, getPermissions: async () => {} })
+}));
 vi.mock('../modal', () => ({ useModalStore: () => ({}) }));
 vi.mock('../../services/watchState', async () => {
     const { reactive: makeReactive } = await import('vue');

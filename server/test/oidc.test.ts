@@ -92,7 +92,7 @@ async function startProvider() {
                     groups: state.groups
                 });
             }
-            json(404, {});
+            return json(404, {});
         });
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));

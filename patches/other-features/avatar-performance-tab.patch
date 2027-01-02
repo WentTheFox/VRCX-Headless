@@ -14,10 +14,10 @@ Patch-Name: avatar-performance-tab
  1 file changed, 7 insertions(+)
 
 diff --git a/src/components/dialogs/AvatarDialog/AvatarDialog.vue b/src/components/dialogs/AvatarDialog/AvatarDialog.vue
-index 5b7f0bec8450f582b61febd057e41778b6f1ea65..082c2e8aef26c9cbe362662a2ad5e96613f7a4ee 100644
+index 0cab16caf8e1dbbe0154be60b46f5835d17ca233..c90b083faa7d8e2630e55556797bfce6132ef1dc 100644
 --- a/src/components/dialogs/AvatarDialog/AvatarDialog.vue
 +++ b/src/components/dialogs/AvatarDialog/AvatarDialog.vue
-@@ -623,6 +623,11 @@
+@@ -629,6 +629,11 @@
                              </div>
                          </div>
                      </template>
@@ -29,7 +29,7 @@ index 5b7f0bec8450f582b61febd057e41778b6f1ea65..082c2e8aef26c9cbe362662a2ad5e966
                      <template #JSON>
                          <DialogJsonTab
                              class="rounded-xl bg-(--profile-card) p-2"
-@@ -741,6 +746,7 @@
+@@ -749,6 +754,7 @@
      } from '../../../coordinators/avatarCoordinator';
      import { useAvatarDialogCommands } from './useAvatarDialogCommands';
  
@@ -37,7 +37,7 @@ index 5b7f0bec8450f582b61febd057e41778b6f1ea65..082c2e8aef26c9cbe362662a2ad5e966
      import DialogJsonTab from '../DialogJsonTab.vue';
      import ImageCropDialog from '../ImageCropDialog.vue';
      import { showUserDialog } from '../../../coordinators/userCoordinator';
-@@ -824,6 +830,7 @@
+@@ -834,6 +840,7 @@
  
      const avatarDialogTabs = computed(() => [
          { value: 'Info', label: t('dialog.avatar.info.header') },

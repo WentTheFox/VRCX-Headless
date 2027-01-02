@@ -14,7 +14,7 @@ Patch-Name: gallery-profile-pic-override
  1 file changed, 48 insertions(+)
 
 diff --git a/src/views/Tools/Gallery.vue b/src/views/Tools/Gallery.vue
-index c11f52d66cebc0697fd56376db0e334a6d85fc03..4bed83712bde9dddc531f9b65c648c06aba7746a 100644
+index ed587b588fe8eed7ada2856d300f30c47b69d83b..57017b6ac027bd7e0c448ce0e6127b5ea682d073 100644
 --- a/src/views/Tools/Gallery.vue
 +++ b/src/views/Tools/Gallery.vue
 @@ -79,6 +79,14 @@
@@ -54,7 +54,7 @@ index c11f52d66cebc0697fd56376db0e334a6d85fc03..4bed83712bde9dddc531f9b65c648c06
                                  </ItemFooter>
                              </div>
                          </Item>
-@@ -876,6 +892,38 @@
+@@ -900,6 +916,38 @@
          triggerFileInput('GalleryUploadButton');
      }
  

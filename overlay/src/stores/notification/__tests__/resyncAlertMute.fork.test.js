@@ -24,7 +24,8 @@ vi.mock('../../../services/database', () => ({
         updateNotificationExpired: vi.fn(),
         seenNotificationV2: vi.fn(),
         recordNotificationDelivery: vi.fn(() => Promise.resolve()),
-        getAllUserMemos: vi.fn(() => Promise.resolve([]))
+        getAllUserMemos: vi.fn(() => Promise.resolve([])),
+        getAllGroupMemos: vi.fn(() => Promise.resolve([]))
     },
     dbVars: { maxTableSize: 1000 }
 }));
@@ -116,6 +117,7 @@ describe('notification store alerts while the client resyncs', () => {
         settings.sharedFeedFilters = {
             ...settings.sharedFeedFilters,
             noty: { ...settings.sharedFeedFilters.noty, Online: filters.noty },
+            desktop: { ...settings.sharedFeedFilters.desktop, Online: filters.noty },
             alarm: { ...settings.sharedFeedFilters.alarm, Online: filters.alarm }
         };
         notificationStore.queueNotificationNoty(friendOnline());
@@ -132,7 +134,7 @@ describe('notification store alerts while the client resyncs', () => {
 
     it('raises no toast, overlay alert or speech from playNoty while resyncing', async () => {
         setResyncing(true);
-        notificationStore.playNoty(friendOnline());
+        notificationStore.playNoty(friendOnline(), { overlay: true, desktop: true });
         await Promise.resolve();
         expectNoAlerts();
     });
@@ -144,7 +146,7 @@ describe('notification store alerts while the client resyncs', () => {
     });
 
     it('raises alerts as before once the flag is clear', async () => {
-        notificationStore.playNoty(friendOnline());
+        notificationStore.playNoty(friendOnline(), { overlay: true, desktop: true });
         await vi.waitFor(() => expect(settings.speak).toHaveBeenCalledTimes(1));
         expect(dispatch.displayDesktopToast).toHaveBeenCalledTimes(1);
         expect(dispatch.displayXSNotification).toHaveBeenCalledTimes(1);

@@ -75,7 +75,7 @@ index c0bcb4224fca87be3f54b57e1c5bc23f583198d0..cec5db6b9c069681d3f1981b9c4cb1be
          if (!isAgeGatedInstancesVisible.value && isAgeGated) return false;
          if (!isClosedInstancesVisible.value && room.ref?.closedAt) return false;
 diff --git a/src/coordinators/worldCoordinator.js b/src/coordinators/worldCoordinator.js
-index 14189f90b9e9833ee785e18b7c8baff27bfec65f..7f89ea319089c6a29516cc18397b2e452d1e1b85 100644
+index e229b78ba536ff43bacd883a52688165176250d9..c54f045cf9e532e42c221e089c0827c896eda10c 100644
 --- a/src/coordinators/worldCoordinator.js
 +++ b/src/coordinators/worldCoordinator.js
 @@ -52,6 +52,9 @@ export function showWorldDialog(tag, shortName = null, options = {}) {

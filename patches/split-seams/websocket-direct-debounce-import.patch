@@ -15,7 +15,7 @@ Patch-Name: websocket-direct-debounce-import
  1 file changed, 1 insertion(+)
 
 diff --git a/src/services/websocket.js b/src/services/websocket.js
-index ce15f0209dba29d1884e1bc48d1360048f831bee..211881781bd5e77252fa8c6cf31949a30706dafa 100644
+index 9bbb4fb036277ca5c753e1991730aa2d589c5def..7062d79b48c2012b104bba5eb3df76fd6bf9ca49 100644
 --- a/src/services/websocket.js
 +++ b/src/services/websocket.js
 @@ -14,6 +14,7 @@ import { applyUser, applyCurrentUser } from '../coordinators/userCoordinator';

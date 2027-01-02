@@ -25,7 +25,7 @@ export const aliases = {
     //
     // Vite-only `import.meta.glob('./*.json', …)`, called at module scope
     // regardless of which export a caller wants. `languageCodes` (the only
-    // thing the closure needs) lives in the real, Vite-free `./locales.js`.
+    // thing the closure needs) lives in the real, Vite-free `./locales.mjs`.
     'vrcx-patched/src/localization/index.js': 'server/src/shims/localization.ts',
     // UI actions (confirm dialog, clipboard, `<a download>` click, bare
     // `AppApi.*` calls) reached via `src/shared/utils/common.js`'s

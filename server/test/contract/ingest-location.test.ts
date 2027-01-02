@@ -24,7 +24,7 @@ const COPIED: { file: string; name: string; copy: string; hash: string }[] = [
         file: 'coordinators/gameLogCoordinator.js',
         name: 'updateGameLog',
         copy: 'server/src/ingest/location-rule.ts',
-        hash: 'e7966bfbab5dcc72'
+        hash: 'fcab02449ac2b84e'
     },
     {
         file: 'services/database/gameLog.js',

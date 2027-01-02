@@ -10,14 +10,14 @@ and body excerpt only in the console.
 Patch-Topic: friends-and-users
 Patch-Name: avatar-provider-errors
 ---
- src/coordinators/avatarCoordinator.js | 140 +++++++++++++++++---------
- 1 file changed, 90 insertions(+), 50 deletions(-)
+ src/coordinators/avatarCoordinator.js | 149 ++++++++++++++++----------
+ 1 file changed, 90 insertions(+), 59 deletions(-)
 
 diff --git a/src/coordinators/avatarCoordinator.js b/src/coordinators/avatarCoordinator.js
-index d5e7e1bad07330a67d4d1ae65e18115fd011fe17..7c90b5323c4fa3f3eebd1920e80e3d37e635f05b 100644
+index 8e1b290011b15df077fdbcbce830e7fc8cb9c24b..e259c143e14c23e172e3e0a7f9cebd206ccb0153 100644
 --- a/src/coordinators/avatarCoordinator.js
 +++ b/src/coordinators/avatarCoordinator.js
-@@ -273,6 +273,58 @@ export async function getAvatarName(imageUrl) {
+@@ -283,6 +283,58 @@ export async function getAvatarName(imageUrl) {
      }
  }
  
@@ -76,15 +76,37 @@ index d5e7e1bad07330a67d4d1ae65e18115fd011fe17..7c90b5323c4fa3f3eebd1920e80e3d37
  /**
   * @param type
   * @param search
-@@ -295,34 +347,28 @@ export async function lookupAvatars(type, search) {
+@@ -305,43 +357,28 @@ export async function lookupAvatars(type, search) {
                      'VRCX-ID': vrcxUpdaterStore.vrcxId
                  }
              });
--            const json = JSON.parse(response.data);
+-            logWebRequest('[EXTERNAL GET]', url, `(${response.status})`, response.data);
+-            if (response.status === 200) {
+-                const json = JSON.parse(response.data);
+-
+-                if (!(typeof json === 'object')) {
+-                    throw new Error(`Error: ${response.data}`);
 +            const json = parseProviderResponse(response, url);
-             logWebRequest('[EXTERNAL GET]', url, `(${response.status})`, json);
--            if (response.status === 200 && typeof json === 'object') {
--                json.forEach((avatar) => {
++            logWebRequest('[EXTERNAL GET]', url, `(${response.status})`, json);
++            json.forEach((avatar) => {
++                if (!avatars.has(avatar.Id)) {
++                    const ref = {
++                        authorId: '',
++                        authorName: '',
++                        name: '',
++                        description: '',
++                        id: '',
++                        imageUrl: '',
++                        thumbnailImageUrl: '',
++                        created_at: '0001-01-01T00:00:00.0000000Z',
++                        updated_at: '0001-01-01T00:00:00.0000000Z',
++                        releaseStatus: 'public',
++                        ...avatar
++                    };
++                    avatars.set(ref.id, ref);
+                 }
+-
+-                json.forEach((/** @type {{ Id: any }} */ avatar) => {
 -                    if (!avatars.has(avatar.Id)) {
 -                        const ref = {
 -                            authorId: '',
@@ -102,26 +124,13 @@ index d5e7e1bad07330a67d4d1ae65e18115fd011fe17..7c90b5323c4fa3f3eebd1920e80e3d37
 -                        avatars.set(ref.id, ref);
 -                    }
 -                });
+-            } else if (response.status === 403) {
+-                const msg = `Unable to access avatar database provider ${avatarProviderStore.avatarRemoteDatabaseProvider}\nYou may be blocked because of of a VPN or similar.`;
+-                console.error(msg);
+-                toast.error(msg);
 -            } else {
 -                throw new Error(`Error: ${response.data}`);
 -            }
-+            json.forEach((avatar) => {
-+                if (!avatars.has(avatar.Id)) {
-+                    const ref = {
-+                        authorId: '',
-+                        authorName: '',
-+                        name: '',
-+                        description: '',
-+                        id: '',
-+                        imageUrl: '',
-+                        thumbnailImageUrl: '',
-+                        created_at: '0001-01-01T00:00:00.0000000Z',
-+                        updated_at: '0001-01-01T00:00:00.0000000Z',
-+                        releaseStatus: 'public',
-+                        ...avatar
-+                    };
-+                    avatars.set(ref.id, ref);
-+                }
 +            });
          } catch (err) {
 -            const msg = `Avatar search failed for ${search} with ${avatarProviderStore.avatarRemoteDatabaseProvider}\n${err}`;
@@ -131,7 +140,7 @@ index d5e7e1bad07330a67d4d1ae65e18115fd011fe17..7c90b5323c4fa3f3eebd1920e80e3d37
          }
      } else if (type === 'authorId') {
          const length = avatarProviderStore.avatarRemoteDatabaseProviderList.length;
-@@ -428,32 +474,26 @@ async function lookupAvatarsByAuthor(providerUrl, authorId) {
+@@ -447,32 +484,26 @@ async function lookupAvatarsByAuthor(providerUrl, authorId) {
                  'VRCX-ID': vrcxUpdaterStore.vrcxId
              }
          });

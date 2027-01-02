@@ -25,7 +25,7 @@ Patch-Name: desktop-app-identity
  3 files changed, 86 insertions(+), 32 deletions(-)
 
 diff --git a/Dotnet/VRCX-Electron.csproj b/Dotnet/VRCX-Electron.csproj
-index ea1c0654bc2bb4d591598c9d4c68a90e96cee5f2..0179f3f06188a49d6ace9937ba754e4ec5760357 100644
+index b43189f8f3837960a5db1fd48e72e97a281f3e78..cea83e25a83db29563319f21cb147dcbbe1efcc2 100644
 --- a/Dotnet/VRCX-Electron.csproj
 +++ b/Dotnet/VRCX-Electron.csproj
 @@ -12,7 +12,7 @@
