@@ -2,6 +2,17 @@
 
 Fork-only changes, newest first. Upstream VRCX changes are not listed here.
 
+## v20261114.28.0 (2027-01-02)
+
+The server container must be redeployed for this release.
+
+### Requires a server redeploy
+
+- Log where a friend lands after coming online while travelling (6842404)
+- Mark the instance the world dialog was opened from (6e9ed07)
+- Sync upstream VRCX to bfc72830 ([#97](https://github.com/WentTheFox/VRCX-Headless/pull/97)) by [@WentTheFox](https://github.com/WentTheFox)
+- Make persistent notifications their own filter ([#98](https://github.com/WentTheFox/VRCX-Headless/pull/98)) by [@WentTheFox](https://github.com/WentTheFox)
+
 ## v20261114.27.0 (2026-12-30)
 
 The server container must be redeployed for this release.
