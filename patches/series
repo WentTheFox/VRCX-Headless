@@ -37,7 +37,7 @@ updater/pre-window-updater.patch
 updater/update-download-guard.patch
 updater/relaunch-after-update.patch
 updater/changelog-dialog.patch
-notifications/persistent-alarm-notifications.patch
+notifications/persistent-notifications.patch
 notifications/unseen-dot-fix.patch
 notifications/notification-dot-colours.patch
 notifications/game-log-notification-source.patch

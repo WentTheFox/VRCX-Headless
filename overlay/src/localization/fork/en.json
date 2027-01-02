@@ -109,7 +109,11 @@
             },
             "notifications": {
                 "notifications": {
-                    "notification_alarm_repeat_description": "Keep playing the alarm until VRCX is focused (up to 1 minute), and in the desktop app show a system notification that stays until you dismiss it. Preview plays once."
+                    "notification_alarm_repeat_description": "Keep playing the alarm until VRCX is focused (up to 1 minute), and in the desktop app show a system notification that stays until you dismiss it. Preview plays once.",
+                    "desktop_notifications": {
+                        "persistent_filter": "Persistent Notification Filter",
+                        "persistent_filter_description": "Notifications that stay on screen until dismissed. Desktop app only."
+                    }
                 }
             }
         }
@@ -212,6 +216,9 @@
             "show_all": "Show full changelog",
             "source_fork": "VRCX Headless",
             "source_upstream": "VRCX"
+        },
+        "shared_feed_filters": {
+            "persistent": "Persistent Notification Filters"
         }
     },
     "message": {

@@ -27,7 +27,7 @@ Patch-Name: resync-alert-mute
  1 file changed, 7 insertions(+)
 
 diff --git a/src/stores/notification/index.js b/src/stores/notification/index.js
-index b07bd8c9802936e58944f8cc22942e00cef4c67d..326cc2cc92c752ede7794fc57509273f3cc5b2db 100644
+index 60f87e0bd0ffc4a2be4cd5c44372ae972a2e829f..4af37f3e5462fb9a8f7204d70ab0f689913f5d15 100644
 --- a/src/stores/notification/index.js
 +++ b/src/stores/notification/index.js
 @@ -30,6 +30,7 @@ import { database, dbVars } from '../../services/database';
@@ -37,7 +37,7 @@ index b07bd8c9802936e58944f8cc22942e00cef4c67d..326cc2cc92c752ede7794fc57509273f
 +import { isResyncing } from '../../shared/utils/resyncState'; // fork
  import { AppDebug } from '../../services/appConfig';
  import { createOverlayDispatch } from './overlayDispatch';
- import { showPersistentAlarm } from './persistentAlarm';
+ import { showPersistentNoty } from './persistentNoty';
 @@ -877,6 +878,9 @@ export const useNotificationStore = defineStore('Notification', () => {
       * @param {object} noty
       */
@@ -48,13 +48,13 @@ index b07bd8c9802936e58944f8cc22942e00cef4c67d..326cc2cc92c752ede7794fc57509273f
          if (!watchState.isFriendsLoaded) {
              return;
          }
-@@ -906,6 +910,9 @@ export const useNotificationStore = defineStore('Notification', () => {
-      * @param {boolean} [hasPersistentAlarm] The alarm shows the system notification for this noty
+@@ -897,6 +901,9 @@ export const useNotificationStore = defineStore('Notification', () => {
+      * @param {{ overlay: boolean; desktop: boolean; persistent?: boolean }} targets
       */
-     function playNoty(noty, { overlay, desktop }, hasPersistentAlarm = false) {
+     function playNoty(noty, { overlay, desktop, persistent = false }) {
 +        if (isResyncing()) {
 +            return;
 +        }
-         if (userStore.currentUser.status === 'busy' || !watchState.isFriendsLoaded) {
-             return;
-         }
+         // ahead of the Do Not Disturb check: it waits on screen for the user's return
+         if (persistent && watchState.isFriendsLoaded) {
+             void showPersistentNoty(noty, {

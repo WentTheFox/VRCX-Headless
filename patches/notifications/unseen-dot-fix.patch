@@ -15,7 +15,7 @@ Patch-Name: unseen-dot-fix
  1 file changed, 22 insertions(+)
 
 diff --git a/src/stores/notification/index.js b/src/stores/notification/index.js
-index 5035e0c39d8837698ba24963fa68dd710e9761ee..4898707d8f29050ad2740d085df77fa102d7d144 100644
+index fac2b3e179a533cad36ab5613d7c35fd83b7bd37..c2138a7df499f71d98c2ca430a872867fb811850 100644
 --- a/src/stores/notification/index.js
 +++ b/src/stores/notification/index.js
 @@ -246,6 +246,7 @@ export const useNotificationStore = defineStore('Notification', () => {
@@ -74,7 +74,7 @@ index 5035e0c39d8837698ba24963fa68dd710e9761ee..4898707d8f29050ad2740d085df77fa1
                  array.splice(i, 1);
              }
          }
-@@ -1438,6 +1459,7 @@ export const useNotificationStore = defineStore('Notification', () => {
+@@ -1437,6 +1458,7 @@ export const useNotificationStore = defineStore('Notification', () => {
       * @param row
       */
      function deleteNotificationLog(row) {

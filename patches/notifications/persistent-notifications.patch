@@ -1,0 +1,237 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Persistent notifications, picked per type
+
+A Persistent Notification Filter chooses which notifications raise a system
+notification that stays until dismissed, in place of the desktop toast, so one
+missed while away from the machine is still on screen. It is independent of
+the alarm: a notification can stay without a sound, and an alarm can repeat
+without one. It started as part of Repeat Alarm, which forced the two
+together; a stored value from then starts with the alarm's types. Electron
+only; the filters, their dialog and the desktop toast are upstream's, so it
+cannot be an alias or an overlay file.
+
+Patch-Topic: notifications
+Patch-Name: persistent-notifications
+---
+ src-electron/main.js                          |  7 ++++-
+ src-electron/preload.js                       |  3 ++-
+ src/shared/constants/feedFilters.js           |  3 +++
+ src/stores/notification/index.js              | 26 ++++++++++++++-----
+ src/stores/notification/overlayDispatch.js    | 10 ++++---
+ src/stores/settings/notifications.js          |  7 +++++
+ .../components/Tabs/NotificationsTab.vue      | 14 ++++++++++
+ .../Settings/dialogs/FeedFiltersDialog.vue    |  3 ++-
+ 8 files changed, 60 insertions(+), 13 deletions(-)
+
+diff --git a/src-electron/main.js b/src-electron/main.js
+index 081d2f395bdb3690de76582f46c27da14a7397fc..b5aa97597083f5bb51cf3d5a0be7bd41d59fe4c8 100644
+--- a/src-electron/main.js
++++ b/src-electron/main.js
+@@ -19,6 +19,7 @@ const { applyApiKeysFrameOverride } = require('./apiKeysFrame');
+ const { verifyWithCustomCa } = require('./customCaTrust');
+ const { assertUpdateDownloadAllowed } = require('./updateDownloadGuard');
+ const { scheduleForceExitFallback } = require('./forceExitFallback');
++const { showPersistentNotification } = require('./persistentNotification');
+ const {
+     getOverlayFrameTransport,
+     getOverlayShmPath,
+@@ -328,7 +329,11 @@ ipcMain.handle('dialog:openDirectory', async () => {
+     return null;
+ });
+ 
+-ipcMain.handle('notification:showNotification', (_event, title, body, icon) => {
++ipcMain.handle('notification:showNotification', (_event, title, body, icon, persistent) => {
++    if (persistent) {
++        showPersistentNotification(title, body, icon, () => mainWindow);
++        return;
++    }
+     if (activeNotification) {
+         activeNotification.close();
+     }
+diff --git a/src-electron/preload.js b/src-electron/preload.js
+index 7c67c7eab4c4c728d5268ed24fcf1a4f96100c8a..fa52776bcb0b5b920b8f2daf940a9ea18e76c537 100644
+--- a/src-electron/preload.js
++++ b/src-electron/preload.js
+@@ -104,7 +104,8 @@ contextBridge.exposeInMainWorld('electron', {
+     onWindowPositionChanged: (callback) => registerManagedListener('setWindowPosition', callback),
+     onWindowSizeChanged: (callback) => registerManagedListener('setWindowSize', callback),
+     onWindowStateChange: (callback) => registerManagedListener('setWindowState', callback),
+-    desktopNotification: (title, body, icon) => ipcRenderer.invoke('notification:showNotification', title, body, icon),
++    desktopNotification: (title, body, icon, persistent) =>
++        ipcRenderer.invoke('notification:showNotification', title, body, icon, persistent),
+     restartApp: (isUpgrade = false) => ipcRenderer.invoke('app:restart', { isUpgrade }),
+     getOverlayWindow: () => ipcRenderer.invoke('app:getOverlayWindow'),
+     updateVr: (active, hmdOverlay, wristOverlay, menuButton, overlayHand) =>
+diff --git a/src/shared/constants/feedFilters.js b/src/shared/constants/feedFilters.js
+index 899744c5eaf5b24b12cbb49cd7168d0d5cd433ae..84f6e5662d20304a4b2fbdfc9380c2e9e475571f 100644
+--- a/src/shared/constants/feedFilters.js
++++ b/src/shared/constants/feedFilters.js
+@@ -391,4 +391,7 @@ const sharedFeedFiltersDefaults = {
+     }
+ };
+ 
++// Nothing stays on screen until the user picks it.
++sharedFeedFiltersDefaults.persistent = { ...sharedFeedFiltersDefaults.alarm };
++
+ export { feedFiltersOptions, sharedFeedFiltersDefaults };
+diff --git a/src/stores/notification/index.js b/src/stores/notification/index.js
+index 704a92b942944a1dff1c1e8cd48ed0dcd1a1d9e2..fac2b3e179a533cad36ab5613d7c35fd83b7bd37 100644
+--- a/src/stores/notification/index.js
++++ b/src/stores/notification/index.js
+@@ -30,6 +30,7 @@ import { database, dbVars } from '../../services/database';
+ import { getNotificationCategory, getNotificationTs } from '../../shared/utils/notificationCategory';
+ import { AppDebug } from '../../services/appConfig';
+ import { createOverlayDispatch } from './overlayDispatch';
++import { showPersistentNoty } from './persistentNoty';
+ import { flashWindow } from '../../shared/utils/base/ui';
+ import { useAdvancedSettingsStore } from '../settings/advanced';
+ import { useFavoriteStore } from '../favorite';
+@@ -811,10 +812,13 @@ export const useNotificationStore = defineStore('Notification', () => {
+         const filters = notificationsSettingsStore.sharedFeedFilters;
+         const overlay = matchesFilter(noty, filters.noty[noty.type]);
+         const desktop = matchesFilter(noty, filters.desktop?.[noty.type]);
+-        if (overlay || desktop) {
+-            playNoty(noty, { overlay, desktop });
++        const alarm = matchesFilter(noty, filters.alarm?.[noty.type]);
++        // stays on screen until dismissed, Electron only
++        const persistent = LINUX && matchesFilter(noty, filters.persistent?.[noty.type]);
++        if (overlay || desktop || persistent) {
++            playNoty(noty, { overlay, desktop, persistent });
+         }
+-        if (matchesFilter(noty, filters.alarm?.[noty.type])) {
++        if (alarm) {
+             playNotyAlarm(noty);
+         }
+     }
+@@ -840,9 +844,17 @@ export const useNotificationStore = defineStore('Notification', () => {
+ 
+     /**
+      * @param noty
+-     * @param {{ overlay: boolean; desktop: boolean }} targets
++     * @param {{ overlay: boolean; desktop: boolean; persistent?: boolean }} targets
+      */
+-    function playNoty(noty, { overlay, desktop }) {
++    function playNoty(noty, { overlay, desktop, persistent = false }) {
++        // ahead of the Do Not Disturb check: it waits on screen for the user's return
++        if (persistent && watchState.isFriendsLoaded) {
++            void showPersistentNoty(noty, {
++                imageNotifications: notificationsSettingsStore.imageNotifications,
++                notySaveImage,
++                displayDesktopToast
++            });
++        }
+         if (userStore.currentUser.status === 'busy' || !watchState.isFriendsLoaded) {
+             return;
+         }
+@@ -891,7 +903,9 @@ export const useNotificationStore = defineStore('Notification', () => {
+ 
+         const playNotificationTTS = overlay && notiConditions[notificationsSettingsStore.notificationTTS]?.();
+         const playDesktopToast =
+-            desktop && (notiConditions[notificationsSettingsStore.desktopToast]?.() || notiConditions['AFK']());
++            desktop &&
++            !persistent &&
++            (notiConditions[notificationsSettingsStore.desktopToast]?.() || notiConditions['AFK']());
+ 
+         const playOverlayToast = overlay && notiConditions[notificationsSettingsStore.overlayToast]?.();
+         const playOverlayNotification = notificationsSettingsStore.overlayNotifications && playOverlayToast;
+diff --git a/src/stores/notification/overlayDispatch.js b/src/stores/notification/overlayDispatch.js
+index a23ef18e093c52e4c65653635aaffa04a599cb44..aec80310002d3afa1607494e03a24dad08f6b7f9 100644
+--- a/src/stores/notification/overlayDispatch.js
++++ b/src/stores/notification/overlayDispatch.js
+@@ -44,11 +44,12 @@ export function createOverlayDispatch({
+      * @param noty
+      * @param message
+      * @param image
++     * @param {boolean} [persistent] Stay until dismissed (Electron only)
+      */
+-    function displayDesktopToast(noty, message, image) {
++    function displayDesktopToast(noty, message, image, persistent = false) {
+         const result = getNotificationMessage(noty, message);
+         if (result) {
+-            desktopNotification(result.title, result.body, image);
++            desktopNotification(result.title, result.body, image, persistent);
+         }
+     }
+ 
+@@ -146,12 +147,13 @@ export function createOverlayDispatch({
+      * @param {string} displayName
+      * @param {string} message
+      * @param {string} image
++     * @param {boolean} [persistent]
+      */
+-    function desktopNotification(displayName, message, image) {
++    function desktopNotification(displayName, message, image, persistent = false) {
+         if (WINDOWS) {
+             AppApi.DesktopNotification(displayName, message, image);
+         } else {
+-            window.electron.desktopNotification(displayName, message, image);
++            window.electron.desktopNotification(displayName, message, image, persistent);
+         }
+     }
+ 
+diff --git a/src/stores/settings/notifications.js b/src/stores/settings/notifications.js
+index 2d9453298a462953544521dd8f597b1286695bc1..5a6f8fba6444caed08539d46408151a20d53115c 100644
+--- a/src/stores/settings/notifications.js
++++ b/src/stores/settings/notifications.js
+@@ -451,6 +451,13 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
+             sharedFeedFilters.value.wrist.Bio = 'Off';
+             sharedFeedFilters.value.alarm.Bio = 'Off';
+         }
++        if (!sharedFeedFilters.value.persistent) {
++            // until it had its own filter, Repeat Alarm made the alarm's types persistent
++            sharedFeedFilters.value.persistent = notificationAlarmRepeat.value
++                ? { ...sharedFeedFilters.value.alarm }
++                : { ...sharedFeedFiltersDefaults.persistent };
++            configRepository.setString('sharedFeedFilters', JSON.stringify(sharedFeedFilters.value));
++        }
+         if (!sharedFeedFilters.value.desktop) {
+             sharedFeedFilters.value.desktop = { ...sharedFeedFilters.value.noty };
+             configRepository.setString('sharedFeedFilters', JSON.stringify(sharedFeedFilters.value));
+diff --git a/src/views/Settings/components/Tabs/NotificationsTab.vue b/src/views/Settings/components/Tabs/NotificationsTab.vue
+index 1b05f65002f09855c7eb2780c56eece7238f439b..cad6d8861f148faf5271961ae66dd83521eb3d52 100644
+--- a/src/views/Settings/components/Tabs/NotificationsTab.vue
++++ b/src/views/Settings/components/Tabs/NotificationsTab.vue
+@@ -32,6 +32,16 @@
+                 }}</Button>
+             </SettingsItem>
+ 
++            <SettingsItem
++                :label="t('view.settings.notifications.notifications.desktop_notifications.persistent_filter')"
++                :description="
++                    t('view.settings.notifications.notifications.desktop_notifications.persistent_filter_description')
++                ">
++                <Button size="sm" variant="outline" @click="showPersistentFeedFiltersDialog">{{
++                    t('view.settings.notifications.notifications.desktop_notifications.persistent_filter')
++                }}</Button>
++            </SettingsItem>
++
+             <SettingsItem :label="t('view.settings.notifications.notifications.desktop_notifications.when_to_display')">
+                 <Select :model-value="desktopToast" @update:model-value="setDesktopToast">
+                     <SelectTrigger size="sm">
+@@ -354,6 +364,10 @@
+         feedFiltersDialogMode.value = 'desktop';
+     }
+ 
++    function showPersistentFeedFiltersDialog() {
++        feedFiltersDialogMode.value = 'persistent';
++    }
++
+     function showAlarmFeedFiltersDialog() {
+         feedFiltersDialogMode.value = 'alarm';
+     }
+diff --git a/src/views/Settings/dialogs/FeedFiltersDialog.vue b/src/views/Settings/dialogs/FeedFiltersDialog.vue
+index 59ec9933abb2afe52406b4705394cbc4107c54ad..6f9390bc78c385dd8f1df25506d9b345cdc89317 100644
+--- a/src/views/Settings/dialogs/FeedFiltersDialog.vue
++++ b/src/views/Settings/dialogs/FeedFiltersDialog.vue
+@@ -110,7 +110,8 @@
+         noty: { options: notyFeedFiltersOptions, titleKey: 'dialog.shared_feed_filters.notification' },
+         desktop: { options: notyFeedFiltersOptions, titleKey: 'dialog.shared_feed_filters.desktop' },
+         wrist: { options: wristFeedFiltersOptions, titleKey: 'dialog.shared_feed_filters.wrist' },
+-        alarm: { options: notyFeedFiltersOptions, titleKey: 'dialog.shared_feed_filters.alarm' }
++        alarm: { options: notyFeedFiltersOptions, titleKey: 'dialog.shared_feed_filters.alarm' },
++        persistent: { options: notyFeedFiltersOptions, titleKey: 'dialog.shared_feed_filters.persistent' }
+     };
+ 
+     const mode = computed(() => (modes[props.feedFiltersDialogMode] ? props.feedFiltersDialogMode : 'wrist'));

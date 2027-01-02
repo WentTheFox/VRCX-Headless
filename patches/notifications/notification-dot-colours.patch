@@ -430,7 +430,7 @@ index 52703bff1e811685aecaeef0ed80cbda2e0d17ca..a2f60c35bbf4266769c80ccdd249bc81
          notificationStore.queueNotificationNoty(noty);
          sharedFeedStore.addEntry(noty);
 diff --git a/src/stores/notification/index.js b/src/stores/notification/index.js
-index 4898707d8f29050ad2740d085df77fa102d7d144..e3f898a58d97e6532ea928f4c4c2a5461ec03722 100644
+index c2138a7df499f71d98c2ca430a872867fb811850..4318f4d84a3bcc13520626a2a9f004b551c56ecb 100644
 --- a/src/stores/notification/index.js
 +++ b/src/stores/notification/index.js
 @@ -231,7 +231,7 @@ export const useNotificationStore = defineStore('Notification', () => {
