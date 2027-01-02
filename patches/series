@@ -85,3 +85,4 @@ startup-and-host-os/device-setting-overrides.patch
 split-seams/graceful-quit-seen-by-appapi.patch
 notifications/alarm-sound-picker.patch
 friends-and-users/gps-row-after-coming-online-traveling.patch
+other-features/world-dialog-selected-instance.patch

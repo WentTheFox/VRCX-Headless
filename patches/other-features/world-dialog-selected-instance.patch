@@ -1,0 +1,90 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Mark the instance the world dialog was opened from
+
+Opening a location, such as a Feed row's, showed that instance among every
+other known one with nothing to tell which it was, so it is now marked as
+selected. It also stays listed when closed or age-gated instances are hidden,
+which a Feed row's older instance often is, and reopening the same world for
+another instance from within a dialog selects the new one instead of keeping
+the earlier one. The list and the dialog's opening are upstream code that no
+alias or overlay file can change.
+
+Patch-Topic: other-features
+Patch-Name: world-dialog-selected-instance
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+---
+ .../WorldDialog/WorldDialogInstancesTab.vue     | 17 ++++++++++++++++-
+ src/coordinators/worldCoordinator.js            |  3 +++
+ 2 files changed, 19 insertions(+), 1 deletion(-)
+
+diff --git a/src/components/dialogs/WorldDialog/WorldDialogInstancesTab.vue b/src/components/dialogs/WorldDialog/WorldDialogInstancesTab.vue
+index c0bcb4224fca87be3f54b57e1c5bc23f583198d0..cec5db6b9c069681d3f1981b9c4cb1beb78cbcc0 100644
+--- a/src/components/dialogs/WorldDialog/WorldDialogInstancesTab.vue
++++ b/src/components/dialogs/WorldDialog/WorldDialogInstancesTab.vue
+@@ -22,7 +22,15 @@
+             </div>
+             <div class="flex flex-col">
+                 <template v-for="room in worldDialog.rooms" :key="room.id">
+-                    <div v-if="isRoomVisible(room)" class="py-1 first:pt-0 last:pb-0">
++                    <div
++                        v-if="isRoomVisible(room)"
++                        class="py-1 first:pt-0 last:pb-0"
++                        :class="{
++                            '-mx-1.5 rounded-md bg-primary/10 px-1.5 py-1! ring-1 ring-primary/50': isSelectedRoom(
++                                room,
++                                worldDialog
++                            )
++                        }">
+                         <div class="flex items-center gap-2">
+                             <div class="flex min-w-0 flex-1 items-center gap-2">
+                                 <InstanceCategory :location="room.tag" :instance="room.ref" />
+@@ -37,6 +45,9 @@
+                                     :user-id="room.$location.userId"
+                                     :user="room.$location.user" />
+                                 <InstanceGroup v-else-if="room.$location.groupId" :group-id="room.$location.groupId" />
++                                <Badge v-if="isSelectedRoom(room, worldDialog)" class="shrink-0">
++                                    {{ t('dialog.world.instances.selected') }}
++                                </Badge>
+                             </div>
+                             <InstanceInfo
+                                 class="shrink-0 flex-row-reverse text-sm"
+@@ -100,6 +111,7 @@
+ 
+ <script setup>
+     import { Globe2, Languages, LockKeyhole } from 'lucide-vue-next';
++    import { Badge } from '@/components/ui/badge';
+     import { Button } from '@/components/ui/button';
+     import { InputGroupTextareaField } from '@/components/ui/input-group';
+     import { Spinner } from '@/components/ui/spinner';
+@@ -124,12 +136,15 @@
+     import InstanceName from '../../InstanceName.vue';
+     import InstanceUserList from '../../InstanceUserList.vue';
+     import { useWorldMemo } from './useWorldDialogInfo';
++    import { isSelectedRoom } from './selectedRoom';
+ 
+     const { t } = useI18n();
+ 
+     const { isAgeGatedInstancesVisible, isClosedInstancesVisible } = storeToRefs(useAppearanceSettingsStore());
+ 
+     function isRoomVisible(room) {
++        // Fork: the instance the dialog was opened from is never filtered out.
++        if (isSelectedRoom(room, worldDialog.value)) return true;
+         const isAgeGated = room.ageGate || room.location?.includes('~ageGate');
+         if (!isAgeGatedInstancesVisible.value && isAgeGated) return false;
+         if (!isClosedInstancesVisible.value && room.ref?.closedAt) return false;
+diff --git a/src/coordinators/worldCoordinator.js b/src/coordinators/worldCoordinator.js
+index 14189f90b9e9833ee785e18b7c8baff27bfec65f..7f89ea319089c6a29516cc18397b2e452d1e1b85 100644
+--- a/src/coordinators/worldCoordinator.js
++++ b/src/coordinators/worldCoordinator.js
+@@ -52,6 +52,9 @@ export function showWorldDialog(tag, shortName = null, options = {}) {
+     D.visible = true;
+     if (isMainDialogOpen && D.id === L.worldId && !forceRefresh) {
+         uiStore.setDialogCrumbLabel('world', D.id, D.ref?.name || D.id);
++        // Fork: select the instance reopened from, not the earlier one.
++        L.shortName = shortName;
++        D.$location = L;
+         instanceStore.applyWorldDialogInstances();
+         nextTick(() => (D.loading = false));
+         return;

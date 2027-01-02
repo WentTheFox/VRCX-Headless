@@ -115,6 +115,11 @@
         }
     },
     "dialog": {
+        "world": {
+            "instances": {
+                "selected": "Selected"
+            }
+        },
         "unavailable_entity": {
             "title": "No longer available on VRChat",
             "group": "VRChat says this group was deleted or is private.",
