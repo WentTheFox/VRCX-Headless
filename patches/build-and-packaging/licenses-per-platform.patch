@@ -23,7 +23,7 @@ Patch-Name: licenses-per-platform
  1 file changed, 28 insertions(+), 10 deletions(-)
 
 diff --git a/build-scripts/generate-third-party-licenses.js b/build-scripts/generate-third-party-licenses.js
-index a0adeb7617ce045498df18faeab5e444b1375fb5..e39fc08848c1657a20e91ee23ad18c45d8d191a3 100644
+index a0adeb7617ce045498df18faeab5e444b1375fb5..a056efb523707b7e3bf1e50a6269f186cb4da445 100644
 --- a/build-scripts/generate-third-party-licenses.js
 +++ b/build-scripts/generate-third-party-licenses.js
 @@ -31,8 +31,16 @@ const os = require('os');
@@ -32,7 +32,7 @@ index a0adeb7617ce045498df18faeab5e444b1375fb5..e39fc08848c1657a20e91ee23ad18c45
  const rootDir = path.join(__dirname, '..');
 -const frontendLicensePath = path.join(rootDir, 'build', 'html', '.vite', 'license.md');
 -const outputDir = path.join(rootDir, 'build', 'html', 'licenses');
-+// Mirrors src/vite.config.js's own `isWeb ? '../build/html-web' :
++// Mirrors src/vite.config.mjs's own `isWeb ? '../build/html-web' :
 +// '../build/html'` outDir split — vite's `build.license: true` option
 +// already writes .vite/license.md into whichever outDir a given build
 +// used, so this has to follow it there, not assume the Windows/Electron

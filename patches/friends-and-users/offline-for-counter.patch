@@ -16,10 +16,10 @@ Patch-Name: offline-for-counter
  3 files changed, 9 insertions(+), 2 deletions(-)
 
 diff --git a/src/coordinators/friendPresenceCoordinator.js b/src/coordinators/friendPresenceCoordinator.js
-index 699054f544c78604703aa246d62c2b4f768db82e..76670d81b434d7b297b4ee6e234f73806212c7a1 100644
+index 9a5b60620099dddca0c03bdd8ce4ed106f097b64..0d3ad2c45bb07c92a43d3d71f9e16ff1e6b9b493 100644
 --- a/src/coordinators/friendPresenceCoordinator.js
 +++ b/src/coordinators/friendPresenceCoordinator.js
-@@ -149,6 +149,7 @@ export async function runUpdateFriendFlow(
+@@ -142,6 +142,7 @@ export async function runUpdateFriendFlow(
              console.log(`${ctx.name} pendingOfflineCancelTime ${time}`);
          }
          ctx.pendingOffline = false;
@@ -27,7 +27,7 @@ index 699054f544c78604703aa246d62c2b4f768db82e..76670d81b434d7b297b4ee6e234f7380
          pendingOfflineMap.delete(id);
      }
      const isVIP = localFavoriteFriends.has(id);
-@@ -222,13 +223,15 @@ export async function runUpdateFriendFlow(
+@@ -215,13 +216,15 @@ export async function runUpdateFriendFlow(
          if (AppDebug.debugFriendState) {
              console.log(ctx.name, 'pendingOfflineBegin');
          }
@@ -44,7 +44,7 @@ index 699054f544c78604703aa246d62c2b4f768db82e..76670d81b434d7b297b4ee6e234f7380
          friendStore.reindexSortedFriend(ctx);
          return;
      }
-@@ -263,6 +266,7 @@ export async function runPendingOfflineTickFlow({ now = Date.now, nowIso = () =>
+@@ -256,6 +259,7 @@ export async function runPendingOfflineTickFlow({ now = Date.now, nowIso = () =>
                  continue;
              }
              ctx.pendingOffline = false;

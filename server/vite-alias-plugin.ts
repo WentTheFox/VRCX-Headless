@@ -64,7 +64,7 @@ export function headlessAliasPlugin(
             }
             let basePath;
             if (path.isAbsolute(source)) {
-                // Rolldown's own native resolve.alias (e.g. src/vite.config.js's
+                // Rolldown's own native resolve.alias (e.g. src/vite.config.mjs's
                 // '@' -> src/) already runs before this plugin sees the
                 // specifier, for any import that used one of those aliases —
                 // unlike classic Rollup, it doesn't wait for a 'pre' JS

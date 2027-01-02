@@ -50,7 +50,7 @@ index 563f4d5203064ff30be380ce771faa69819ba1fd..1a5dad19e55de8cdebed66ad33d902ca
  
      const handleSupportLink = (id) => {
 diff --git a/src/components/nav-menu/NavMenuFooter.vue b/src/components/nav-menu/NavMenuFooter.vue
-index f4738b2ba3a5a3f3a5b5ba4296bb3b7fce473cb4..c105a73ed0fb760f848a9769711817068d64dcee 100644
+index 6b209c292021b2c784c7c76f385309f9a8142efd..e56125fb67ebedf0909d5ae6fb291eea5f05c237 100644
 --- a/src/components/nav-menu/NavMenuFooter.vue
 +++ b/src/components/nav-menu/NavMenuFooter.vue
 @@ -23,9 +23,6 @@

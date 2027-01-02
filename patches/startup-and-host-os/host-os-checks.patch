@@ -44,7 +44,7 @@ index 8043ebd1569ae8fcf49b0293d5ee73452ef16b8e..cff8d4e077e2e4ef4dab096c4b673230
                  if (!result) {
                      toast.error('Failed to launch VRChat, invalid custom path set');
 diff --git a/src/stores/settings/notifications.js b/src/stores/settings/notifications.js
-index 2c595921aad5c99a8c09214cfa34693610930e84..0618061b44d92edf1d89c72fba68cc2caa7bb283 100644
+index 429f49eb4854a3f2fa186af26944161fccd1f17c..2d9453298a462953544521dd8f597b1286695bc1 100644
 --- a/src/stores/settings/notifications.js
 +++ b/src/stores/settings/notifications.js
 @@ -8,6 +8,7 @@ import { useModalStore } from '../modal';
@@ -55,7 +55,7 @@ index 2c595921aad5c99a8c09214cfa34693610930e84..0618061b44d92edf1d89c72fba68cc2c
  
  const audioMimeTypes = {
      '.mp3': 'audio/mpeg',
-@@ -582,7 +583,9 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
+@@ -494,7 +495,9 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
  
      function updateTTSVoices() {
          TTSvoices.value = speechSynthesis.getVoices();
@@ -139,10 +139,10 @@ index f1d5d3685943a4ac09b4a6f7d043f9b978a7b4fd..e5bcc406b6eaf09fdffdb4c198eb412a
      const notificationOpacityValue = computed({
          get: () => [notificationOpacity.value],
 diff --git a/src/views/Settings/dialogs/LaunchOptionsDialog.vue b/src/views/Settings/dialogs/LaunchOptionsDialog.vue
-index ac02ffc115679a0d15b55ebe2e99fd08c653475e..0118ed7730233af400e55140529504aad929d97b 100644
+index b3e002c24d66426cbd02740855eec3e38821702c..e0f6a79e10610e1f7e2e6a64753ac7fb7b3245e2 100644
 --- a/src/views/Settings/dialogs/LaunchOptionsDialog.vue
 +++ b/src/views/Settings/dialogs/LaunchOptionsDialog.vue
-@@ -27,7 +27,7 @@
+@@ -41,7 +41,7 @@
                  <div class="text-xs font-mono break-all select-text">{{ lastLaunchArguments }}</div>
              </template>
  
@@ -151,7 +151,7 @@ index ac02ffc115679a0d15b55ebe2e99fd08c653475e..0118ed7730233af400e55140529504aa
                  <div class="text-sm">
                      {{ t('dialog.launch_options.path_override') }}
                  </div>
-@@ -77,6 +77,7 @@
+@@ -98,6 +98,7 @@
  
      import { Badge } from '../../../components/ui/badge';
      import { openExternalLink } from '../../../shared/utils';
@@ -159,7 +159,7 @@ index ac02ffc115679a0d15b55ebe2e99fd08c653475e..0118ed7730233af400e55140529504aa
      import { useLaunchStore } from '../../../stores';
  
      import configRepository from '../../../services/config';
-@@ -94,6 +95,9 @@
+@@ -128,6 +129,9 @@
      const lastLaunchArguments = ref('');
  
      const isLinux = computed(() => LINUX);

@@ -207,12 +207,12 @@ index 9e378dbed538adb3f8a27380b8254456abfd1ac0..378bdc079d96fd51a4d24abbebc956d7
              GetWineRegCommand(regCommand);
          }
 diff --git a/Dotnet/VRCX-Electron.csproj b/Dotnet/VRCX-Electron.csproj
-index 0179f3f06188a49d6ace9937ba754e4ec5760357..deb7562d08bbd08068df7a4eb3ac85b271ce2c77 100644
+index cea83e25a83db29563319f21cb147dcbbe1efcc2..71570b617f8fbd437f31028891eb691ac9ff3340 100644
 --- a/Dotnet/VRCX-Electron.csproj
 +++ b/Dotnet/VRCX-Electron.csproj
 @@ -68,6 +68,7 @@
-     <PackageReference Include="Microsoft.JavaScript.NodeApi" Version="0.9.44" />
-     <PackageReference Include="Microsoft.JavaScript.NodeApi.Generator" Version="0.9.44" />
+     <PackageReference Include="Microsoft.JavaScript.NodeApi" Version="0.9.47" />
+     <PackageReference Include="Microsoft.JavaScript.NodeApi.Generator" Version="0.9.47" />
      <PackageReference Include="DiscordRichPresence" Version="1.6.1.70" />
 +    <PackageReference Include="Microsoft.Win32.Registry" Version="5.0.0" />
      <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />

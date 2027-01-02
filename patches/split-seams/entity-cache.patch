@@ -104,10 +104,10 @@ index 156388b20c54b85d7edf45e5441c244f51cdd70e..f219b9ab5ac62e4a896cb157c250b878
      worldsByUser: {
          key: (params) => queryKeys.worldsByUser(params),
 diff --git a/src/api/world.ts b/src/api/world.ts
-index 3f0ad728a75113f8eb249fcf762cc8c960666052..e053a5b06367fecc4accb2a58eab2fbf236c6652 100644
+index 6e9928d9005cff8820b10f505093ecff40ecdef5..93c3be161cf52f76503542e1712b365b37a1cbad 100644
 --- a/src/api/world.ts
 +++ b/src/api/world.ts
-@@ -17,18 +17,53 @@ import type { Json } from '../types/vrcx';
+@@ -19,18 +19,53 @@ import type { Json } from '../types/vrcx';
  import { patchAndRefetchActiveQuery, queryKeys } from '../queries';
  import { request } from '../services/request';
  import { applyWorld } from '../coordinators/worldCoordinator';
@@ -167,10 +167,10 @@ index 3f0ad728a75113f8eb249fcf762cc8c960666052..e053a5b06367fecc4accb2a58eab2fbf
  
      getWorlds(
 diff --git a/src/coordinators/avatarCoordinator.js b/src/coordinators/avatarCoordinator.js
-index 2afc814061fba7c85d5a5527f7e8f3b3cbe5f547..d5e7e1bad07330a67d4d1ae65e18115fd011fe17 100644
+index 0524b8e2830133641453f18c5104d0a489ec29c5..8e1b290011b15df077fdbcbce830e7fc8cb9c24b 100644
 --- a/src/coordinators/avatarCoordinator.js
 +++ b/src/coordinators/avatarCoordinator.js
-@@ -119,14 +119,19 @@ export function showAvatarDialog(avatarId, options = {}) {
+@@ -119,7 +119,7 @@ export function showAvatarDialog(avatarId, options = {}) {
          nextTick(() => (D.loading = false));
      }
      const loadAvatarRequest = forceRefresh
@@ -179,7 +179,8 @@ index 2afc814061fba7c85d5a5527f7e8f3b3cbe5f547..d5e7e1bad07330a67d4d1ae65e18115f
          : queryRequest.fetch('avatar.dialog', { avatarId });
      loadAvatarRequest
          .then((args) => {
-             const ref = applyAvatar(args.json);
+@@ -129,7 +129,12 @@ export function showAvatarDialog(avatarId, options = {}) {
+             }
              D.ref = ref;
              uiStore.setDialogCrumbLabel('avatar', D.id, D.ref?.name || D.id);
 -            avatarStore.getAvatarGallery(avatarId);
@@ -222,7 +223,7 @@ index e97956047c4e7d7f9e684f6f00d55499f043dc34..cb7af4f866d3e1c937558881c2ddb396
              continue;
          }
 diff --git a/src/coordinators/favoriteCoordinator.js b/src/coordinators/favoriteCoordinator.js
-index 035ad3c361a88828474373da6fd55d246bb9c6c3..d2ac6a06fcfcc6107a361c41163077f0615fa544 100644
+index 79f6d058f1fdae15da30fb6cce909974cda102f2..0b57da7e5cfd505c4ccde46178032a5cdf77babe 100644
 --- a/src/coordinators/favoriteCoordinator.js
 +++ b/src/coordinators/favoriteCoordinator.js
 @@ -16,6 +16,7 @@ import { i18n } from '../plugins/i18n';
@@ -233,7 +234,7 @@ index 035ad3c361a88828474373da6fd55d246bb9c6c3..d2ac6a06fcfcc6107a361c41163077f0
  
  // --- handleFavorite / handleFavoriteAtDelete / handleFavoriteAdd ---
  
-@@ -428,9 +429,46 @@ export async function refreshFavoriteAvatars(tag) {
+@@ -430,9 +431,46 @@ export async function refreshFavoriteAvatars(tag) {
  }
  
  /**
@@ -282,7 +283,7 @@ index 035ad3c361a88828474373da6fd55d246bb9c6c3..d2ac6a06fcfcc6107a361c41163077f0
      const favoriteStore = useFavoriteStore();
      const types = {
          world: [0, (params) => favoriteRequest.getFavoriteWorlds(params)],
-@@ -447,35 +485,42 @@ export function refreshFavoriteItems() {
+@@ -449,35 +487,42 @@ export function refreshFavoriteItems() {
          }
          ++type[0];
      }
@@ -341,10 +342,10 @@ index 035ad3c361a88828474373da6fd55d246bb9c6c3..d2ac6a06fcfcc6107a361c41163077f0
  
  // --- Sort helpers ---
 diff --git a/src/coordinators/worldCoordinator.js b/src/coordinators/worldCoordinator.js
-index 95274c9b908c8622480a3b12fc37b4ddeee7f505..683d5c382a64b708f7a230b704b94e1b7294efc7 100644
+index 15968c5cc344d3d6efb4ee24cfe4ae963b6066ec..e229b78ba536ff43bacd883a52688165176250d9 100644
 --- a/src/coordinators/worldCoordinator.js
 +++ b/src/coordinators/worldCoordinator.js
-@@ -110,9 +110,12 @@ export function showWorldDialog(tag, shortName = null, options = {}) {
+@@ -114,9 +114,12 @@ export function showWorldDialog(tag, shortName = null, options = {}) {
              D.timeSpent = ref.timeSpent;
          }
      });
@@ -359,7 +360,7 @@ index 95274c9b908c8622480a3b12fc37b4ddeee7f505..683d5c382a64b708f7a230b704b94e1b
 +    );
      loadWorldRequest
          .catch((err) => {
-             nextTick(() => (D.loading = false));
+             if (D.id !== L.worldId) {
 diff --git a/src/views/Favorites/FavoritesAvatar.vue b/src/views/Favorites/FavoritesAvatar.vue
 index f56e7c2e0da9cd84ea260127f857c245831b7c8b..bd561a3f42aecbb2d3ed93b6761c3bfc0dd52365 100644
 --- a/src/views/Favorites/FavoritesAvatar.vue
@@ -381,10 +382,10 @@ index f56e7c2e0da9cd84ea260127f857c245831b7c8b..bd561a3f42aecbb2d3ed93b6761c3bfc
                  } catch (err) {
                      console.error(err);
 diff --git a/src/views/Favorites/FavoritesWorld.vue b/src/views/Favorites/FavoritesWorld.vue
-index 0adf3eff18fa4ed7258eb42e5b0658d26a385595..c86dd2a0c48f0bb9740dd55f85d7cf30bb84ca0b 100644
+index 7b5fd5ed01f5def5a38b3c465521ff4e979cd25b..9e65a8a85d7a2fddbaa5e679288affa047b9a80a 100644
 --- a/src/views/Favorites/FavoritesWorld.vue
 +++ b/src/views/Favorites/FavoritesWorld.vue
-@@ -1083,9 +1083,12 @@
+@@ -1096,9 +1096,12 @@
                      break;
                  }
                  try {

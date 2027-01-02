@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Bundle lookups tolerate a dialog that has not loaded
+
+The avatar and world dialogs open with an empty entity until theirs loads (or
+for good, if the load fails). Looking up an asset bundle then threw on the
+missing package list instead of falling through to the next source. The guard
+sits in upstream's own function, so no alias or overlay file can add it.
+
+Patch-Topic: friends-and-users
+Patch-Name: dialog-bundle-lookup-unloaded
+---
+ src/shared/utils/base/devtool.js | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/src/shared/utils/base/devtool.js b/src/shared/utils/base/devtool.js
+index f89f7f272932bc3b79d91ac4cb6abb2148137f11..dcd341f28993725d3c2381ffedade07911ac42b5 100644
+--- a/src/shared/utils/base/devtool.js
++++ b/src/shared/utils/base/devtool.js
+@@ -17,7 +17,7 @@ async function getBundleLocation(input) {
+     let variant = '';
+     if (assetUrl) {
+         // continue
+-    } else if (avatarStore.avatarDialog.visible && avatarStore.avatarDialog.ref.unityPackages.length > 0) {
++    } else if (avatarStore.avatarDialog.visible && avatarStore.avatarDialog.ref.unityPackages?.length > 0) {
+         unityPackages = avatarStore.avatarDialog.ref.unityPackages;
+         for (let i = unityPackages.length - 1; i > -1; i--) {
+             unityPackage = unityPackages[i];
+@@ -37,7 +37,7 @@ async function getBundleLocation(input) {
+         }
+     } else if (avatarStore.avatarDialog.visible && avatarStore.avatarDialog.ref.assetUrl) {
+         assetUrl = avatarStore.avatarDialog.ref.assetUrl;
+-    } else if (worldStore.worldDialog.visible && worldStore.worldDialog.ref.unityPackages.length > 0) {
++    } else if (worldStore.worldDialog.visible && worldStore.worldDialog.ref.unityPackages?.length > 0) {
+         unityPackages = worldStore.worldDialog.ref.unityPackages;
+         for (let i = unityPackages.length - 1; i > -1; i--) {
+             unityPackage = unityPackages[i];

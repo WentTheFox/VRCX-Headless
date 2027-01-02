@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VRCX-Headless <vrcx-headless@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: Hold back dependencies newer than the minimum release age
+
+Upstream raised the floors of vite, globals and sigma to versions published
+less than 14 days before this sync, which the fork's minimumReleaseAge rule
+refuses to install (ERR_PNPM_NO_MATURE_MATCHING_VERSION). The floors go back
+to the newest versions old enough, so the rule stays unweakened. Temporary:
+drop this patch once upstream's versions are 14 days old. pnpm reads the
+ranges from package.json itself, so there is nowhere else to set them.
+
+Patch-Topic: build-and-packaging
+Patch-Name: hold-back-new-dependencies
+---
+ package.json | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/package.json b/package.json
+index 91d77a9fbc38d66fa327f69912b9d42c7caa86a9..8e369cf221d2e4af605d135dec443c41bb9583aa 100644
+--- a/package.json
++++ b/package.json
+@@ -84,7 +84,7 @@
+         "electron": "^45.0.0",
+         "electron-builder": "^26.18.0",
+         "embla-carousel-vue": "^8.6.0",
+-        "globals": "^17.15.1",
++        "globals": "^17.15.0",
+         "graphology": "^0.26.0",
+         "graphology-communities-louvain": "^2.0.2",
+         "graphology-layout-forceatlas2": "^0.10.1",
+@@ -101,14 +101,14 @@
+         "qrcode": "1.5.4",
+         "reka-ui": "^2.11.0",
+         "remixicon": "^4.9.1",
+-        "sigma": "^4.1.4",
++        "sigma": "^4.1.2",
+         "tailwind-merge": "^3.7.3",
+         "tailwindcss": "^4.3.5",
+         "tough-cookie": "^6.0.1",
+         "tw-animate-css": "^1.5.0",
+         "typescript": "^6.0.3",
+         "vee-validate": "^4.15.1",
+-        "vite": "^8.4.6",
++        "vite": "^8.4.4",
+         "vitest": "^5.1.2",
+         "vrchat": "^2.28.1-nightly.1",
+         "vue": "^3.5.48",

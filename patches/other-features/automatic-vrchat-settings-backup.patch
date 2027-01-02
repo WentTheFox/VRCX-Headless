@@ -43,7 +43,7 @@ Patch-Name: automatic-vrchat-settings-backup
  2 files changed, 115 insertions(+), 62 deletions(-)
 
 diff --git a/src/stores/vrcx.js b/src/stores/vrcx.js
-index a95db8b479c61b19696f30846b470eb10f287936..45e4e22781d5f27cddf6f8462978d89b2b3bd858 100644
+index 6b3ac917f6115ee5dbfd0a82dbc0923cd4707d66..300a74b5a06c319d3c3f168e8fb4aae43cbc5f83 100644
 --- a/src/stores/vrcx.js
 +++ b/src/stores/vrcx.js
 @@ -6,6 +6,19 @@ import { useI18n } from 'vue-i18n';

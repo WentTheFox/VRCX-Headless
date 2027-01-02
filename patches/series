@@ -50,7 +50,7 @@ friends-and-users/avatar-provider-errors.patch
 friends-and-users/online-since-from-feed.patch
 friends-and-users/pending-friend-request-import.patch
 friends-and-users/offline-for-counter.patch
-friends-and-users/dialog-clears-previous-entity.patch
+friends-and-users/dialog-bundle-lookup-unloaded.patch
 current-instance/current-instance-tool.patch
 current-instance/instance-info-player-count.patch
 current-instance/shared-instance-card.patch
@@ -86,3 +86,4 @@ split-seams/graceful-quit-seen-by-appapi.patch
 notifications/alarm-sound-picker.patch
 friends-and-users/gps-row-after-coming-online-traveling.patch
 other-features/world-dialog-selected-instance.patch
+build-and-packaging/hold-back-new-dependencies.patch

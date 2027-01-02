@@ -16,9 +16,9 @@ Patch-Name: persistent-alarm-notifications
 ---
  src-electron/main.js                       |  7 ++++++-
  src-electron/preload.js                    |  3 ++-
- src/stores/notification/index.js           | 22 ++++++++++++++++++----
+ src/stores/notification/index.js           | 23 ++++++++++++++++++----
  src/stores/notification/overlayDispatch.js | 10 ++++++----
- 4 files changed, 32 insertions(+), 10 deletions(-)
+ 4 files changed, 33 insertions(+), 10 deletions(-)
 
 diff --git a/src-electron/main.js b/src-electron/main.js
 index 081d2f395bdb3690de76582f46c27da14a7397fc..b5aa97597083f5bb51cf3d5a0be7bd41d59fe4c8 100644
@@ -60,7 +60,7 @@ index 7c67c7eab4c4c728d5268ed24fcf1a4f96100c8a..fa52776bcb0b5b920b8f2daf940a9ea1
      getOverlayWindow: () => ipcRenderer.invoke('app:getOverlayWindow'),
      updateVr: (active, hmdOverlay, wristOverlay, menuButton, overlayHand) =>
 diff --git a/src/stores/notification/index.js b/src/stores/notification/index.js
-index d52e42c1bf3c32d52f1dcaaf4bf704a74915a1a9..30028a2cc0b524382d4d1aa2a9759f0d0cf3eb43 100644
+index 704a92b942944a1dff1c1e8cd48ed0dcd1a1d9e2..5035e0c39d8837698ba24963fa68dd710e9761ee 100644
 --- a/src/stores/notification/index.js
 +++ b/src/stores/notification/index.js
 @@ -30,6 +30,7 @@ import { database, dbVars } from '../../services/database';
@@ -71,22 +71,23 @@ index d52e42c1bf3c32d52f1dcaaf4bf704a74915a1a9..30028a2cc0b524382d4d1aa2a9759f0d
  import { flashWindow } from '../../shared/utils/base/ui';
  import { useAdvancedSettingsStore } from '../settings/advanced';
  import { useFavoriteStore } from '../favorite';
-@@ -799,10 +800,12 @@ export const useNotificationStore = defineStore('Notification', () => {
-      */
-     function playFilteredNoty(noty, isMatch) {
-         const { noty: notyFilter, alarm: alarmFilter } = notificationsSettingsStore.sharedFeedFilters;
-+        const alarm = isMatch(alarmFilter?.[noty.type]);
-         if (isMatch(notyFilter[noty.type])) {
--            playNoty(noty);
+@@ -811,10 +812,13 @@ export const useNotificationStore = defineStore('Notification', () => {
+         const filters = notificationsSettingsStore.sharedFeedFilters;
+         const overlay = matchesFilter(noty, filters.noty[noty.type]);
+         const desktop = matchesFilter(noty, filters.desktop?.[noty.type]);
++        const alarm = matchesFilter(noty, filters.alarm?.[noty.type]);
+         if (overlay || desktop) {
+-            playNoty(noty, { overlay, desktop });
 +            // with Repeat Alarm on, the alarm raises its own persistent notification instead of a desktop toast
-+            playNoty(noty, alarm && LINUX && notificationsSettingsStore.notificationAlarmRepeat);
++            const hasPersistentAlarm = alarm && LINUX && notificationsSettingsStore.notificationAlarmRepeat;
++            playNoty(noty, { overlay, desktop }, hasPersistentAlarm);
          }
--        if (isMatch(alarmFilter?.[noty.type])) {
+-        if (matchesFilter(noty, filters.alarm?.[noty.type])) {
 +        if (alarm) {
              playNotyAlarm(noty);
          }
      }
-@@ -817,6 +820,14 @@ export const useNotificationStore = defineStore('Notification', () => {
+@@ -829,6 +833,14 @@ export const useNotificationStore = defineStore('Notification', () => {
          if (noty.created_at < new Date(Date.now() - 60000).toJSON()) {
              return;
          }
@@ -101,27 +102,27 @@ index d52e42c1bf3c32d52f1dcaaf4bf704a74915a1a9..30028a2cc0b524382d4d1aa2a9759f0d
          const now = Date.now();
          if (now - lastAlarmAt < 2000) {
              return;
-@@ -828,8 +839,9 @@ export const useNotificationStore = defineStore('Notification', () => {
- 
+@@ -841,8 +853,9 @@ export const useNotificationStore = defineStore('Notification', () => {
      /**
       * @param noty
+      * @param {{ overlay: boolean; desktop: boolean }} targets
 +     * @param {boolean} [hasPersistentAlarm] The alarm shows the system notification for this noty
       */
--    function playNoty(noty) {
-+    function playNoty(noty, hasPersistentAlarm = false) {
+-    function playNoty(noty, { overlay, desktop }) {
++    function playNoty(noty, { overlay, desktop }, hasPersistentAlarm = false) {
          if (userStore.currentUser.status === 'busy' || !watchState.isFriendsLoaded) {
              return;
          }
-@@ -877,7 +889,9 @@ export const useNotificationStore = defineStore('Notification', () => {
-         };
+@@ -891,7 +904,9 @@ export const useNotificationStore = defineStore('Notification', () => {
  
-         const playNotificationTTS = notiConditions[notificationsSettingsStore.notificationTTS]?.();
--        const playDesktopToast = notiConditions[notificationsSettingsStore.desktopToast]?.() || notiConditions['AFK']();
-+        const playDesktopToast =
+         const playNotificationTTS = overlay && notiConditions[notificationsSettingsStore.notificationTTS]?.();
+         const playDesktopToast =
+-            desktop && (notiConditions[notificationsSettingsStore.desktopToast]?.() || notiConditions['AFK']());
++            desktop &&
 +            !hasPersistentAlarm &&
 +            (notiConditions[notificationsSettingsStore.desktopToast]?.() || notiConditions['AFK']());
  
-         const playOverlayToast = notiConditions[notificationsSettingsStore.overlayToast]?.();
+         const playOverlayToast = overlay && notiConditions[notificationsSettingsStore.overlayToast]?.();
          const playOverlayNotification = notificationsSettingsStore.overlayNotifications && playOverlayToast;
 diff --git a/src/stores/notification/overlayDispatch.js b/src/stores/notification/overlayDispatch.js
 index a23ef18e093c52e4c65653635aaffa04a599cb44..aec80310002d3afa1607494e03a24dad08f6b7f9 100644

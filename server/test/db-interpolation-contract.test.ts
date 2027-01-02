@@ -127,7 +127,14 @@ const DB_SQL_INTERPOLATIONS: Record<string, ReviewedInterpolation> = {
     'mutualGraph.js:getMutualGraphSnapshot:friendTable': { class: 'constant' },
     'mutualGraph.js:getMutualGraphSnapshot:linkTable': { class: 'constant' },
     'mutualGraph.js:saveMutualGraphSnapshot:linkTable': { class: 'constant' },
-    'mutualGraph.js:saveMutualGraphSnapshot:metaTable': { class: 'constant' },
+    "mutualGraph.js:saveMutualGraphSnapshot:friendId.replace(/'/g, \"''\")": {
+        class: 'escaped',
+        note: 'a current friend id, which throws on .replace when not a string (mutualGraph.js:51)'
+    },
+    'mutualGraph.js:saveMutualGraphSnapshot:currentFriends': {
+        class: 'escaped',
+        note: 'the quoted, escaped current friend ids built above it (mutualGraph.js:51)'
+    },
     'mutualGraph.js:saveMutualGraphSnapshot:friendTable': { class: 'constant' },
     'mutualGraph.js:saveMutualGraphSnapshot:safe': {
         class: 'escaped',

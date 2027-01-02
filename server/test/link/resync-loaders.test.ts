@@ -26,7 +26,8 @@ vi.mock('../../../vrcx-patched/src/coordinators/moderationCoordinator.js', () =>
     runRefreshPlayerModerationsFlow: upstream.record('runRefreshPlayerModerationsFlow')
 }));
 vi.mock('../../../vrcx-patched/src/coordinators/memoCoordinator.js', () => ({
-    getAllUserMemos: upstream.record('getAllUserMemos')
+    getAllUserMemos: upstream.record('getAllUserMemos'),
+    getAllGroupMemos: upstream.record('getAllGroupMemos')
 }));
 vi.mock('../../../vrcx-patched/src/stores/friend.js', () => ({
     useFriendStore: () => ({ updateOnlineFriendCounter: upstream.record('updateOnlineFriendCounter') })
@@ -51,6 +52,7 @@ describe('login loaders', () => {
             }
         }
         expect(upstream.calls.toSorted()).toEqual([
+            'getAllGroupMemos',
             'getAllUserMemos',
             'getAvatarHistory',
             'getInstanceJoinHistory',

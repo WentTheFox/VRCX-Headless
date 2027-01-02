@@ -104,7 +104,7 @@ index d190661b7c1d4b738543b306eeb992f13c053f27..7c67c7eab4c4c728d5268ed24fcf1a4f
      updateVr: (active, hmdOverlay, wristOverlay, menuButton, overlayHand) =>
          ipcRenderer.invoke('app:updateVr', active, hmdOverlay, wristOverlay, menuButton, overlayHand),
 diff --git a/src/stores/vrcxUpdater.js b/src/stores/vrcxUpdater.js
-index 53e0216b85a1d2cffcb4c33b3af5fbe9574ece17..49926757d37c1bdca08355379d43c5e74770a5b7 100644
+index 6b6fef70cf77e48efc445831622122282e7ec357..c484735dcd89ea2596b2b0cfdde930fcd70664ff 100644
 --- a/src/stores/vrcxUpdater.js
 +++ b/src/stores/vrcxUpdater.js
 @@ -523,7 +523,7 @@ export const useVRCXUpdaterStore = defineStore('VRCXUpdater', () => {

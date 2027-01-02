@@ -404,10 +404,10 @@ index 9046428f132ca08393fee252584679a3c27b725b..1310861b68fe12e7d4945f7c5abf07aa
                  friendStore.deleteFriend(id);
                  removeFriendSearchIndex(id);
 diff --git a/src/services/websocket.js b/src/services/websocket.js
-index 211881781bd5e77252fa8c6cf31949a30706dafa..fcf3cf854103128d7594f978404c8f37356ec73b 100644
+index 7062d79b48c2012b104bba5eb3df76fd6bf9ca49..962bc420c14ad67f92937d732edf8c500737c580 100644
 --- a/src/services/websocket.js
 +++ b/src/services/websocket.js
-@@ -531,7 +531,7 @@ function handlePipeline(args) {
+@@ -544,7 +544,7 @@ function handlePipeline(args) {
                  notificationStore.notificationTable.filters[0].value.length === 0 ||
                  notificationStore.notificationTable.filters[0].value.includes(noty.type)
              ) {
@@ -417,10 +417,10 @@ index 211881781bd5e77252fa8c6cf31949a30706dafa..fcf3cf854103128d7594f978404c8f37
              notificationStore.queueNotificationNoty(noty);
              notificationStore.appendNotificationTableEntry(noty);
 diff --git a/src/stores/instance.js b/src/stores/instance.js
-index 740f46294074812c7a1dba81280b2d296574b804..d8f14ba4f52639c446f5bf236f68b5159cc80cbb 100644
+index 52703bff1e811685aecaeef0ed80cbda2e0d17ca..a2f60c35bbf4266769c80ccdd249bc818dc31654 100644
 --- a/src/stores/instance.js
 +++ b/src/stores/instance.js
-@@ -1127,7 +1127,7 @@ export const useInstanceStore = defineStore('Instance', () => {
+@@ -1128,7 +1128,7 @@ export const useInstanceStore = defineStore('Instance', () => {
              notificationStore.notificationTable.filters[0].value.length === 0 ||
              notificationStore.notificationTable.filters[0].value.includes(noty.type)
          ) {
@@ -430,7 +430,7 @@ index 740f46294074812c7a1dba81280b2d296574b804..d8f14ba4f52639c446f5bf236f68b515
          notificationStore.queueNotificationNoty(noty);
          sharedFeedStore.addEntry(noty);
 diff --git a/src/stores/notification/index.js b/src/stores/notification/index.js
-index a86642b8b7ffbde66fc5280cb4bdc5a59db6622e..2ebfdb94bc5ba75c7619808844f9434306023c16 100644
+index 4898707d8f29050ad2740d085df77fa102d7d144..e3f898a58d97e6532ea928f4c4c2a5461ec03722 100644
 --- a/src/stores/notification/index.js
 +++ b/src/stores/notification/index.js
 @@ -231,7 +231,7 @@ export const useNotificationStore = defineStore('Notification', () => {

@@ -63,7 +63,7 @@ Native capabilities by OS (Electron client):
 
 ### Build flags are not OS flags
 
-The `LINUX`/`WINDOWS` compile-time globals (`src/vite.config.js`'s `define`) name the **shell**, not the host OS. `LINUX === true` in every Electron build, including the Windows `.exe` (all built with `pnpm run prod-linux`); `WINDOWS === true` only in the unshipped CefSharp build.
+The `LINUX`/`WINDOWS` compile-time globals (`src/vite.config.mjs`'s `define`) name the **shell**, not the host OS. `LINUX === true` in every Electron build, including the Windows `.exe` (all built with `pnpm run prod-linux`); `WINDOWS === true` only in the unshipped CefSharp build.
 
 Most upstream `LINUX` checks mean "the Electron shell" and are correct; don't rename them. The bug to watch for is a `LINUX`/`!isLinux` check that means **"the host OS is Linux/Windows"**: registry, autostart, Windows paths, or Windows-only apps such as XSOverlay and OVR Toolkit. On the Windows build those hide working features or show broken ones.
 

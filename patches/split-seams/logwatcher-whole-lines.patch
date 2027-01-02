@@ -25,7 +25,7 @@ Patch-Name: logwatcher-whole-lines
  1 file changed, 2 insertions(+), 2 deletions(-)
 
 diff --git a/Dotnet/LogWatcher.cs b/Dotnet/LogWatcher.cs
-index 554ba74b1a035d4bbbe5b46fea9e3e5fe731202f..329cddac1f608076a30bc7b0a177515042b7cb3a 100644
+index 2f61e0d76729842dbe88c00411ae10a1f2db3752..13d89e53ac8d97cdfd715bcbbfbb3409f39dbf0f 100644
 --- a/Dotnet/LogWatcher.cs
 +++ b/Dotnet/LogWatcher.cs
 @@ -176,13 +176,13 @@ namespace VRCX

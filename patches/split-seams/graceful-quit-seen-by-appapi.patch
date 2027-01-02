@@ -24,7 +24,7 @@ Patch-Name: graceful-quit-seen-by-appapi
  1 file changed, 9 insertions(+), 1 deletion(-)
 
 diff --git a/Dotnet/LogWatcher.cs b/Dotnet/LogWatcher.cs
-index 329cddac1f608076a30bc7b0a177515042b7cb3a..b905a5eb7c9dd95bdf5164f395366e039c43dd97 100644
+index 13d89e53ac8d97cdfd715bcbbfbb3409f39dbf0f..896666d2669af3627f0afd8b767e795b526a219e 100644
 --- a/Dotnet/LogWatcher.cs
 +++ b/Dotnet/LogWatcher.cs
 @@ -32,7 +32,15 @@ namespace VRCX

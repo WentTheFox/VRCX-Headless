@@ -106,7 +106,7 @@ describe('a wrapped user write', () => {
         const spy = vi.spyOn(gateway, 'runInTransaction');
         const sessions = [{ start: 300, end: 310, isOpenTail: false, sourceRevision: 'r' }];
         expect(await rpc('replaceActivitySessionsV2', [USER_ID, sessions])).toEqual({ ok: true, result: null });
-        expect(await rpc('saveMutualGraphSnapshot', [new Map([[FRIEND, ['usr_mutual']]])])).toEqual({
+        expect(await rpc('saveMutualGraphSnapshot', [new Map([[FRIEND, ['usr_mutual']]]), [FRIEND]])).toEqual({
             ok: true,
             result: null
         });

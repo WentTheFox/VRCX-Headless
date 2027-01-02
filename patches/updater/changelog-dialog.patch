@@ -19,7 +19,7 @@ Patch-Name: changelog-dialog
  3 files changed, 185 insertions(+), 17 deletions(-)
 
 diff --git a/src/stores/vrcxUpdater.js b/src/stores/vrcxUpdater.js
-index 49926757d37c1bdca08355379d43c5e74770a5b7..a11fab6df6edaebc2dbf82caea2541cf2c98d285 100644
+index c484735dcd89ea2596b2b0cfdde930fcd70664ff..1ec552d9f306e3c3cae6f4a7106a679cd9266c81 100644
 --- a/src/stores/vrcxUpdater.js
 +++ b/src/stores/vrcxUpdater.js
 @@ -18,6 +18,9 @@ const emptyWhatsNewDialog = () => ({

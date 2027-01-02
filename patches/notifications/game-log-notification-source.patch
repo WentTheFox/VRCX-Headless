@@ -20,20 +20,20 @@ Patch-Name: game-log-notification-source
  4 files changed, 206 insertions(+), 8 deletions(-)
 
 diff --git a/Dotnet/LogWatcher.cs b/Dotnet/LogWatcher.cs
-index e8b4991bebb20958072fa5f8c614118b966ef6bc..beb7a14781a5a6f8c18601774d7b633d456133a9 100644
+index 66bf9bc3f6bf1455caa745633bf7ae0ee6ac1c72..5c97e099bfdafd57cf061df40ca2afb52151b8fd 100644
 --- a/Dotnet/LogWatcher.cs
 +++ b/Dotnet/LogWatcher.cs
-@@ -264,7 +264,8 @@ namespace VRCX
-                     }
-                     else
-                     {
--                        if (ParseLogNowPlaying(fileInfo, logContext, line, offset) ||
-+                        if (ParseLogNotification(fileInfo, logContext, line, offset) ||
-+                            ParseLogNowPlaying(fileInfo, logContext, line, offset) ||
-                             ParseLogShaderKeywordsLimit(fileInfo, logContext, line, offset) ||
-                             ParseLogSDK2VideoPlay(fileInfo, logContext, line, offset) ||
-                             ParseApplicationQuit(fileInfo, logContext, line, offset) ||
-@@ -892,16 +893,12 @@ namespace VRCX
+@@ -266,7 +266,8 @@ namespace VRCX
+                         }
+                         else
+                         {
+-                            if (ParseLogNowPlaying(fileInfo, logContext, line, offset) ||
++                            if (ParseLogNotification(fileInfo, logContext, line, offset) ||
++                                ParseLogNowPlaying(fileInfo, logContext, line, offset) ||
+                                 ParseLogShaderKeywordsLimit(fileInfo, logContext, line, offset) ||
+                                 ParseLogSDK2VideoPlay(fileInfo, logContext, line, offset) ||
+                                 ParseApplicationQuit(fileInfo, logContext, line, offset) ||
+@@ -905,16 +906,12 @@ namespace VRCX
          private bool ParseLogNotification(FileInfo fileInfo, LogContext logContext, string line, int offset)
          {
              // 2021.01.03 05:48:58 Log        -  [API] Received Notification: < Notification from username:pypy, sender user id:usr_4f76a584-9d4b-46f6-8209-8305eb683661 to of type: friendRequest, id: not_3a8f66eb-613c-4351-bee3-9980e6b5652c, created at: 01/14/2021 15:38:40 UTC, details: {{}}, type:friendRequest, m seen:False, message: ""> received at 01/02/2021 16:48:58 UTC
@@ -53,7 +53,7 @@ index e8b4991bebb20958072fa5f8c614118b966ef6bc..beb7a14781a5a6f8c18601774d7b633d
              AppendLog(new[]
              {
                  fileInfo.Name,
-@@ -913,6 +910,80 @@ namespace VRCX
+@@ -926,6 +923,80 @@ namespace VRCX
              return true;
          }
  
@@ -135,10 +135,10 @@ index e8b4991bebb20958072fa5f8c614118b966ef6bc..beb7a14781a5a6f8c18601774d7b633d
          {
              // 2021.10.03 09:49:50 Log        -  [API] [110] Sending Get request to https://api.vrchat.cloud/api/1/worlds?apiKey=JlE5Jldo5Jibnk5O5hTx6XVqsJu4WJ26&organization=vrchat&userId=usr_032383a7-748c-4fb2-94e4-bcb928e5de6b&n=99&order=descending&offset=0&releaseStatus=public&maxUnityVersion=2019.4.31f1&minUnityVersion=5.5.0f1&maxAssetVersion=4&minAssetVersion=0&platform=standalonewindows
 diff --git a/src/coordinators/gameLogCoordinator.js b/src/coordinators/gameLogCoordinator.js
-index db8b5f86f895ce25ce4fb5cd0b588499032b9951..9f5a80ec7297d7e94681bb32318b09ab6f9d8e4e 100644
+index ce113bcf1dcefa20a139e7d33bdd21ca42b68ca0..5aa574cdf8240aebd7d69c85077cddc33e2ad7e5 100644
 --- a/src/coordinators/gameLogCoordinator.js
 +++ b/src/coordinators/gameLogCoordinator.js
-@@ -376,6 +376,7 @@ export async function addGameLogEntry(gameLog, location) {
+@@ -380,6 +380,7 @@ export async function addGameLogEntry(gameLog, location) {
              }
              break;
          case 'notification':
@@ -260,7 +260,7 @@ index 9d00ba41784c4b14e667bf56db84e09c7709f556..a7c07536450eb8ae4d01aa835240a47c
  };
  
 diff --git a/src/stores/notification/index.js b/src/stores/notification/index.js
-index 2ebfdb94bc5ba75c7619808844f9434306023c16..3366b344291dc1d66ff30ba9d3c7d7eea16819cd 100644
+index e3f898a58d97e6532ea928f4c4c2a5461ec03722..bae2cc78a8471a6d7e48725acfa749e843e0c2bd 100644
 --- a/src/stores/notification/index.js
 +++ b/src/stores/notification/index.js
 @@ -28,6 +28,7 @@ import {
@@ -306,7 +306,7 @@ index 2ebfdb94bc5ba75c7619808844f9434306023c16..3366b344291dc1d66ff30ba9d3c7d7ee
      /**
       * @param notificationId
       */
-@@ -1164,6 +1186,7 @@ export const useNotificationStore = defineStore('Notification', () => {
+@@ -1163,6 +1185,7 @@ export const useNotificationStore = defineStore('Notification', () => {
          tableData.splice(dbVars.maxTableSize);
          notificationTable.value.data = tableData;
          refreshNotifications();
@@ -314,7 +314,7 @@ index 2ebfdb94bc5ba75c7619808844f9434306023c16..3366b344291dc1d66ff30ba9d3c7d7ee
      }
  
      async function checkInventoryBundles() {
-@@ -1588,6 +1611,7 @@ export const useNotificationStore = defineStore('Notification', () => {
+@@ -1590,6 +1613,7 @@ export const useNotificationStore = defineStore('Notification', () => {
          recentOtherNotifications,
          hasUnseenNotifications,
          getNotificationCategory,

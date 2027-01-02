@@ -45,7 +45,7 @@ Patch-Name: parameterise-user-queries
  4 files changed, 75 insertions(+), 37 deletions(-)
 
 diff --git a/src/services/database/avatarFavorites.js b/src/services/database/avatarFavorites.js
-index 37ee2705a9242ede4b0ca1f1ff20a4862d635bbe..56c9c51595e5fddad5e82e765cca03b96d686bd7 100644
+index a40ae0e9231549e27aa8a7dfe49e101e43cd40e4..1b6d31d4205a02f306f6986b82640e34c1766fb3 100644
 --- a/src/services/database/avatarFavorites.js
 +++ b/src/services/database/avatarFavorites.js
 @@ -74,7 +74,7 @@ const avatarFavorites = {
